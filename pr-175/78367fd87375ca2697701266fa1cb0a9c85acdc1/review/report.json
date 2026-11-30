@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "dffb9ac1b01aa258dedecc654ad5af749877eab9",
+    "expectedParent": "583da3ee073581a2737407584f781f97d6821b40",
+    "head": "78367fd87375ca2697701266fa1cb0a9c85acdc1",
+    "tree": "1f83aab32e8cc99fed189e1d23ef352b3d78727d",
+    "patch": "86c6e9dcf5226371099b46f72bcf11b437e54e746bdec8a76606ea23ecef32a6",
+    "localHead": "78367fd87375ca2697701266fa1cb0a9c85acdc1"
+  },
+  "task": {
+    "run": "20261130-issue-174-ci-fix",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "pr",
+      "number": 175
+    },
+    "request": "PR #175 (Issue #174) CI fix: replace Bun.Glob('.github/workflows/*') with node:fs readdirSync so Bun 1.2.19 CI scans dot-directory .github/workflows deterministically.",
+    "plan": [
+      {
+        "id": "bun-1-2-19-workflow-scan-fix",
+        "blockedBy": [],
+        "acceptance": "scripts/check-agent-workflows.ts scans .github/workflows via node:fs readdirSync/statSync sorted deterministically, skipping subdirectories without EISDIR, and tests cover .yml/.yaml/.md/dotfile and nested directory."
+      },
+      {
+        "id": "independent-two-axis-re-review",
+        "blockedBy": [
+          "bun-1-2-19-workflow-scan-fix"
+        ],
+        "acceptance": "Independent Standards and Spec reviews both pass at the updated append-only head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-merge-pr-175",
+        "blockedBy": [
+          "independent-two-axis-re-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check, append-only commit pushed to feat/issue-174 with publication verified, updated evidence published, GitHub CI green on Bun 1.2.19, merged and Issue #174 closed after main CI passes."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "78367fd87375ca2697701266fa1cb0a9c85acdc1",
+      "tree": "1f83aab32e8cc99fed189e1d23ef352b3d78727d",
+      "patch": "86c6e9dcf5226371099b46f72bcf11b437e54e746bdec8a76606ea23ecef32a6",
+      "report": "What this change does: Replaces Bun.Glob('.github/workflows/*') in scripts/check-agent-workflows.ts with deterministic node:fs directory scanning (existsSync, readdirSync with withFileTypes, code-unit sort, statSync, readFileSync) so dot-directories like .github/workflows are always scanned on Bun 1.2.19 CI as well as newer runtimes, and expands tests/agent-workflow-check.test.ts to cover .yml/.yaml/.md/dotfile workflows and benign subdirectories.\n\nRe-review verification at 78367fd8:\n- Dot-directory & filename coverage: readdirSync enumerates all entries including dotfiles (.hosted-lock.yml) and .yml/.yaml/.md across Bun versions with deterministic code-unit sort.\n- Filesystem edge cases: benign directories (nested.yml/) and non-regular files are skipped without EISDIR; file symlinks are followed and scanned; broken symlinks fail closed.\n- All earlier Standards fixes remain intact (WorkflowCheckResult discriminated union, repo-only mode skipping os.homedir(), single-source doc ownership in docs/agents/agentic-workflows.md, skills-lock.json untouched, tsconfig.agents.json clean, token non-leakage preserved).\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Modifies local agent workflow protocol, hosted-API workflow scanning, auth preflight enforcement, state-directory resolution, TypeScript agent config, and always-loaded agent instructions; 7 of 10 changed paths across base..head hit mandatory high-risk path floors (AGENTS.md, .agents/workflows/local-agent.md, docs/agents/*, scripts/check-agent-workflows.ts, tsconfig.agents.json), requiring full human review and human merge.",
+        "evidence": "Reviewed full immutable diff and append-only delta at 78367fd87375ca2697701266fa1cb0a9c85acdc1 (base dffb9ac1b01aa258dedecc654ad5af749877eab9, expected parent 583da3ee073581a2737407584f781f97d6821b40, tree 1f83aab32e8cc99fed189e1d23ef352b3d78727d, patch 86c6e9dcf5226371099b46f72bcf11b437e54e746bdec8a76606ea23ecef32a6), committed scripts/check-agent-workflows.ts and tests/agent-workflow-check.test.ts, connected callers, and caller-reported passing checks (agent-workflow-check.test.ts, agents:check, agents:local-check, agents:typecheck, lint, format:check, git diff --check).",
+        "rollback": "Revert the commit(s) on the branch or main via git revert to restore prior Codex-only preflight and docs; no destructive state migration occurs because the default state directory preserves ~/.codex/local-workflows/nodebraid/ in place. Disable any active Antigravity/Codex scheduler separately."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "78367fd87375ca2697701266fa1cb0a9c85acdc1",
+      "tree": "1f83aab32e8cc99fed189e1d23ef352b3d78727d",
+      "patch": "86c6e9dcf5226371099b46f72bcf11b437e54e746bdec8a76606ea23ecef32a6",
+      "report": "Spec Re-Review - PR #175 / Issue #174 (Append-Only Bun 1.2.19 Fix, base dffb9ac -> head 78367fd8, expectedParent 583da3ee, tree 1f83aab3, patch 86c6e9dc).\n\n(a) Missing or partial requirements: None. The append-only fix strengthens compliance with Issue #174 item 2 on Bun 1.2.19 by replacing Bun.Glob('.github/workflows/*') with deterministic node:fs directory scanning (.yml/.yaml/.md, dotfiles, file symlinks, skipping subdirectories without EISDIR). All other requirements from Issue #174 remain intact.\n(b) Scope creep: None.\n(c) Implemented-but-wrong behavior: None.\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Modifies agent workflow instructions (AGENTS.md, .agents/workflows/local-agent.md, docs/agents/*), the local/CI preflight guard script (scripts/check-agent-workflows.ts), and tsconfig.agents.json governing credential/API-key guardrails, hosted-workflow scanning, and publication protocol; 7 of 10 changed paths hit mandatory high path floors under .agents/skills/pr-risk/SKILL.md and Issue #174 item 4 mandates high / full-human.",
+        "evidence": "Inspected full immutable diff base..head (sha256 86c6e9dcf5226371099b46f72bcf11b437e54e746bdec8a76606ea23ecef32a6), append-only delta.patch (583da3ee..78367fd8), committed scripts/check-agent-workflows.ts and tests/agent-workflow-check.test.ts at head 78367fd87375ca2697701266fa1cb0a9c85acdc1 (tree 1f83aab32e8cc99fed189e1d23ef352b3d78727d), and archived Issue #174 (current.md). Live verification runs next via agents:run verify and GitHub Checks.",
+        "rollback": "Revert the PR or append-only commit (git revert <sha>) to restore the prior preflight and workflow docs. No data migration, state-directory mutation, credential export, or remote GitHub workflow/ruleset modification occurs, so rollback has no destructive side effects on existing runs/ or issues/ archives."
+      }
+    }
+  },
+  "changedFiles": [
+    ".agents/workflows/local-agent.md",
+    "AGENTS.md",
+    "README.md",
+    "README.zh-CN.md",
+    "docs/agents/agentic-workflows.md",
+    "docs/agents/issue-tracker.md",
+    "docs/agents/pr-evidence.md",
+    "scripts/check-agent-workflows.ts",
+    "tests/agent-workflow-check.test.ts",
+    "tsconfig.agents.json"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Modifies local agent workflow protocol, hosted-API workflow scanning, auth preflight enforcement, state-directory resolution, TypeScript agent config, and always-loaded agent instructions; 7 of 10 changed paths across base..head hit mandatory high-risk path floors (AGENTS.md, .agents/workflows/local-agent.md, docs/agents/*, scripts/check-agent-workflows.ts, tsconfig.agents.json), requiring full human review and human merge.",
+      "spec: high — Modifies agent workflow instructions (AGENTS.md, .agents/workflows/local-agent.md, docs/agents/*), the local/CI preflight guard script (scripts/check-agent-workflows.ts), and tsconfig.agents.json governing credential/API-key guardrails, hosted-workflow scanning, and publication protocol; 7 of 10 changed paths hit mandatory high path floors under .agents/skills/pr-risk/SKILL.md and Issue #174 item 4 mandates high / full-human.",
+      ".agents/workflows/local-agent.md: minimum high risk.",
+      "AGENTS.md: minimum high risk.",
+      "docs/agents/agentic-workflows.md: minimum high risk.",
+      "docs/agents/issue-tracker.md: minimum high risk.",
+      "docs/agents/pr-evidence.md: minimum high risk.",
+      "scripts/check-agent-workflows.ts: minimum high risk.",
+      "tsconfig.agents.json: minimum high risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "ci-fix-green-node-fs-workflow-scan",
+      "acceptance": "Green phase verifying deterministic node:fs .github/workflows scanning across .yml/.yaml/.md/dotfile/subdirectory cases, agents:check, agents:local-check, agents:typecheck, lint, and format:check.",
+      "command": "bun test tests/agent-workflow-check.test.ts && bun run agents:check && bun run agents:local-check && bun run agents:typecheck && bun run lint && bun run format:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-1.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "a7db9d51566c5836c28001f0e6542c455293a665d8345c8b420d51c99bbe3fa8"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "78043acfc375236834a13cf93f05837ec9ac5da9a5a2ef8a6ced37dc0d7aa425"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "4f68c1c8e50d1ee6c126401258965dd83b4456eb7f9c19d8b25169d6388136a4"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "c0dce6f18031d9a75c3b935fc66f314e7dacf84f15099e6ceb5d409bf06f3c50"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "b9d4ab62972a5d47a1a1d98e69b5eaba84a86c9d1fe08527c0530bb062cdfc49"
+    }
+  ]
+}
