@@ -5,6 +5,7 @@ import {
   ClipboardX,
   Download,
   Focus,
+  Grid3x3,
   History as HistoryIcon,
   KeyboardOff,
   Maximize2,
@@ -35,6 +36,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   createExampleRuntime,
+  exampleGridSnapStep,
   exampleLayoutCommand,
   type ExampleRuntime,
 } from '@/example-runtime/create-example-runtime';
@@ -173,6 +175,7 @@ function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileE
   const [importing, setImporting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const history = useHistorySnapshot(runtime.history);
+  const gridSnap = useSyncExternalStore(runtime.gridSnap.subscribe, runtime.gridSnap.getSnapshot);
   const run = (operation: () => void | Promise<void>) => {
     try {
       void Promise.resolve(operation()).catch(onError);
@@ -207,6 +210,15 @@ function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileE
                 config: { direction: 'LR' },
               })),
           )
+        }
+      />
+      <ToolbarButton
+        label={copy.snapToGrid}
+        icon={<Grid3x3 />}
+        variant={gridSnap.enabled ? 'default' : 'outline'}
+        aria-pressed={gridSnap.enabled}
+        onClick={() =>
+          runtime.gridSnap.set(gridSnap.enabled ? { enabled: false } : { enabled: true, step: exampleGridSnapStep })
         }
       />
       <Separator orientation="vertical" className="toolbar-separator" />
@@ -293,12 +305,17 @@ function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileE
   );
 }
 
-function ToolbarButton({ label, icon, ...props }: ComponentProps<typeof Button> & { label: string; icon: ReactNode }) {
+function ToolbarButton({
+  label,
+  icon,
+  variant = 'outline',
+  ...props
+}: ComponentProps<typeof Button> & { label: string; icon: ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button aria-label={label} data-example-control variant="outline" size="icon" {...props}>
+          <Button aria-label={label} data-example-control variant={variant} size="icon" {...props}>
             {icon}
           </Button>
         }
@@ -408,6 +425,7 @@ interface Copy {
   readonly undo: string;
   readonly redo: string;
   readonly autoLayout: string;
+  readonly snapToGrid: string;
   readonly zoomIn: string;
   readonly zoomOut: string;
   readonly fitView: string;
@@ -447,6 +465,7 @@ const translations: Readonly<Record<Language, Copy>> = {
     undo: 'Undo',
     redo: 'Redo',
     autoLayout: 'Auto layout',
+    snapToGrid: 'Snap to grid',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     fitView: 'Fit view',
@@ -480,7 +499,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       'Press Ctrl/Cmd+C and Ctrl/Cmd+V while the canvas is focused to copy and paste the Selection.',
       'Press Ctrl/Cmd+D while the canvas is focused to duplicate the Selection.',
       'Press Delete while the canvas is focused to remove the Selection.',
-      'Drag a selected node.',
+      'Drag a selected node, or enable Snap to grid to align dragged nodes to the 16-unit world grid.',
       'Use Auto layout to arrange nodes from left to right; Undo restores their previous positions.',
       'Drag from a source anchor to a target anchor.',
       'Pan the canvas or use the mouse wheel to zoom.',
@@ -496,6 +515,7 @@ const translations: Readonly<Record<Language, Copy>> = {
     undo: '撤销',
     redo: '重做',
     autoLayout: '自动布局',
+    snapToGrid: '网格吸附',
     zoomIn: '放大',
     zoomOut: '缩小',
     fitView: '适应画布',
@@ -529,7 +549,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       '画布获得焦点后按 Ctrl/Cmd+C 与 Ctrl/Cmd+V，复制并粘贴当前 Selection。',
       '画布获得焦点后按 Ctrl/Cmd+D，复制当前 Selection。',
       '画布获得焦点后按 Delete，删除当前 Selection。',
-      '拖动已选择的 Node。',
+      '拖动已选择的 Node，或开启网格吸附按 16 世界坐标步长对齐。',
       '点击自动布局，从左到右排列 Node；撤销可恢复布局前的位置。',
       '从 source anchor 拖向 target anchor。',
       '拖动画布或使用滚轮缩放。',

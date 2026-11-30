@@ -39,6 +39,23 @@ test('Interaction accepts an explicit synchronous Connection materializer', asyn
   await host.dispose();
 });
 
+test('Interaction accepts explicit disabled or positive-step gridSnap config', async () => {
+  for (const gridSnap of [{ enabled: false }, { enabled: true, step: 16 }] as const) {
+    const host = createPluginHost();
+    const installations = [
+      host.install(kernelPlugin),
+      host.install(portPlugin),
+      host.install(commandPlugin),
+      host.install(sessionPlugin),
+      host.install(createRendererPlugin(() => new ConfigRenderer())),
+    ];
+    const interaction = host.install(interactionPlugin, { gridSnap });
+    await Promise.all([...installations, interaction].map((installation) => installation.whenActive()));
+    expect(interaction.getSnapshot()).toEqual({ status: 'active' });
+    await host.dispose();
+  }
+});
+
 test('Interaction rejects unknown config fields through Plugin installation', async () => {
   const host = createPluginHost();
   const installations = [
@@ -94,6 +111,27 @@ test('Interaction rejects malformed numeric config without coercion', async () =
       connection: {
         get materializeEdge(): never {
           throw new Error('Unknown Connection fields must be rejected before reading the materializer.');
+        },
+        unexpected: true,
+      },
+    },
+    { gridSnap: null },
+    { gridSnap: [] },
+    { gridSnap: {} },
+    { gridSnap: { enabled: 'true', step: 16 } },
+    { gridSnap: { enabled: false, step: 16 } },
+    { gridSnap: { enabled: false, unexpected: true } },
+    { gridSnap: { enabled: true } },
+    { gridSnap: { enabled: true, step: 0 } },
+    { gridSnap: { enabled: true, step: -8 } },
+    { gridSnap: { enabled: true, step: Number.NaN } },
+    { gridSnap: { enabled: true, step: Number.POSITIVE_INFINITY } },
+    { gridSnap: { enabled: true, step: '16' } },
+    { gridSnap: { enabled: true, step: 16, unexpected: true } },
+    {
+      gridSnap: {
+        get enabled(): never {
+          throw new Error('Unknown Grid Snap fields must be rejected before reading enabled.');
         },
         unexpected: true,
       },
