@@ -17,7 +17,15 @@ import {
   Undo2,
   Upload,
 } from 'lucide-react';
-import { useCallback, useSyncExternalStore, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useSyncExternalStore,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 
 import {
   useHistorySnapshot,
@@ -29,6 +37,7 @@ import {
 import { describeError, redoCommand, undoCommand } from '@nodebraid/core';
 
 import { Badge } from '@/components/ui/badge';
+import { LayoutDirectionControl } from '@/components/layout-direction-control';
 import { NodeCreation, NodeDataEditor } from '@/components/node-authoring';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -36,8 +45,10 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   createExampleRuntime,
+  defaultExampleLayoutDirection,
   exampleGridSnapStep,
   exampleLayoutCommand,
+  type ExampleLayoutDirection,
   type ExampleRuntime,
 } from '@/example-runtime/create-example-runtime';
 import {
@@ -113,10 +124,11 @@ function BasicSvgExample() {
       <div className="example-workspace">
         <section className="canvas-column">
           {ready ? (
-            <>
-              <NodeCreation key={generation} runtime={ready.runtime} lang={lang} onPlacementChange={setPlacing} />
+            <Fragment key={generation}>
+              <NodeCreation runtime={ready.runtime} lang={lang} onPlacementChange={setPlacing} />
               <CanvasToolbar
                 copy={copy}
+                lang={lang}
                 runtime={ready.runtime}
                 target={ready.target}
                 onResetExample={() => {
@@ -133,7 +145,7 @@ function BasicSvgExample() {
                 onError={reportFailure}
                 onFileError={(error) => setErrorMessage(error === undefined ? undefined : describeExampleError(error))}
               />
-            </>
+            </Fragment>
           ) : null}
           <section className="canvas-frame" aria-label={copy.canvasLabel}>
             {ready && <InlineNodeTitle key={generation} runtime={ready.runtime} target={ready.target} lang={lang} />}
@@ -179,6 +191,7 @@ function BasicSvgExample() {
 
 interface CanvasToolbarProps {
   readonly copy: Copy;
+  readonly lang: Language;
   readonly runtime: ExampleRuntime;
   readonly target: SVGSVGElement;
   readonly onResetExample: () => void;
@@ -186,7 +199,8 @@ interface CanvasToolbarProps {
   readonly onFileError: (error: unknown) => void;
 }
 
-function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileError }: CanvasToolbarProps) {
+function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, onFileError }: CanvasToolbarProps) {
+  const [layoutDirection, setLayoutDirection] = useState<ExampleLayoutDirection>(defaultExampleLayoutDirection);
   const [clipboardShortcutsEnabled, setClipboardShortcutsEnabled] = useState(true);
   const [duplicateShortcutEnabled, setDuplicateShortcutEnabled] = useState(true);
   const [importing, setImporting] = useState(false);
@@ -215,6 +229,7 @@ function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileE
         disabled={!history.canRedo}
         onClick={() => run(async () => void (await runtime.commands.execute(redoCommand, undefined)))}
       />
+      <LayoutDirectionControl value={layoutDirection} onChange={setLayoutDirection} lang={lang} />
       <ToolbarButton
         label={copy.autoLayout}
         icon={<Network />}
@@ -224,7 +239,7 @@ function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileE
               void (await runtime.commands.execute(exampleLayoutCommand, {
                 mode: 'full',
                 fixedNodeIds: [],
-                config: { direction: 'LR' },
+                config: { direction: layoutDirection },
               })),
           )
         }
@@ -523,7 +538,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       'Press Ctrl/Cmd+D while the canvas is focused to duplicate the Selection.',
       'Press Delete while the canvas is focused to remove the Selection.',
       'Drag a selected node, or enable Snap to grid to align dragged nodes to the 16-unit world grid.',
-      'Use Auto layout to arrange nodes from left to right; Undo restores their previous positions.',
+      'Choose Left to right or Top to bottom, then use Auto layout to arrange nodes; Undo restores their previous positions.',
       'Drag from a source anchor to a target anchor.',
       'Select an edge and drag either endpoint handle to reconnect it to another port; Esc cancels.',
       'Pan the canvas or use the mouse wheel to zoom.',
@@ -579,7 +594,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       '画布获得焦点后按 Ctrl/Cmd+D，复制当前 Selection。',
       '画布获得焦点后按 Delete，删除当前 Selection。',
       '拖动已选择的 Node，或开启网格吸附按 16 世界坐标步长对齐。',
-      '点击自动布局，从左到右排列 Node；撤销可恢复布局前的位置。',
+      '选择从左到右或从上到下布局方向，再点击自动布局排列 Node；撤销可恢复布局前的位置。',
       '从 source anchor 拖向 target anchor。',
       '选中已有连线后拖动任意一端手柄改接到其他端口；按 Esc 取消。',
       '拖动画布或使用滚轮缩放。',
