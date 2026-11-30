@@ -38,7 +38,11 @@ import {
   exampleLayoutCommand,
   type ExampleRuntime,
 } from '@/example-runtime/create-example-runtime';
-import { downloadExampleDocument, restoreExampleDocument } from '@/example-runtime/document-adapters';
+import {
+  downloadExampleDocument,
+  restoreExampleDocument,
+  type DraftFailure,
+} from '@/example-runtime/document-adapters';
 import { useClipboardFailure } from '@/example-runtime/use-clipboard-failure';
 import { fitViewport, zoomViewportAtCenter } from '@/example-runtime/viewport';
 
@@ -71,6 +75,7 @@ function BasicSvgExample() {
   const { lang } = Route.useSearch();
   const [generation, setGeneration] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string>();
+  const [draftFailure, setDraftFailure] = useState<DraftFailure>();
   const [placing, setPlacing] = useState(false);
   const reportFailure = (error: unknown) => {
     setErrorMessage(describeExampleError(error));
@@ -83,14 +88,18 @@ function BasicSvgExample() {
       throw error;
     });
   }, []);
-  const runtimeFactory = useCallback((target: SVGSVGElement) => createExampleRuntime(target), [generation]);
+  const runtimeFactory = useCallback(
+    (target: SVGSVGElement) => createExampleRuntime(target, setDraftFailure),
+    [generation],
+  );
   const mount = useRuntimeMount(runtimeFactory, reportMountFailure);
   const ready = mount.snapshot.status === 'ready' ? mount.snapshot : undefined;
   const status = mount.snapshot.status === 'pending' ? 'loading' : mount.snapshot.status;
+  const copy = translations[lang];
   const displayedError =
     mount.snapshot.status === 'failed' ? describeExampleError(mount.snapshot.failure.error) : errorMessage;
-
-  const copy = translations[lang];
+  const draftError =
+    draftFailure && `${copy.draftFailure[draftFailure.operation]} ${describeExampleError(draftFailure.cause)}`;
 
   return (
     <main className="basic-svg-page" data-example-status={status} data-node-placement={placing}>
@@ -109,6 +118,13 @@ function BasicSvgExample() {
                 runtime={ready.runtime}
                 target={ready.target}
                 onResetExample={() => {
+                  try {
+                    ready.runtime.clearLocalDraft();
+                  } catch (error) {
+                    setDraftFailure({ operation: 'reset', cause: error });
+                    return;
+                  }
+                  setDraftFailure(undefined);
                   setErrorMessage(undefined);
                   setGeneration((value) => value + 1);
                 }}
@@ -131,11 +147,12 @@ function BasicSvgExample() {
           ) : (
             <LoadingStatus copy={copy} status={mount.snapshot.status === 'failed' ? 'failed' : 'loading'} />
           )}
-          {displayedError ? (
+          {displayedError || draftError ? (
             <Card className="error-card" role="alert">
               <CardHeader>
                 <CardTitle>{copy.error}</CardTitle>
-                <CardDescription>{displayedError}</CardDescription>
+                {displayedError && <CardDescription>{displayedError}</CardDescription>}
+                {draftError && <CardDescription>{draftError}</CardDescription>}
               </CardHeader>
             </Card>
           ) : null}
@@ -413,6 +430,7 @@ interface Copy {
   readonly fitView: string;
   readonly resetView: string;
   readonly resetExample: string;
+  readonly draftFailure: Readonly<Record<DraftFailure['operation'], string>>;
   readonly exportDocument: string;
   readonly importDocument: string;
   readonly documentFile: string;
@@ -452,6 +470,11 @@ const translations: Readonly<Record<Language, Copy>> = {
     fitView: 'Fit view',
     resetView: 'Reset view',
     resetExample: 'Reset example',
+    draftFailure: {
+      restore: 'Local draft could not be restored. Autosave is paused to preserve it.',
+      save: 'Local draft could not be saved.',
+      reset: 'Local draft could not be cleared.',
+    },
     exportDocument: 'Export document',
     importDocument: 'Import document',
     documentFile: 'Document file',
@@ -501,6 +524,11 @@ const translations: Readonly<Record<Language, Copy>> = {
     fitView: '适应画布',
     resetView: '重置视图',
     resetExample: '重置示例',
+    draftFailure: {
+      restore: '本地草稿恢复失败。为保留原稿，本次编辑已暂停自动保存。',
+      save: '本地草稿保存失败。',
+      reset: '本地草稿清除失败。',
+    },
     exportDocument: '导出文档',
     importDocument: '导入文档',
     documentFile: '文档文件',

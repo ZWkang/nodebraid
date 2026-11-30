@@ -153,16 +153,23 @@ try {
   assert.equal(await labelText(), 'If approved');
   assert.equal((await download('label-restored')).text, labeled.text);
 
+  await browser(['reload']);
+  await waitForMetrics({ nodes: '5', edges: '4', history: '— / —' });
+  assert.equal((await download('refreshed-draft')).text, labeled.text);
+  await moveDiscover();
+  await waitForMetrics({ history: 'Undo / —' });
+  await browser(['click', '[aria-label="Undo"]']);
+  await waitForMetrics({ history: '— / Redo' });
+  assert.equal((await download('refreshed-draft-undone')).text, labeled.text);
+
   await selectEdge('example-initial-edge');
   await fillLabel('Unsubmitted before reset');
   await browser(['click', '[aria-label="Reset example"]']);
-  await waitForMetrics({ nodes: '3', edges: '1', selection: 'None' });
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —', selection: 'None' });
   assert.equal(await evaluate(`document.querySelectorAll('[aria-label="Edge label"]').length`), 0);
   await selectEdge('example-initial-edge');
   assert.equal(await evaluate(`document.querySelectorAll('[aria-label="Edge label"]').length`), 1);
 
-  await browser(['reload']);
-  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
   await browser(['click', '[data-nodebraid-node-id="example-discover"]']);
   await browser(['click', '[aria-label="Zoom out"]']);
   await waitForMetrics({ selection: 'example-discover', zoom: '0.83×' });
@@ -334,6 +341,49 @@ try {
   await waitForMetrics({ nodes: '5', edges: '4', history: '— / Redo' });
   assert.equal((await download('paste-undone')).text, saved.text);
   await browser(['screenshot', resolve(evidence, 'restored.png')]);
+
+  const draftKey = 'nodebraid.basic-svg.document-v1';
+  const draftText = () => evaluate<string | null>(`localStorage.getItem(${JSON.stringify(draftKey)})`);
+  assert.equal(await draftText(), saved.text);
+
+  // A tag larger than Chromium's localStorage quota makes a real setItem fail.
+  const oversized = {
+    ...fixture,
+    nodes: [...fixture.nodes, node('large-draft', 1000, 0, { label: 'Large', tags: ['x'.repeat(6 * 1024 * 1024)] })],
+  };
+  const oversizedPath = resolve(evidence, 'oversized-document.json');
+  await Bun.write(oversizedPath, JSON.stringify(oversized));
+  await browser(['upload', '[aria-label="Document file"]', oversizedPath]);
+  await waitForMetrics({ nodes: '6', edges: '4', history: '— / —' });
+  assert.match(await waitForAlert(), /Local draft could not be saved.*quota/i);
+  await browser(['upload', '[aria-label="Document file"]', resolve(evidence, 'version.json')]);
+  const combinedErrors = await waitForAlert();
+  assert.equal(await draftText(), saved.text);
+  await browser(['reload']);
+  await waitForMetrics({ nodes: '5', edges: '4', history: '— / —' });
+  assert.equal((await download('last-saved-after-quota')).text, saved.text);
+
+  await evaluate(`localStorage.setItem(${JSON.stringify(draftKey)}, '{broken')`);
+  await browser(['reload']);
+  await waitForMetrics({ nodes: '3', edges: '1', history: 'Undo / —' });
+  assert.match(await waitForAlert(), /Autosave is paused to preserve it\. .+/);
+  await moveDiscover();
+  assert.equal(await draftText(), '{broken');
+  await browser(['click', '[aria-label="Undo"]']);
+  await waitForMetrics({ history: 'Undo / Redo' });
+  assert.equal(await draftText(), '{broken');
+  await browser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', history: 'Undo / —' });
+  assert.equal(await draftText(), null);
+  assert.equal(await evaluate(`document.querySelector('[role="alert"]')?.textContent ?? null`), null);
+  await moveDiscover();
+  const resetDraft = await draftText();
+  assert.match(combinedErrors, /version must be 1/);
+  assert.match(combinedErrors, /Local draft could not be saved.*quota/i);
+  assert.equal(resetDraft, (await download('fresh-draft-after-reset')).text);
+  await browser(['reload']);
+  await waitForMetrics({ nodes: '3', edges: '1', history: '— / —' });
+  assert.equal((await download('refresh-after-explicit-reset')).text, resetDraft);
   console.log(`Document file workflow passed; evidence: ${evidence}`);
 } catch (error) {
   await browser(['screenshot', resolve(evidence, 'failure.png')]);

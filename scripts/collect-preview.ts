@@ -514,6 +514,9 @@ async function collectScene(
         remember('nodes.json', 'snapshot');
         await run(['reload']);
         await run(['wait', '[data-example-status="ready"]']);
+        await metrics({ nodes: '5', edges: '1', history: '— / —' });
+        await control('Reset example');
+        await metrics({ nodes: '3', revision: '1' });
         await run(['upload', '[aria-label="Document file"]', savedPath]);
         await metrics({ nodes: '5', edges: '1', history: '— / —' });
         assert.equal(await label(), 'Custom card');
@@ -553,6 +556,9 @@ async function collectScene(
       await step('Reopen the application and upload the downloaded file', async () => {
         await run(['reload']);
         await run(['wait', '[data-example-status="ready"]']);
+        await metrics({ nodes: '4', edges: '1', history: '— / —' });
+        await capture('draft-restored-on-refresh');
+        await control('Reset example');
         await metrics({ nodes: '3', revision: '1' });
         await run(['upload', '[aria-label="Document file"]', documentPath]);
         await metrics({ nodes: '4', edges: '1', history: '— / —' });

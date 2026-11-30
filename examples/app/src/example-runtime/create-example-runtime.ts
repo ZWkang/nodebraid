@@ -36,6 +36,7 @@ import { dagreLayoutEngine, type DagreLayoutConfig } from '@nodebraid/layout-dag
 import { createSvgRenderer } from '@nodebraid/renderer-svg';
 
 import { createNavigatorClipboardTransport, exampleCanvasFragmentTextCodec } from './clipboard-adapters';
+import { openExampleDraft, type DraftFailure } from './document-adapters';
 import { createExampleNodeContent } from './node-content';
 import { acceptExampleData } from './example-data-codec';
 import { exampleZoomRange } from './viewport';
@@ -62,12 +63,16 @@ export interface ExampleRuntime {
   materializeNode(type: ExampleNodeType, position: Point, label: string): CanvasNode;
   getClipboardFailure(): ClipboardFailureSnapshot | undefined;
   subscribeClipboardFailure(listener: () => void): () => void;
+  clearLocalDraft(): void;
   disposeClipboardShortcuts(): Promise<void>;
   disposeDuplicateShortcut(): Promise<void>;
   dispose(): Promise<void>;
 }
 
-export async function createExampleRuntime(target: SVGSVGElement): Promise<ExampleRuntime> {
+export async function createExampleRuntime(
+  target: SVGSVGElement,
+  onDraftFailure: (failure?: DraftFailure) => void,
+): Promise<ExampleRuntime> {
   let clipboardFailure: ClipboardFailureSnapshot | undefined;
   const clipboardFailureListeners = new Set<() => void>();
   const host = createPluginHost({
@@ -252,6 +257,7 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
       });
     });
     if (!commit) throw new Error('Expected the Basic SVG Example initial graph Commit.');
+    const draft = await openExampleDraft({ commands, kernel }, onDraftFailure);
 
     return Object.freeze({
       commands,
@@ -275,9 +281,11 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
         clipboardFailureListeners.add(listener);
         return () => clipboardFailureListeners.delete(listener);
       },
+      clearLocalDraft: () => draft.clear(),
       disposeClipboardShortcuts: () => clipboardShortcuts.dispose(),
       disposeDuplicateShortcut: () => duplicateSelectionShortcut.dispose(),
       async dispose() {
+        draft.dispose();
         try {
           await host.dispose();
         } finally {
