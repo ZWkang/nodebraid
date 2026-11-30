@@ -1,0 +1,26 @@
+Minimap workflow failed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-167-Minimap-Navigation-Implementer-self-ed588c54/.tmp/minimap-browser-UsllS3
+386 |   await scrollCanvas();
+387 |   await browser(['dblclick', '[data-nodebraid-node-id="example-discover"]']);
+388 |   await wait(`document.querySelector('[aria-label="编辑节点标题"]') !== null`);
+389 |   await browser(['press', 'Escape']);
+390 |   await wait(`document.querySelector('[aria-label="编辑节点标题"]') === null`);
+391 |   assert.deepEqual(await evaluate(`globalThis.__minimapPageErrors`), []);
+               ^
+AssertionError: Expected values to be strictly deep-equal:
++ actual - expected
+
++ [
++   'Uncaught RendererPluginError: Renderer Service Activation has been disposed.'
++ ]
+- []
+
+ generatedMessage: true,
+     actual: [ "Uncaught RendererPluginError: Renderer Service Activation has been disposed." ],
+   expected: [],
+   operator: "deepStrictEqual",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-167-Minimap-Navigation-Implementer-self-ed588c54/examples/app/browser-tests/minimap.browser.ts:391:10
+
+Bun v1.4.2 (macOS arm64)

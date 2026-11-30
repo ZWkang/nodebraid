@@ -1,0 +1,14 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/minimap.test.ts:
+(pass) computeVisibleWorldRect projects the Target bounds into world coordinates and normalizes negative zero [0.07ms]
+(pass) computeMinimapLayout preserves uniform aspect scaling, selection flags, and exact inverse mapping [0.20ms]
+(pass) computeMinimapLayout fits both distant nodes and a zoomed/panned viewport inside minimap bounds [0.11ms]
+(pass) computeMinimapLayout handles an empty graph cleanly without NaN or Infinity [0.03ms]
+(pass) centerViewportOnWorldPoint centers the target on the requested world point while keeping zoom identical [0.03ms]
+(pass) jumping through minimap projection updates only Session Viewport and preserves zoom, Selection, Document, and History [6.35ms]
+
+ 6 pass
+ 0 fail
+ 81 expect() calls
+Ran 6 tests across 1 file. [32.00ms]

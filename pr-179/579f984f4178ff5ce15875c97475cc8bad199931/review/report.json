@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "5bd36b5bc1e675cd165d1e8efdd94e019f42c1b4",
+    "expectedParent": "5bd36b5bc1e675cd165d1e8efdd94e019f42c1b4",
+    "head": "579f984f4178ff5ce15875c97475cc8bad199931",
+    "tree": "2438ae67e5b57095383f0b0c8ef6f4427362e56d",
+    "patch": "55440c017c95aa636babd88471b96a5970769aad35deb4928c36824cac6cc188",
+    "localHead": "579f984f4178ff5ce15875c97475cc8bad199931"
+  },
+  "task": {
+    "run": "20261130-issue-167-r2",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 167
+    },
+    "request": "Issue #167: spec: 通过缩略图导航画布 (fixed React duplicate sibling key + rebased onto main 8192a03)",
+    "plan": [
+      {
+        "id": "minimap-navigation-and-tests",
+        "blockedBy": [],
+        "acceptance": "Basic SVG renders fixed bottom-right minimap driven by Kernel snapshot + Session viewport with real-time node/viewport sync, empty-graph placeholder, clean Reset-example remount without sibling key collision, and click-to-center navigation preserving zoom, Selection, Document, and History; verified by unit/integration and Chromium browser tests."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "minimap-navigation-and-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check, feat/issue-167 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Merge to main, verify main push CI green, and close Issue #167."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "579f984f4178ff5ce15875c97475cc8bad199931",
+      "tree": "2438ae67e5b57095383f0b0c8ef6f4427362e56d",
+      "patch": "55440c017c95aa636babd88471b96a5970769aad35deb4928c36824cac6cc188",
+      "report": "Standards re-review for Issue #167 after clean rebase onto main 5bd36b5b: conflict resolution in examples/app/package.json preserves all 7 upstream suites plus minimap.browser.ts (8 total); basic-svg.tsx and styles.css have no duplicate sibling keys, control-list collisions, or CSS cascade conflicts with #163/#165/#166; feature and test files match previously passed revision a646ac93. Verdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Functional edits localized to private @nodebraid/examples with no public package changes; examples/app/package.json triggers the mandatory high pr-risk path floor.",
+        "evidence": "Reviewed full rebased diff (sha256 55440c017c95aa636babd88471b96a5970769aad35deb4928c36824cac6cc188) at base 5bd36b5bc1e675cd165d1e8efdd94e019f42c1b4, head 579f984f4178ff5ce15875c97475cc8bad199931, tree 2438ae67e5b57095383f0b0c8ef6f4427362e56d: 7 files under examples/app/; package.json keeps all 7 upstream suites plus minimap.browser.ts (8 total); basic-svg.tsx/styles.css have zero sibling-key or CSS conflicts with #163/#165/#166; feature/test blobs match verified a646ac93. Live full bun run check runs in agents:run verify.",
+        "rollback": "Revert commit 579f984f4178ff5ce15875c97475cc8bad199931; additive example-app UI/styles/tests plus one test:browser:self entry, no persisted schema or public API changes."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "579f984f4178ff5ce15875c97475cc8bad199931",
+      "tree": "2438ae67e5b57095383f0b0c8ef6f4427362e56d",
+      "patch": "55440c017c95aa636babd88471b96a5970769aad35deb4928c36824cac6cc188",
+      "report": "Spec re-review for Issue #167 after clean rebase onto main 5bd36b5b: (a) no missing requirements (fixed bottom-right CanvasMinimap in .canvas-frame driven by Kernel snapshot + Session Viewport + ResizeObserver, real-time pan/zoom/move sync, explicit bilingual empty state, click-to-center navigation preserving zoom/Selection/Document/History without dragging, unit + Chromium tests); (b) no scope creep; (c) no wrong behavior. Verdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Functional edits isolated to private @nodebraid/examples; examples/app/package.json updates test:browser:self hitting the mandatory high pr-risk path floor.",
+        "evidence": "Reviewed full rebased diff (sha256 55440c017c95aa636babd88471b96a5970769aad35deb4928c36824cac6cc188) at base 5bd36b5bc1e675cd165d1e8efdd94e019f42c1b4, head 579f984f4178ff5ce15875c97475cc8bad199931, tree 2438ae67e5b57095383f0b0c8ef6f4427362e56d: 7 files under examples/app/; package.json keeps all 7 upstream suites plus minimap.browser.ts (8 total); basic-svg.tsx/styles.css have zero sibling-key or CSS conflicts with #163/#165/#166; feature/test blobs match verified a646ac93. Live full bun run check runs in agents:run verify.",
+        "rollback": "Revert commit 579f984f4178ff5ce15875c97475cc8bad199931; additive example-app UI/styles/tests plus one test:browser:self entry, no persisted schema or public API changes."
+      }
+    }
+  },
+  "changedFiles": [
+    "examples/app/browser-tests/minimap.browser.ts",
+    "examples/app/package.json",
+    "examples/app/src/components/canvas-minimap.tsx",
+    "examples/app/src/example-runtime/minimap.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/src/styles.css",
+    "examples/app/tests/minimap.test.ts"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Functional edits localized to private @nodebraid/examples with no public package changes; examples/app/package.json triggers the mandatory high pr-risk path floor.",
+      "spec: high — Functional edits isolated to private @nodebraid/examples; examples/app/package.json updates test:browser:self hitting the mandatory high pr-risk path floor.",
+      "examples/app/package.json: minimum high risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "unit-red",
+      "acceptance": "Red before minimap projection helpers",
+      "command": "bun test examples/app/tests/minimap.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "unit-green",
+      "acceptance": "Green: minimap projection, inverse mapping, zoom/Selection/Document/History invariance",
+      "command": "bun test examples/app/tests/minimap.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "browser-red",
+      "acceptance": "Red before wiring CanvasMinimap in Basic SVG",
+      "command": "bun run examples/app/browser-tests/minimap.browser.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "browser-green",
+      "acceptance": "Green Chromium minimap placement, sync, distant click-to-center, and empty state",
+      "command": "bun run examples/app/browser-tests/minimap.browser.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-4.log"
+    },
+    {
+      "id": "fix-red",
+      "acceptance": "Red reproducing post-reset InlineNodeTitle dblclick RENDERER_DISPOSED leak from duplicate sibling key",
+      "command": "bun run examples/app/browser-tests/minimap.browser.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-5.log"
+    },
+    {
+      "id": "fix-green",
+      "acceptance": "Green after removing duplicate sibling key and adding Reset-example regression test",
+      "command": "bun test examples/app/tests/minimap.test.ts && bun run example:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-6.log"
+    },
+    {
+      "id": "rebase-green",
+      "acceptance": "Post-rebase unit, example:check (all 8 Chromium suites), lint, format:check on main 5bd36b5",
+      "command": "bun test examples/app/tests/ && bun run example:check && bun run lint && bun run format:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-7.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "a4a4526c95743873037f161799fcedd79fbbfdb0b100e985a8266edcc0c0b9e5"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "d1e50d249aecd4943e71633a04d417ab00fd1f6d3cff99f3d446afff5792ded4"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "ce632cacb39071ae7ea642efdd9e25c0537a4fdae5a3f5452a0d0cd835282e31"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "ccb90dce8f03d95885caf597c63c120fd1338d33333a8c90f9910c91a1286d58"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "d8a06a5b95561564c4295d43d94b9d3da2e0ae1e92b0e595da1f10f041699637"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "f709de2e8bfb24f39eda2133ace550b9e1eac921bdc843db4ceb0edc696f5356"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "b4eec1684d465666b6073be20145d8900bf8c275f48e6523e74bbe6fd0dc4f0a"
+    },
+    {
+      "path": "logs/behavior-5.log",
+      "kind": "log",
+      "sha256": "909f147130d82176504af1dd5682c7987b3f5c71869b51b8192fd3f918d9d7f8"
+    },
+    {
+      "path": "logs/behavior-6.log",
+      "kind": "log",
+      "sha256": "6452e33cacb43fe255ccf5279b3a2757631840e5f33c7b6b8bab5505b40f1d9c"
+    },
+    {
+      "path": "logs/behavior-7.log",
+      "kind": "log",
+      "sha256": "2e4b57aab0aba2ffa54a22e249c2357ee0d60ff5d073c73b13977f38bd75d562"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "8aeaceab086d6943ef09578a208a320fdcbc223428dbf23017d042811c877efd"
+    }
+  ]
+}
