@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "03e33ab643731da0b7d3a642bf035cf1fbcccd71",
+    "expectedParent": "03e33ab643731da0b7d3a642bf035cf1fbcccd71",
+    "head": "42848c4f557c5c4a4d23ddfae716af9b0540aa2d",
+    "tree": "be9bb2273a591f3e7928dadc58301119e3b19dfe",
+    "patch": "0149c6f2e98a78d60553794672d2f5e73ff1fde42aa49a25bb0995618c01df5e",
+    "localHead": "42848c4f557c5c4a4d23ddfae716af9b0540aa2d"
+  },
+  "task": {
+    "run": "20261130-issue-160",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 160
+    },
+    "request": "Issue #160: spec: 刷新后恢复本地画布草稿 (approved 2026-11-27 #issuecomment-7208604344 + 2026-11-30 #issuecomment-7272773794)",
+    "plan": [
+      {
+        "id": "draft-autosave-restore-and-reset",
+        "blockedBy": [],
+        "acceptance": "Commit-triggered localStorage autosave, atomic refresh restore via Document + History Baseline, corrupted-draft preservation with paused autosave and error display, and explicit Reset example recovery clearing corrupted drafts and resuming autosave."
+      },
+      {
+        "id": "seam-and-browser-tests",
+        "blockedBy": [
+          "draft-autosave-restore-and-reset"
+        ],
+        "acceptance": "Real-runtime Document + History Baseline unit tests and Chromium browser suites verify save/refresh/edit/undo, quota save failure, corrupted draft pause/reset recovery, and preview collector compatibility."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "seam-and-browser-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check cleanly, feat/issue-160 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back on the current head."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Requires human review/merge to main (high risk) and post-merge main CI verification before closing #160."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "42848c4f557c5c4a4d23ddfae716af9b0540aa2d",
+      "tree": "be9bb2273a591f3e7928dadc58301119e3b19dfe",
+      "patch": "0149c6f2e98a78d60553794672d2f5e73ff1fde42aa49a25bb0995618c01df5e",
+      "report": "## Standards Review — Issue #160 (42848c4)\n\nWhat this change does: Adds same-browser localStorage draft autosave and refresh restoration to the private Basic SVG Examples Application by observing committed Kernel changes (openExampleDraft), restoring via atomic establishHistoryBaselineCommand, pausing autosave on unreadable drafts until explicit Reset example, and updating browser tests, preview collection, and verification docs.\n\n### (a) Hard Violations / Bugs / Contract & Data-Loss Risks\nNone found.\n- Architecture & ADRs: Follows ADR-0084 (zero public framework/package changes; reuses serializeCanvasDocument/deserializeCanvasDocument with exampleDataCodec) and ADR-0085 (atomic establishHistoryBaselineCommand, no skip-next flags, original graph/History preserved on restore error). Follows CONTEXT.md terminology and ADR-0028 boundary discipline (observer catches storage faults and reports via callback without crashing Kernel dispatch).\n- Lifecycle & Races: Traced useRuntimeMount (packages/adapter-react/src/runtime-mount.ts) under StrictMode, remounts, and unmounts. RuntimeMountSequence strictly serializes #start -> #dispose -> next #start and skips inactive attempts. clearLocalDraft() removes the key before calling dispose(), preventing late commits on a retiring runtime from writing cleared drafts back while keeping the subscription intact if removeItem fails. All callers of createExampleRuntime and all six preview scenes (scripts/collect-preview.ts) were checked.\n- Edge Cases & Tests: Empty-string drafts (saved !== null), storage getter SecurityError retry, QuotaExceededError preservation/recovery, simultaneous file + draft alerts, and real Kernel/Command/History seam tests (examples/app/tests/local-draft.test.ts) are properly handled.\n\n### (b) Judgement Calls / Baseline Smells\n1. Delayed failure assertion locality (examples/app/browser-tests/document.browser.ts:L360,L381-382 — judgement call): combinedErrors is captured at L360 and asserted at L381-382 after reload/reset; moving those two assertions right after L360 would make failure screenshots more local.\n\nVerdict: passed",
+      "risk": {
+        "level": "high",
+        "rationale": "High path floor applies under pr-risk because the diff modifies Agent skill/verification docs (.agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/document-files.md, .agents/skills/verify-nodebraid/features/node-authoring.md) and preview collector script (scripts/collect-preview.ts). Product code changes are scoped to the private Examples Application runtime lifecycle and browser localStorage persistence (medium inherent impact; zero public src/ or packages/*/src/ changes).",
+        "evidence": "Reviewed immutable diff (patch sha256 0149c6f2e98a78d60553794672d2f5e73ff1fde42aa49a25bb0995618c01df5e) and full committed files at 42848c4 (tree be9bb2273a591f3e7928dadc58301119e3b19dfe) plus connected callers (packages/adapter-react/src/runtime-mount.ts, packages/plugin-kernel/src/kernel-plugin.ts, packages/plugin-history/src/history-plugin.ts, examples/app/browser-tests/*, scripts/preview-scenarios.ts). Provided verification passed targeted tests (examples/app/tests/local-draft.test.ts 5 pass, bun run example:check with all 4 Chromium suites, lint, format:check, agents:typecheck, agents:check, preview-scenes.test.ts). Full bun run check and live agents:preview execution remain pending for agents:run verify.",
+        "rollback": "Revert commit 42848c4 cleanly via git revert. No public API, schema migration, or server-side state is affected; any existing localStorage entry under key nodebraid.basic-svg.document-v1 in developer browsers becomes inert and harmless."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "42848c4f557c5c4a4d23ddfae716af9b0540aa2d",
+      "tree": "be9bb2273a591f3e7928dadc58301119e3b19dfe",
+      "patch": "0149c6f2e98a78d60553794672d2f5e73ff1fde42aa49a25bb0995618c01df5e",
+      "report": "## Spec Review — Issue #160 (42848c4)\n\nReviewed: 03e33ab...42848c4 (tree be9bb2273a591f3e7928dadc58301119e3b19dfe, patch SHA-256 0149c6f2e98a78d60553794672d2f5e73ff1fde42aa49a25bb0995618c01df5e)\n\n### (a) Missing or partial requirements\nNone. Every requirement from Issue #160 and both confirmed comments is implemented and verified:\n- Same-browser local draft autosave on every committed edit and auto-restore on refresh via existing Document format + exampleDataCodec (document-adapters.ts, create-example-runtime.ts).\n- Full graph restoration (nodes, positions, sizes, parentId, business data, port-qualified edges) with a fresh History Baseline (establishHistoryBaselineCommand) so post-refresh edits and Undo work cleanly (local-draft.test.ts, document.browser.ts, node-authoring.browser.ts).\n- Corrupted-draft restore failure displays the cause, keeps the usable initial graph and raw corrupted bytes, pauses autosave across edits/Undo, and resumes autosave after explicit Reset example (document-adapters.ts, basic-svg.tsx, local-draft.test.ts, document.browser.ts).\n- Save failure (real Chromium quota overflow) displays the cause alongside independent file errors while preserving the usable graph and last saved draft (basic-svg.tsx, local-draft.test.ts, document.browser.ts).\n\n### (b) Unrequested behavior (scope creep)\nNone. Product changes stay strictly inside examples/app/ (no framework package changes). Updates to scripts/collect-preview.ts and .agents/skills/{control-nodebraid,verify-nodebraid}/ are necessary maintenance because existing document-files and node-authoring preview scenes previously assumed reload reset to the initial 3-node graph, and repo rules require keeping browser feature/capability maps in sync.\n\n### (c) Implemented but looks wrong\nNone found after tracing openExampleDraft, createExampleRuntime, BasicSvgExample, RuntimeMountSequence (including StrictMode serialization), kernelPlugin.observeCommits, historyPlugin (establishHistoryBaselineCommand), and deserializeCanvasDocument.\n\nVerdict: passed",
+      "risk": {
+        "level": "high",
+        "rationale": "Mandatory pr-risk path floors raise this change to high because it modifies scripts/collect-preview.ts and three skill/reference files under .agents/skills/ (control-nodebraid and verify-nodebraid). Beyond path floors, Basic SVG reload and Reset example semantics change to persist and restore localStorage drafts across refreshes, which affects Examples runtime startup/disposal and preview-collection flows; no public framework packages under src/ or packages/*/src/ are modified.",
+        "evidence": "Reviewed immutable diff and full committed files at 42848c4f557c5c4a4d23ddfae716af9b0540aa2d (tree be9bb2273a591f3e7928dadc58301119e3b19dfe, patch 0149c6f2e98a78d60553794672d2f5e73ff1fde42aa49a25bb0995618c01df5e) plus connected runtime/kernel/history/document/react-adapter modules. Observed passing checks provided: bun test examples/app/tests/local-draft.test.ts (5 pass), bun run example:check (build, typecheck, 4 Chromium suites), format:check, lint, agents:typecheck, agents:check, packages/document/tests/, packages/plugin-history/tests/baseline.test.ts, and tests/preview-scenes.test.ts. Full bun run check and live preview collection have not yet run and remain gated on agents:run verify.",
+        "rollback": "Revert commit 42848c4f557c5c4a4d23ddfae716af9b0540aa2d to restore stateless Basic SVG reload behavior, prior preview collector steps, and prior skill docs with no public API or data-contract breakage. Any browser localStorage value already stored under key nodebraid.basic-svg.document-v1 remains inert after revert until cleared by the user."
+      }
+    }
+  },
+  "changedFiles": [
+    ".agents/skills/control-nodebraid/references/capabilities.md",
+    ".agents/skills/verify-nodebraid/features/document-files.md",
+    ".agents/skills/verify-nodebraid/features/node-authoring.md",
+    "examples/app/browser-tests/document.browser.ts",
+    "examples/app/browser-tests/node-authoring.browser.ts",
+    "examples/app/src/example-runtime/create-example-runtime.ts",
+    "examples/app/src/example-runtime/document-adapters.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/tests/local-draft.test.ts",
+    "scripts/collect-preview.ts"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — High path floor applies under pr-risk because the diff modifies Agent skill/verification docs (.agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/document-files.md, .agents/skills/verify-nodebraid/features/node-authoring.md) and preview collector script (scripts/collect-preview.ts). Product code changes are scoped to the private Examples Application runtime lifecycle and browser localStorage persistence (medium inherent impact; zero public src/ or packages/*/src/ changes).",
+      "spec: high — Mandatory pr-risk path floors raise this change to high because it modifies scripts/collect-preview.ts and three skill/reference files under .agents/skills/ (control-nodebraid and verify-nodebraid). Beyond path floors, Basic SVG reload and Reset example semantics change to persist and restore localStorage drafts across refreshes, which affects Examples runtime startup/disposal and preview-collection flows; no public framework packages under src/ or packages/*/src/ are modified.",
+      ".agents/skills/control-nodebraid/references/capabilities.md: minimum high risk.",
+      ".agents/skills/verify-nodebraid/features/document-files.md: minimum high risk.",
+      ".agents/skills/verify-nodebraid/features/node-authoring.md: minimum high risk.",
+      "scripts/collect-preview.ts: minimum high risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "red-corrupted-draft-reset-browser",
+      "acceptance": "Before fixing openExampleDraft return/clear contract, clicking Reset example failed to clear corrupted localStorage draft ('{broken' remained after reset and move).",
+      "command": "bun run examples/app/browser-tests/document.browser.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "red-local-draft-unit-seam",
+      "acceptance": "Before fixing openExampleDraft, real Document + History Baseline unit tests failed on corrupted-draft clear, blocked storage getter clear, and post-clear late commit suppression.",
+      "command": "bun test examples/app/tests/local-draft.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "green-local-draft-unit-seam",
+      "acceptance": "Real Kernel + Command + History + Document tests pass for autosave/restore, corrupted draft pause + explicit clear recovery, blocked storage getter, and quota save failure preservation.",
+      "command": "bun test examples/app/tests/local-draft.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "green-document-browser",
+      "acceptance": "Chromium document suite verifies edit/refresh restore, post-refresh edit/undo, real localStorage quota failure preservation, corrupted draft pause, and Reset example recovery.",
+      "command": "bun run --cwd examples/app build:self && bun run examples/app/browser-tests/document.browser.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-4.log"
+    },
+    {
+      "id": "green-example-check",
+      "acceptance": "Full Examples Application build, typecheck, and all four Chromium suites (basic-svg, clipboard, document, node-authoring) pass.",
+      "command": "bun run example:check",
+      "exitCode": 0,
+      "phase": "check",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-5.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "22c545d1e46ad8819c8307bda5dfbd26174e242cf6e35aed6c23bd14c1ce8302"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "635519e637a78c7af2f28b3dfb9470ec0575e5f5c18f973f9310ec9883c211c0"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "2da9fe3c791747ba6a9e52d1b5d5b950e818cfc1a5708e818796ad8bdac2c41e"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "d6f2a0184218ac330e344c4afc21ef923ea71455075033794885660e38319e89"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "5a271df3e2a10c7d4d8c556a2b2295084ffd8f13f68f2b01da05f0324269ad84"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "2803266da0826882ae532b688a6cea7e483140b30107f7afb945d665d1325455"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "7e87d68e717468305b8e9e4e48a90fe21bee7f6cabcd4f6e39d4311151d172cc"
+    },
+    {
+      "path": "logs/behavior-5.log",
+      "kind": "log",
+      "sha256": "3aabb52d5f0cc5da0879790585773973ccd5809df54a23caa45b097f71be5ec2"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "d11f38e78d4f032b8a35f5315d4e763bc956a4e054695f4b0a5f198c6301767f"
+    }
+  ]
+}

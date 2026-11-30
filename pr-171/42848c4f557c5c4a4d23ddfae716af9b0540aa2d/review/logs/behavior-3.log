@@ -1,0 +1,13 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/local-draft.test.ts:
+(pass) autosaves committed edits and atomically restores full graph with a fresh History Baseline [44.27ms]
+(pass) corrupted draft preserves graph, History, and raw draft while pausing autosave until explicit clear [17.01ms]
+(pass) explicit clear stops further autosaves from the old runtime and propagates clear failures [3.72ms]
+(pass) storage getter failure preserves the usable graph and lets explicit clear retry storage access [0.83ms]
+(pass) save failure reports the cause, preserves the usable graph and previous draft, and recovers on later commits [0.91ms]
+
+ 5 pass
+ 0 fail
+ 84 expect() calls
+Ran 5 tests across 1 file. [162.00ms]

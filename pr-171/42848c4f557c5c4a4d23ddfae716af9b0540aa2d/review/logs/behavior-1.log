@@ -1,0 +1,24 @@
+Document file workflow failed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-160-Draft-Recovery-Implementer-self-b52b0c3a/.tmp/document-browser-91o3ZE
+376 |   await waitForMetrics({ revision: '1', nodes: '3', history: 'Undo / —' });
+377 |   await moveDiscover();
+378 |   const resetDraft = await draftText();
+379 |   assert.match(combinedErrors, /version must be 1/);
+380 |   assert.match(combinedErrors, /Local draft could not be saved.*quota/i);
+381 |   assert.equal(resetDraft, (await download('fresh-draft-after-reset')).text);
+               ^
+AssertionError: Expected values to be strictly equal:
++ actual - expected
+
++ '{broken'
+- '{"type":"nodebraid/document","version":1,"dataFormat":"nodebraid.examples/data-v1","nodes":[{"id":"example-compose","type":"step","position":{"x":360,"y":260},"size":{"width":160,"height":88},"data":"null"},{"id":"example-discover","type":"step","position":{"x":110,"y":120},"size":{"width":160,"height":88},"data":"null"},{"id":"example-ship","type":"step","position":{"x":660,"y":120},"size":{"width":160,"height":88},"data":"null"}],"edges":[{"id":"example-initial-edge","type":"sequence","source":{"nodeId":"example-discover","portId":"output"},"target":{"nodeId":"example-compose","portId":"input"},"data":"{\\"label\\":\\"Discover → compose\\",\\"tags\\":[]}"}]}'
+
+ generatedMessage: true,
+     actual: "{broken",
+   expected: "{\"type\":\"nodebraid/document\",\"version\":1,\"dataFormat\":\"nodebraid.examples/data-v1\",\"nodes\":[{\"id\":\"example-compose\",\"type\":\"step\",\"position\":{\"x\":360,\"y\":260},\"size\":{\"width\":160,\"height\":88},\"data\":\"null\"},{\"id\":\"example-discover\",\"type\":\"step\",\"position\":{\"x\":110,\"y\":120},\"size\":{\"width\":160,\"height\":88},\"data\":\"null\"},{\"id\":\"example-ship\",\"type\":\"step\",\"position\":{\"x\":660,\"y\":120},\"size\":{\"width\":160,\"height\":88},\"data\":\"null\"}],\"edges\":[{\"id\":\"example-initial-edge\",\"type\":\"sequence\",\"source\":{\"nodeId\":\"example-discover\",\"portId\":\"output\"},\"target\":{\"nodeId\":\"example-compose\",\"portId\":\"input\"},\"data\":\"{\\\"label\\\":\\\"Discover → compose\\\",\\\"tags\\\":[]}\"}]}",
+   operator: "strictEqual",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-160-Draft-Recovery-Implementer-self-b52b0c3a/examples/app/browser-tests/document.browser.ts:381:10
+
+Bun v1.4.2 (macOS arm64)

@@ -1,0 +1,48 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/local-draft.test.ts:
+(pass) autosaves committed edits and atomically restores full graph with a fresh History Baseline [34.74ms]
+241 |         transaction.nodes.replace(compose.id, { ...compose, position: { x: 400, y: 300 } });
+242 |       });
+243 |       expect(store.entries.get(exampleDraftStorageKey)).toBe(raw);
+244 | 
+245 |       // Explicit clear removes the corrupted draft so a remounted runtime resumes autosave.
+246 |       draft!.clear();
+            ^
+TypeError: undefined is not an object (evaluating 'draft.clear')
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-160-Draft-Recovery-Implementer-self-b52b0c3a/examples/app/tests/local-draft.test.ts:246:7)
+(fail) corrupted draft preserves graph, History, and raw draft while pausing autosave until explicit clear [7.24ms]
+297 |     // Late commits on the old runtime before disposal must not write the cleared draft back.
+298 |     runtime.kernel.transact((transaction) => {
+299 |       const discover = runtime.kernel.read().query.getNode(nodeId('example-discover'))!;
+300 |       transaction.nodes.replace(discover.id, { ...discover, position: { x: 150, y: 170 } });
+301 |     });
+302 |     expect(store.entries.has(exampleDraftStorageKey)).toBe(false);
+                                                            ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-160-Draft-Recovery-Implementer-self-b52b0c3a/examples/app/tests/local-draft.test.ts:302:55)
+(fail) explicit clear stops further autosaves from the old runtime and propagates clear failures [4.52ms]
+317 |   const failures: (DraftFailure | undefined)[] = [];
+318 |   const runtime = await createRuntime();
+319 |   try {
+320 |     const draft = await openExampleDraft(runtime, (failure) => failures.push(failure), getStorage);
+321 |     expect(failures).toEqual([{ operation: 'restore', cause: blockedError }]);
+322 |     expect(() => draft!.clear()).toThrow(blockedError);
+                                       ^
+error: expect(received).toThrow(expected)
+
+Expected message: "Access denied"
+Received message: "undefined is not an object (evaluating 'draft.clear')"
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-160-Draft-Recovery-Implementer-self-b52b0c3a/examples/app/tests/local-draft.test.ts:322:34)
+(fail) storage getter failure preserves the usable graph and lets explicit clear retry storage access [1.40ms]
+(pass) save failure reports the cause, preserves the usable graph and previous draft, and recovers on later commits [1.10ms]
+
+ 2 pass
+ 3 fail
+ 40 expect() calls
+Ran 5 tests across 1 file. [150.00ms]
