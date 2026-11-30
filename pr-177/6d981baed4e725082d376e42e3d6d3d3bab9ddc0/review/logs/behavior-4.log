@@ -1,0 +1,207 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/align-distribute.test.ts:
+(pass) align left aligns different-sized selected nodes by left edge in one reversible Commit [8.87ms]
+(pass) align top aligns different-sized selected nodes by top edge in one reversible Commit [2.08ms]
+(pass) distribute horizontally preserves end nodes and equalizes adjacent gaps across 3 and 4 different-sized nodes [1.90ms]
+(pass) distribute vertically preserves end nodes and equalizes adjacent gaps across 4 different-sized nodes [1.86ms]
+(pass) distribute keeps endpoints fixed and equalizes negative gaps when middle nodes overlap endpoints [0.05ms]
+416 |         edgeIds: [],
+417 |       });
+418 | 
+419 |       const firstCommit = await arrangeSelectedNodes(runtime, scenario.operation);
+420 |       expect(firstCommit, scenario.name).not.toBeNull();
+421 |       expect(positionsOf(runtime.kernel), scenario.name).toEqual(scenario.expected);
+                                                               ^
+error: wide-middle fitting within outer span [0, 400]
+
+  {
+    "a": {
+      "x": 0,
+      "y": 0,
+    },
+    "b": {
+-     "x": 50,
++     "x": -30,
+      "y": 100,
+    },
+    "c": {
+-     "x": 360,
++     "x": 200,
+      "y": 200,
+    },
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/tests/align-distribute.test.ts:421:58)
+(fail) distribute preserves outer span and is idempotent across wide-middle, wide-first, zero-extent, and deeply overlapping nodes [4.63ms]
+449 |       edgeIds: [],
+450 |     });
+451 |     const beforeView = runtime.kernel.read();
+452 |     const beforeHistory = runtime.history.getSnapshot();
+453 | 
+454 |     expect(await arrangeSelectedNodes(runtime, 'distribute-horizontal')).toBeNull();
+                                                                               ^
+error: expect(received).toBeNull()
+
+Received: {
+  before: {
+    snapshot: {
+      revision: 1,
+      nodes: [
+        {
+          id: "a",
+          type: "step",
+          position: {
+            x: 60,
+            y: 80,
+          },
+          size: {
+            width: 100,
+            height: 60,
+          },
+          data: null,
+        }, {
+          id: "b",
+          type: "step",
+          position: {
+            x: 60,
+            y: 210,
+          },
+          size: {
+            width: 180,
+            height: 100,
+          },
+          data: null,
+        }, {
+          id: "c",
+          type: "step",
+          position: {
+            x: 60,
+            y: 410,
+          },
+          size: {
+            width: 120,
+            height: 70,
+          },
+          data: null,
+        }
+      ],
+      edges: [],
+    },
+    query: {
+      getNode: [Function: getNode],
+      getEdge: [Function: getEdge],
+      getIncomingEdges: [Function: getIncomingEdges],
+      getOutgoingEdges: [Function: getOutgoingEdges],
+      getIncidentEdges: [Function: getIncidentEdges],
+      getChildren: [Function: getChildren],
+    },
+  },
+  after: {
+    snapshot: {
+      revision: 2,
+      nodes: [
+        {
+          id: "a",
+          type: "step",
+          position: {
+            x: 60,
+            y: 80,
+          },
+          size: {
+            width: 100,
+            height: 60,
+          },
+          data: null,
+        }, {
+          id: "b",
+          type: "step",
+          position: {
+            x: 20,
+            y: 210,
+          },
+          size: {
+            width: 180,
+            height: 100,
+          },
+          data: null,
+        }, {
+          id: "c",
+          type: "step",
+          position: {
+            x: 60,
+            y: 410,
+          },
+          size: {
+            width: 120,
+            height: 70,
+          },
+          data: null,
+        }
+      ],
+      edges: [],
+    },
+    query: {
+      getNode: [Function: getNode],
+      getEdge: [Function: getEdge],
+      getIncomingEdges: [Function: getIncomingEdges],
+      getOutgoingEdges: [Function: getOutgoingEdges],
+      getIncidentEdges: [Function: getIncidentEdges],
+      getChildren: [Function: getChildren],
+    },
+  },
+  changeSet: {
+    beforeRevision: 1,
+    revision: 2,
+    origin: "interaction",
+    commandId: "interaction.nodes.move",
+    changes: [
+      {
+        entity: "node",
+        id: "b",
+        before: {
+          id: "b",
+          type: "step",
+          position: {
+            x: 60,
+            y: 210,
+          },
+          size: {
+            width: 180,
+            height: 100,
+          },
+          data: null,
+        },
+        after: {
+          id: "b",
+          type: "step",
+          position: {
+            x: 20,
+            y: 210,
+          },
+          size: {
+            width: 180,
+            height: 100,
+          },
+          data: null,
+        },
+      }
+    ],
+  },
+}
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/tests/align-distribute.test.ts:454:74)
+(fail) distribute right after align left on unequal widths is a no-op with zero History entries [1.84ms]
+(pass) distribute remains bit-for-bit idempotent under IEEE-754 decimal rounding boundaries [0.26ms]
+(pass) distribute treats missing node size as zero and breaks equal-coordinate ties by canonical ID [0.03ms]
+(pass) no-op align and distribute commit nothing and leave History unchanged [2.58ms]
+(pass) mixed node and edge selection counts and moves only selected nodes [2.24ms]
+(pass) negative zero coordinates are normalized to positive zero and threshold checks match spec [0.07ms]
+
+ 10 pass
+ 2 fail
+ 106 expect() calls
+Ran 12 tests across 1 file. [62.00ms]

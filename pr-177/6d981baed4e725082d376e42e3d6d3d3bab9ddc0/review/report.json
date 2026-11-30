@@ -1,0 +1,207 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "8192a03ec6be717a1bdb6aee1fe8917f0ec56509",
+    "expectedParent": "8192a03ec6be717a1bdb6aee1fe8917f0ec56509",
+    "head": "6d981baed4e725082d376e42e3d6d3d3bab9ddc0",
+    "tree": "1e878cb62693ef8b1542e6dffe80da6d1fcb262f",
+    "patch": "40336a4cd0eb99fd9ff4ded8a60c6b3acf1222ab3bc0b7360772f4cce85ee3b1",
+    "localHead": "6d981baed4e725082d376e42e3d6d3d3bab9ddc0"
+  },
+  "task": {
+    "run": "20261130-issue-163-main",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 163
+    },
+    "request": "Issue #163: spec: 对齐与等距分布选中节点 (rebased onto main 8192a03: 4 toolbar actions align-left/align-top >=2, distribute-horizontal/distribute-vertical >=3, pure calculation in examples/app reusing moveNodesCommand + 1-step undo + no-op skips commit)",
+    "plan": [
+      {
+        "id": "align-distribute-logic-and-ui",
+        "blockedBy": [],
+        "acceptance": "Pure align/distribute planner in examples/app computes outer-edge alignment and equal edge-to-edge gap distribution keeping outer span and exact repeat idempotency, skips no-op commits, executes one moveNodesCommand Transaction, and exposes 4 bilingual Basic SVG toolbar controls."
+      },
+      {
+        "id": "seam-and-browser-tests",
+        "blockedBy": [
+          "align-distribute-logic-and-ui"
+        ],
+        "acceptance": "Public Move Nodes + History integration tests and Chromium align-distribute suite verify different-sized nodes, equal gaps, unselected preservation, no-op history preservation, and 1-step undo."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "seam-and-browser-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check, feat/issue-163 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Merge to main, verify main push CI green, and close Issue #163."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "6d981baed4e725082d376e42e3d6d3d3bab9ddc0",
+      "tree": "1e878cb62693ef8b1542e6dffe80da6d1fcb262f",
+      "patch": "40336a4cd0eb99fd9ff4ded8a60c6b3acf1222ab3bc0b7360772f4cce85ee3b1",
+      "report": "What this change does: Cleanly rebases the align/distribute selection feature for the private Basic SVG Examples Application (examples/app) onto main (8192a03ec6be), preserving Layout Direction while committing node moves atomically via moveNodesCommand with bilingual toolbar controls and unit/Chromium tests.\n\nVerified on rebased commit (6d981bae):\n- Rebase conflict resolutions: package.json preserves layout-direction.browser.ts and appends align-distribute.browser.ts (6 Chromium suites); basic-svg.tsx preserves <Fragment key={generation}> and <LayoutDirectionControl> alongside <SelectionArrange> (+3 lines); basic-svg.browser.ts matches [data-example-control] order.\n- Implementation & tests blobs for align-distribute.ts, selection-arrange.tsx, align-distribute.test.ts, and align-distribute.browser.ts are identical to the previously verified pass.\n- pr-risk floor: examples/app/package.json triggers high path floor.\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Modifies validation script configuration in examples/app/package.json, triggering the high pr-risk path floor (scripts/pr-risk.ts:18,49); functional changes remain confined to the private Examples Application with no public @nodebraid/* API changes and clean conflict resolutions onto main.",
+        "evidence": "Read immutable diff 40336a4cd0eb99fd9ff4ded8a60c6b3acf1222ab3bc0b7360772f4cce85ee3b1 (base 8192a03ec6be717a1bdb6aee1fe8917f0ec56509 / head 6d981baed4e725082d376e42e3d6d3d3bab9ddc0 / tree 1e878cb62693ef8b1542e6dffe80da6d1fcb262f), refreshed stat, package.json, basic-svg.tsx, basic-svg.browser.ts, and identical blobs for align-distribute.ts, selection-arrange.tsx, and tests. Caller reported all 6 Chromium suites (example:check), unit tests, lint, format:check, and git diff --check passed; formal agents:run verify runs next.",
+        "rollback": "git revert 6d981baed4e725082d376e42e3d6d3d3bab9ddc0 (or reverting the PR squash commit) cleanly restores previous Examples Application UI, tests, and package.json script without affecting main's Layout Direction feature or persistent state."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "6d981baed4e725082d376e42e3d6d3d3bab9ddc0",
+      "tree": "1e878cb62693ef8b1542e6dffe80da6d1fcb262f",
+      "patch": "40336a4cd0eb99fd9ff4ded8a60c6b3acf1222ab3bc0b7360772f4cce85ee3b1",
+      "report": "Spec Re-Review (Post-Rebase) - Issue #163 (base 8192a03 -> head 6d981ba, tree 1e878cb6, patch 40336a4c).\n\n(a) Missing or partial requirements: None. All Issue #163 spec requirements remain intact after rebasing onto main (8192a03), with clean conflict resolutions preserving LayoutDirectionControl in basic-svg.tsx and layout-direction.browser.ts in package.json.\n(b) Scope creep: None.\n(c) Implemented-but-wrong behavior: None.\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Modifies examples/app/package.json (appending align-distribute.browser.ts alongside layout-direction.browser.ts in test:browser:self), hitting the pr-risk high path floor for validation configuration. Substantively, functional changes remain localized to private examples/app with clean conflict resolution preserving #165 LayoutDirectionControl and zero changes to public @nodebraid/* packages, contracts, permissions, credentials, or persistence formats.",
+        "evidence": "Read-only inspection of refreshed immutable diff (sha256 40336a4cd0eb99fd9ff4ded8a60c6b3acf1222ab3bc0b7360772f4cce85ee3b1) and committed files at 6d981baed4e725082d376e42e3d6d3d3bab9ddc0 against base 8192a03ec6be717a1bdb6aee1fe8917f0ec56509, Issue #163 spec, LayoutDirectionControl, and layout-direction.browser.ts. Live check execution verified next by agents:run verify.",
+        "rollback": "Revert commit 6d981baed4e725082d376e42e3d6d3d3bab9ddc0 to restore base 8192a03ec6be717a1bdb6aee1fe8917f0ec56509 (7 files under examples/app/). Clean git revert with no data migration, schema change, or irreversible side effects."
+      }
+    }
+  },
+  "changedFiles": [
+    "examples/app/browser-tests/align-distribute.browser.ts",
+    "examples/app/browser-tests/basic-svg.browser.ts",
+    "examples/app/package.json",
+    "examples/app/src/components/selection-arrange.tsx",
+    "examples/app/src/example-runtime/align-distribute.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/tests/align-distribute.test.ts"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Modifies validation script configuration in examples/app/package.json, triggering the high pr-risk path floor (scripts/pr-risk.ts:18,49); functional changes remain confined to the private Examples Application with no public @nodebraid/* API changes and clean conflict resolutions onto main.",
+      "spec: high — Modifies examples/app/package.json (appending align-distribute.browser.ts alongside layout-direction.browser.ts in test:browser:self), hitting the pr-risk high path floor for validation configuration. Substantively, functional changes remain localized to private examples/app with clean conflict resolution preserving #165 LayoutDirectionControl and zero changes to public @nodebraid/* packages, contracts, permissions, credentials, or persistence formats.",
+      "examples/app/package.json: minimum high risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "unit-red-align-distribute",
+      "acceptance": "Red phase before implementing align/distribute pure planner and Move Nodes + History integration tests.",
+      "command": "bun test examples/app/tests/align-distribute.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "unit-green-align-distribute",
+      "acceptance": "Green phase verifying align-left/top, horizontal/vertical distribute, no-op history preservation, and 1-step undo.",
+      "command": "bun test examples/app/tests/align-distribute.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "browser-red-align-distribute",
+      "acceptance": "Red phase before adding SelectionArrange toolbar buttons.",
+      "command": "bun run examples/app/browser-tests/align-distribute.browser.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "review-fix-red-outer-span-idempotency",
+      "acceptance": "Red phase reproducing wide-middle outer-span break and repeat-click oscillation after Align Left.",
+      "command": "bun test examples/app/tests/align-distribute.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-4.log"
+    },
+    {
+      "id": "rebase-green-all-targeted-checks",
+      "acceptance": "Post-rebase green checks verifying 12 align-distribute unit tests, all 6 Chromium suites via bun run example:check, lint, format:check, and git diff --check on base 8192a03.",
+      "command": "bun test examples/app/tests/ && bun run example:check && bun run lint && bun run format:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-5.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "c05b4df2ac3e98854e1d3482c31cd08866014811298773f100aff3d4a1bfe1ee"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "42e37b47af1eff009aba9cc61940a141c455d021e8d63cb4fd2956b6db8de25e"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "9d1b78bccc3b883ecc6e43448144ee1d7b2e0a5174874d28f2432c72a2c8b764"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "8a4ff23bdd2b49c0e0e4849a35cf77b7d6a473d006d80f1e2d2040187923b7f4"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "a91cd6ba9f1786e685d22700586637797568209efbb5b2303c09c5ee9fc9db78"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "66f6417a4b05d7075fdafc0a79de96369cca7cadad64e391387be561446e1d66"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "2c80d2db61f1bc995bc15bab7a6bcf9ddbd4fd080030035f9b96396cc3752d87"
+    },
+    {
+      "path": "logs/behavior-5.log",
+      "kind": "log",
+      "sha256": "8df59ac322d995732c5a4391fccbef07e82da19440f237e7a4f805214f2b2f3d"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "1a43c2fc142d6ac32d0c6414d3fe0bfa13ef2c5bc6ea82f9bcd0c6bb70ba40a4"
+    }
+  ]
+}

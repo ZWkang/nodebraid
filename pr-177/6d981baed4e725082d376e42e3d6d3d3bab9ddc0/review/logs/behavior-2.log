@@ -1,0 +1,17 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/align-distribute.test.ts:
+(pass) align left aligns different-sized selected nodes by left edge in one reversible Commit [10.78ms]
+(pass) align top aligns different-sized selected nodes by top edge in one reversible Commit [2.22ms]
+(pass) distribute horizontally preserves end nodes and equalizes adjacent gaps across 3 and 4 different-sized nodes [1.97ms]
+(pass) distribute vertically preserves end nodes and equalizes adjacent gaps across 4 different-sized nodes [1.72ms]
+(pass) distribute keeps endpoints fixed and equalizes negative gaps when middle nodes overlap endpoints [0.03ms]
+(pass) distribute treats missing node size as zero and breaks equal-coordinate ties by canonical ID [0.02ms]
+(pass) no-op align and distribute commit nothing and leave History unchanged [3.18ms]
+(pass) mixed node and edge selection counts and moves only selected nodes [1.68ms]
+(pass) negative zero coordinates are normalized to positive zero and threshold checks match spec [0.07ms]
+
+ 9 pass
+ 0 fail
+ 92 expect() calls
+Ran 9 tests across 1 file. [61.00ms]

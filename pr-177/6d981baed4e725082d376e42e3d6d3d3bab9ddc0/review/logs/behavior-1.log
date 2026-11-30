@@ -1,0 +1,110 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/align-distribute.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+error: Cannot find module '../src/example-runtime/align-distribute' from '/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/tests/align-distribute.test.ts'
+-------------------------------
+
+
+ 0 pass
+ 1 fail
+ 1 error
+Ran 1 test across 1 file. [38.00ms]
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/align-distribute.test.ts:
+(pass) align left aligns different-sized selected nodes by left edge in one reversible Commit [24.95ms]
+(pass) align top aligns different-sized selected nodes by top edge in one reversible Commit [3.12ms]
+226 |       edgeIds: [],
+227 |     });
+228 |     const beforeRevision = runtime.kernel.read().snapshot.revision;
+229 | 
+230 |     const commit = await arrangeSelectedNodes(runtime, 'distribute-horizontal');
+231 |     expect(commit?.changeSet.commandId).toBe('interaction.nodes.move');
+                                              ^
+error: expect(received).toBe(expected)
+
+Expected: "interaction.nodes.move"
+Received: undefined
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/tests/align-distribute.test.ts:231:41)
+(fail) distribute horizontally preserves end nodes and equalizes adjacent gaps across 3 and 4 different-sized nodes [7.19ms]
+297 |       edgeIds: [],
+298 |     });
+299 |     const beforeRevision = runtime.kernel.read().snapshot.revision;
+300 | 
+301 |     const commit = await arrangeSelectedNodes(runtime, 'distribute-vertical');
+302 |     expect(commit?.changeSet.commandId).toBe('interaction.nodes.move');
+                                              ^
+error: expect(received).toBe(expected)
+
+Expected: "interaction.nodes.move"
+Received: undefined
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/tests/align-distribute.test.ts:302:41)
+(fail) distribute vertically preserves end nodes and equalizes adjacent gaps across 4 different-sized nodes [2.12ms]
+336 |     makeNode('a', 0, 0, 200, 80), // [0, 200]
+337 |     makeNode('b', 50, 20, 100, 60), // width 100
+338 |     makeNode('c', 220, 40, 120, 50), // [220, 340]
+339 |   ];
+340 |   // Space = 220 - 200 - 100 = -80 -> gap = -40 -> b moves to 200 + (-40) = 160 (right = 260, gap to c = -40).
+341 |   expect(planSelectionArrange(nodes, 'distribute-horizontal')).toEqual([
+                                                                     ^
+error: expect(received).toEqual(expected)
+
+- [
+-   {
+-     "basePosition": {
+-       "x": 50,
+-       "y": 20,
+-     },
+-     "nodeId": "b",
+-     "position": {
+-       "x": 160,
+-       "y": 20,
+-     },
+-   },
+- ]
++ []
+
+- Expected  - 13
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/tests/align-distribute.test.ts:341:64)
+(fail) distribute keeps endpoints fixed and equalizes negative gaps when middle nodes overlap endpoints [2.16ms]
+348 |     { id: nodeId('b'), type: 'note', position: { x: 0, y: 10 }, data: null },
+349 |     { id: nodeId('a'), type: 'note', position: { x: 0, y: 20 }, data: null },
+350 |     { id: nodeId('c'), type: 'note', position: { x: 100, y: 30 }, data: null },
+351 |   ];
+352 |   // Ordered by (x, id): a(0), b(0), c(100) -> gap = 50 -> b moves to 50.
+353 |   expect(planSelectionArrange(nodes, 'distribute-horizontal')).toEqual([
+                                                                     ^
+error: expect(received).toEqual(expected)
+
+- [
+-   {
+-     "basePosition": {
+-       "x": 0,
+-       "y": 10,
+-     },
+-     "nodeId": "b",
+-     "position": {
+-       "x": 50,
+-       "y": 10,
+-     },
+-   },
+- ]
++ []
+
+- Expected  - 13
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/tests/align-distribute.test.ts:353:64)
+(fail) distribute treats missing node size as zero and breaks equal-coordinate ties by canonical ID [0.08ms]
+
+ 2 pass
+ 4 fail
+ 16 expect() calls
+Ran 6 tests across 1 file. [95.00ms]

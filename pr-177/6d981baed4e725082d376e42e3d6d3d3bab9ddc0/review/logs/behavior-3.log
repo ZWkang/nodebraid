@@ -1,0 +1,23 @@
+41 |     const [stdout, stderr, exitCode] = await Promise.all([
+42 |       new Response(process.stdout).text(),
+43 |       new Response(process.stderr).text(),
+44 |       process.exited,
+45 |     ]);
+46 |     assert.equal(exitCode, 0, stderr || stdout);
+                ^
+AssertionError: {"success":false,"data":null,"error":"Evaluation error: Error: Missing toolbar button: Align left\n    at <anonymous>:6:15\n    at Array.map (<anonymous>)\n    at <anonymous>:3:38\n    at <anonymous>:10:5"}
+
+
+1 !== 0
+
+ generatedMessage: false,
+     actual: 1,
+   expected: 0,
+   operator: "strictEqual",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/browser-tests/browser-test-harness.ts:46:12
+      at evaluate (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-163-Align-and-Distribute-Implementer-self-4570ddd5/examples/app/browser-tests/align-distribute.browser.ts:234:24)
+
+Bun v1.4.2 (macOS arm64)
