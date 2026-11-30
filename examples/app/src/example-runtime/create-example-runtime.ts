@@ -37,6 +37,7 @@ import {
 import { dagreLayoutEngine, type DagreDirection, type DagreLayoutConfig } from '@nodebraid/layout-dagre';
 import { createSvgRenderer } from '@nodebraid/renderer-svg';
 
+import { arrowNudgePlugin } from './arrow-nudge-plugin';
 import { createNavigatorClipboardTransport, exampleCanvasFragmentTextCodec } from './clipboard-adapters';
 import { openExampleDraft, type DraftFailure } from './document-adapters';
 import { createExampleNodeContent } from './node-content';
@@ -217,6 +218,7 @@ export async function createExampleRuntime(
   const duplicateSelectionShortcut = host.install(duplicateSelectionShortcutPlugin);
   const clipboard = host.install(clipboardPlugin);
   const clipboardShortcuts = host.install(clipboardShortcutPlugin);
+  const arrowNudge = host.install(arrowNudgePlugin);
   const application = host.install(applicationPlugin);
 
   try {
@@ -228,6 +230,7 @@ export async function createExampleRuntime(
       duplicateSelectionShortcut.whenActive(),
       clipboard.whenActive(),
       clipboardShortcuts.whenActive(),
+      arrowNudge.whenActive(),
       application.whenActive(),
     ]);
     if (!commands || !history || !kernel || !session || !placement || !feedback || !gridSnap || !renderer) {

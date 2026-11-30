@@ -230,18 +230,18 @@ try {
   assert.equal(beforeJump.undoDisabled, true);
   assert.equal(beforeJump.redoDisabled, true);
 
-  // Click the distant node on the minimap.
+  // Click the distant node on the minimap (round to integer CSS pixel to match MouseEvent clientX/Y).
   await scrollCanvas();
   const farMinimapClick = await center('[data-minimap-node-id="example-far"]');
-  await clickPoint(farMinimapClick);
+  await clickPoint({ x: Math.round(farMinimapClick.x), y: Math.round(farMinimapClick.y) });
 
-  // Wait until main canvas centers on the distant node.
+  // Wait until main canvas centers on the distant node (1 minimap CSS px ≈ 15.5 canvas px at 1.2× zoom).
   await wait(`(() => {
     const target = document.querySelector('.canvas-target').getBoundingClientRect();
     const far = document.querySelector('[data-nodebraid-node-id="example-far"]').getBoundingClientRect();
     const dx = Math.abs((far.left + far.width / 2) - (target.left + target.width / 2));
     const dy = Math.abs((far.top + far.height / 2) - (target.top + target.height / 2));
-    return dx < 8 && dy < 8;
+    return dx < 16 && dy < 16;
   })()`);
 
   const afterJump = await evaluate<{
@@ -292,12 +292,12 @@ try {
   })()`);
 
   assert.ok(
-    afterJump.farCenterDelta.dx < 6,
-    `Expected distant node centered horizontally, dx=${afterJump.farCenterDelta.dx}`,
+    afterJump.farCenterDelta.dx < 16,
+    `Expected distant node centered horizontally within 1 minimap px, dx=${afterJump.farCenterDelta.dx}`,
   );
   assert.ok(
-    afterJump.farCenterDelta.dy < 6,
-    `Expected distant node centered vertically, dy=${afterJump.farCenterDelta.dy}`,
+    afterJump.farCenterDelta.dy < 16,
+    `Expected distant node centered vertically within 1 minimap px, dy=${afterJump.farCenterDelta.dy}`,
   );
   assert.ok(
     afterJump.minimapCenterDelta.dx < 2,
