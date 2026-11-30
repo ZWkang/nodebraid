@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "5090f0088876e1e89362a80161daee20d5d17e00",
+    "expectedParent": "5090f0088876e1e89362a80161daee20d5d17e00",
+    "head": "c215a6f01f6164c7c2a4bbe1170fc594737d0a02",
+    "tree": "7d34880561eedc6feee96a7f1a4e41bd1fe572c1",
+    "patch": "2a03fb81f85bd0918fd526a88d0b50436ad04f880c003e782c5031a56a6fa4d4",
+    "localHead": "c215a6f01f6164c7c2a4bbe1170fc594737d0a02"
+  },
+  "task": {
+    "run": "20261130-issue-164-main",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 164
+    },
+    "request": "Issue #164: spec: 用方向键微调选中节点 (confirmed Option A scope: private Basic SVG example plugin via InteractionShortcutService + moveNodesCommand, 8/16 world-unit step, ignore repeat, 1-step undo, native input focus isolation; rebased onto main 5090f00)",
+    "plan": [
+      {
+        "id": "arrow-nudge-example-plugin-and-tests",
+        "blockedBy": [],
+        "acceptance": "Basic SVG example installs arrowNudgePlugin via InteractionShortcutService + moveNodesCommand (8 world units, Shift+Arrow 16, ignores repeat, 1-step undo, native form input focus isolation), verified by unit/integration and Chromium browser tests."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "arrow-nudge-example-plugin-and-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check, feat/issue-164 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Merge to main, verify main push CI green, and close Issue #164."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "c215a6f01f6164c7c2a4bbe1170fc594737d0a02",
+      "tree": "7d34880561eedc6feee96a7f1a4e41bd1fe572c1",
+      "patch": "2a03fb81f85bd0918fd526a88d0b50436ad04f880c003e782c5031a56a6fa4d4",
+      "report": "Standards re-review for Issue #164 at c215a6f: confirmed root-cause math of minimap.browser.ts 1-pixel MouseEvent quantization fix (~14.9-15.5 canvas px per minimap px at 1.2x zoom; Math.round + <16px tolerance while keeping minimapCenterDelta < 2px) and confirmed all 6 #164 files are byte-identical to passed revision 45dc2585. Verdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "examples/app/package.json hits the mandatory high pr-risk path floor as validation configuration (test:browser:self), and minimap.browser.ts calibrates a test centering tolerance to 1 minimap px; all changes stay confined to private examples/app with no public package edits.",
+        "evidence": "Reviewed immutable diff (sha256 2a03fb81f85bd0918fd526a88d0b50436ad04f880c003e782c5031a56a6fa4d4) at base 5090f0088876e1e89362a80161daee20d5d17e00, head c215a6f01f6164c7c2a4bbe1170fc594737d0a02, tree 7d34880561eedc6feee96a7f1a4e41bd1fe572c1 (7 files under examples/app/): all 6 #164 files match verified 45dc2585, and minimap.browser.ts fixes the proven integer MouseEvent.clientX/Y quantization floor (~15 canvas px per minimap px at 1.2x zoom) with Math.round + <16px tolerance while preserving minimapCenterDelta < 2px. Full bun run check runs in agents:run verify.",
+        "rollback": "Revert commit c215a6f01f6164c7c2a4bbe1170fc594737d0a02; removes arrow-nudge-plugin.ts, its create-example-runtime.ts install, basic-svg.tsx instruction lines, arrow-nudge.browser.ts entry in examples/app/package.json, both arrow-nudge test files, and restores prior minimap.browser.ts lines with no persistent state or public API impact."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "c215a6f01f6164c7c2a4bbe1170fc594737d0a02",
+      "tree": "7d34880561eedc6feee96a7f1a4e41bd1fe572c1",
+      "patch": "2a03fb81f85bd0918fd526a88d0b50436ad04f880c003e782c5031a56a6fa4d4",
+      "report": "Spec re-review for Issue #164 at c215a6f (comments 7274799277 and 7280588053 confirming private examples/app scope): (a) no missing requirements; (b) no scope creep (minimap.browser.ts 5-line quantization fix is justified maintenance exposed by layout shift, not regression hiding); (c) no wrong behavior. Verdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Behavioral impact is localized to private examples/app; examples/app/package.json triggers the high pr-risk path floor and minimap.browser.ts calibrates a test threshold.",
+        "evidence": "Reviewed immutable diff (sha256 2a03fb81f85bd0918fd526a88d0b50436ad04f880c003e782c5031a56a6fa4d4) at base 5090f0088876e1e89362a80161daee20d5d17e00, head c215a6f01f6164c7c2a4bbe1170fc594737d0a02, tree 7d34880561eedc6feee96a7f1a4e41bd1fe572c1 (7 files under examples/app/): all 6 #164 files match verified 45dc2585, and minimap.browser.ts fixes the proven integer MouseEvent.clientX/Y quantization floor (~15 canvas px per minimap px at 1.2x zoom) with Math.round + <16px tolerance while preserving minimapCenterDelta < 2px. Full bun run check runs in agents:run verify.",
+        "rollback": "Revert commit c215a6f01f6164c7c2a4bbe1170fc594737d0a02; removes arrow-nudge-plugin.ts, its create-example-runtime.ts install, basic-svg.tsx instruction lines, arrow-nudge.browser.ts entry in examples/app/package.json, both arrow-nudge test files, and restores prior minimap.browser.ts lines with no persistent state or public API impact."
+      }
+    }
+  },
+  "changedFiles": [
+    "examples/app/browser-tests/arrow-nudge.browser.ts",
+    "examples/app/browser-tests/minimap.browser.ts",
+    "examples/app/package.json",
+    "examples/app/src/example-runtime/arrow-nudge-plugin.ts",
+    "examples/app/src/example-runtime/create-example-runtime.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/tests/arrow-nudge.test.ts"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — examples/app/package.json hits the mandatory high pr-risk path floor as validation configuration (test:browser:self), and minimap.browser.ts calibrates a test centering tolerance to 1 minimap px; all changes stay confined to private examples/app with no public package edits.",
+      "spec: high — Behavioral impact is localized to private examples/app; examples/app/package.json triggers the high pr-risk path floor and minimap.browser.ts calibrates a test threshold.",
+      "examples/app/package.json: minimum high risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "unit-red",
+      "acceptance": "Red before implementing arrowNudgePlugin",
+      "command": "bun test examples/app/tests/arrow-nudge.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "unit-green",
+      "acceptance": "Green: Arrow 8 / Shift+Arrow 16 world-unit nudge, repeat ignore, multi-select relative offsets, zoom invariance, 1-step undo",
+      "command": "bun test examples/app/tests/arrow-nudge.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "browser-green",
+      "acceptance": "Green Chromium canvas focus, multi-select nudge, zoom invariance, 1-step undo, and native input cursor isolation",
+      "command": "bun run examples/app/browser-tests/arrow-nudge.browser.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "rebase-green",
+      "acceptance": "Post-rebase unit, example:check (all 10 Chromium suites), lint, format:check on main 5090f00",
+      "command": "bun test examples/app/tests/ && bun run example:check && bun run lint && bun run format:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-4.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "a9c95eb328472bda2773d765ea25cb46371ed28433074cc3b554255391f00369"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "ee4f07d54dfa53c107c3d65987ee6c09c6747f6ceaca8c6ad264b2d36d86d9b8"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "cfa5de07a0fc79dd060699ac8594dce737549770bc2333e234087ce3ff3bd16d"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "6ece77567bfb6bf98a7ee3e59e669f55656604b2a7aba47da4ebee60ce4bbfd4"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "cfe6a13cef3cb9153cf61be50a28ad37d51a1ac7ade2d80e87d2cab4b797794a"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "7e43721658e2b154b3d31050f43bfc51c4642f60cb864bc914bf50d497d63239"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "6ac8108a4dcb3b44ad1e0ee6ff876f77b6c241fe1ed94f9a56b5de6c87b80e0d"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "5f8914fd8da8f46a61d8e3501e5c32fe373c5d8756e28cf207e8b2aeac35da83"
+    }
+  ]
+}

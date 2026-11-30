@@ -1,0 +1,15 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/arrow-nudge.test.ts:
+(pass) nudges a single selected node by 8 units on Arrow keys and 16 units on Shift+Arrow keys [22.83ms]
+(pass) multi-selection commits all selected nodes in one Transaction, preserves relative offsets, and normalizes -0 [5.31ms]
+(pass) moves by the same world-coordinate step regardless of Viewport zoom and pan [5.04ms]
+(pass) a single keypress creates one History Entry so one Undo restores all selected nodes and Redo reapplies [7.00ms]
+(pass) ignores repeated keydown events and active gestures without creating Commits or History entries [3.22ms]
+(pass) empty selection and edge-only selection are clean no-ops with no Transaction or History entry [3.98ms]
+(pass) disposing arrowNudgePlugin cleanly unregisters all shortcuts and commands and allows fresh re-installation [4.18ms]
+
+ 7 pass
+ 0 fail
+ 82 expect() calls
+Ran 7 tests across 1 file. [87.00ms]

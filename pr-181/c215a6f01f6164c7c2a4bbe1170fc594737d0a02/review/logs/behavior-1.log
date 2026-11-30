@@ -1,0 +1,144 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/arrow-nudge.test.ts:
+132 |       { code: 'ArrowUp', shift: true, expected: { x: 80, y: 100 } },
+133 |     ] as const;
+134 | 
+135 |     for (const step of steps) {
+136 |       const modifiers = step.shift ? shiftModifiers : plainModifiers;
+137 |       expect(runtime.renderer.emit(keyInput('key.down', step.code, { modifiers }))).toEqual({
+                                                                                          ^
+error: expect(received).toEqual(expected)
+
+- {
+-   "defaultAction": "prevent",
+- }
++ undefined
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-164-Arrow-Key-Nudge-Implementer-self-2d25a9dc/examples/app/tests/arrow-nudge.test.ts:137:85)
+(fail) nudges a single selected node by 8 units on Arrow keys and 16 units on Shift+Arrow keys [14.78ms]
+170 |     runtime.commits.length = 0;
+171 | 
+172 |     runtime.session.setSelection({ nodeIds: [runtime.nodeB, runtime.nodeA], edgeIds: [runtime.edgeAB] });
+173 |     const beforeRevision = runtime.kernel.read().snapshot.revision;
+174 | 
+175 |     expect(runtime.renderer.emit(keyInput('key.down', 'ArrowRight'))).toEqual({ defaultAction: 'prevent' });
+                                                                            ^
+error: expect(received).toEqual(expected)
+
+- {
+-   "defaultAction": "prevent",
+- }
++ undefined
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-164-Arrow-Key-Nudge-Implementer-self-2d25a9dc/examples/app/tests/arrow-nudge.test.ts:175:71)
+(fail) multi-selection commits all selected nodes in one Transaction, preserves relative offsets, and normalizes -0 [2.88ms]
+219 |     runtime.session.setSelection({ nodeIds: [runtime.nodeA, runtime.nodeB], edgeIds: [] });
+220 | 
+221 |     runtime.session.setViewport({ x: -180, y: 95, zoom: 0.5 });
+222 |     runtime.renderer.emit(keyInput('key.down', 'ArrowRight'));
+223 |     await nextTask();
+224 |     expect(runtime.kernel.read().query.getNode(runtime.nodeA)?.position).toEqual({ x: 88, y: 100 });
+                                                                               ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "x": 88,
++   "x": 80,
+    "y": 100,
+  }
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-164-Arrow-Key-Nudge-Implementer-self-2d25a9dc/examples/app/tests/arrow-nudge.test.ts:224:74)
+(fail) moves by the same world-coordinate step regardless of Viewport zoom and pan [6.65ms]
+243 |     runtime.renderer.emit(keyInput('key.down', 'ArrowRight'));
+244 |     await nextTask();
+245 |     runtime.renderer.emit(keyInput('key.down', 'ArrowDown', { modifiers: shiftModifiers }));
+246 |     await nextTask();
+247 | 
+248 |     expect(runtime.kernel.read().query.getNode(runtime.nodeA)?.position).toEqual({ x: 88, y: 116 });
+                                                                               ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "x": 88,
+-   "y": 116,
++   "x": 80,
++   "y": 100,
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-164-Arrow-Key-Nudge-Implementer-self-2d25a9dc/examples/app/tests/arrow-nudge.test.ts:248:74)
+(fail) a single keypress creates one History Entry so one Undo restores all selected nodes and Redo reapplies [5.16ms]
+270 |   try {
+271 |     runtime.session.setSelection({ nodeIds: [runtime.nodeA], edgeIds: [] });
+272 |     const beforeView = runtime.kernel.read();
+273 |     const beforeHistory = runtime.history.getSnapshot();
+274 | 
+275 |     expect(runtime.renderer.emit(keyInput('key.down', 'ArrowRight', { repeat: true }))).toEqual({
+                                                                                              ^
+error: expect(received).toEqual(expected)
+
+- {
+-   "defaultAction": "prevent",
+- }
++ undefined
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-164-Arrow-Key-Nudge-Implementer-self-2d25a9dc/examples/app/tests/arrow-nudge.test.ts:275:89)
+(fail) ignores repeated keydown events and active gestures without creating Commits or History entries [3.76ms]
+307 |   const runtime = await setupNudgeRuntime();
+308 |   try {
+309 |     const beforeView = runtime.kernel.read();
+310 |     const beforeHistory = runtime.history.getSnapshot();
+311 | 
+312 |     expect(runtime.renderer.emit(keyInput('key.down', 'ArrowRight'))).toEqual({ defaultAction: 'prevent' });
+                                                                            ^
+error: expect(received).toEqual(expected)
+
+- {
+-   "defaultAction": "prevent",
+- }
++ undefined
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-164-Arrow-Key-Nudge-Implementer-self-2d25a9dc/examples/app/tests/arrow-nudge.test.ts:312:71)
+(fail) empty selection and edge-only selection are clean no-ops with no Transaction or History entry [1.80ms]
+342 |     await nextTask();
+343 |     expect(runtime.kernel.read()).toBe(beforeView);
+344 | 
+345 |     const reinstalled = runtime.host.install(arrowNudgePlugin);
+346 |     await reinstalled.whenActive();
+347 |     expect(runtime.renderer.emit(keyInput('key.down', 'ArrowRight'))).toEqual({ defaultAction: 'prevent' });
+                                                                            ^
+error: expect(received).toEqual(expected)
+
+- {
+-   "defaultAction": "prevent",
+- }
++ undefined
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-164-Arrow-Key-Nudge-Implementer-self-2d25a9dc/examples/app/tests/arrow-nudge.test.ts:347:71)
+(fail) disposing arrowNudgePlugin cleanly unregisters all shortcuts and commands and allows fresh re-installation [3.04ms]
+
+ 0 pass
+ 7 fail
+ 16 expect() calls
+Ran 7 tests across 1 file. [80.00ms]

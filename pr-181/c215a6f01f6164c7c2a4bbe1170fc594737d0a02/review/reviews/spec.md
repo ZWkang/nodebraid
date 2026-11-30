@@ -1,0 +1,1 @@
+Spec re-review for Issue #164 at c215a6f (comments 7274799277 and 7280588053 confirming private examples/app scope): (a) no missing requirements; (b) no scope creep (minimap.browser.ts 5-line quantization fix is justified maintenance exposed by layout shift, not regression hiding); (c) no wrong behavior. Verdict: passed.

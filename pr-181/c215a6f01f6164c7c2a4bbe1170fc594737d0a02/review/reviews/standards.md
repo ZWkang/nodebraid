@@ -1,0 +1,1 @@
+Standards re-review for Issue #164 at c215a6f: confirmed root-cause math of minimap.browser.ts 1-pixel MouseEvent quantization fix (~14.9-15.5 canvas px per minimap px at 1.2x zoom; Math.round + <16px tolerance while keeping minimapCenterDelta < 2px) and confirmed all 6 #164 files are byte-identical to passed revision 45dc2585. Verdict: passed.
