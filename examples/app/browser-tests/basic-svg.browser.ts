@@ -65,6 +65,7 @@ try {
       'Undo',
       'Redo',
       'Auto layout',
+      'Snap to grid',
       'Zoom in',
       'Zoom out',
       'Fit view',
@@ -123,6 +124,10 @@ try {
     lang: 'zh',
   });
   assert.equal(await evaluateBrowserScenario(`document.querySelector('[aria-label="自动布局"]') !== null`), true);
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('[aria-label="网格吸附"]')?.getAttribute('aria-pressed')`),
+    'false',
+  );
   await runAgentBrowser(['click', '[aria-label="Switch to English"]']);
   assert.deepEqual(await waitForPageCopy({ heading: 'Basic SVG Canvas', firstControl: 'Undo', lang: 'en' }), {
     heading: 'Basic SVG Canvas',
@@ -515,6 +520,109 @@ try {
     { revision: '6', nodes: '1', edges: '0', selection: 'None', history: 'Undo / —' },
   );
 
+  // Grid snap drag verification under zoom/pan, multi-select anchor, single-step undo, Escape cancel, and toggle off.
+  await clickExampleControl('Reset example');
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[aria-label="Snap to grid"]')?.getAttribute('aria-pressed')`,
+    ),
+    'false',
+  );
+  await clickExampleControl('Snap to grid');
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[aria-label="Snap to grid"]')?.getAttribute('aria-pressed')`,
+    ),
+    'true',
+  );
+  await clickExampleControl('Zoom in');
+  await waitForMetrics({ zoom: '1.20×', revision: '1' });
+  await evaluateBrowserScenario(`new Promise((resolve) => {
+    document.querySelector('.canvas-frame')?.scrollIntoView({ block: 'start' });
+    requestAnimationFrame(() => resolve(true));
+  })`);
+  const panStart = await readCanvasPoint(520, 420);
+  await dispatchMiddleMouseDrag(panStart.x, panStart.y, panStart.x + 36, panStart.y - 24);
+  const zoomedPannedViewport = await evaluateBrowserScenario<{ scale: number; x: number; y: number }>(`(() => {
+    const matrix = document.querySelector('[data-nodebraid-renderer-svg-root]').transform.baseVal.consolidate().matrix;
+    return { scale: matrix.a, x: matrix.e, y: matrix.f };
+  })()`);
+  assert.ok(Math.abs(zoomedPannedViewport.scale - 1.2) < 0.01);
+  assert.ok(zoomedPannedViewport.x !== 0 && zoomedPannedViewport.y !== 0);
+
+  // Single-node snapped drag under zoom & pan: discover=(80, 100), screen (+29, +22) => world (+24.17, +18.33) => (112, 112).
+  const snapSingleStart = await readElementCenter('[data-nodebraid-node-id="example-discover"]');
+  await dispatchMouseDown(snapSingleStart.x, snapSingleStart.y);
+  await dispatchMouseMove(snapSingleStart.x + 29, snapSingleStart.y + 22);
+  const singleSnapPreview = (await readLayoutState()).positions['example-discover'];
+  assert.deepEqual(singleSnapPreview, { x: 112, y: 112 });
+  await waitForMetrics({ revision: '1' });
+  await dispatchMouseUp(snapSingleStart.x + 29, snapSingleStart.y + 22);
+  await waitForMetrics({ revision: '2' });
+  assert.deepEqual((await readLayoutState()).positions['example-discover'], singleSnapPreview);
+
+  // Undo back to discover=(80, 100), compose=(360, 260) (relative offset 280, 160; both off-grid).
+  await clickExampleControl('Undo');
+  await waitForMetrics({ revision: '3' });
+  assert.deepEqual((await readLayoutState()).positions['example-discover'], { x: 80, y: 100 });
+  assert.deepEqual((await readLayoutState()).positions['example-compose'], { x: 360, y: 260 });
+
+  // Multi-select compose + discover, drag discover (non-first canonical ID) by screen (+36, +14) => world (+30, +11.67).
+  // Raw discover=(110, 111.67) => snapped (112, 112), delta=(+32, +12) => compose=(392, 272), relative offset=(280, 160).
+  const composeCenter = await readElementCenter('[data-nodebraid-node-id="example-compose"]');
+  await dispatchShiftClick(composeCenter.x, composeCenter.y);
+  await waitForMetrics({ selection: 'example-compose, example-discover', revision: '3' });
+  const multiAnchorStart = await readElementCenter('[data-nodebraid-node-id="example-discover"]');
+  await dispatchMouseDown(multiAnchorStart.x, multiAnchorStart.y);
+  await dispatchMouseMove(multiAnchorStart.x + 36, multiAnchorStart.y + 14);
+  const multiSnapPreview = (await readLayoutState()).positions;
+  assert.deepEqual(multiSnapPreview['example-discover'], { x: 112, y: 112 });
+  assert.deepEqual(multiSnapPreview['example-compose'], { x: 392, y: 272 });
+  await waitForMetrics({ revision: '3' });
+  await dispatchMouseUp(multiAnchorStart.x + 36, multiAnchorStart.y + 14);
+  await waitForMetrics({ revision: '4' });
+  const multiSnapCommitted = (await readLayoutState()).positions;
+  assert.deepEqual(multiSnapCommitted['example-discover'], multiSnapPreview['example-discover']);
+  assert.deepEqual(multiSnapCommitted['example-compose'], multiSnapPreview['example-compose']);
+
+  // Single Undo restores both selected nodes in one step.
+  await clickExampleControl('Undo');
+  await waitForMetrics({ revision: '5' });
+  assert.deepEqual((await readLayoutState()).positions['example-discover'], { x: 80, y: 100 });
+  assert.deepEqual((await readLayoutState()).positions['example-compose'], { x: 360, y: 260 });
+
+  // Escape cancels snapped drag and preserves original positions without committing.
+  const cancelStart = await readElementCenter('[data-nodebraid-node-id="example-discover"]');
+  await dispatchMouseDown(cancelStart.x, cancelStart.y);
+  await dispatchMouseMove(cancelStart.x + 48, cancelStart.y + 36);
+  assert.deepEqual((await readLayoutState()).positions['example-discover'], { x: 128, y: 128 });
+  await dispatchEscapeKey();
+  await dispatchMouseUp(cancelStart.x + 48, cancelStart.y + 36);
+  await waitForMetrics({ revision: '5' });
+  assert.deepEqual((await readLayoutState()).positions['example-discover'], { x: 80, y: 100 });
+  assert.deepEqual((await readLayoutState()).positions['example-compose'], { x: 360, y: 260 });
+
+  // Turning Snap to grid off restores free off-grid drag.
+  await clickExampleControl('Snap to grid');
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[aria-label="Snap to grid"]')?.getAttribute('aria-pressed')`,
+    ),
+    'false',
+  );
+  await clickExampleControl('Reset view');
+  await waitForMetrics({ zoom: '1.00×' });
+  const freeStart = await readElementCenter('[data-nodebraid-node-id="example-discover"]');
+  await dispatchMouseDown(freeStart.x, freeStart.y);
+  await dispatchMouseUp(freeStart.x, freeStart.y);
+  await waitForMetrics({ selection: 'example-discover' });
+  await dispatchMouseDown(freeStart.x, freeStart.y);
+  await dispatchMouseMove(freeStart.x + 23, freeStart.y + 19);
+  await dispatchMouseUp(freeStart.x + 23, freeStart.y + 19);
+  await waitForMetrics({ revision: '6' });
+  assert.deepEqual((await readLayoutState()).positions['example-discover'], { x: 103, y: 119 });
+
   await evaluateBrowserScenario(`(() => {
     const target = document.querySelector('.canvas-target');
     if (!(target instanceof SVGSVGElement)) throw new Error('Missing SVG Target for mount failure test.');
@@ -697,6 +805,76 @@ async function dispatchDeleteKey(): Promise<void> {
       key: 'Delete',
       code: 'Delete',
       windowsVirtualKeyCode: 46,
+    });
+  });
+}
+
+async function dispatchEscapeKey(): Promise<void> {
+  await withExamplePageCdp(async (send) => {
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+    });
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+    });
+  });
+}
+
+async function dispatchShiftClick(x: number, y: number): Promise<void> {
+  await withExamplePageCdp(async (send) => {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 0, modifiers: 8 });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x,
+      y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+      modifiers: 8,
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x,
+      y,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+      modifiers: 8,
+    });
+  });
+}
+
+async function dispatchMiddleMouseDrag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
+  await withExamplePageCdp(async (send) => {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: fromX, y: fromY, buttons: 0 });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: fromX,
+      y: fromY,
+      button: 'middle',
+      buttons: 4,
+      clickCount: 1,
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: toX,
+      y: toY,
+      button: 'middle',
+      buttons: 4,
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: toX,
+      y: toY,
+      button: 'middle',
+      buttons: 0,
+      clickCount: 1,
     });
   });
 }

@@ -14,6 +14,7 @@ import {
   defineCommand,
   definePlugin,
   edgeId,
+  gridSnapService,
   historyService,
   kernelService,
   nodeId,
@@ -24,6 +25,7 @@ import {
   type ClipboardErrorCode,
   type CommandService,
   type CanvasNode,
+  type GridSnapService,
   type NodePlacementService,
   type Point,
   type HistoryService,
@@ -43,6 +45,8 @@ import { exampleZoomRange } from './viewport';
 
 export type ExampleNodeType = 'step' | 'note';
 
+export const exampleGridSnapStep = 16;
+
 export const exampleLayoutCommand = defineCommand<LayoutCommandInput<DagreLayoutConfig>, LayoutCommandResult>(
   'nodebraid.examples.layout.dagre',
 );
@@ -55,6 +59,7 @@ export interface ClipboardFailureSnapshot {
 export interface ExampleRuntime {
   readonly renderer: RendererService;
   readonly feedback: ConnectionFeedbackService;
+  readonly gridSnap: GridSnapService;
   readonly commands: CommandService;
   readonly history: HistoryService;
   readonly kernel: KernelService;
@@ -102,6 +107,7 @@ export async function createExampleRuntime(
   let nextClipboardEdgeSequence = 1;
   let renderer: RendererService | undefined;
   let feedback: ConnectionFeedbackService | undefined;
+  let gridSnap: GridSnapService | undefined;
   let commands: CommandService | undefined;
   let history: HistoryService | undefined;
   let kernel: KernelService | undefined;
@@ -173,6 +179,7 @@ export async function createExampleRuntime(
       session: sessionService,
       placement: nodePlacementService,
       feedback: connectionFeedbackService,
+      gridSnap: gridSnapService,
     },
     setup(context) {
       commands = context.services.commands;
@@ -181,6 +188,7 @@ export async function createExampleRuntime(
       session = context.services.session;
       placement = context.services.placement;
       feedback = context.services.feedback;
+      gridSnap = context.services.gridSnap;
       renderer = context.services.renderer;
     },
   });
@@ -218,7 +226,7 @@ export async function createExampleRuntime(
       clipboardShortcuts.whenActive(),
       application.whenActive(),
     ]);
-    if (!commands || !history || !kernel || !session || !placement || !feedback || !renderer) {
+    if (!commands || !history || !kernel || !session || !placement || !feedback || !gridSnap || !renderer) {
       throw new Error('Expected all Basic SVG Example Runtime Services.');
     }
 
@@ -266,6 +274,7 @@ export async function createExampleRuntime(
       session,
       placement,
       feedback,
+      gridSnap,
       renderer,
       materializeNode(type: ExampleNodeType, position: Point, label: string): CanvasNode {
         return {

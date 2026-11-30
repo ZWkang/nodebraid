@@ -5,6 +5,7 @@ import type { Plugin } from '@nodebraid/runtime-cordis';
 import {
   createEdgeCommand,
   deleteSelectionCommand,
+  gridSnapService,
   interactionPlugin,
   interactionShortcutService,
   moveNodesCommand,
@@ -13,6 +14,8 @@ import {
   type CreateEdgeResult,
   type DeleteSelectionInput,
   type DeleteSelectionResult,
+  type GridSnap,
+  type GridSnapService,
   type InteractionConfig,
   type InteractionShortcutService,
   type MoveNodesInput,
@@ -54,9 +57,16 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
   const verifyPlacement = (service: NodePlacementService, materializeNode: NodeMaterializer): NodePlacement =>
     service.begin(materializeNode);
   const verifyResult = (request: NodePlacement): Promise<NodePlacementResult> => request.result;
+  const snapToken: typeof gridSnapService = gridSnapService;
+  const verifyGridSnap = (service: GridSnapService, next: GridSnap): GridSnap => {
+    service.set(next);
+    return service.getSnapshot();
+  };
   void placementToken;
   void verifyPlacement;
   void verifyResult;
+  void snapToken;
+  void verifyGridSnap;
 });
 
 function expectCommand(id: string): void {

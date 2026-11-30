@@ -122,6 +122,7 @@ assert.equal(corePackage.defineCommand('artifact.command').id, 'artifact.command
 assert.ok(corePackage.historyPlugin);
 assert.ok(corePackage.historyService);
 assert.ok(corePackage.interactionPlugin);
+assert.ok(corePackage.gridSnapService);
 assert.equal(typeof corePackage.createBasicCanvasPlugin, 'function');
 assert.equal(corePackage.moveNodesCommand.id, 'interaction.nodes.move');
 assert.equal(corePackage.interactionDiagnosticEvents.inputRejected, 'nodebraid.plugin.interaction.input.rejected');
