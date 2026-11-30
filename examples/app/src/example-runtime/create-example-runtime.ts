@@ -34,7 +34,7 @@ import {
   type LayoutCommandResult,
   type SessionService,
 } from '@nodebraid/core';
-import { dagreLayoutEngine, type DagreLayoutConfig } from '@nodebraid/layout-dagre';
+import { dagreLayoutEngine, type DagreDirection, type DagreLayoutConfig } from '@nodebraid/layout-dagre';
 import { createSvgRenderer } from '@nodebraid/renderer-svg';
 
 import { createNavigatorClipboardTransport, exampleCanvasFragmentTextCodec } from './clipboard-adapters';
@@ -46,6 +46,10 @@ import { exampleZoomRange } from './viewport';
 export type ExampleNodeType = 'step' | 'note';
 
 export const exampleGridSnapStep = 16;
+
+export type ExampleLayoutDirection = Extract<DagreDirection, 'LR' | 'TB'>;
+
+export const defaultExampleLayoutDirection: ExampleLayoutDirection = 'LR';
 
 export const exampleLayoutCommand = defineCommand<LayoutCommandInput<DagreLayoutConfig>, LayoutCommandResult>(
   'nodebraid.examples.layout.dagre',
