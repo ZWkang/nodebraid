@@ -1,0 +1,23 @@
+bun test v1.4.2 (744846f84)
+
+packages/plugin-interaction/tests/grid-snap.test.ts:
+(pass) free drag preserves exact world coordinates when grid snap is disabled by default [28.34ms]
+(pass) single-node drag snaps world coordinates consistently between preview and commit across zoom and pan [6.83ms]
+(pass) initial InteractionConfig gridSnap activates enabled snapping and normalizes negative zero [3.19ms]
+(pass) gridSnapService notifies subscribers, validates inputs once, isolates listener faults, and guards disposal [6.30ms]
+
+packages/plugin-interaction/tests/config.test.ts:
+(pass) Interaction accepts an explicit synchronous Connection materializer [2.04ms]
+(pass) Interaction accepts explicit disabled or positive-step gridSnap config [5.02ms]
+(pass) Interaction rejects unknown config fields through Plugin installation [1.55ms]
+(pass) Interaction rejects malformed numeric config without coercion [5.32ms]
+(pass) Interaction revalidates the materializer on recovery and preserves its read failure [1.79ms]
+(pass) independent installations capture the rule once and retain it through dependency recovery [3.72ms]
+
+packages/plugin-interaction/tests/diagnostic-events.test.ts:
+(pass) publishes the stable Interaction diagnostic event catalog [0.03ms]
+
+ 11 pass
+ 0 fail
+ 91 expect() calls
+Ran 11 tests across 3 files. [135.00ms]

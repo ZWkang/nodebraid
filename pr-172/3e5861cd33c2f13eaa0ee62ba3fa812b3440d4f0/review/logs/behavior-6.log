@@ -1,0 +1,124 @@
+bun test v1.4.2 (744846f84)
+
+tests/boundary-reads.test.ts:
+(pass) createWorldRect reads each caller input property once [0.31ms]
+(pass) Transaction nodes.add reads each caller input property once [0.43ms]
+(pass) Transaction edges.add reads each caller input property once [0.13ms]
+(pass) createLayoutInput reads each caller input property once [0.31ms]
+(pass) validateLayoutProposal reads each caller input property once [0.38ms]
+(pass) defineLayoutEngine reads each caller input property once [0.07ms]
+(pass) acceptCanvasFragment reads each caller input property once [0.34ms]
+(pass) captureCanvasFragment reads each caller input property once [0.23ms]
+(pass) materializeCanvasFragment reads each caller input property once [0.21ms]
+(pass) serializeCanvasDocument reads each caller input property once [0.38ms]
+(pass) defineInteractionShortcut reads each caller input property once [0.04ms]
+(pass) definePlugin reads each caller input property once [0.02ms]
+(pass) createLayoutPlugin reads each caller input property once [5.12ms]
+(pass) createDuplicateSelectionPlugin reads each caller input property once [1.70ms]
+(pass) createClipboardPlugin reads each caller input property once [1.11ms]
+(pass) gridSnapService.set reads each caller input property once [4.12ms]
+(pass) interactionPlugin gridSnap config reads each caller input property once [1.27ms]
+(pass) createBasicCanvasPlugin gridSnap config reads each caller input property once [2.92ms]
+
+packages/preset-basic/tests/node-editing.test.ts:
+(pass) Basic readiness includes Node editing Commands and one-shot placement [3.21ms]
+
+packages/preset-basic/tests/index.test.ts:
+(pass) Composition readiness publishes every base Service through static bindings [3.52ms]
+
+packages/preset-basic/tests/types.test.ts:
+(pass) Basic Canvas Composition preserves required Renderer config and provides no Service [2.97ms]
+
+packages/preset-basic/tests/numeric-policy.test.ts:
+(pass) Composition preserves invalid dragThreshold from enumerable policy fields [1.53ms]
+(pass) Composition preserves invalid dragThreshold from inherited policy fields [1.25ms]
+(pass) Composition preserves invalid dragThreshold from non-enumerable policy fields [1.52ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from enumerable policy fields [1.49ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from inherited policy fields [1.25ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from non-enumerable policy fields [1.14ms]
+(pass) Composition preserves invalid minZoom from enumerable policy fields [1.11ms]
+(pass) Composition preserves invalid minZoom from inherited policy fields [2.19ms]
+(pass) Composition preserves invalid minZoom from non-enumerable policy fields [0.94ms]
+(pass) Composition preserves invalid maxZoom from enumerable policy fields [1.27ms]
+(pass) Composition preserves invalid maxZoom from inherited policy fields [1.78ms]
+(pass) Composition preserves invalid maxZoom from non-enumerable policy fields [0.93ms]
+(pass) Composition retains valid enumerable policies across mutation and fresh Hosts [2.74ms]
+(pass) Composition retains valid inherited policies across mutation and fresh Hosts [1.73ms]
+(pass) Composition retains valid non-enumerable policies across mutation and fresh Hosts [3.46ms]
+(pass) Composition preserves the original enumerable dragThreshold getter failure [0.19ms]
+(pass) Composition preserves the original inherited dragThreshold getter failure
+(pass) Composition preserves the original non-enumerable dragThreshold getter failure
+(pass) Composition preserves the original enumerable wheelZoomSensitivity getter failure
+(pass) Composition preserves the original inherited wheelZoomSensitivity getter failure
+(pass) Composition preserves the original non-enumerable wheelZoomSensitivity getter failure
+(pass) Composition preserves the original enumerable minZoom getter failure
+(pass) Composition preserves the original inherited minZoom getter failure
+(pass) Composition preserves the original non-enumerable minZoom getter failure
+(pass) Composition preserves the original enumerable maxZoom getter failure
+(pass) Composition preserves the original inherited maxZoom getter failure [0.01ms]
+(pass) Composition preserves the original non-enumerable maxZoom getter failure
+(pass) Composition captures enumerable gridSnap once across mutation and fresh Hosts [2.31ms]
+(pass) Composition captures inherited gridSnap once across mutation and fresh Hosts [1.78ms]
+(pass) Composition captures non-enumerable gridSnap once across mutation and fresh Hosts [1.93ms]
+(pass) Composition preserves unknown gridSnap fields for Interaction validation [2.24ms]
+
+packages/preset-basic/tests/readiness.test.ts:
+(pass) invalid Interaction options fail the Composition with the original Interaction error [1.11ms]
+(pass) Composition snapshots Interaction options when the Plugin is created [2.34ms]
+(pass) Composition snapshots nested Connection options when the Plugin is created [1.17ms]
+(pass) Composition keeps the Connection value captured before a caller getter changes [0.97ms]
+(pass) Composition owns inherited Connection options across fresh Host installations [1.89ms]
+(pass) Composition owns non-enumerable Connection options across fresh Host installations [1.61ms]
+(pass) Composition preserves the original Connection getter failure at creation [0.07ms]
+(pass) Composition leaves malformed Connection validation with Interaction [1.06ms]
+(pass) Composition creation rejects malformed or unknown top-level options [0.09ms]
+(pass) Composition waits for an asynchronous Renderer before becoming active [2.14ms]
+(pass) Renderer Factory failure keeps its identity and releases the Child tree for reinstall [2.14ms]
+
+packages/preset-basic/tests/connection-values.test.ts:
+(pass) Composition retains a declared Connection materializer inherited from its prototype [0.97ms]
+(pass) Composition retains the inherited materializer across mutation and fresh Hosts [6.74ms]
+(pass) Composition retains the non-enumerable materializer across mutation and fresh Hosts [4.77ms]
+(pass) Composition retains the enumerable materializer across mutation and fresh Hosts [6.14ms]
+(pass) Composition preserves the first inherited materializer read failure 0 [0.15ms]
+(pass) Composition preserves the first inherited materializer read failure 1 [0.01ms]
+(pass) Composition preserves the first inherited materializer read failure 2 [0.01ms]
+(pass) Composition preserves the first inherited materializer read failure 3
+(pass) Composition preserves the first inherited materializer read failure 4
+(pass) Composition preserves the first inherited materializer read failure 5
+(pass) Composition preserves the first non-enumerable materializer read failure 0 [0.01ms]
+(pass) Composition preserves the first non-enumerable materializer read failure 1
+(pass) Composition preserves the first non-enumerable materializer read failure 2
+(pass) Composition preserves the first non-enumerable materializer read failure 3
+(pass) Composition preserves the first non-enumerable materializer read failure 4
+(pass) Composition preserves the first non-enumerable materializer read failure 5
+(pass) Composition preserves the first enumerable materializer read failure 0
+(pass) Composition preserves the first enumerable materializer read failure 1
+(pass) Composition preserves the first enumerable materializer read failure 2
+(pass) Composition preserves the first enumerable materializer read failure 3
+(pass) Composition preserves the first enumerable materializer read failure 4
+(pass) Composition preserves the first enumerable materializer read failure 5
+(pass) Composition retains an invalid first inherited callback for existing validation 0 [1.11ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 1 [0.84ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 2 [1.13ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 3 [0.99ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 4 [0.85ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 5 [0.73ms]
+(pass) Composition preserves original own-key reflection failure before reading an inherited callback [0.10ms]
+(pass) Composition preserves unknown own Connection fields for Interaction validation [0.86ms]
+
+packages/preset-basic/tests/lifecycle.test.ts:
+(pass) existing standard Provider makes Basic Canvas Composition fail explicitly [0.41ms]
+(pass) second Basic Canvas Composition conflicts without disturbing the active one [1.16ms]
+(pass) a later Renderer Provider conflict rolls back earlier Child reservations [3.33ms]
+(pass) Composition disposes consumers before Renderer and awaits asynchronous Renderer cleanup [1.47ms]
+(pass) Composition cleanup attempts every Renderer resource and preserves all failures [0.99ms]
+(pass) Composition diagnostics expose the complete reverse Child cleanup order [1.05ms]
+
+packages/preset-basic/tests/package-import.test.ts:
+(pass) package-name import exposes the Basic Canvas Composition factory [0.07ms]
+
+ 100 pass
+ 0 fail
+ 481 expect() calls
+Ran 100 tests across 9 files. [138.00ms]

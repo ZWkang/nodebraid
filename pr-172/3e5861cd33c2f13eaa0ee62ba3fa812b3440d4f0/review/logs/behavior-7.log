@@ -1,0 +1,52 @@
+55 |         setTimeout(read, 25);
+56 |       };
+57 |       read();
+58 |     })
+59 |   `);
+60 |   assert.deepEqual(result, {
+              ^
+AssertionError: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
+    controls: [
+      'Undo',
+      'Redo',
+      'Auto layout',
+-     'Snap to grid',
+      'Zoom in',
+      'Zoom out',
+      'Fit view',
+      'Reset view',
+      'Export document',
+
+ generatedMessage: true,
+     actual: {
+  controls: [
+    "Undo", "Redo", "Auto layout", "Zoom in", "Zoom out", "Fit view", "Reset view", "Export document",
+    "Import document", "Reset example", "Disable clipboard shortcuts",
+    "Disable duplicate shortcut"
+  ],
+  heading: "Basic SVG Canvas",
+  metrics: [Object ...],
+  nodeCount: 3,
+  status: "ready",
+},
+   expected: {
+  heading: "Basic SVG Canvas",
+  status: "ready",
+  nodeCount: 3,
+  controls: [
+    "Undo", "Redo", "Auto layout", "Snap to grid", "Zoom in", "Zoom out", "Fit view", "Reset view",
+    "Export document", "Import document", "Reset example", "Disable clipboard shortcuts",
+    "Disable duplicate shortcut"
+  ],
+  metrics: [Object ...],
+},
+   operator: "deepStrictEqual",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/examples/app/browser-tests/basic-svg.browser.ts:60:10
+
+Bun v1.4.2 (macOS arm64)

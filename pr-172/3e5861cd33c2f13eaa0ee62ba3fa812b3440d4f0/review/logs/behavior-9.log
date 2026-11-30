@@ -1,0 +1,81 @@
+bun test v1.4.2 (744846f84)
+
+packages/preset-basic/tests/numeric-policy.test.ts:
+(pass) Composition preserves invalid dragThreshold from enumerable policy fields [36.77ms]
+(pass) Composition preserves invalid dragThreshold from inherited policy fields [2.77ms]
+(pass) Composition preserves invalid dragThreshold from non-enumerable policy fields [3.18ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from enumerable policy fields [2.34ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from inherited policy fields [2.91ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from non-enumerable policy fields [2.23ms]
+(pass) Composition preserves invalid minZoom from enumerable policy fields [11.51ms]
+(pass) Composition preserves invalid minZoom from inherited policy fields [1.85ms]
+(pass) Composition preserves invalid minZoom from non-enumerable policy fields [1.26ms]
+(pass) Composition preserves invalid maxZoom from enumerable policy fields [1.70ms]
+(pass) Composition preserves invalid maxZoom from inherited policy fields [2.39ms]
+(pass) Composition preserves invalid maxZoom from non-enumerable policy fields [1.97ms]
+(pass) Composition retains valid enumerable policies across mutation and fresh Hosts [6.04ms]
+(pass) Composition retains valid inherited policies across mutation and fresh Hosts [6.16ms]
+(pass) Composition retains valid non-enumerable policies across mutation and fresh Hosts [3.16ms]
+(pass) Composition preserves the original enumerable dragThreshold getter failure [0.17ms]
+(pass) Composition preserves the original inherited dragThreshold getter failure [0.01ms]
+(pass) Composition preserves the original non-enumerable dragThreshold getter failure
+(pass) Composition preserves the original enumerable wheelZoomSensitivity getter failure
+(pass) Composition preserves the original inherited wheelZoomSensitivity getter failure
+(pass) Composition preserves the original non-enumerable wheelZoomSensitivity getter failure
+(pass) Composition preserves the original enumerable minZoom getter failure
+(pass) Composition preserves the original inherited minZoom getter failure
+(pass) Composition preserves the original non-enumerable minZoom getter failure
+(pass) Composition preserves the original enumerable maxZoom getter failure
+(pass) Composition preserves the original inherited maxZoom getter failure
+(pass) Composition preserves the original non-enumerable maxZoom getter failure
+(pass) Composition captures enumerable gridSnap once across mutation and fresh Hosts [2.46ms]
+(pass) Composition captures inherited gridSnap once across mutation and fresh Hosts [1.92ms]
+(pass) Composition captures non-enumerable gridSnap once across mutation and fresh Hosts [5.12ms]
+(pass) Composition preserves unknown gridSnap fields for Interaction validation [2.60ms]
+212 |       interaction: { gridSnap: gridSnap as never },
+213 |     });
+214 |     const host = createPluginHost();
+215 |     const composition = host.install(plugin);
+216 |     try {
+217 |       await expect(composition.whenActive()).rejects.toMatchObject({
+                                                           ^
+error: expect(received).rejects.toMatchObject(expected)
+
+Expected promise that rejects
+Received promise that resolved: Promise { <resolved> }
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/preset-basic/tests/numeric-policy.test.ts:217:54)
+(fail) Composition preserves non-enumerable unknown gridSnap keys without invoking getters [6.16ms]
+
+packages/plugin-interaction/tests/grid-snap.test.ts:
+(pass) free drag preserves exact world coordinates when grid snap is disabled by default [8.40ms]
+(pass) single-node drag snaps world coordinates consistently between preview and commit across zoom and pan [5.48ms]
+(pass) initial InteractionConfig gridSnap activates enabled snapping and normalizes negative zero [3.16ms]
+(pass) gridSnapService notifies subscribers, validates inputs once, isolates listener faults, and guards disposal [4.24ms]
+(pass) multi-select drag uses the dragged node as snap anchor, preserves relative offsets, and undoes in one step [5.14ms]
+(pass) cancelling a dragged node via Escape or pointer.cancel restores original positions without committing [7.13ms]
+(pass) snapping back to original on-grid position commits no change and mid-drag toggles apply to the next drag [7.15ms]
+366 |         button: null,
+367 |         pressedButtons: ['primary'],
+368 |         modifiers: { alt: false, control: false, meta: false, shift: false },
+369 |       });
+370 |       const preview = f.lastNodeDragPositions();
+371 |       expect(Number.isFinite(preview[0]!.position.x)).toBe(true);
+                                                            ^
+error: expect(received).toBe(expected)
+
+Expected: true
+Received: false
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/plugin-interaction/tests/grid-snap.test.ts:371:55)
+(fail) grid snap produces finite coordinates for extreme finite step and position values [2.30ms]
+(pass) gridSnapService delivers reentrant updates breadth-first and keeps duplicate listener unsubscriptions independent [1.35ms]
+
+2 tests failed:
+(fail) Composition preserves non-enumerable unknown gridSnap keys without invoking getters [6.16ms]
+(fail) grid snap produces finite coordinates for extreme finite step and position values [2.30ms]
+
+ 39 pass
+ 2 fail
+ 191 expect() calls
+Ran 41 tests across 2 files. [255.00ms]

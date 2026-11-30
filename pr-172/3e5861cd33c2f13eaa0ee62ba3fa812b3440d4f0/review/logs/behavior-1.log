@@ -1,0 +1,49 @@
+bun test v1.4.2 (744846f84)
+
+packages/plugin-interaction/tests/grid-snap.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+SyntaxError: Export named 'gridSnapService' not found in module '/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/plugin-interaction/src/index.ts'.
+-------------------------------
+
+
+packages/plugin-interaction/tests/config.test.ts:
+(pass) Interaction accepts an explicit synchronous Connection materializer [7.39ms]
+(pass) Interaction rejects unknown config fields through Plugin installation [2.39ms]
+(pass) Interaction rejects malformed numeric config without coercion [5.39ms]
+(pass) Interaction revalidates the materializer on recovery and preserves its read failure [1.67ms]
+(pass) independent installations capture the rule once and retain it through dependency recovery [4.47ms]
+
+packages/plugin-interaction/tests/diagnostic-events.test.ts:
+1 | import { expect, test } from 'bun:test';
+2 | 
+3 | import { interactionDiagnosticEvents } from '../src';
+4 | 
+5 | test('publishes the stable Interaction diagnostic event catalog', () => {
+6 |   expect(interactionDiagnosticEvents).toEqual({
+                                          ^
+error: expect(received).toEqual(expected)
+
+  {
+    "commandFault": "nodebraid.plugin.interaction.command.fault",
+    "connectionFeedbackFault": "nodebraid.plugin.interaction.connection-feedback.fault",
+    "connectionMaterializerFault": "nodebraid.plugin.interaction.connection-materializer.fault",
+    "gestureCancelled": "nodebraid.plugin.interaction.gesture.cancelled",
+-   "gridSnapFault": "nodebraid.plugin.interaction.grid-snap.fault",
+    "inputRejected": "nodebraid.plugin.interaction.input.rejected",
+    "nodePlacementFault": "nodebraid.plugin.interaction.node-placement.fault",
+    "pointerRejected": "nodebraid.plugin.interaction.pointer.rejected",
+  }
+
+- Expected  - 1
++ Received  + 0
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/plugin-interaction/tests/diagnostic-events.test.ts:6:39)
+(fail) publishes the stable Interaction diagnostic event catalog [1.44ms]
+
+ 5 pass
+ 2 fail
+ 1 error
+ 43 expect() calls
+Ran 7 tests across 3 files. [54.00ms]

@@ -1,0 +1,124 @@
+bun test v1.4.2 (744846f84)
+
+tests/boundary-reads.test.ts:
+(pass) createWorldRect reads each caller input property once [5.83ms]
+(pass) Transaction nodes.add reads each caller input property once [5.30ms]
+(pass) Transaction edges.add reads each caller input property once [0.98ms]
+(pass) createLayoutInput reads each caller input property once [6.66ms]
+(pass) validateLayoutProposal reads each caller input property once [14.35ms]
+(pass) defineLayoutEngine reads each caller input property once [0.12ms]
+(pass) acceptCanvasFragment reads each caller input property once [1.57ms]
+(pass) captureCanvasFragment reads each caller input property once [1.21ms]
+(pass) materializeCanvasFragment reads each caller input property once [1.96ms]
+(pass) serializeCanvasDocument reads each caller input property once [10.58ms]
+(pass) defineInteractionShortcut reads each caller input property once [1.17ms]
+(pass) definePlugin reads each caller input property once [0.06ms]
+(pass) createLayoutPlugin reads each caller input property once [28.65ms]
+(pass) createDuplicateSelectionPlugin reads each caller input property once [1.82ms]
+(pass) createClipboardPlugin reads each caller input property once [4.55ms]
+(pass) gridSnapService.set reads each caller input property once [5.22ms]
+(pass) interactionPlugin gridSnap config reads each caller input property once [3.45ms]
+(pass) createBasicCanvasPlugin gridSnap config reads each caller input property once [6.52ms]
+
+packages/preset-basic/tests/numeric-policy.test.ts:
+(pass) Composition preserves invalid dragThreshold from enumerable policy fields [6.13ms]
+(pass) Composition preserves invalid dragThreshold from inherited policy fields [5.90ms]
+(pass) Composition preserves invalid dragThreshold from non-enumerable policy fields [1.93ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from enumerable policy fields [1.23ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from inherited policy fields [1.43ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from non-enumerable policy fields [1.42ms]
+(pass) Composition preserves invalid minZoom from enumerable policy fields [4.05ms]
+(pass) Composition preserves invalid minZoom from inherited policy fields [1.92ms]
+(pass) Composition preserves invalid minZoom from non-enumerable policy fields [1.15ms]
+(pass) Composition preserves invalid maxZoom from enumerable policy fields [2.19ms]
+(pass) Composition preserves invalid maxZoom from inherited policy fields [2.22ms]
+(pass) Composition preserves invalid maxZoom from non-enumerable policy fields [1.34ms]
+(pass) Composition retains valid enumerable policies across mutation and fresh Hosts [4.17ms]
+(pass) Composition retains valid inherited policies across mutation and fresh Hosts [3.35ms]
+(pass) Composition retains valid non-enumerable policies across mutation and fresh Hosts [1.93ms]
+(pass) Composition preserves the original enumerable dragThreshold getter failure [0.12ms]
+(pass) Composition preserves the original inherited dragThreshold getter failure
+(pass) Composition preserves the original non-enumerable dragThreshold getter failure
+(pass) Composition preserves the original enumerable wheelZoomSensitivity getter failure
+(pass) Composition preserves the original inherited wheelZoomSensitivity getter failure
+(pass) Composition preserves the original non-enumerable wheelZoomSensitivity getter failure
+(pass) Composition preserves the original enumerable minZoom getter failure
+(pass) Composition preserves the original inherited minZoom getter failure
+(pass) Composition preserves the original non-enumerable minZoom getter failure
+(pass) Composition preserves the original enumerable maxZoom getter failure
+(pass) Composition preserves the original inherited maxZoom getter failure
+(pass) Composition preserves the original non-enumerable maxZoom getter failure
+137 |   const gridSnap: GridSnap =
+138 |     kind === 'inherited'
+139 |       ? Object.create(Object.defineProperties({}, properties))
+140 |       : Object.defineProperties({}, properties);
+141 |   const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction: { gridSnap } });
+142 |   expect(reads).toEqual({ enabled: 1, step: 1 });
+                      ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "enabled": 1,
+-   "step": 1,
++   "enabled": 0,
++   "step": 0,
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/preset-basic/tests/numeric-policy.test.ts:142:17)
+(fail) Composition captures enumerable gridSnap once across mutation and fresh Hosts [7.03ms]
+137 |   const gridSnap: GridSnap =
+138 |     kind === 'inherited'
+139 |       ? Object.create(Object.defineProperties({}, properties))
+140 |       : Object.defineProperties({}, properties);
+141 |   const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction: { gridSnap } });
+142 |   expect(reads).toEqual({ enabled: 1, step: 1 });
+                      ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "enabled": 1,
+-   "step": 1,
++   "enabled": 0,
++   "step": 0,
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/preset-basic/tests/numeric-policy.test.ts:142:17)
+(fail) Composition captures inherited gridSnap once across mutation and fresh Hosts [0.13ms]
+137 |   const gridSnap: GridSnap =
+138 |     kind === 'inherited'
+139 |       ? Object.create(Object.defineProperties({}, properties))
+140 |       : Object.defineProperties({}, properties);
+141 |   const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction: { gridSnap } });
+142 |   expect(reads).toEqual({ enabled: 1, step: 1 });
+                      ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "enabled": 1,
+-   "step": 1,
++   "enabled": 0,
++   "step": 0,
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/preset-basic/tests/numeric-policy.test.ts:142:17)
+(fail) Composition captures non-enumerable gridSnap once across mutation and fresh Hosts [0.06ms]
+(pass) Composition preserves unknown gridSnap fields for Interaction validation [3.00ms]
+
+3 tests failed:
+(fail) Composition captures enumerable gridSnap once across mutation and fresh Hosts [7.03ms]
+(fail) Composition captures inherited gridSnap once across mutation and fresh Hosts [0.13ms]
+(fail) Composition captures non-enumerable gridSnap once across mutation and fresh Hosts [0.06ms]
+
+ 46 pass
+ 3 fail
+ 112 expect() calls
+Ran 49 tests across 2 files. [264.00ms]

@@ -1,0 +1,79 @@
+bun test v1.4.2 (744846f84)
+
+packages/plugin-interaction/tests/grid-snap.test.ts:
+(pass) free drag preserves exact world coordinates when grid snap is disabled by default [23.51ms]
+(pass) single-node drag snaps world coordinates consistently between preview and commit across zoom and pan [6.98ms]
+(pass) initial InteractionConfig gridSnap activates enabled snapping and normalizes negative zero [4.02ms]
+(pass) gridSnapService notifies subscribers, validates inputs once, isolates listener faults, and guards disposal [6.05ms]
+199 |     const revisionBefore = f.kernel.read().snapshot.revision;
+200 | 
+201 |     // Drag beta (non-first canonical ID) by world delta (+11, -10) => screen delta (+16.5, -15).
+202 |     // Raw beta = (161, 130) -> snapped (160, 128), delta = (+10, -12) -> alpha = (95, 91).
+203 |     f.dragNode(betaId, { x: 201, y: 246 }, { x: 217.5, y: 231 });
+204 |     expect(f.lastNodeDragPositions()).toEqual([
+                                            ^
+error: expect(received).toEqual(expected)
+
+  [
+    {
+      "nodeId": "alpha",
+      "position": {
+-       "x": 95,
+-       "y": 91,
++       "x": 96,
++       "y": 96,
+      },
+    },
+    {
+      "nodeId": "beta",
+      "position": {
+        "x": 160,
+        "y": 128,
+      },
+    },
+  ]
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/plugin-interaction/tests/grid-snap.test.ts:204:39)
+(fail) multi-select drag uses the dragged node as snap anchor, preserves relative offsets, and undoes in one step [8.29ms]
+249 |       const before = f.kernel.read();
+250 |       const historyBefore = f.history.getSnapshot();
+251 |       f.events.length = 0;
+252 | 
+253 |       f.dragNode(betaId, { x: 150, y: 140 }, { x: 190, y: 180 });
+254 |       expect(f.lastNodeDragPositions()).toEqual([
+                                              ^
+error: expect(received).toEqual(expected)
+
+  [
+    {
+      "nodeId": "alpha",
+      "position": {
+-       "x": 127,
+-       "y": 139,
++       "x": 128,
++       "y": 144,
+      },
+    },
+    {
+      "nodeId": "beta",
+      "position": {
+        "x": 192,
+        "y": 176,
+      },
+    },
+  ]
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-158-Grid-Snap-Drag-Implementer-self-9f9752ea/packages/plugin-interaction/tests/grid-snap.test.ts:254:41)
+(fail) cancelling a dragged node via Escape or pointer.cancel restores original positions without committing [7.51ms]
+(pass) snapping back to original on-grid position commits no change and mid-drag toggles apply to the next drag [7.38ms]
+
+ 5 pass
+ 2 fail
+ 55 expect() calls
+Ran 7 tests across 1 file. [114.00ms]

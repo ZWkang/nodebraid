@@ -1,0 +1,306 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "03e33ab643731da0b7d3a642bf035cf1fbcccd71",
+    "expectedParent": "03e33ab643731da0b7d3a642bf035cf1fbcccd71",
+    "head": "3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0",
+    "tree": "f83feb0c7c7c9ed22c0f2e4eb7b1a7833713fe23",
+    "patch": "bd0c47a7647f6c2307727c75f81e90b1975536ba2c3d7746489fb2b3a69f6ca7",
+    "localHead": "3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0"
+  },
+  "task": {
+    "run": "20261130-issue-158",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 158
+    },
+    "request": "Issue #158: spec: 拖动节点时按网格吸附 (confirmed 2026-11-27 #issuecomment-7208603042: Basic SVG toolbar toggle off by default, step 16 world units, multi-select anchor on dragged node preserving relative positions)",
+    "plan": [
+      {
+        "id": "interaction-grid-snap-contract",
+        "blockedBy": [],
+        "acceptance": "Interaction plugin exposes live grid snap configuration/service with strict boundary validation, world-coordinate snapping across zoom/pan, clicked-node multi-select anchor preserving relative positions, single-transaction Move Nodes commit, and Escape/cancel restoration."
+      },
+      {
+        "id": "basic-svg-toolbar-and-tests",
+        "blockedBy": [
+          "interaction-grid-snap-contract"
+        ],
+        "acceptance": "Basic SVG toolbar provides an initial-off Snap to grid toggle (step 16), and public-seam + Chromium browser tests verify zoomed/panned preview-to-commit alignment, multi-select relative preservation, single Undo, cancel, and free drag when disabled."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "basic-svg-toolbar-and-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check cleanly, feat/issue-158 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back on the current head."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Requires human review/merge to main and post-merge main CI verification before closing #158."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0",
+      "tree": "f83feb0c7c7c9ed22c0f2e4eb7b1a7833713fe23",
+      "patch": "bd0c47a7647f6c2307727c75f81e90b1975536ba2c3d7746489fb2b3a69f6ca7",
+      "report": "What this change does: Adds world-coordinate gridSnap config and live gridSnapService to @nodebraid/plugin-interaction, snaps multi-select Node Drag around the dragged anchor with Escape cancellation, snapshots gridSnap in @nodebraid/preset-basic, and wires a Basic SVG toolbar toggle.\n\n### Re-review Verification (3e5861c)\n- #1 Resolved (packages/plugin-interaction/src/grid-snap.ts:48-65): snapCoordinate guards non-finite value, overflowed/>= 2**53 quotient, and rounding overflow (Math.trunc / inward fallback) while normalizing -0. Verified by regression cases (1e-308, 1e308, 0.1 at +-1e308) in packages/plugin-interaction/tests/grid-snap.test.ts:329-389 with zero faults and matching preview/commit.\n- #2 Resolved (packages/preset-basic/src/preset-basic-plugin.ts:78-96): snapshotGridSnap inspects Reflect.ownKeys first (preserving unknown enumerable/non-enumerable/symbol keys via { [key]: undefined } without invoking getters), reads enabled once, and reads step only when enabled === true (preserving own step: undefined otherwise). Verified in packages/preset-basic/tests/numeric-policy.test.ts:184-225 and tests/boundary-reads.test.ts.\n- #3 Resolved (packages/plugin-interaction/tests/grid-snap.test.ts:391-437): Added tests for breadth-first reentrant gridSnap.set() delivery and independent duplicate listener unsubscriptions.\n\n### Hard Violations / Must Fix\nNone. Checked connected callers (plugin-renderer, renderer-svg, core, adapter-react, kernel, plugin-session), single-read contracts, Escape/capture/focus interactions, useSyncExternalStore snapshot stability, ADR-0026/0028 diagnostics & boundaries, and declaration exports.\n\n### Judgement Calls (Smell Baseline — non-blocking)\n1. Possible Duplicated Code (grid-snap.ts:68-130 vs connection-feedback.ts:15-66; grid-snap.ts:56 vs interaction-runtime.ts:1077-1079): Both services share the same abort-guarded listener/queue/fault loop, and zero-normalization repeats in interaction-runtime.ts. Acceptable at two sites.\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Modifies declaration validation tools under packages/*/artifacts/ (packages/core/artifacts/check-declarations.ts and packages/plugin-interaction/artifacts/check-declarations.ts), which carry a mandatory high path floor under pr-risk, and introduces a new public Runtime Service (gridSnapService), InteractionConfig.gridSnap, Node Drag snapping/Escape cancellation in @nodebraid/plugin-interaction, and config snapshotting in @nodebraid/preset-basic.",
+        "evidence": "Reviewed immutable patch bd0c47a7647f6c2307727c75f81e90b1975536ba2c3d7746489fb2b3a69f6ca7 at head 3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0 (tree f83feb0c7c7c9ed22c0f2e4eb7b1a7833713fe23) across all 21 changed files and connected callers. All prior Standards findings (#1-#3) are fixed with targeted RED->GREEN regressions; observed 512 Bun tests, package builds/declaration checks, tsgo, lint, and format:check passed at the amended head (full browser suite + formal agents:run verify still pending after review approval).",
+        "rollback": "Revert commit 3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0 cleanly with no persisted Document schema migration or destructive state changes; any callers adopting gridSnapService or InteractionConfig.gridSnap must be reverted together."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0",
+      "tree": "f83feb0c7c7c9ed22c0f2e4eb7b1a7833713fe23",
+      "patch": "bd0c47a7647f6c2307727c75f81e90b1975536ba2c3d7746489fb2b3a69f6ca7",
+      "report": "### Spec Review — Issue #158 (3e5861c vs 03e33ab)\n\nRe-reviewed the amended commit (3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0) against Issue #158 and confirmed Comment 1. The four amended files harden numeric/boundary behavior with no spec regression or new scope creep.\n\n(a) Missing or partial requirements: None. World-coordinate snapping & zoom/pan preview-commit parity, dragged-node multi-select anchor preserving relative positions & 1-step undo, Escape/pointer.cancel cancellation & disabled free drag, and Basic SVG toolbar toggle (default off, step 16) are all implemented and verified at both Interaction public-seam and Basic SVG Chromium seams.\n\n(b) Unrequested behaviour (scope creep): Minor, non-blocking: also supports optional initial InteractionConfig.gridSnap with snapshotGridSnap in preset-basic (defaults to disabled, matches InteractionConfig conventions).\n\n(c) Implemented but looks wrong: None. Updated snapCoordinate overflow guards preserve exact finite snapping on normal and extreme inputs, and snapshotGridSnap preserves single-read, non-enumerable own-key, and lazy-getter parity with captureGridSnap.\n\nVerdict: passed",
+      "risk": {
+        "level": "high",
+        "rationale": "Modifies declaration validation tools in packages/core/artifacts/check-declarations.ts and packages/plugin-interaction/artifacts/check-declarations.ts, enforcing a high path floor under pr-risk. Also adds compatible public APIs (gridSnapService, GridSnap, GridSnapService, InteractionConfig.gridSnap, error codes, gridSnapFault), changes Node Drag snapping and Escape cancellation in packages/plugin-interaction/src/ and gridSnap config snapshotting in packages/preset-basic/src/, and adds a Basic SVG toolbar control.",
+        "evidence": "Reviewed amended immutable diff 03e33ab643731da0b7d3a642bf035cf1fbcccd71..3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0 (tree f83feb0c7c7c9ed22c0f2e4eb7b1a7833713fe23, patch sha256 bd0c47a7647f6c2307727c75f81e90b1975536ba2c3d7746489fb2b3a69f6ca7), all updated committed files (grid-snap.ts, preset-basic-plugin.ts, grid-snap.test.ts, numeric-policy.test.ts), and CONTEXT.md against Issue #158 and Comment 1. Observed checks at 3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0: builds, declaration checks, 512 Bun tests (plugin-interaction, preset-basic, boundary-reads), tsgo, lint, and format:check exited 0; full bun run check including Chromium browser suites runs in formal agents:run verify after both reviews pass.",
+        "rollback": "Revert commit 3e5861cd33c2f13eaa0ee62ba3fa812b3440d4f0 cleanly to 03e33ab643731da0b7d3a642bf035cf1fbcccd71. No persistent document schema, migration, or irreversible state changes exist; node positions remain standard world coordinates and grid snap is ephemeral runtime state (any downstream caller adopting gridSnapService or InteractionConfig.gridSnap post-merge would also need reverting)."
+      }
+    }
+  },
+  "changedFiles": [
+    "examples/app/browser-tests/basic-svg.browser.ts",
+    "examples/app/src/example-runtime/create-example-runtime.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "packages/core/artifacts/check-declarations.ts",
+    "packages/plugin-interaction/README.md",
+    "packages/plugin-interaction/artifacts/check-declarations.ts",
+    "packages/plugin-interaction/src/contracts.ts",
+    "packages/plugin-interaction/src/diagnostic-events.ts",
+    "packages/plugin-interaction/src/grid-snap.ts",
+    "packages/plugin-interaction/src/index.ts",
+    "packages/plugin-interaction/src/interaction-config.ts",
+    "packages/plugin-interaction/src/interaction-error.ts",
+    "packages/plugin-interaction/src/interaction-plugin.ts",
+    "packages/plugin-interaction/src/interaction-runtime.ts",
+    "packages/plugin-interaction/tests/config.test.ts",
+    "packages/plugin-interaction/tests/diagnostic-events.test.ts",
+    "packages/plugin-interaction/tests/grid-snap.test.ts",
+    "packages/plugin-interaction/tests/types.test.ts",
+    "packages/preset-basic/src/preset-basic-plugin.ts",
+    "packages/preset-basic/tests/numeric-policy.test.ts",
+    "tests/boundary-reads.test.ts"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Modifies declaration validation tools under packages/*/artifacts/ (packages/core/artifacts/check-declarations.ts and packages/plugin-interaction/artifacts/check-declarations.ts), which carry a mandatory high path floor under pr-risk, and introduces a new public Runtime Service (gridSnapService), InteractionConfig.gridSnap, Node Drag snapping/Escape cancellation in @nodebraid/plugin-interaction, and config snapshotting in @nodebraid/preset-basic.",
+      "spec: high — Modifies declaration validation tools in packages/core/artifacts/check-declarations.ts and packages/plugin-interaction/artifacts/check-declarations.ts, enforcing a high path floor under pr-risk. Also adds compatible public APIs (gridSnapService, GridSnap, GridSnapService, InteractionConfig.gridSnap, error codes, gridSnapFault), changes Node Drag snapping and Escape cancellation in packages/plugin-interaction/src/ and gridSnap config snapshotting in packages/preset-basic/src/, and adds a Basic SVG toolbar control.",
+      "packages/core/artifacts/check-declarations.ts: minimum high risk.",
+      "packages/plugin-interaction/artifacts/check-declarations.ts: minimum high risk.",
+      "packages/plugin-interaction/src/contracts.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/diagnostic-events.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/grid-snap.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/index.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/interaction-config.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/interaction-error.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/interaction-plugin.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/interaction-runtime.ts: minimum medium risk.",
+      "packages/preset-basic/src/preset-basic-plugin.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "slice1-red-grid-snap-service",
+      "acceptance": "Red phase before implementing gridSnapService and world-coordinate snapping.",
+      "command": "bun test packages/plugin-interaction/tests/grid-snap.test.ts packages/plugin-interaction/tests/config.test.ts packages/plugin-interaction/tests/diagnostic-events.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "slice1-green-grid-snap-service",
+      "acceptance": "Green phase: gridSnapService, boundary validation, zoomed/panned single-node snapping, and free drag pass.",
+      "command": "bun test packages/plugin-interaction/tests/grid-snap.test.ts packages/plugin-interaction/tests/config.test.ts packages/plugin-interaction/tests/diagnostic-events.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "slice2-red-multiselect-anchor",
+      "acceptance": "Red phase: independent snapping broke multi-select relative offsets.",
+      "command": "bun test packages/plugin-interaction/tests/grid-snap.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "slice2-green-multiselect-anchor",
+      "acceptance": "Green phase: dragged-node anchor preserves off-grid relative offsets, single-step Undo/Redo, and Escape/pointer.cancel cancel.",
+      "command": "bun test packages/plugin-interaction/tests/",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-4.log"
+    },
+    {
+      "id": "slice3-red-preset-boundary",
+      "acceptance": "Red phase: preset-basic did not eagerly snapshot nested gridSnap fields.",
+      "command": "bun test packages/preset-basic/tests/numeric-policy.test.ts tests/boundary-reads.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-5.log"
+    },
+    {
+      "id": "slice3-green-preset-boundary",
+      "acceptance": "Green phase: preset-basic single-read config capture and boundary-reads tests pass.",
+      "command": "bun run --filter '@nodebraid/core' build && bun test packages/preset-basic/tests/ tests/boundary-reads.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-6.log"
+    },
+    {
+      "id": "slice4-red-basic-svg-browser",
+      "acceptance": "Red phase: Basic SVG toolbar lacked Snap to grid toggle.",
+      "command": "bun run example:build && bun run examples/app/browser-tests/basic-svg.browser.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-7.log"
+    },
+    {
+      "id": "slice4-green-basic-svg-browser",
+      "acceptance": "Green phase: Basic SVG Chromium suite verifies toggle off by default, step 16 under zoom/pan, multi-select anchor relative offsets, single undo, Escape cancel, and free drag.",
+      "command": "bun run example:build && bun run examples/app/browser-tests/basic-svg.browser.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-8.log"
+    },
+    {
+      "id": "review-fix-red",
+      "acceptance": "Red phase reproducing extreme step/coordinate overflow and preset-basic non-enumerable/lazy-getter mismatch.",
+      "command": "bun test packages/plugin-interaction/tests/grid-snap.test.ts packages/preset-basic/tests/numeric-policy.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-9.log"
+    },
+    {
+      "id": "review-fix-green",
+      "acceptance": "Green phase verifying overflow-safe snapCoordinate, own-key lazy-getter snapshotGridSnap, and reentrant subscriber tests (512 pass).",
+      "command": "bun test packages/plugin-interaction/tests/ packages/preset-basic/tests/ tests/boundary-reads.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-10.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "2432bb6adac297feb1201bc865f5df8d86ffd44c6a7be7155350b6d17afb942b"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "55347762b9f912f5b2cfa23efd720bdced46ba677d208aa1792f75026560dd90"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "1ace827062ba4f9a3d3ea6165e4404e54d47712bf7812a28edbe69f06acea16d"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "2566108585a156b3b779ecc0ee37eb95015d5af3e3e7f86c3e6dd15e385de99d"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "f42bae75dfac33821c69c6e89a3fa52ecc85d26a243bbe63601943152ecdafec"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "acd96bd33eab55455128d92bf380a887b48302d921ecb90462b56832cdbfb2da"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "cbae55e1fa79751af90e2c08f0a3259c6a3cc0c12d390e14ac843ae0eb14333e"
+    },
+    {
+      "path": "logs/behavior-5.log",
+      "kind": "log",
+      "sha256": "c30176cefe35d10a381349ce78bb175b3158a0893d959576b942632c91a639e7"
+    },
+    {
+      "path": "logs/behavior-6.log",
+      "kind": "log",
+      "sha256": "085239e928818238140dee6f5a678c756c3ea81fa82629bb16fd4df621dcace4"
+    },
+    {
+      "path": "logs/behavior-7.log",
+      "kind": "log",
+      "sha256": "d06554fe02db4324663d1a03fadc0d24dc88b3b847d4a638cc07e46d9ab210b1"
+    },
+    {
+      "path": "logs/behavior-8.log",
+      "kind": "log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/behavior-9.log",
+      "kind": "log",
+      "sha256": "c9db0c0fbbd08e8fc8f9b7a24ee8363b7c642f3c6b69863f90e609dd5810a805"
+    },
+    {
+      "path": "logs/behavior-10.log",
+      "kind": "log",
+      "sha256": "a780cfcbe705417aaeb5454c9cab39851b8e8408844051b935a04e674f857935"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "d2b053a75ce725f337f2160dcd7971ddd05895d9ec0721d7594b87aa7e256241"
+    }
+  ]
+}
