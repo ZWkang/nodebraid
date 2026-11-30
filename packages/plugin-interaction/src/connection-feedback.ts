@@ -72,7 +72,7 @@ function sameReason(a: ConnectionFeedbackReason, b: ConnectionFeedbackReason) {
 }
 function equal(a: ConnectionFeedbackSnapshot, b: ConnectionFeedbackSnapshot): boolean {
   if (a.type === 'idle' || b.type === 'idle') return a.type === b.type;
-  if (!sameAnchor(a.source, b.source)) return false;
+  if (a.edgeId !== b.edgeId || a.endpoint !== b.endpoint || !sameAnchor(a.source, b.source)) return false;
   if (a.type === 'rejected' || b.type === 'rejected')
     return (
       a.type === 'rejected' && b.type === 'rejected' && sameAnchor(a.target, b.target) && sameReason(a.reason, b.reason)

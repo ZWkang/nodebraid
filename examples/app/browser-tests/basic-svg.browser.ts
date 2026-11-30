@@ -230,6 +230,181 @@ try {
   await runAgentBrowser(['click', '[aria-label="Reset example"]']);
   await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
 
+  // Issue #162: Edge reconnection (allowed target/source + 1-step Undo, cancelled Escape/blank, rule rejection).
+  await evaluateBrowserScenario(`new Promise((resolve) => {
+    document.querySelector('.canvas-frame')?.scrollIntoView({ block: 'start' });
+    requestAnimationFrame(() => resolve(true));
+  })`);
+  const initialMidpoint = await readEdgeMidpoint('example-initial-edge');
+  await dispatchMouseDown(initialMidpoint.x, initialMidpoint.y);
+  await dispatchMouseUp(initialMidpoint.x, initialMidpoint.y);
+  await waitForMetrics({ revision: '1', selection: 'example-initial-edge' });
+
+  // 1a. Allowed target-end reconnect preserves Edge ID, source, and label; 1-step Undo restores original target.
+  const initialTargetHandle = await readElementCenter(
+    '[data-nodebraid-edge-endpoint-edge-id="example-initial-edge"][data-nodebraid-edge-endpoint="target"]',
+  );
+  const shipInputPort = await readElementCenter(
+    '[data-nodebraid-port-node-id="example-ship"][data-nodebraid-port-id="input"]',
+  );
+  await dispatchMouseDown(initialTargetHandle.x, initialTargetHandle.y);
+  await dispatchMouseMove(shipInputPort.x, shipInputPort.y);
+  assert.deepEqual(
+    await evaluateBrowserScenario(`({
+      reconnecting: document.querySelector('[data-nodebraid-edge-id="example-initial-edge"]')?.getAttribute('data-nodebraid-reconnecting'),
+      previewTarget: document.querySelector('[data-nodebraid-connection-preview]')?.getAttribute('data-nodebraid-connection-target'),
+    })`),
+    { reconnecting: 'true', previewTarget: 'valid' },
+  );
+  await dispatchMouseUp(shipInputPort.x, shipInputPort.y);
+  await waitForMetrics({ revision: '2', nodes: '3', edges: '1', history: 'Undo / —' });
+  await assertEdgeAtPorts('example-initial-edge', 'example-discover', 'example-ship');
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[data-nodebraid-edge-id="example-initial-edge"] [data-nodebraid-edge-label]')?.textContent`,
+    ),
+    'Discover → compose',
+  );
+  await clickExampleControl('Undo');
+  await waitForMetrics({ revision: '3', nodes: '3', edges: '1', history: 'Undo / Redo' });
+  await assertEdgeAtPorts('example-initial-edge', 'example-discover', 'example-compose');
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[data-nodebraid-edge-id="example-initial-edge"] [data-nodebraid-edge-label]')?.textContent`,
+    ),
+    'Discover → compose',
+  );
+
+  // 1b. Allowed source-end reconnect preserves Edge ID, target, and label; 1-step Undo restores original source.
+  const initialSourceHandle = await readElementCenter(
+    '[data-nodebraid-edge-endpoint-edge-id="example-initial-edge"][data-nodebraid-edge-endpoint="source"]',
+  );
+  const shipOutputPort = await readElementCenter(
+    '[data-nodebraid-port-node-id="example-ship"][data-nodebraid-port-id="output"]',
+  );
+  await dispatchMouseDown(initialSourceHandle.x, initialSourceHandle.y);
+  await dispatchMouseMove(shipOutputPort.x, shipOutputPort.y);
+  await dispatchMouseUp(shipOutputPort.x, shipOutputPort.y);
+  await waitForMetrics({ revision: '4', nodes: '3', edges: '1', history: 'Undo / —' });
+  await assertEdgeAtPorts('example-initial-edge', 'example-ship', 'example-compose');
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[data-nodebraid-edge-id="example-initial-edge"] [data-nodebraid-edge-label]')?.textContent`,
+    ),
+    'Discover → compose',
+  );
+  await clickExampleControl('Undo');
+  await waitForMetrics({ revision: '5', nodes: '3', edges: '1', history: 'Undo / Redo' });
+  await assertEdgeAtPorts('example-initial-edge', 'example-discover', 'example-compose');
+
+  // 2. Cancelled paths (Escape and blank canvas drop) preserve original graph and History.
+  const cancelTargetHandle = await readElementCenter(
+    '[data-nodebraid-edge-endpoint-edge-id="example-initial-edge"][data-nodebraid-edge-endpoint="target"]',
+  );
+  await dispatchMouseDown(cancelTargetHandle.x, cancelTargetHandle.y);
+  await dispatchMouseMove(shipInputPort.x, shipInputPort.y);
+  await dispatchEscapeKey();
+  await dispatchMouseUp(shipInputPort.x, shipInputPort.y);
+  assert.equal(await evaluateBrowserScenario(`document.querySelector('[data-nodebraid-connection-preview]')`), null);
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[data-connection-feedback]')?.getAttribute('data-connection-feedback')`,
+    ),
+    'idle',
+  );
+  await waitForMetrics({ revision: '5', edges: '1', history: 'Undo / Redo' });
+  await assertEdgeAtPorts('example-initial-edge', 'example-discover', 'example-compose');
+
+  const blankPoint = await readCanvasPoint(40, 40);
+  await dispatchMouseDown(cancelTargetHandle.x, cancelTargetHandle.y);
+  await dispatchMouseMove(blankPoint.x, blankPoint.y);
+  await dispatchMouseUp(blankPoint.x, blankPoint.y);
+  await waitForMetrics({ revision: '5', edges: '1', history: 'Undo / Redo' });
+  await assertEdgeAtPorts('example-initial-edge', 'example-discover', 'example-compose');
+
+  // 3. Rule-rejected paths (INPUT_FULL & CYCLE) keep graph & History unchanged and surface reason; reconnecting source on full target succeeds.
+  const composeOutputPort = await readElementCenter(
+    '[data-nodebraid-port-node-id="example-compose"][data-nodebraid-port-id="output"]',
+  );
+  for (const expectedRevision of ['6', '7']) {
+    await dispatchMouseDown(composeOutputPort.x, composeOutputPort.y);
+    await dispatchMouseMove(shipInputPort.x, shipInputPort.y);
+    await dispatchMouseUp(shipInputPort.x, shipInputPort.y);
+    await waitForMetrics({ revision: expectedRevision });
+  }
+  await waitForMetrics({ revision: '7', edges: '3', history: 'Undo / —' });
+
+  // Re-select initial edge (Discover -> Compose) and try dropping target on full Ship:input -> INPUT_FULL
+  const initialMidpointForReject = await readEdgeMidpoint('example-initial-edge');
+  await dispatchMouseDown(initialMidpointForReject.x, initialMidpointForReject.y);
+  await dispatchMouseUp(initialMidpointForReject.x, initialMidpointForReject.y);
+  await waitForMetrics({ revision: '7', selection: 'example-initial-edge' });
+  const rejectTargetHandle = await readElementCenter(
+    '[data-nodebraid-edge-endpoint-edge-id="example-initial-edge"][data-nodebraid-edge-endpoint="target"]',
+  );
+  await dispatchMouseDown(rejectTargetHandle.x, rejectTargetHandle.y);
+  await dispatchMouseMove(shipInputPort.x, shipInputPort.y);
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[data-nodebraid-connection-preview]')?.getAttribute('data-nodebraid-connection-target')`,
+    ),
+    'invalid',
+  );
+  await dispatchMouseUp(shipInputPort.x, shipInputPort.y);
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('[data-connection-feedback="rejected"]')?.textContent`),
+    'This input already has two connections.',
+  );
+  await waitForMetrics({ revision: '7', edges: '3', history: 'Undo / —' });
+  await assertEdgeAtPorts('example-initial-edge', 'example-discover', 'example-compose');
+
+  // Try dragging initial edge source onto Ship:output (Compose -> Ship exists, so Ship -> Compose creates a CYCLE)
+  const rejectSourceHandle = await readElementCenter(
+    '[data-nodebraid-edge-endpoint-edge-id="example-initial-edge"][data-nodebraid-edge-endpoint="source"]',
+  );
+  await dispatchMouseDown(rejectSourceHandle.x, rejectSourceHandle.y);
+  await dispatchMouseMove(shipOutputPort.x, shipOutputPort.y);
+  await dispatchMouseUp(shipOutputPort.x, shipOutputPort.y);
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('[data-connection-feedback="rejected"]')?.textContent`),
+    'This connection would create a cycle.',
+  );
+  await waitForMetrics({ revision: '7', edges: '3', history: 'Undo / —' });
+  await assertEdgeAtPorts('example-initial-edge', 'example-discover', 'example-compose');
+
+  // Reconnecting source of example-edge-1 (already entering full Ship:input) from Compose:output to Discover:output succeeds!
+  const edge1Midpoint = await readEdgeMidpoint('example-edge-1');
+  await dispatchMouseDown(edge1Midpoint.x, edge1Midpoint.y);
+  await dispatchMouseUp(edge1Midpoint.x, edge1Midpoint.y);
+  await waitForMetrics({ revision: '7', selection: 'example-edge-1' });
+  const edge1SourceHandle = await readElementCenter(
+    '[data-nodebraid-edge-endpoint-edge-id="example-edge-1"][data-nodebraid-edge-endpoint="source"]',
+  );
+  const discoverOutputPort = await readElementCenter(
+    '[data-nodebraid-port-node-id="example-discover"][data-nodebraid-port-id="output"]',
+  );
+  await dispatchMouseDown(edge1SourceHandle.x, edge1SourceHandle.y);
+  await dispatchMouseMove(discoverOutputPort.x, discoverOutputPort.y);
+  await dispatchMouseUp(discoverOutputPort.x, discoverOutputPort.y);
+  await waitForMetrics({ revision: '8', edges: '3', history: 'Undo / —' });
+  await assertEdgeAtPorts('example-edge-1', 'example-discover', 'example-ship');
+  assert.equal(
+    await evaluateBrowserScenario(
+      `document.querySelector('[data-nodebraid-edge-id="example-edge-1"] [data-nodebraid-edge-label]')?.textContent`,
+    ),
+    'Continue',
+  );
+  await clickExampleControl('Undo');
+  await waitForMetrics({ revision: '9', edges: '3' });
+  await assertEdgeAtPorts('example-edge-1', 'example-compose', 'example-ship');
+
+  await evaluateBrowserScenario(`new Promise((resolve) => {
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => resolve(true));
+  })`);
+  await runAgentBrowser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
+
   await runAgentBrowser(['click', '[aria-label="Zoom in"]']);
   assert.deepEqual(await waitForMetrics({ zoom: '1.20×' }), { zoom: '1.20×' });
   await runAgentBrowser(['click', '[aria-label="Reset view"]']);
@@ -792,23 +967,6 @@ async function dispatchMouseUp(x: number, y: number): Promise<void> {
   });
 }
 
-async function dispatchDeleteKey(): Promise<void> {
-  await withExamplePageCdp(async (send) => {
-    await send('Input.dispatchKeyEvent', {
-      type: 'keyDown',
-      key: 'Delete',
-      code: 'Delete',
-      windowsVirtualKeyCode: 46,
-    });
-    await send('Input.dispatchKeyEvent', {
-      type: 'keyUp',
-      key: 'Delete',
-      code: 'Delete',
-      windowsVirtualKeyCode: 46,
-    });
-  });
-}
-
 async function dispatchEscapeKey(): Promise<void> {
   await withExamplePageCdp(async (send) => {
     await send('Input.dispatchKeyEvent', {
@@ -822,6 +980,23 @@ async function dispatchEscapeKey(): Promise<void> {
       key: 'Escape',
       code: 'Escape',
       windowsVirtualKeyCode: 27,
+    });
+  });
+}
+
+async function dispatchDeleteKey(): Promise<void> {
+  await withExamplePageCdp(async (send) => {
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Delete',
+      code: 'Delete',
+      windowsVirtualKeyCode: 46,
+    });
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Delete',
+      code: 'Delete',
+      windowsVirtualKeyCode: 46,
     });
   });
 }

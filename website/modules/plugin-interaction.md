@@ -19,6 +19,7 @@ Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Pl
 - `InteractionConfig`：Drag/Zoom 策略与可选同步 Connection materializer；
 - `moveNodesCommand`：ID 为 `interaction.nodes.move`，一次同步 Transaction 更新全部目标 Node；
 - `createEdgeCommand`：ID 为 `interaction.edge.create`，一次同步 Transaction 创建完整 Edge；
+- `reconnectEdgeCommand`：ID 为 `interaction.edge.reconnect`，一次同步 Transaction 改接已有 Edge 的一端并保留 Edge ID、type、opaque data 与另一端；
 - `deleteSelectionCommand`：ID 为 `interaction.selection.delete`，一次同步 Transaction 删除规范目标闭包；
 - `InteractionError`：`INVALID_CONFIG`、`INVALID_MOVE`、`INVALID_CONNECTION`、`INVALID_DELETE`、`STALE_GESTURE`、`STALE_SELECTION`；
 - `interactionDiagnosticEvents`：Pointer/Input rejection、Gesture cancellation 与 Command fault。
@@ -59,8 +60,8 @@ Interaction 统一路由放置与普通手势。primary 点击在空白处开始
 
 ## 连接规则与反馈
 
-在 Basic Composition 的 `interaction.connectionRule` 中提供同步函数。它接收 `{ source, target, view, ports }`，返回 `{ type: 'allow' }` 或 `{ type: 'deny', reason: { code, message } }`。两个原因字段都必须是非空字符串。规则随安装固定，仅依据输入及固定配置计算，避免写图或分配 ID。
+在 Basic Composition 的 `interaction.connectionRule` 中提供同步函数。它接收 `{ source, target, view, ports, reconnectingEdgeId? }`，返回 `{ type: 'allow' }` 或 `{ type: 'deny', reason: { code, message } }`。两个原因字段都必须是非空字符串。规则随安装固定，仅依据输入及固定配置计算，避免写图或分配 ID。改接已有连线时，`reconnectingEdgeId` 标示正在改接的 Edge，便于规则排除自身。
 
-直接执行 Create Edge Command 也会按最新状态调用规则，即使没有配置鼠标 materializer。拒绝时 Promise 以 `CONNECTION_REJECTED` 失败，details 包含 `reasonCode` 与 `reasonMessage`。无效结果产生 `INVALID_CONNECTION_DECISION`；回调抛出的异常保留身份。Import、Paste、Duplicate、History 和直接 Transaction 沿用各自契约。
+直接执行 Create Edge / Reconnect Edge Command 也会按最新状态调用规则，即使没有配置鼠标 materializer。拒绝时 Promise 以 `CONNECTION_REJECTED` 失败，details 包含 `reasonCode` 与 `reasonMessage`。无效结果产生 `INVALID_CONNECTION_DECISION`；回调抛出的异常保留身份。Import、Paste、Duplicate、History 和直接 Transaction 沿用各自契约。
 
 通过 `connectionFeedbackService` 的 `getSnapshot()` 和 `subscribe(listener)` 读取 idle、preview 或 rejected。图或 Port 变化会刷新静止指针的候选。以纯文本展示 invalid 或 rejected 的 reason.message。订阅不立即调用；Activation 结束后重新获取服务。

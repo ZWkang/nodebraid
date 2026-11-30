@@ -5,6 +5,7 @@ import type {
   CanvasSnapshot,
   CanvasView,
   EdgeEndpoint,
+  EdgeId,
   NodeId,
   Point,
 } from '@nodebraid/kernel';
@@ -18,6 +19,7 @@ export interface ConnectionRuleContext {
   readonly target: EdgeEndpoint;
   readonly view: CanvasView;
   readonly ports: PortSnapshot;
+  readonly reconnectingEdgeId?: EdgeId;
 }
 export interface ConnectionRuleReason {
   readonly code: string;
@@ -77,6 +79,16 @@ export interface CreateEdgeInput {
 }
 
 export type CreateEdgeResult = CanvasCommit;
+
+export interface ReconnectEdgeInput {
+  readonly edgeId: EdgeId;
+  readonly baseSource: EdgeEndpoint;
+  readonly baseTarget: EdgeEndpoint;
+  readonly source: ConnectionAnchorIdentity;
+  readonly target: ConnectionAnchorIdentity;
+}
+
+export type ReconnectEdgeResult = CanvasCommit | null;
 
 export interface DeleteSelectionInput {
   readonly selection: SelectionSnapshot;

@@ -115,4 +115,4 @@ bun run check:affected --plan      # 仅展示范围，可与 --base 组合
 
 ### Connection Rule 与反馈
 
-Interaction 的 create-edge-input-values 和 port-connection 公共测试覆盖 Command 容量、失效回滚与静止指针反馈。Examples 的 basic-svg 与 node-authoring Chromium 场景分别验证容量与 Step/Note 类型拒绝。节点类型、容量与成环策略由示例应用解释。
+Interaction 的 create-edge-input-values、port-connection 与 reconnect-edge 公共测试覆盖新建与改接 Command、容量/成环规则、`reconnectingEdgeId` 排除、失效回滚与静止指针反馈。SVG Renderer 的 `edge-presentation.entry.ts` 验证选中 Edge 端点手柄、端口优先命中与改接预览。Examples 的 basic-svg 与 node-authoring Chromium 场景覆盖新建容量/类型拒绝，以及改接已有连线（允许两端改接与一步撤销、规则拒绝及原因反馈、Esc/空白取消）。节点类型、容量与成环策略由示例应用解释。

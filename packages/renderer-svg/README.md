@@ -101,9 +101,12 @@ This is not global obstacle routing.
 Each Edge owns one stable `<g data-nodebraid-edge-id>` with descendant
 `path[data-nodebraid-edge-path="orthogonal|bezier"]`,
 `path[data-nodebraid-edge-arrow]` and optional `text[data-nodebraid-edge-label]`.
-The outer identity survives commits and path-kind changes. New Connection Previews
-use one `g[data-nodebraid-connection-preview]` containing a path and arrow, without
-a label. Selection stays on the entity group. Applications provide the stylesheet.
+The outer identity survives commits and path-kind changes. Selected Edges also project
+`circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]`
+handles inset along the Edge geometry; exact Port/Anchor centers keep hit priority over handles.
+New Connection and Edge Reconnection Previews use one `g[data-nodebraid-connection-preview]`
+containing a path and arrow, without a label, and mark the reconnecting Edge with
+`data-nodebraid-reconnecting="true"`. Selection stays on the entity group. Applications provide the stylesheet.
 
 Hit Test uses the closest path or arrow within the CSS-pixel tolerance; exact ties
 follow the existing reverse-ID order. Node and Port priority is unchanged. Labels

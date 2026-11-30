@@ -35,3 +35,5 @@ The initial Edge is Discover→Compose; the tested connection is Compose→Ship.
 prove that the click lies on a path. Arrow and label children are not extra Edges.
 
 After two parallel connections, a third drag shows an invalid preview and the input-capacity message. Release keeps revision 3 and the reason; Undo frees one slot and repeating the drag commits a new edge. The scene captures both the denied and restored candidates.
+
+Selecting an existing Edge reveals inset `[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` handles. Dragging either handle reconnects that end while preserving Edge ID, the untouched endpoint and the label (verified for allowed, rule-rejected and cancelled paths plus 1-step Undo in `examples/app/browser-tests/basic-svg.browser.ts`).

@@ -74,6 +74,7 @@ try {
     'bezier-endpoint-geometry-and-tolerance',
     'bezier-port-endpoints',
     'bezier-remote-degenerate-arrow',
+    'edge-reconnection-handles-and-preview',
   ]);
   console.info('SVG readable Edges: public paths, labels, direction and semantic Hit Test passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgNodeContentCases()', [

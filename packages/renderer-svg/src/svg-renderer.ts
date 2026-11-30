@@ -35,6 +35,7 @@ import {
   applyCommit,
   applyBoxSelection,
   applyConnectionPreview,
+  applyEdgeReconnectionPreview,
   applyNodeDragProjection,
   clearConnectionPreview,
   clearBoxSelection,
@@ -43,8 +44,11 @@ import {
   ProjectionRollbackError,
   renderReset,
   setElementAttribute,
+  setReconnectingEdge,
   setSelected,
+  showsEdgeEndpoints,
   syncConnectionTargets,
+  syncEdgeEndpoints,
 } from './svg-projection';
 import { acceptInteractionProjection, isInteractionCompatibleWithDocument } from './interaction-projection';
 import { SvgRendererError } from './svg-renderer-error';
@@ -193,8 +197,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         presentations !== undefined,
       );
     }
-    if (previous?.type === 'connection-preview' && next?.type !== 'connection-preview') {
+    const hadPreview = previous?.type === 'connection-preview' || previous?.type === 'edge-reconnection';
+    const hasNextPreview = next?.type === 'connection-preview' || next?.type === 'edge-reconnection';
+    if (hadPreview && !hasNextPreview) {
       clearConnectionPreview(interactionLayer);
+    }
+    if (previous?.type === 'edge-reconnection' || next?.type === 'edge-reconnection') {
+      setReconnectingEdge(edgesLayer, next?.type === 'edge-reconnection' ? next.edgeId : null, journal);
     }
     if (previous?.type === 'box-selection' && next?.type !== 'box-selection') {
       clearBoxSelection(interactionLayer);
@@ -202,6 +211,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     if (presentations && (worldChanged || preparedGeometries)) {
       syncConnectionTargets(effective.nodes, document, interactionLayer, ports, journal);
     }
+    syncEdgeEndpoints(effective, ports, session, next, document, interactionLayer, journal, geometries);
     switch (next?.type) {
       case 'node-drag':
         applyNodeDragProjection(next, baseline, edgesLayer, nodesLayer, ports, journal, presentations !== undefined);
@@ -211,6 +221,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         break;
       case 'connection-preview':
         applyConnectionPreview(next, baseline, ports, interactionLayer, journal, edges?.previewPath);
+        break;
+      case 'edge-reconnection':
+        applyEdgeReconnectionPreview(
+          next,
+          baseline,
+          ports,
+          interactionLayer,
+          journal,
+          presentations?.get(next.edgeId)?.path ?? edges?.previewPath,
+        );
         break;
       case 'box-selection':
         applyBoxSelection(next, interactionLayer, journal);
@@ -483,7 +503,19 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             nodeContent,
             nextGeometries,
           );
-          if (acceptedSession) applySession(acceptedSession, journal, targetMatrix);
+          if (acceptedSession) {
+            applySession(acceptedSession, journal, targetMatrix);
+            syncEdgeEndpoints(
+              nextBaseline,
+              nextPorts,
+              acceptedSession,
+              null,
+              document,
+              interactionLayer,
+              journal,
+              nextGeometries,
+            );
+          }
         } catch (error) {
           const rollbackErrors = journal.rollback();
           if (rollbackErrors.length > 0) {
@@ -675,6 +707,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         edgeHitTolerance,
         connectionAnchorHitTolerance,
         acceptedEdgeGeometries,
+        showsEdgeEndpoints(acceptedInteraction),
       );
     },
     capturePointer(pointerId: number): void {

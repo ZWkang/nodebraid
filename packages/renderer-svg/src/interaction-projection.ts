@@ -1,12 +1,15 @@
 import type {
   BoxSelectionInteractionProjection,
   ConnectionAnchorIdentity,
+  ConnectionAnchorRole,
   ConnectionPreviewInteractionProjection,
+  ConnectionPreviewTarget,
+  EdgeReconnectionInteractionProjection,
   InteractionProjection,
   NodeDragInteractionProjection,
   ViewportPanInteractionProjection,
 } from '@nodebraid/interaction-api';
-import type { CanvasSnapshot, NodeId, Point } from '@nodebraid/kernel';
+import { edgeId as createEdgeId, type CanvasSnapshot, type NodeId, type Point } from '@nodebraid/kernel';
 import { isConnectionTargetDefined, type PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
@@ -25,6 +28,8 @@ export function acceptInteractionProjection(
       return acceptViewportPan(value, session);
     case 'connection-preview':
       return acceptConnectionPreview(value, document, ports);
+    case 'edge-reconnection':
+      return acceptEdgeReconnection(value, document, ports);
     case 'box-selection':
       return acceptBoxSelection(value);
     default:
@@ -39,6 +44,19 @@ export function isInteractionCompatibleWithDocument(
 ): boolean {
   if (interaction?.type === 'connection-preview') {
     if (!connectionAnchorAvailable(interaction.source, document, ports)) return false;
+    return interaction.target.type === 'none' || connectionAnchorAvailable(interaction.target.anchor, document, ports);
+  }
+  if (interaction?.type === 'edge-reconnection') {
+    const edge = document.edges.find((candidate) => candidate.id === interaction.edgeId);
+    if (!edge) return false;
+    const fixedEndpoint = interaction.endpoint === 'source' ? edge.target : edge.source;
+    if (
+      fixedEndpoint.nodeId !== interaction.fixedAnchor.nodeId ||
+      fixedEndpoint.portId !== interaction.fixedAnchor.portId
+    ) {
+      return false;
+    }
+    if (!connectionAnchorAvailable(interaction.fixedAnchor, document, ports)) return false;
     return interaction.target.type === 'none' || connectionAnchorAvailable(interaction.target.anchor, document, ports);
   }
   if (interaction?.type !== 'node-drag') return true;
@@ -156,45 +174,95 @@ function acceptConnectionPreview(
   ports: PortSnapshot,
 ): ConnectionPreviewInteractionProjection {
   const { source, pointerWorldPoint: pointer, target } = value;
-  const anchor = (input: unknown, role: 'source' | 'target') => {
-    if (!isRecord(input)) throwInvalidProjectionStructure(role);
-    const { nodeId, portId, role: actualRole } = input;
-    const captured = { nodeId, ...(portId === undefined ? {} : { portId }), role: actualRole };
-    if (!isConnectionAnchor(captured)) throwInvalidProjectionStructure(role);
-    assertConnectionAnchorBaseline(captured, role, document, ports);
-    return Object.freeze(captured);
-  };
-  const acceptedSource = anchor(source, 'source');
+  const acceptedSource = acceptAnchor(source, 'source', 'source', document, ports);
   if (!isRecord(pointer) || !isRecord(target)) throwInvalidProjectionStructure('connection-preview');
   const point = ownGeometry(
     pointer as unknown as Point,
     capturePoint('pointerWorldPoint', pointer as unknown as Point),
   );
-  function acceptTarget(raw: Record<string, unknown>): ConnectionPreviewInteractionProjection['target'] {
-    const type = raw.type;
-    if (type === 'none') return { type };
-    if (type !== 'valid' && type !== 'invalid') throwInvalidProjectionStructure('target');
-    const accepted = anchor(raw.anchor, 'target');
-    const reason = type === 'invalid' ? raw.reason : undefined;
-    if (reason === undefined) return { type, anchor: accepted };
-    if (!isRecord(reason)) throwInvalidProjectionStructure('target.reason');
-    const { origin, code, message } = reason;
-    if (
-      (origin !== 'structure' && origin !== 'rule') ||
-      typeof code !== 'string' ||
-      !code.length ||
-      typeof message !== 'string' ||
-      !message.length
-    )
-      throwInvalidProjectionStructure('target.reason');
-    return { type: 'invalid', anchor: accepted, reason: Object.freeze({ origin, code, message }) };
-  }
   return Object.freeze({
     type: 'connection-preview',
     source: acceptedSource,
     pointerWorldPoint: point,
-    target: Object.freeze(acceptTarget(target)),
+    target: Object.freeze(acceptPreviewTarget(target, 'target', document, ports)),
   });
+}
+
+function acceptEdgeReconnection(
+  value: Record<string, unknown>,
+  document: CanvasSnapshot,
+  ports: PortSnapshot,
+): EdgeReconnectionInteractionProjection {
+  const { edgeId, endpoint, fixedAnchor, pointerWorldPoint: pointer, target } = value;
+  if (typeof edgeId !== 'string' || edgeId.length === 0) throwInvalidProjectionStructure('edgeId');
+  if (endpoint !== 'source' && endpoint !== 'target') throwInvalidProjectionStructure('endpoint');
+  const fixedRole: ConnectionAnchorRole = endpoint === 'source' ? 'target' : 'source';
+  const acceptedFixed = acceptAnchor(fixedAnchor, fixedRole, 'fixedAnchor', document, ports);
+  const edge = document.edges.find((candidate) => candidate.id === edgeId);
+  const fixedEndpoint = edge ? (fixedRole === 'source' ? edge.source : edge.target) : undefined;
+  if (
+    !edge ||
+    !fixedEndpoint ||
+    fixedEndpoint.nodeId !== acceptedFixed.nodeId ||
+    fixedEndpoint.portId !== acceptedFixed.portId
+  ) {
+    throw new RendererError('INTERACTION_OUT_OF_SYNC', 'Edge Reconnection Edge Baseline is unavailable.', {
+      issue: 'EDGE_RECONNECTION_UNAVAILABLE',
+    });
+  }
+  if (!isRecord(pointer) || !isRecord(target)) throwInvalidProjectionStructure('edge-reconnection');
+  const point = ownGeometry(
+    pointer as unknown as Point,
+    capturePoint('pointerWorldPoint', pointer as unknown as Point),
+  );
+  return Object.freeze({
+    type: 'edge-reconnection',
+    edgeId: createEdgeId(edgeId),
+    endpoint,
+    fixedAnchor: acceptedFixed,
+    pointerWorldPoint: point,
+    target: Object.freeze(acceptPreviewTarget(target, endpoint, document, ports)),
+  });
+}
+
+function acceptAnchor(
+  input: unknown,
+  role: ConnectionAnchorRole,
+  field: string,
+  document: CanvasSnapshot,
+  ports: PortSnapshot,
+): ConnectionAnchorIdentity {
+  if (!isRecord(input)) throwInvalidProjectionStructure(field);
+  const { nodeId, portId, role: actualRole } = input;
+  const captured = { nodeId, ...(portId === undefined ? {} : { portId }), role: actualRole };
+  if (!isConnectionAnchor(captured)) throwInvalidProjectionStructure(field);
+  assertConnectionAnchorBaseline(captured, role, document, ports);
+  return Object.freeze(captured);
+}
+
+function acceptPreviewTarget(
+  raw: Record<string, unknown>,
+  expectedRole: ConnectionAnchorRole,
+  document: CanvasSnapshot,
+  ports: PortSnapshot,
+): ConnectionPreviewTarget {
+  const type = raw.type;
+  if (type === 'none') return { type };
+  if (type !== 'valid' && type !== 'invalid') throwInvalidProjectionStructure('target');
+  const accepted = acceptAnchor(raw.anchor, expectedRole, 'target', document, ports);
+  const reason = type === 'invalid' ? raw.reason : undefined;
+  if (reason === undefined) return { type, anchor: accepted };
+  if (!isRecord(reason)) throwInvalidProjectionStructure('target.reason');
+  const { origin, code, message } = reason;
+  if (
+    (origin !== 'structure' && origin !== 'rule') ||
+    typeof code !== 'string' ||
+    !code.length ||
+    typeof message !== 'string' ||
+    !message.length
+  )
+    throwInvalidProjectionStructure('target.reason');
+  return { type: 'invalid', anchor: accepted, reason: Object.freeze({ origin, code, message }) };
 }
 
 function acceptBoxSelection(value: Record<string, unknown>): BoxSelectionInteractionProjection {

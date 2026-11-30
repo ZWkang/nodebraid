@@ -5,7 +5,7 @@ import type { SessionSnapshot } from '@nodebraid/session-api';
 
 import { readTargetMatrix } from './target-mapping';
 import { getNodePortGeometries, resolveEdgeEndpointPoint } from './port-geometry';
-import { distanceToEdge, type EdgeGeometries } from './edge-geometry';
+import { distanceToEdge, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
 
 /** @internal */
 export function hitTestProjection(
@@ -17,6 +17,7 @@ export function hitTestProjection(
   edgeHitTolerance: number,
   connectionAnchorHitTolerance: number,
   edgeGeometries?: EdgeGeometries,
+  includeEdgeEndpoints = true,
 ): HitResult | null {
   validateScreenPoint(point);
   readTargetMatrix(target, 'TARGET_UNAVAILABLE');
@@ -27,6 +28,8 @@ export function hitTestProjection(
     x: (point.x - viewport.x) / viewport.zoom,
     y: (point.y - viewport.y) / viewport.zoom,
   };
+  let bestHandleHit: HitResult | undefined;
+  let bestHandleDistance = Number.POSITIVE_INFINITY;
   for (let index = documentSnapshot.nodes.length - 1; index >= 0; index -= 1) {
     const node = documentSnapshot.nodes[index];
     if (!node?.size || node.size.width <= 0 || node.size.height <= 0) continue;
@@ -38,14 +41,16 @@ export function hitTestProjection(
         x: geometry.worldPoint.x * viewport.zoom + viewport.x,
         y: geometry.worldPoint.y * viewport.zoom + viewport.y,
       };
-      if (Math.hypot(point.x - portScreenPoint.x, point.y - portScreenPoint.y) <= connectionAnchorHitTolerance) {
-        return {
+      const distance = Math.hypot(point.x - portScreenPoint.x, point.y - portScreenPoint.y);
+      if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
+        bestHandleHit = {
           type: 'port',
           nodeId: geometry.nodeId,
           portId: geometry.portId,
           role: geometry.role,
           worldPoint,
         };
+        bestHandleDistance = distance;
       }
     }
     if (portGeometries.length > 0) continue;
@@ -58,11 +63,35 @@ export function hitTestProjection(
         x: anchorWorldPoint.x * viewport.zoom + viewport.x,
         y: anchorWorldPoint.y * viewport.zoom + viewport.y,
       };
-      if (Math.hypot(point.x - anchorScreenPoint.x, point.y - anchorScreenPoint.y) <= connectionAnchorHitTolerance) {
-        return { type: 'connection-anchor', nodeId: node.id, role, worldPoint };
+      const distance = Math.hypot(point.x - anchorScreenPoint.x, point.y - anchorScreenPoint.y);
+      if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
+        bestHandleHit = { type: 'connection-anchor', nodeId: node.id, role, worldPoint };
+        bestHandleDistance = distance;
       }
     }
   }
+  if (includeEdgeEndpoints && sessionSnapshot.selection.edgeIds.length > 0) {
+    const selectedEdges = new Set<string>(sessionSnapshot.selection.edgeIds);
+    const nodesById = edgeGeometries ? undefined : new Map(documentSnapshot.nodes.map((node) => [node.id, node]));
+    for (let index = documentSnapshot.edges.length - 1; index >= 0; index -= 1) {
+      const edge = documentSnapshot.edges[index];
+      if (!edge || !selectedEdges.has(edge.id)) continue;
+      const handles = resolveEdgeEndpointHandles(edge, nodesById ?? new Map(), portSnapshot, edgeGeometries);
+      for (const endpoint of ['target', 'source'] as const) {
+        const handlePoint = endpoint === 'source' ? handles.source : handles.target;
+        const handleScreenPoint = {
+          x: handlePoint.x * viewport.zoom + viewport.x,
+          y: handlePoint.y * viewport.zoom + viewport.y,
+        };
+        const distance = Math.hypot(point.x - handleScreenPoint.x, point.y - handleScreenPoint.y);
+        if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
+          bestHandleHit = { type: 'edge-endpoint', edgeId: edge.id, endpoint, worldPoint };
+          bestHandleDistance = distance;
+        }
+      }
+    }
+  }
+  if (bestHandleHit) return bestHandleHit;
   for (let index = documentSnapshot.nodes.length - 1; index >= 0; index -= 1) {
     const node = documentSnapshot.nodes[index];
     if (!node?.size) continue;

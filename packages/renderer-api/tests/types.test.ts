@@ -3,7 +3,14 @@ import { test } from 'bun:test';
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 
-import type { CanvasRenderer, InputDisposition, RendererDocumentUpdate, RendererFactory, RendererInput } from '../src';
+import type {
+  CanvasRenderer,
+  HitResult,
+  InputDisposition,
+  RendererDocumentUpdate,
+  RendererFactory,
+  RendererInput,
+} from '../src';
 
 test('keeps Renderer construction and updates strongly typed', () => {
   const verifyTypes = (
@@ -18,6 +25,11 @@ test('keeps Renderer construction and updates strongly typed', () => {
     const interaction: InteractionProjection = { type: 'node-drag', nodes: [] };
     renderer.updateInteraction(interaction);
     renderer.updateInteraction(null);
+    const hit: HitResult | null = renderer.hitTest({ x: 0, y: 0 });
+    if (hit?.type === 'edge-endpoint') {
+      const endpoint: 'source' | 'target' = hit.endpoint;
+      void endpoint;
+    }
     const created: CanvasRenderer | PromiseLike<CanvasRenderer> = factory({ target: 'surface' });
     renderer.subscribeInput(
       (received): InputDisposition | void => {

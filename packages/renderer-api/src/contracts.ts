@@ -68,6 +68,12 @@ export type HitResult =
   | { readonly type: 'node'; readonly nodeId: NodeId; readonly worldPoint: Point }
   | { readonly type: 'edge'; readonly edgeId: EdgeId; readonly worldPoint: Point }
   | {
+      readonly type: 'edge-endpoint';
+      readonly edgeId: EdgeId;
+      readonly endpoint: 'source' | 'target';
+      readonly worldPoint: Point;
+    }
+  | {
       readonly type: 'port';
       readonly nodeId: NodeId;
       readonly portId: string;

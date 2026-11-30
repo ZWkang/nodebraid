@@ -636,6 +636,214 @@ async function remoteDegenerateArrow(kind: PathKind) {
   });
 }
 
+async function edgeReconnectionHandlesAndPreview() {
+  for (const kind of ['orthogonal', 'bezier'] as const) {
+    await withFixture(kind, ({ target, kernel, renderer }) => {
+      check(
+        target.querySelectorAll('[data-nodebraid-edge-endpoint-edge-id]').length === 0,
+        'Unselected Edge must not project endpoint reconnect handles.',
+      );
+      renderer.updateSession({ selection: { nodeIds: [], edgeIds: [readableId] }, viewport: { x: 0, y: 0, zoom: 1 } });
+      const sourceHandle = target.querySelector<SVGCircleElement>(
+        '[data-nodebraid-edge-endpoint-edge-id="readable-edge"][data-nodebraid-edge-endpoint="source"]',
+      );
+      const targetHandle = target.querySelector<SVGCircleElement>(
+        '[data-nodebraid-edge-endpoint-edge-id="readable-edge"][data-nodebraid-edge-endpoint="target"]',
+      );
+      check(sourceHandle && targetHandle, 'Selected Edge must project source and target reconnect handles.');
+      const sx = Number(sourceHandle.getAttribute('cx'));
+      const sy = Number(sourceHandle.getAttribute('cy'));
+      const tx = Number(targetHandle.getAttribute('cx'));
+      const ty = Number(targetHandle.getAttribute('cy'));
+      check([sx, sy, tx, ty].every(Number.isFinite), 'Reconnect handle coordinates must be finite.');
+      const sourceHit = renderer.hitTest({ x: sx, y: sy });
+      check(
+        sourceHit?.type === 'edge-endpoint' && sourceHit.edgeId === readableId && sourceHit.endpoint === 'source',
+        'Hit Test at source handle must return edge-endpoint source.',
+      );
+      const targetHit = renderer.hitTest({ x: tx, y: ty });
+      check(
+        targetHit?.type === 'edge-endpoint' && targetHit.edgeId === readableId && targetHit.endpoint === 'target',
+        'Hit Test at target handle must return edge-endpoint target.',
+      );
+      // Exact source Connection Anchor center must still win over selected Edge handle, even at low zoom!
+      for (const zoom of [1, 0.25]) {
+        renderer.updateSession({ selection: { nodeIds: [], edgeIds: [readableId] }, viewport: { x: 0, y: 0, zoom } });
+        const anchorHit = renderer.hitTest({ x: 100 * zoom, y: 60 * zoom });
+        check(
+          anchorHit?.type === 'connection-anchor' && anchorHit.nodeId === sourceId && anchorHit.role === 'source',
+          'Exact source Connection Anchor center must retain priority over selected Edge handle at zoom ' + zoom,
+        );
+        const handleHit = renderer.hitTest({ x: sx * zoom, y: sy * zoom });
+        check(
+          handleHit?.type === 'edge-endpoint' && handleHit.edgeId === readableId && handleHit.endpoint === 'source',
+          'Exact Edge handle center must remain hittable at zoom ' + zoom,
+        );
+      }
+      renderer.updateSession({ selection: { nodeIds: [], edgeIds: [readableId] }, viewport: { x: 0, y: 0, zoom: 1 } });
+      assertPathHit(renderer, edgePath(target));
+
+      // Reconnecting target end: preview starts at fixed source and ends at pointer; handles hidden; original edge marked.
+      renderer.updateInteraction({
+        type: 'edge-reconnection',
+        edgeId: readableId,
+        endpoint: 'target',
+        fixedAnchor: { nodeId: sourceId, role: 'source' },
+        pointerWorldPoint: { x: 240, y: 110 },
+        target: { type: 'none' },
+      });
+      check(
+        edgeElement(target).getAttribute('data-nodebraid-reconnecting') === 'true',
+        'Reconnecting Edge must be marked with data-nodebraid-reconnecting.',
+      );
+      check(
+        target.querySelectorAll('[data-nodebraid-edge-endpoint-edge-id]').length === 0,
+        'Endpoint handles must hide during active reconnection preview.',
+      );
+      const targetPreview = target.querySelector<SVGGElement>('[data-nodebraid-connection-preview]');
+      check(
+        targetPreview?.getAttribute('data-nodebraid-connection-target') === 'none',
+        'Reconnection preview must reuse connection-preview target state.',
+      );
+      const targetPreviewPath = targetPreview?.querySelector<SVGPathElement>('[data-nodebraid-edge-path]');
+      check(targetPreviewPath, 'Reconnection preview must render routed path.');
+      const targetPreviewStart = targetPreviewPath.getPointAtLength(0);
+      const targetPreviewEnd = targetPreviewPath.getPointAtLength(targetPreviewPath.getTotalLength());
+      check(
+        Math.abs(targetPreviewStart.x - 100) < 0.01 &&
+          Math.abs(targetPreviewStart.y - 60) < 0.01 &&
+          Math.abs(targetPreviewEnd.x - 240) < 0.01 &&
+          Math.abs(targetPreviewEnd.y - 110) < 0.01,
+        'Target-end reconnection preview must span from fixed source to pointer.',
+      );
+
+      // Reconnecting source end: preview starts at pointer and ends at fixed target (300, 180) with arrow at fixed target!
+      let pointReads = 0;
+      const singleReadPoint = {
+        get x() {
+          pointReads += 1;
+          return 140;
+        },
+        y: 220,
+      };
+      renderer.updateInteraction({
+        type: 'edge-reconnection',
+        edgeId: readableId,
+        endpoint: 'source',
+        fixedAnchor: { nodeId: targetId, role: 'target' },
+        pointerWorldPoint: singleReadPoint,
+        target: { type: 'none' },
+      });
+      check(pointReads === 1, 'Edge reconnection pointerWorldPoint must be captured once.');
+      const sourcePreviewPath = target.querySelector<SVGPathElement>(
+        '[data-nodebraid-connection-preview] [data-nodebraid-edge-path]',
+      );
+      check(sourcePreviewPath, 'Source-end reconnection preview must render routed path.');
+      const srcStart = sourcePreviewPath.getPointAtLength(0);
+      const srcEnd = sourcePreviewPath.getPointAtLength(sourcePreviewPath.getTotalLength());
+      check(
+        Math.abs(srcStart.x - 140) < 0.01 &&
+          Math.abs(srcStart.y - 220) < 0.01 &&
+          Math.abs(srcEnd.x - 300) < 0.01 &&
+          Math.abs(srcEnd.y - 180) < 0.01,
+        'Source-end reconnection preview must span from pointer to fixed target.',
+      );
+
+      // Validation errors preserve live DOM
+      const liveDom = target.innerHTML;
+      const badRole = thrownBy(() =>
+        renderer.updateInteraction({
+          type: 'edge-reconnection',
+          edgeId: readableId,
+          endpoint: 'target',
+          fixedAnchor: { nodeId: sourceId, role: 'target' },
+          pointerWorldPoint: { x: 200, y: 100 },
+          target: { type: 'none' },
+        }),
+      );
+      check(
+        badRole instanceof Error && 'code' in badRole && badRole.code === 'INVALID_INTERACTION_PROJECTION',
+        'Mismatched fixedAnchor role must fail with INVALID_INTERACTION_PROJECTION.',
+      );
+      const missingEdge = thrownBy(() =>
+        renderer.updateInteraction({
+          type: 'edge-reconnection',
+          edgeId: edgeId('missing'),
+          endpoint: 'target',
+          fixedAnchor: { nodeId: sourceId, role: 'source' },
+          pointerWorldPoint: { x: 200, y: 100 },
+          target: { type: 'none' },
+        }),
+      );
+      check(
+        missingEdge instanceof Error && 'code' in missingEdge && missingEdge.code === 'INTERACTION_OUT_OF_SYNC',
+        'Missing reconnection edge baseline must fail with INTERACTION_OUT_OF_SYNC.',
+      );
+      check(target.innerHTML === liveDom, 'Rejected reconnection projection must preserve accepted DOM.');
+
+      // Clearing preview restores handles and clears reconnecting attribute
+      renderer.updateInteraction(null);
+      check(
+        edgeElement(target).getAttribute('data-nodebraid-reconnecting') === null,
+        'Clearing reconnection must remove data-nodebraid-reconnecting.',
+      );
+      check(
+        target.querySelectorAll('[data-nodebraid-edge-endpoint-edge-id="readable-edge"]').length === 2,
+        'Clearing reconnection must restore selected Edge endpoint handles.',
+      );
+      // During box-selection, endpoint handles are hidden visually AND excluded from hitTest.
+      renderer.updateInteraction({ type: 'box-selection', rect: { x: 0, y: 0, width: 120, height: 120 } });
+      check(
+        target.querySelectorAll('[data-nodebraid-edge-endpoint-edge-id]').length === 0,
+        'Endpoint handles must hide during box-selection.',
+      );
+      const handleHitDuringBox = renderer.hitTest({ x: sx, y: sy });
+      check(
+        handleHitDuringBox?.type !== 'edge-endpoint',
+        'Hit Test must not return edge-endpoint while handles are hidden during box-selection.',
+      );
+      renderer.updateInteraction(null);
+      check(kernel.read().snapshot.revision === 1, 'Previewing reconnection must not mutate Document.');
+    });
+  }
+  // Multi-port low-zoom regression: exact center of an earlier Port must beat both a farther sibling Port and an attached selected Edge handle.
+  await withFixture('orthogonal', ({ target, kernel, renderer }) => {
+    const commit = replaceEdge(kernel, {
+      source: { nodeId: sourceId, portId: 'output-a' },
+      target: { nodeId: targetId, portId: 'input' },
+    });
+    const ports = {
+      documentRevision: kernel.read().snapshot.revision,
+      generation: 1,
+      nodes: [
+        {
+          nodeId: sourceId,
+          ports: [
+            { id: 'output-a', role: 'source' as const },
+            { id: 'output-b', role: 'source' as const },
+          ],
+        },
+        { nodeId: targetId, ports: [{ id: 'input', role: 'target' as const }] },
+      ],
+    };
+    renderer.updateDocument({ type: 'commit', commit, ports });
+    const zoom = 0.25;
+    renderer.updateSession({ selection: { nodeIds: [], edgeIds: [readableId] }, viewport: { x: 0, y: 0, zoom } });
+    const portA = target.querySelector<SVGCircleElement>(
+      '[data-nodebraid-port-node-id="edge-source"][data-nodebraid-port-id="output-a"]',
+    );
+    check(portA, 'Expected output-a Port projection.');
+    const px = Number(portA.getAttribute('cx')) * zoom;
+    const py = Number(portA.getAttribute('cy')) * zoom;
+    const hit = renderer.hitTest({ x: px, y: py });
+    check(
+      hit?.type === 'port' && hit.nodeId === sourceId && hit.portId === 'output-a' && hit.role === 'source',
+      'Exact center of earlier sibling Port must win over farther sibling Port and selected Edge handle at low zoom: ' +
+        JSON.stringify(hit),
+    );
+  });
+}
+
 export async function runEdgePresentationCases(): Promise<readonly string[]> {
   const passed: string[] = [];
   for (const kind of ['orthogonal', 'bezier'] as const) {
@@ -692,5 +900,7 @@ export async function runEdgePresentationCases(): Promise<readonly string[]> {
     await remoteDegenerateArrow(kind);
     passed.push(kind + '-remote-degenerate-arrow');
   }
+  await edgeReconnectionHandlesAndPreview();
+  passed.push('edge-reconnection-handles-and-preview');
   return passed;
 }

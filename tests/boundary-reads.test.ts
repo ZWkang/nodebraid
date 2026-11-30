@@ -5,15 +5,16 @@ import { createWorldRect } from '@nodebraid/interaction-api';
 import { createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
 import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@nodebraid/layout-api';
 import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
-import { commandPlugin, defineCommand } from '@nodebraid/plugin-command';
+import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
 import {
   defineInteractionShortcut,
   gridSnapService,
   interactionPlugin,
+  reconnectEdgeCommand,
   type GridSnapService,
 } from '@nodebraid/plugin-interaction';
-import { kernelPlugin } from '@nodebraid/plugin-kernel';
+import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { createLayoutPlugin } from '@nodebraid/plugin-layout';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
@@ -213,6 +214,56 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
           ) as never,
         ),
       ),
+  ],
+  [
+    'reconnectEdgeCommand',
+    async (t) => {
+      const c = nodeId('c');
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let commands!: CommandService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(commandPlugin),
+        host.install(sessionPlugin),
+        host.install(createRendererPlugin(() => scanRenderer())),
+        host.install(interactionPlugin),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService },
+            setup({ services }) {
+              kernel = services.kernel;
+              commands = services.commands;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+          tx.nodes.add(node(c));
+          tx.edges.add(edge());
+        });
+        await commands.execute(
+          reconnectEdgeCommand,
+          t(
+            {
+              edgeId: ab,
+              baseSource: { nodeId: a },
+              baseTarget: { nodeId: b },
+              source: { nodeId: a, role: 'source' as const },
+              target: { nodeId: c, role: 'target' as const },
+            },
+            'reconnect',
+          ),
+        );
+      } finally {
+        await host.dispose();
+      }
+    },
   ],
   [
     'gridSnapService.set',
