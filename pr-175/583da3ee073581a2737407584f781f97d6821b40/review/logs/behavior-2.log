@@ -1,0 +1,199 @@
+=== GREEN 1: Inverse of RED 1 (local-check without codex on PATH, gh stub exits 0) ===
+Local agent workflow verified (executor: local; state dir: /Users/zhou/.codex/local-workflows/nodebraid); no hosted API workflow is active in this checkout.
+
+=== GREEN 2: bun run agents:check ===
+$ bun run scripts/check-agent-workflows.ts
+Local agent workflow sources verified; no hosted API workflow is active in this checkout.
+
+=== GREEN 3: bun run agents:local-check (default, antigravity, codex) ===
+$ bun run scripts/check-agent-workflows.ts --local
+Local agent workflow verified (executor: local; state dir: /Users/zhou/.codex/local-workflows/nodebraid); no hosted API workflow is active in this checkout.
+$ bun run scripts/check-agent-workflows.ts --local --executor antigravity
+Local agent workflow verified (executor: antigravity; state dir: /Users/zhou/.codex/local-workflows/nodebraid); no hosted API workflow is active in this checkout.
+$ bun run scripts/check-agent-workflows.ts --local --executor codex
+Local agent workflow verified (executor: codex; state dir: /Users/zhou/.codex/local-workflows/nodebraid); no hosted API workflow is active in this checkout.
+
+=== GREEN 4: bun run agents:typecheck ===
+$ tsgo --noEmit -p tsconfig.agents.json
+
+=== GREEN 5: targeted bun test ===
+bun test v1.4.2 (744846f84)
+
+tests/defect-scan.test.ts:
+(pass) the first investigation records a full snapshot instead of inventing a prior scan [1.46ms]
+(pass) the next investigation covers changes since the last successful scan [0.42ms]
+(pass) the CLI pins a clean main snapshot and rejects uncommitted source changes [195.58ms]
+
+tests/agent-workflow-check.test.ts:
+(pass) resolveAgentStateDir honors NODEBRAID_AGENT_STATE_DIR, then CODEX_HOME, then ~/.codex fallback [0.41ms]
+(pass) parseWorkflowCheckArgs parses valid flags and rejects invalid executor or flag combinations [0.11ms]
+(pass) resolveWorkflowExecutor prefers explicit value, else detects CODEX_THREAD_ID, else defaults to local [0.03ms]
+(pass) checkAgentWorkflows rejects executor override when local mode is disabled [0.29ms]
+(pass) repo check passes on the repository without local auth and rejects missing files or hosted API workflows [84.53ms]
+(pass) local check rejects CODEX_API_KEY and OPENAI_API_KEY before invoking any CLI [1.73ms]
+(pass) default local and antigravity modes verify gh auth status without requiring codex [3.14ms]
+(pass) codex mode (explicit or via CODEX_THREAD_ID) verifies codex login status [3.72ms]
+(pass) CLI supports default local check without codex, explicit codex check, and never leaks auth tokens [610.31ms]
+
+tests/agent-issue.test.ts:
+(pass) accepts an issue number without interpreting command or expression input [0.19ms]
+(pass) allows confirmed bugs and approved specifications to enter autonomous delivery [0.75ms]
+(pass) rejects a different issue and closed work [0.04ms]
+(pass) does not turn untriaged reports or unresolved design questions into coding tasks [0.05ms]
+
+tests/pr-feedback.test.ts:
+(pass) local evidence comments do not trigger themselves, while later edits still enter the queue [0.07ms]
+(pass) only a verified current PR head is ready for human review [1.69ms]
+(pass) stacked PRs retain feedback maintenance and integration branches can deliver to main [0.06ms]
+(pass) the same failed check requests one repair; a rerun or new head requests new work [0.04ms]
+(pass) addressed review feedback is not repeated, but edits and design questions remain actionable [0.05ms]
+(pass) green CI does not dismiss a human change request or ignore a conflicting base [0.03ms]
+(pass) a handoff cannot omit feedback, invent dispositions, or claim a different request [0.47ms]
+(pass) CI result order does not cause duplicate repair dispatches [2.33ms]
+(pass) an unresolved thread must be revalidated at the new head before automatic resolution [0.24ms]
+(pass) removing opt-in or switching to draft excludes even otherwise actionable feedback [0.03ms]
+(pass) a receipt from another PR or an old head cannot hide current feedback [0.02ms]
+(pass) an incomplete resolved thread cannot hide a newer reply on its next page [0.03ms]
+
+ 28 pass
+ 0 fail
+ 113 expect() calls
+Ran 28 tests across 4 files. [931.00ms]
+
+=== GREEN 6: oxlint on touched code files + repo lint + format:check + git diff --check ===
+Found 0 warnings and 0 errors.
+Finished in 19ms on 2 files with 96 rules using 12 threads.
+$ oxlint .
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/src/diagnostic-value.ts:58:22]
+ 57 |       if (Array.isArray(value)) {
+ 58 |         const copy = new Array<DiagnosticValue>(value.length);
+    :                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 59 |         for (let index = 0; index < value.length; index += 1) {
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/tests/index.test.ts:71:20]
+ 70 |     let reads = 0;
+ 71 |     const values = new Array<number>(1);
+    :                    ^^^^^^^^^^^^^^^^^^^^
+ 72 |     const owner = ownership === 'own' ? values : Object.create(Array.prototype);
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/tests/index.test.ts:97:18]
+ 96 | test('Diagnostic arrays validate inherited elements instead of replacing them with holes', () => {
+ 97 |   const values = new Array<number>(1);
+    :                  ^^^^^^^^^^^^^^^^^^^^
+ 98 |   Object.setPrototypeOf(values, Object.create(Array.prototype, { 0: { value: Number.NaN } }));
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+     ,-[packages/diagnostics/tests/index.test.ts:107:18]
+ 106 |   const inherited = { count: 2 };
+ 107 |   const values = new Array<{ count: number }>(2);
+     :                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 108 |   Object.setPrototypeOf(values, Object.create(Array.prototype, { 0: { value: inherited } }));
+     `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+     ,-[packages/plugin-interaction/tests/delete-selection-command.test.ts:962:41]
+ 961 |         let reads = 0;
+ 962 |         const bad = mode === 'sparse' ? new Array(1) : [undefined];
+     :                                         ^^^^^^^^^^^^
+ 963 |         const ids =
+     `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/runtime-cordis/tests/diagnostic-cleanup.test.ts:53:30]
+ 52 |   const original = new AggregateError([], 'sparse cleanup');
+ 53 |   const members: unknown[] = new Array(3);
+    :                              ^^^^^^^^^^^^
+ 54 |   Object.setPrototypeOf(members, Object.create(Array.prototype, { 1: { value: leaf } }));
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! eslint(no-unsafe-finally): Unsafe `finally` block.
+     ,-[examples/app/browser-tests/clipboard.browser.ts:256:30]
+ 255 |   }
+ 256 |   if (failures.length === 1) throw failures[0];
+     :                              ^^^^^^^^^^^^^^^^^^
+ 257 |   if (failures.length > 1) throw new AggregateError(failures, 'Clipboard browser scenario and cleanup failed.');
+     `----
+  help: Control flow inside `try` or `catch` blocks will be overwritten by this statement.
+
+  ! eslint(no-unsafe-finally): Unsafe `finally` block.
+     ,-[examples/app/browser-tests/clipboard.browser.ts:257:28]
+ 256 |   if (failures.length === 1) throw failures[0];
+ 257 |   if (failures.length > 1) throw new AggregateError(failures, 'Clipboard browser scenario and cleanup failed.');
+     :                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 258 | }
+     `----
+  help: Control flow inside `try` or `catch` blocks will be overwritten by this statement.
+
+  ! unicorn(no-thenable): Do not add `then` to an object.
+     ,-[packages/plugin-interaction/tests/create-edge-input-values.test.ts:194:20]
+ 193 |   Promise.resolve({ type: 'allow' }),
+ 194 |   { type: 'allow', then() {} },
+     :                    ^^^^
+ 195 |   { type: 'deny', reason: { code: '', message: 'denied' } },
+     `----
+  help: If an object is defined as 'thenable', once it's accidentally used in an await expression, it may cause problems
+
+  ! eslint(no-unsafe-optional-chaining): Unsafe usage of optional chaining
+     ,-[packages/runtime-cordis/tests/diagnostic-input-values.test.ts:361:13]
+ 360 |     expect(harness.faults).toHaveLength(1);
+ 361 |     expect((harness.faults[0]?.error as AggregateError).errors[0]).toBe(original);
+     :             ^^^^^^^^^^^^^^^^^^^^^^^^
+ 362 |     expect(harness.faults[0]?.event.attributes).toEqual({
+     `----
+  help: If this short-circuits with 'undefined' the evaluation will throw TypeError
+
+  ! eslint(no-unsafe-optional-chaining): Unsafe usage of optional chaining
+     ,-[packages/runtime-cordis/tests/diagnostic-input-values.test.ts:389:15]
+ 388 |       expect(harness.faults).toHaveLength(1);
+ 389 |       expect((harness.faults[0]?.error as AggregateError).errors).toEqual([original, marker]);
+     :               ^^^^^^^^^^^^^^^^^^^^^^^^
+ 390 |       expect(harness.faults[0]?.event.attributes).toEqual({
+     `----
+  help: If this short-circuits with 'undefined' the evaluation will throw TypeError
+
+  ! unicorn(no-useless-spread): Using a spread operator here creates a new array unnecessarily.
+    ,-[packages/plugin-interaction/src/connection-feedback.ts:52:33]
+ 51 |         snapshot = pending.shift()!;
+ 52 |         for (const listener of [...listeners]) {
+    :                                 ^^^
+ 53 |           if (!listeners.has(listener)) continue;
+    `----
+  help: `for…of` can iterate over iterable, it's unnecessary to convert to an array.
+
+  ! eslint(require-yield): This generator function does not have `yield`
+     ,-[packages/plugin-session/tests/input-values.test.ts:105:14]
+ 104 |         Object.defineProperty(ids, Symbol.iterator, {
+ 105 | ,->       value: function* () {
+ 106 | |           iteratorCalls++;
+ 107 | `->       },
+ 108 |         });
+     `----
+  help: Add a `yield` expression inside the generator body, or convert it to a regular function if iteration behavior is not needed.
+
+  ! unicorn(no-thenable): Do not add `then` to an object.
+     ,-[packages/kernel/tests/commit-preparation.test.ts:111:17]
+ 110 |           return {
+ 111 |             get then() {
+     :                 ^^^^
+ 112 |               reenter();
+     `----
+  help: If an object is defined as 'thenable', once it's accidentally used in an await expression, it may cause problems
+
+Found 14 warnings and 0 errors.
+Finished in 25ms on 412 files with 96 rules using 12 threads.
+$ prettier --check --ignore-unknown .
+Checking formatting...
+All matched files use Prettier code style!

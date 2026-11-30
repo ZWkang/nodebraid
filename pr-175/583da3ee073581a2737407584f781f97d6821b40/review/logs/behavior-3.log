@@ -1,0 +1,37 @@
+=== FIX RED: bun test tests/agent-workflow-check.test.ts ===
+bun test v1.4.2 (744846f84)
+
+tests/agent-workflow-check.test.ts:
+(pass) resolveAgentStateDir honors NODEBRAID_AGENT_STATE_DIR, then CODEX_HOME, then ~/.codex fallback [1.46ms]
+(pass) parseWorkflowCheckArgs parses valid flags and rejects invalid executor or flag combinations [3.99ms]
+(pass) resolveWorkflowExecutor prefers explicit value, else detects CODEX_THREAD_ID, else defaults to local [0.12ms]
+(pass) checkAgentWorkflows rejects executor override when local mode is disabled [1.68ms]
+112 |       rootDir: resolve('.'),
+113 |       local: false,
+114 |       env: { OPENAI_API_KEY: 'sk-ignored-in-ci-check' },
+115 |       runCommand,
+116 |     }),
+117 |   ).resolves.toEqual({ mode: 'repo' });
+                   ^
+error: expect(received).toEqual(expected)
+
+  {
+    "mode": "repo",
++   "stateDir": "/Users/zhou/.codex/local-workflows/nodebraid",
+  }
+
+- Expected  - 0
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-174-Workflow-Migration-Implementer-self-ed9391df/tests/agent-workflow-check.test.ts:117:14)
+(fail) repo check passes on the repository without local auth and rejects missing files or hosted API workflows [19.70ms]
+(pass) local check rejects CODEX_API_KEY and OPENAI_API_KEY before invoking any CLI [2.68ms]
+(pass) default local and antigravity modes verify gh auth status without requiring codex [2.20ms]
+(pass) codex mode (explicit or via CODEX_THREAD_ID) verifies codex login status [1.43ms]
+(pass) CLI supports default local check without codex, explicit codex check, and never leaks auth tokens [2645.42ms]
+
+ 8 pass
+ 1 fail
+ 48 expect() calls
+Ran 9 tests across 1 file. [2.74s]
+EXIT_CODE=1

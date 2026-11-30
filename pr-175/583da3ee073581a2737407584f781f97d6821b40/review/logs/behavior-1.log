@@ -1,0 +1,37 @@
+=== RED 1: Current scripts/check-agent-workflows.ts --local without codex on PATH (gh stub exits 0) ===
+65 | 
+66 | if (process.argv.includes('--local')) {
+67 |   if (process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY) {
+68 |     throw new Error('API-key environment variables are set; local workflow requires ChatGPT authentication.');
+69 |   }
+70 |   const result = spawnSync('codex', ['login', 'status'], { encoding: 'utf8' });
+                      ^
+error: Executable not found in $PATH: "codex"
+      path: "codex",
+     errno: -2,
+   syscall: "spawnSync codex",
+ spawnargs: [ "login", "status" ],
+      code: "ENOENT"
+
+      at spawnSync (node:child_process:252:22)
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-174-Workflow-Migration-Implementer-self-ed9391df/scripts/check-agent-workflows.ts:70:18
+
+Bun v1.4.2 (macOS arm64)
+EXIT_CODE=1
+
+=== RED 2: bun test tests/agent-workflow-check.test.ts ===
+bun test v1.4.2 (744846f84)
+
+tests/agent-workflow-check.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+SyntaxError: Export named 'checkAgentWorkflows' not found in module '/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-174-Workflow-Migration-Implementer-self-ed9391df/scripts/check-agent-workflows.ts'.
+-------------------------------
+
+
+ 0 pass
+ 1 fail
+ 1 error
+Ran 1 test across 1 file. [11.00ms]
+EXIT_CODE=1
