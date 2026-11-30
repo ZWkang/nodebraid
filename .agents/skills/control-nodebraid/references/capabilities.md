@@ -97,13 +97,13 @@ bun run check:affected --plan      # 仅展示范围，可与 --base 组合
 
 保存实际命令、退出码、相关日志，以及操作前后指标、DOM 或截图；一次 ready、页面截图或命令启动不等于能力通过。浏览器 console / Runtime 错误保留原始失败信息。定向验证只证明所执行的范围；完整工程验收仍使用 [根 scripts](../../../../package.json) 的 `bun run check`。托管任务在定向检查与双轴 review 后由 `agents:run verify` 执行一次全量，不提前人工重复执行；新尝试仍真实运行，正式交付沿用 [本地 Agent 工作流](../../../../docs/agents/agentic-workflows.md) 的验证记录。
 
-### Document 文件保存与恢复
+### Document 文件保存、本地草稿与恢复
 
-- **Fixture**：Basic SVG 共用初始图；纯文件契约见 `packages/document/tests/`，History Baseline 见 `packages/plugin-history/tests/baseline.test.ts`。
-- **Reach**：`[aria-label="Export document"]`、`[aria-label="Import document"]` 和 `[aria-label="Document file"]`。
-- **Act**：编辑图，通过真实 Export 点击及 Chromium Browser 下载完成事件取得文件；重新打开页面后通过 `upload` 选择同一文件。
-- **Assert**：恢复完整图，History 为 `— / —`；后续 Duplicate 生成未占用 ID，Undo 只撤销新编辑。再次导出与原文件比较结构和应用业务数据。错误文件保持原图、History 与 Session，并显示实际失败。
-- **证据**：`document-files` preview 采集实际下载/上传与后续编辑；`examples/app/browser-tests/document.browser.ts` 验证版本、数据格式、坏图、业务 decoder 失败及已有 ID 的继续编辑。
+- **Fixture**：Basic SVG 共用初始图；纯文件契约见 `packages/document/tests/`，History Baseline 见 `packages/plugin-history/tests/baseline.test.ts`，本地草稿与 History Baseline 公共 seam 见 `examples/app/tests/local-draft.test.ts`。
+- **Reach**：`[aria-label="Export document"]`、`[aria-label="Import document"]`、`[aria-label="Document file"]` 与 `[aria-label="Reset example"]`。
+- **Act**：编辑图后自动写入同浏览器 `localStorage` 草稿，刷新验证自动恢复与继续编辑/撤销；点击 Reset example 清除草稿，再通过真实 Export/upload 验证完整文件导入。
+- **Assert**：刷新与文件导入均恢复完整图且 History 为 `— / —`；后续 Duplicate 生成未占用 ID，Undo 只撤销新编辑。草稿损坏或保存超限时显示错误并保留可用图与原草稿，草稿损坏时暂停自动保存，直到显式点击 Reset example 清除损坏草稿并恢复自动保存。
+- **证据**：`document-files` preview 采集刷新恢复草稿、重置与实际下载/上传；`examples/app/browser-tests/document.browser.ts` 验证文件失败、本地草稿刷新恢复、quota 保存失败、损坏草稿保留与 Reset example 恢复自动保存。
 
 ### 通用 Node 创建、自定义 SVG 与 data 编辑
 
