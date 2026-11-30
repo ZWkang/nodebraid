@@ -522,6 +522,64 @@ h1 {
   cursor: grab;
 }
 
+.canvas-minimap {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 10;
+  padding: 6px;
+  border: 1px solid #cfd6e4;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 8px 24px rgb(34 54 93 / 12%);
+  backdrop-filter: blur(6px);
+}
+
+.canvas-minimap-header {
+  margin-bottom: 4px;
+  color: #59657b;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.canvas-minimap-svg {
+  display: block;
+  border-radius: 6px;
+  background: #f4f6fb;
+  cursor: pointer;
+}
+
+.canvas-minimap-node {
+  fill: #cbd8ff;
+  stroke: #4263eb;
+  stroke-width: 1;
+}
+
+.canvas-minimap-node[data-minimap-selected='true'] {
+  fill: #4263eb;
+  stroke: #2448c6;
+  stroke-width: 1.5;
+}
+
+.canvas-minimap-viewport {
+  fill: rgb(66 99 235 / 12%);
+  stroke: #2448c6;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.canvas-minimap-empty {
+  fill: #63708a;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     color: #eef2ff;
@@ -586,6 +644,39 @@ h1 {
   .nodebraid-renderer-svg__box-selection {
     fill: rgb(138 164 255 / 14%);
     stroke: #8aa4ff;
+  }
+
+  .canvas-minimap {
+    border-color: #303a57;
+    background: rgb(17 24 43 / 92%);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 36%);
+  }
+
+  .canvas-minimap-header {
+    color: #a5afc3;
+  }
+
+  .canvas-minimap-svg {
+    background: #0b1020;
+  }
+
+  .canvas-minimap-node {
+    fill: #26365f;
+    stroke: #8aa4ff;
+  }
+
+  .canvas-minimap-node[data-minimap-selected='true'] {
+    fill: #8aa4ff;
+    stroke: #dfe7ff;
+  }
+
+  .canvas-minimap-viewport {
+    fill: rgb(138 164 255 / 16%);
+    stroke: #b7c6ff;
+  }
+
+  .canvas-minimap-empty {
+    fill: #a5afc3;
   }
 }
 
