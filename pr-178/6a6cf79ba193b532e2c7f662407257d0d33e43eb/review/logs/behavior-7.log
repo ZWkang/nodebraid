@@ -1,0 +1,244 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/node-search.test.ts:
+(pass) getNodeDisplayTitle matches canvas node rendering rules for label, null fallback, and empty label [0.44ms]
+(pass) searchNodesByTitle performs case-insensitive substring matching and sorts deterministically by canonical Node ID [2.65ms]
+(pass) centerViewportOnNode centers a Node in the target across positive, negative, and unsized coordinates while preserving zoom [0.27ms]
+(pass) locateNode updates Session Selection and Viewport without modifying Document or History, and search reflects renames and deletions [23.90ms]
+(pass) locateNode leaves Session Selection and Viewport unchanged when Viewport validation fails [2.96ms]
+
+ 5 pass
+ 0 fail
+ 38 expect() calls
+Ran 5 tests across 1 file. [109.00ms]
+$ bun run --cwd examples/app check
+$ bun run build && bun run typecheck:self && bun run test:browser:self
+$ bun run ../../scripts/build-workspaces.ts @nodebraid/examples
+[build] @nodebraid/diagnostics
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/kernel
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/runtime-cordis
+$ tsgo -p tsconfig.build.json
+[build] @nodebraid/plugin-command
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-kernel
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-history
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/session-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-session
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/adapter-react
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/canvas-fragment
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/port-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/interaction-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-api
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-node-editing
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-port
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-renderer
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-interaction
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-clipboard
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-duplicate-selection
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-layout
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/preset-basic
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/document
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/core
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-dagre
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-svg
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/examples
+$ vite build
+vite v8.2.2 building client environment for production...
+transforming...
+✓ 2214 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                              0.62 kB │ gzip:   0.34 kB
+dist/assets/geist-cyrillic-ext-wght-normal-DjL33-gN.woff2    7.42 kB
+dist/assets/geist-vietnamese-wght-normal-6IgcOCM7.woff2      8.00 kB
+dist/assets/geist-cyrillic-wght-normal-BEAKL7Jp.woff2       15.08 kB
+dist/assets/geist-latin-ext-wght-normal-DC-KSUi6.woff2      16.51 kB
+dist/assets/geist-latin-wght-normal-BgDaEnEv.woff2          29.40 kB
+dist/assets/index-D9eA_PXv.css                              42.14 kB │ gzip:   8.90 kB
+dist/assets/routes-CzE20Iwo.js                               0.56 kB │ gzip:   0.41 kB
+dist/assets/rolldown-runtime-CbXtAM7H.js                     0.58 kB │ gzip:   0.36 kB
+dist/assets/preload-helper-nlOK6TZ5.js                      35.01 kB │ gzip:  12.63 kB
+dist/assets/basic-svg-Ci1D1ir3.js                          308.14 kB │ gzip:  93.42 kB
+dist/assets/index-CE9tLTZT.js                              348.54 kB │ gzip: 113.54 kB
+
+✓ built in 353ms
+$ tsgo --noEmit -p tsconfig.json
+$ bun run ./browser-tests/basic-svg.browser.ts && bun run ./browser-tests/clipboard.browser.ts && bun run ./browser-tests/document.browser.ts && bun run ./browser-tests/node-authoring.browser.ts && bun run ./browser-tests/layout-direction.browser.ts && bun run ./browser-tests/align-distribute.browser.ts && bun run ./browser-tests/node-search.browser.ts
+Document file workflow passed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-166-Node-Search-Implementer-self-0936b49d/.tmp/document-browser-bzEtDa
+Node authoring workflow passed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-166-Node-Search-Implementer-self-0936b49d/.tmp/node-authoring-browser-HSHn2d
+Node search workflow passed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-166-Node-Search-Implementer-self-0936b49d/.tmp/node-search-browser-VEJ9Hx
+$ oxlint .
+
+  ! unicorn(no-useless-spread): Using a spread operator here creates a new array unnecessarily.
+    ,-[packages/plugin-interaction/src/connection-feedback.ts:52:33]
+ 51 |         snapshot = pending.shift()!;
+ 52 |         for (const listener of [...listeners]) {
+    :                                 ^^^
+ 53 |           if (!listeners.has(listener)) continue;
+    `----
+  help: `for…of` can iterate over iterable, it's unnecessary to convert to an array.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/tests/index.test.ts:71:20]
+ 70 |     let reads = 0;
+ 71 |     const values = new Array<number>(1);
+    :                    ^^^^^^^^^^^^^^^^^^^^
+ 72 |     const owner = ownership === 'own' ? values : Object.create(Array.prototype);
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/tests/index.test.ts:97:18]
+ 96 | test('Diagnostic arrays validate inherited elements instead of replacing them with holes', () => {
+ 97 |   const values = new Array<number>(1);
+    :                  ^^^^^^^^^^^^^^^^^^^^
+ 98 |   Object.setPrototypeOf(values, Object.create(Array.prototype, { 0: { value: Number.NaN } }));
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+     ,-[packages/diagnostics/tests/index.test.ts:107:18]
+ 106 |   const inherited = { count: 2 };
+ 107 |   const values = new Array<{ count: number }>(2);
+     :                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 108 |   Object.setPrototypeOf(values, Object.create(Array.prototype, { 0: { value: inherited } }));
+     `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+     ,-[packages/plugin-interaction/tests/delete-selection-command.test.ts:962:41]
+ 961 |         let reads = 0;
+ 962 |         const bad = mode === 'sparse' ? new Array(1) : [undefined];
+     :                                         ^^^^^^^^^^^^
+ 963 |         const ids =
+     `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-thenable): Do not add `then` to an object.
+     ,-[packages/plugin-interaction/tests/create-edge-input-values.test.ts:194:20]
+ 193 |   Promise.resolve({ type: 'allow' }),
+ 194 |   { type: 'allow', then() {} },
+     :                    ^^^^
+ 195 |   { type: 'deny', reason: { code: '', message: 'denied' } },
+     `----
+  help: If an object is defined as 'thenable', once it's accidentally used in an await expression, it may cause problems
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/src/diagnostic-value.ts:58:22]
+ 57 |       if (Array.isArray(value)) {
+ 58 |         const copy = new Array<DiagnosticValue>(value.length);
+    :                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 59 |         for (let index = 0; index < value.length; index += 1) {
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-thenable): Do not add `then` to an object.
+     ,-[packages/kernel/tests/commit-preparation.test.ts:111:17]
+ 110 |           return {
+ 111 |             get then() {
+     :                 ^^^^
+ 112 |               reenter();
+     `----
+  help: If an object is defined as 'thenable', once it's accidentally used in an await expression, it may cause problems
+
+  ! eslint(require-yield): This generator function does not have `yield`
+     ,-[packages/plugin-session/tests/input-values.test.ts:105:14]
+ 104 |         Object.defineProperty(ids, Symbol.iterator, {
+ 105 | ,->       value: function* () {
+ 106 | |           iteratorCalls++;
+ 107 | `->       },
+ 108 |         });
+     `----
+  help: Add a `yield` expression inside the generator body, or convert it to a regular function if iteration behavior is not needed.
+
+  ! eslint(no-unsafe-finally): Unsafe `finally` block.
+     ,-[examples/app/browser-tests/clipboard.browser.ts:256:30]
+ 255 |   }
+ 256 |   if (failures.length === 1) throw failures[0];
+     :                              ^^^^^^^^^^^^^^^^^^
+ 257 |   if (failures.length > 1) throw new AggregateError(failures, 'Clipboard browser scenario and cleanup failed.');
+     `----
+  help: Control flow inside `try` or `catch` blocks will be overwritten by this statement.
+
+  ! eslint(no-unsafe-finally): Unsafe `finally` block.
+     ,-[examples/app/browser-tests/clipboard.browser.ts:257:28]
+ 256 |   if (failures.length === 1) throw failures[0];
+ 257 |   if (failures.length > 1) throw new AggregateError(failures, 'Clipboard browser scenario and cleanup failed.');
+     :                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 258 | }
+     `----
+  help: Control flow inside `try` or `catch` blocks will be overwritten by this statement.
+
+  ! eslint(no-unsafe-optional-chaining): Unsafe usage of optional chaining
+     ,-[packages/runtime-cordis/tests/diagnostic-input-values.test.ts:361:13]
+ 360 |     expect(harness.faults).toHaveLength(1);
+ 361 |     expect((harness.faults[0]?.error as AggregateError).errors[0]).toBe(original);
+     :             ^^^^^^^^^^^^^^^^^^^^^^^^
+ 362 |     expect(harness.faults[0]?.event.attributes).toEqual({
+     `----
+  help: If this short-circuits with 'undefined' the evaluation will throw TypeError
+
+  ! eslint(no-unsafe-optional-chaining): Unsafe usage of optional chaining
+     ,-[packages/runtime-cordis/tests/diagnostic-input-values.test.ts:389:15]
+ 388 |       expect(harness.faults).toHaveLength(1);
+ 389 |       expect((harness.faults[0]?.error as AggregateError).errors).toEqual([original, marker]);
+     :               ^^^^^^^^^^^^^^^^^^^^^^^^
+ 390 |       expect(harness.faults[0]?.event.attributes).toEqual({
+     `----
+  help: If this short-circuits with 'undefined' the evaluation will throw TypeError
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/runtime-cordis/tests/diagnostic-cleanup.test.ts:53:30]
+ 52 |   const original = new AggregateError([], 'sparse cleanup');
+ 53 |   const members: unknown[] = new Array(3);
+    :                              ^^^^^^^^^^^^
+ 54 |   Object.setPrototypeOf(members, Object.create(Array.prototype, { 1: { value: leaf } }));
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+Found 14 warnings and 0 errors.
+Finished in 47ms on 425 files with 96 rules using 12 threads.
+$ prettier --check --ignore-unknown .
+Checking formatting...
+All matched files use Prettier code style!

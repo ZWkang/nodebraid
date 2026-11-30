@@ -1,0 +1,12 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/node-search.test.ts:
+(pass) getNodeDisplayTitle matches canvas node rendering rules for label, null fallback, and empty label [0.56ms]
+(pass) searchNodesByTitle performs case-insensitive substring matching and sorts deterministically by canonical Node ID [3.36ms]
+(pass) centerViewportOnNode centers a Node in the target while preserving zoom and normalizing negative zero [0.17ms]
+(pass) locateNode updates Session Selection and Viewport without modifying Document or History, and search reflects renames and deletions [23.62ms]
+
+ 4 pass
+ 0 fail
+ 31 expect() calls
+Ran 4 tests across 1 file. [97.00ms]

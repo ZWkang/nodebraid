@@ -1,0 +1,14 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/node-search.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+error: Cannot find module '../src/example-runtime/node-search' from '/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-166-Node-Search-Implementer-self-0936b49d/examples/app/tests/node-search.test.ts'
+-------------------------------
+
+
+ 0 pass
+ 1 fail
+ 1 error
+Ran 1 test across 1 file. [55.00ms]

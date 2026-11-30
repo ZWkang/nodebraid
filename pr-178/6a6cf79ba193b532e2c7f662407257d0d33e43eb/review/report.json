@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "06f19c2a643dbd243d59847e7363a1c05b003bec",
+    "expectedParent": "06f19c2a643dbd243d59847e7363a1c05b003bec",
+    "head": "6a6cf79ba193b532e2c7f662407257d0d33e43eb",
+    "tree": "69ef72a67dc59a8b42a966513d3d47fc6decbce9",
+    "patch": "bd879bd3336383f95770743b374ed24fe4cb43c47b83ee64bf604813777111e3",
+    "localHead": "6a6cf79ba193b532e2c7f662407257d0d33e43eb"
+  },
+  "task": {
+    "run": "20261130-issue-166-r2",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 166
+    },
+    "request": "Issue #166: spec: 按节点标题搜索并定位 (fixes + rebased onto main 8192a03)",
+    "plan": [
+      {
+        "id": "node-search-and-tests",
+        "blockedBy": [],
+        "acceptance": "Basic SVG sidebar provides locale-independent case-insensitive node title search, canonical ID ordering displaying title + ID, live rename/delete refresh, explicit zero-match state, and atomic Session-only viewport+selection locate preserving zoom without mutating Document or History; verified by unit/integration and Chromium browser tests."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "node-search-and-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check, feat/issue-166 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Merge to main, verify main push CI green, and close Issue #166."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "6a6cf79ba193b532e2c7f662407257d0d33e43eb",
+      "tree": "69ef72a67dc59a8b42a966513d3d47fc6decbce9",
+      "patch": "bd879bd3336383f95770743b374ed24fe4cb43c47b83ee64bf604813777111e3",
+      "report": "Standards re-review after rebase onto main 06f19c2: conflict resolutions in package.json and basic-svg.tsx verified; node-search.ts/tsx, styles.css and tests byte-identical to previously passed revision; all 4 prior Standards fixes intact (.toLowerCase(), setViewport before setSelection, no normalizeZero, NodeSearchMatch {id,title}). Verdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Behavior confined to private examples/app (NodeSearch UI, pure helpers, tests); examples/app/package.json edits test:browser:self which hits the high pr-risk path floor.",
+        "evidence": "Reviewed immutable diff (sha256 bd879bd3336383f95770743b374ed24fe4cb43c47b83ee64bf604813777111e3) at base 06f19c2a643dbd243d59847e7363a1c05b003bec, head 6a6cf79ba193b532e2c7f662407257d0d33e43eb, tree 69ef72a67dc59a8b42a966513d3d47fc6decbce9: 7 files under examples/app/; conflict merges in package.json (7 browser suites) and basic-svg.tsx (SelectionArrange, LayoutDirectionControl, NodeSearch intact); feature blobs unchanged. Read-only review; full bun run check runs in agents:run verify.",
+        "rollback": "Revert commit 6a6cf79ba193b532e2c7f662407257d0d33e43eb; additive example-app UI/tests plus one test:browser:self entry, no persisted schema or public API."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "6a6cf79ba193b532e2c7f662407257d0d33e43eb",
+      "tree": "69ef72a67dc59a8b42a966513d3d47fc6decbce9",
+      "patch": "bd879bd3336383f95770743b374ed24fe4cb43c47b83ee64bf604813777111e3",
+      "report": "Spec re-review for Issue #166 after rebase: (a) no missing requirements (case-insensitive substring over label with type fallback, canonical-ID ordering showing title+ID, live rename/delete refresh, explicit empty state, Session-only selection+centered viewport preserving zoom without Document/History change, Chromium off-screen and duplicate-title coverage); (b) no scope creep; (c) no wrong behavior. Verdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Example-app-only read-only Session changes; high only due to examples/app/package.json path floor.",
+        "evidence": "Reviewed immutable diff (sha256 bd879bd3336383f95770743b374ed24fe4cb43c47b83ee64bf604813777111e3) at base 06f19c2a643dbd243d59847e7363a1c05b003bec, head 6a6cf79ba193b532e2c7f662407257d0d33e43eb, tree 69ef72a67dc59a8b42a966513d3d47fc6decbce9: 7 files under examples/app/; conflict merges in package.json (7 browser suites) and basic-svg.tsx (SelectionArrange, LayoutDirectionControl, NodeSearch intact); feature blobs unchanged. Read-only review; full bun run check runs in agents:run verify.",
+        "rollback": "Revert commit 6a6cf79ba193b532e2c7f662407257d0d33e43eb; additive example-app UI/tests plus one test:browser:self entry, no persisted schema or public API."
+      }
+    }
+  },
+  "changedFiles": [
+    "examples/app/browser-tests/node-search.browser.ts",
+    "examples/app/package.json",
+    "examples/app/src/components/node-search.tsx",
+    "examples/app/src/example-runtime/node-search.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/src/styles.css",
+    "examples/app/tests/node-search.test.ts"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Behavior confined to private examples/app (NodeSearch UI, pure helpers, tests); examples/app/package.json edits test:browser:self which hits the high pr-risk path floor.",
+      "spec: high — Example-app-only read-only Session changes; high only due to examples/app/package.json path floor.",
+      "examples/app/package.json: minimum high risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "unit-red",
+      "acceptance": "Red before node-search helpers",
+      "command": "bun test examples/app/tests/node-search.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "unit-green",
+      "acceptance": "Green: search, locate, live refresh",
+      "command": "bun test examples/app/tests/node-search.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "browser-red",
+      "acceptance": "Red before NodeSearch UI",
+      "command": "bun run examples/app/browser-tests/node-search.browser.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "browser-green",
+      "acceptance": "Green Chromium off-screen and duplicate-title",
+      "command": "bun run examples/app/browser-tests/node-search.browser.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-4.log"
+    },
+    {
+      "id": "fix-red",
+      "acceptance": "Red: partial Session mutation on INVALID_VIEWPORT",
+      "command": "bun test examples/app/tests/node-search.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-5.log"
+    },
+    {
+      "id": "fix-green",
+      "acceptance": "Green after review fixes",
+      "command": "bun test examples/app/tests/node-search.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-6.log"
+    },
+    {
+      "id": "rebase-green",
+      "acceptance": "Post-rebase unit, example:check, lint, format on main 06f19c2",
+      "command": "bun test examples/app/tests/ && bun run example:check && bun run lint && bun run format:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-7.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "e10fdfd9506b5b4afe3c6c0cda1bc06fe5f3f32b006ada8b033a9f9b34d13a76"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "afea4ab8f53c5330c4974a867061be547afd070518091593e007244dfad4aef2"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "b7d4f3fb24be8cbc0ee299c7bbe80cbd7817b1eb39244e15a37dab01ae99f815"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "ea3dd1eaadb7141a5fd156e708559ecbed10a9d00678532e4ce37390dd88321b"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "5f1bdbf080013836cf50ff0b3b12dda9db3dd4727ba2b65f0fbec7374c06d401"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "516394d4b09fe2d0726123b5c61602258b80787df004e6f193210948f54429c3"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "61012e64f47da0784bb4d164c0fdbd08fd018d69866fed438d93e64e1e597784"
+    },
+    {
+      "path": "logs/behavior-5.log",
+      "kind": "log",
+      "sha256": "d6f5d63ec975655ac37a1b9add189a5f6256699c20a7b16bae3964ab46e130f5"
+    },
+    {
+      "path": "logs/behavior-6.log",
+      "kind": "log",
+      "sha256": "bd62e6b4d64948570681709218e9cf3ac285476bbe5f4fa2991cad067ba732c0"
+    },
+    {
+      "path": "logs/behavior-7.log",
+      "kind": "log",
+      "sha256": "354414bf92062d73863ad3ed50e39e789b0002258534c9cd3b63937a830b7d95"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "d423722cfadbee569cedc5505dbbd99ea9bb69083dbcac79278a0e698841782e"
+    }
+  ]
+}

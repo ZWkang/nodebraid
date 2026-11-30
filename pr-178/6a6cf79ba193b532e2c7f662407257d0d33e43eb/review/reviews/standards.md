@@ -1,0 +1,1 @@
+Standards re-review after rebase onto main 06f19c2: conflict resolutions in package.json and basic-svg.tsx verified; node-search.ts/tsx, styles.css and tests byte-identical to previously passed revision; all 4 prior Standards fixes intact (.toLowerCase(), setViewport before setSelection, no normalizeZero, NodeSearchMatch {id,title}). Verdict: passed.

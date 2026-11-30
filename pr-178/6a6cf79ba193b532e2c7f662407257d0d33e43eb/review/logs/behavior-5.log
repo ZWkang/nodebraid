@@ -1,0 +1,98 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/node-search.test.ts:
+(pass) getNodeDisplayTitle matches canvas node rendering rules for label, null fallback, and empty label [0.09ms]
+107 |     createNode('zh-node', { type: 'step', data: { label: '核心发布节点', tags: [] } }),
+108 |     createNode('api-node', { type: 'step', data: { label: 'Ingress API', tags: [] } }),
+109 |   ];
+110 | 
+111 |   // Canonical ID order uses code-unit order: 'Node-B' < 'node-10' < 'node-2'.
+112 |   expect(searchNodesByTitle(nodes, '  SHARED ')).toEqual([
+                                                       ^
+error: expect(received).toEqual(expected)
+
+  [
+    {
+      "id": "Node-B",
+      "title": "shared task review",
++     "type": "step",
+    },
+    {
+      "id": "node-10",
+      "title": "Shared Task",
++     "type": "note",
+    },
+    {
+      "id": "node-2",
+      "title": "Shared Task",
++     "type": "step",
+    },
+  ]
+
+- Expected  - 0
++ Received  + 3
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-166-Node-Search-Implementer-self-0936b49d/examples/app/tests/node-search.test.ts:112:50)
+(fail) searchNodesByTitle performs case-insensitive substring matching and sorts deterministically by canonical Node ID [0.42ms]
+(pass) centerViewportOnNode centers a Node in the target across positive, negative, and unsized coordinates while preserving zoom [0.07ms]
+234 |       expectedNode: farNode,
+235 |       data: Object.freeze({ label: 'Final Signoff', tags: Object.freeze([]) }),
+236 |     });
+237 |     expect(runtime.kernel.read().snapshot.revision).toBe(beforeView.snapshot.revision + 1);
+238 |     expect(runtime.history.getSnapshot().canUndo).toBe(true);
+239 |     expect(searchNodesByTitle(runtime.kernel.read().snapshot.nodes, 'approval')).toEqual([
+                                                                                       ^
+error: expect(received).toEqual(expected)
+
+  [
+    {
+      "id": "dup-a",
+      "title": "Approval Gate",
++     "type": "step",
+    },
+  ]
+
+- Expected  - 0
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-166-Node-Search-Implementer-self-0936b49d/examples/app/tests/node-search.test.ts:239:82)
+(fail) locateNode updates Session Selection and Viewport without modifying Document or History, and search reflects renames and deletions [7.36ms]
+281 |     } catch (error) {
+282 |       invalidSizeError = error;
+283 |     }
+284 |     expect(invalidSizeError).toBeInstanceOf(SessionError);
+285 |     expect(invalidSizeError).toMatchObject({ code: 'INVALID_VIEWPORT' });
+286 |     expect(runtime.session.getSnapshot()).toBe(beforeInvalidSize);
+                                                ^
+error: expect(received).toBe(expected)
+
+Expected: {
+  selection: {
+    nodeIds: [ "selected" ],
+    edgeIds: [],
+  },
+  viewport: {
+    x: 24,
+    y: -12,
+    zoom: 2,
+  },
+}
+Received: {
+  selection: {
+    nodeIds: [ "target" ],
+    edgeIds: [],
+  },
+  viewport: {
+    x: 24,
+    y: -12,
+    zoom: 2,
+  },
+}
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-166-Node-Search-Implementer-self-0936b49d/examples/app/tests/node-search.test.ts:286:43)
+(fail) locateNode leaves Session Selection and Viewport unchanged when Viewport validation fails [1.62ms]
+
+ 2 pass
+ 3 fail
+ 24 expect() calls
+Ran 5 tests across 1 file. [54.00ms]
