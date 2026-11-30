@@ -135,17 +135,25 @@ test('repo check passes on the repository without local auth and rejects missing
     rmSync(missingDir, { recursive: true });
   }
 
-  for (const snippet of [
-    'env:\n  CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}\n',
-    'env:\n  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}\n',
-    'uses: github/gh-aw@v1\n',
-    'path: .github/workflows/pr-feedback.lock.yml\n',
-  ]) {
+  const benignSubdir = createWorkflowRepoFixture();
+  try {
+    mkdirSync(join(benignSubdir, '.github/workflows/nested.yml'), { recursive: true });
+    await expect(checkAgentWorkflows({ rootDir: benignSubdir, runCommand })).resolves.toEqual({ mode: 'repo' });
+  } finally {
+    rmSync(benignSubdir, { recursive: true });
+  }
+
+  for (const [fileName, snippet] of [
+    ['hosted-agent.yml', 'env:\n  CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}\n'],
+    ['hosted-agent.yaml', 'env:\n  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}\n'],
+    ['hosted-agent.md', 'uses: github/gh-aw@v1\n'],
+    ['.hosted-lock.yml', 'path: .github/workflows/pr-feedback.lock.yml\n'],
+  ] as const) {
     const hostedDir = createWorkflowRepoFixture();
     try {
-      writeFileSync(join(hostedDir, '.github/workflows/hosted-agent.yml'), snippet);
+      writeFileSync(join(hostedDir, '.github/workflows', fileName), snippet);
       await expect(checkAgentWorkflows({ rootDir: hostedDir, runCommand })).rejects.toThrow(
-        'Hosted API execution remains in .github/workflows/hosted-agent.yml',
+        `Hosted API execution remains in .github/workflows/${fileName}`,
       );
     } finally {
       rmSync(hostedDir, { recursive: true });

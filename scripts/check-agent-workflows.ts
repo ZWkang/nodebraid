@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -156,11 +157,21 @@ export async function checkAgentWorkflows(options: WorkflowCheckOptions = {}): P
   }
 
   // Hosted API execution must remain absent regardless of which local executor is active.
-  for await (const relativePath of new Bun.Glob('.github/workflows/*').scan({ cwd: rootDir })) {
-    if (!/\.(?:ya?ml|md)$/.test(relativePath)) continue;
-    const source = await Bun.file(join(rootDir, relativePath)).text();
-    if (/CODEX_API_KEY|OPENAI_API_KEY|github\/gh-aw|pr-feedback\.lock\.yml/.test(source)) {
-      throw new Error(`Hosted API execution remains in ${relativePath}; local agent workflow must not dispatch it.`);
+  // Use node:fs instead of Bun.Glob so dot-directories like .github/ are always scanned across Bun versions.
+  const workflowsDir = join(rootDir, '.github', 'workflows');
+  if (existsSync(workflowsDir) && statSync(workflowsDir).isDirectory()) {
+    const entries = readdirSync(workflowsDir, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of entries) {
+      if (!/\.(?:ya?ml|md)$/.test(entry.name) || entry.isDirectory()) continue;
+      const fullPath = join(workflowsDir, entry.name);
+      if (!entry.isFile() && !statSync(fullPath).isFile()) continue;
+      const relativePath = `.github/workflows/${entry.name}`;
+      const source = readFileSync(fullPath, 'utf8');
+      if (/CODEX_API_KEY|OPENAI_API_KEY|github\/gh-aw|pr-feedback\.lock\.yml/.test(source)) {
+        throw new Error(`Hosted API execution remains in ${relativePath}; local agent workflow must not dispatch it.`);
+      }
     }
   }
 
