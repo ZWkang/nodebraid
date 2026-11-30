@@ -1,5 +1,6 @@
 import { EdgeLabelEditor } from '@/components/edge-label-editor';
 import { InlineNodeTitle } from '@/components/inline-node-title';
+import { SelectionArrange } from '@/components/selection-arrange';
 import { createFileRoute } from '@tanstack/react-router';
 import {
   ClipboardX,
@@ -253,6 +254,8 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
           runtime.gridSnap.set(gridSnap.enabled ? { enabled: false } : { enabled: true, step: exampleGridSnapStep })
         }
       />
+      <Separator orientation="vertical" className="toolbar-separator" />
+      <SelectionArrange runtime={runtime} lang={lang} onError={onError} />
       <Separator orientation="vertical" className="toolbar-separator" />
       <ToolbarButton label={copy.zoomIn} icon={<Plus />} onClick={() => zoomAtCenter(runtime, target, 1.2)} />
       <ToolbarButton label={copy.zoomOut} icon={<Minus />} onClick={() => zoomAtCenter(runtime, target, 1 / 1.2)} />
