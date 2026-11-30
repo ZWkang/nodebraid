@@ -40,6 +40,7 @@ import { describeError, redoCommand, undoCommand } from '@nodebraid/core';
 import { Badge } from '@/components/ui/badge';
 import { LayoutDirectionControl } from '@/components/layout-direction-control';
 import { NodeCreation, NodeDataEditor } from '@/components/node-authoring';
+import { NodeSearch } from '@/components/node-search';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
@@ -155,6 +156,9 @@ function BasicSvgExample() {
           </section>
         </section>
         <aside className="example-sidebar">
+          {ready ? (
+            <NodeSearch key={`node-search-${generation}`} runtime={ready.runtime} target={ready.target} lang={lang} />
+          ) : null}
           {ready && <EdgeLabelEditor runtime={ready.runtime} lang={lang} />}
           {ready ? <NodeDataEditor key={generation} runtime={ready.runtime} lang={lang} /> : null}
           {ready ? (
