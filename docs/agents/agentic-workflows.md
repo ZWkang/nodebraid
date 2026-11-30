@@ -1,7 +1,7 @@
-# 本地订阅 Agent 工作流
+# 本地 Agent 工作流
 
-执行入口为本机 Codex 的 ChatGPT 登录。GitHub 保存 Issue、PR、review 和工程 CI；
-调查、实现与反馈修复由 Codex 本地聊天自动化执行，使用订阅内的 Codex 额度并受其限额约束。
+工作流采用执行器无关的本地协议，同时兼容 Antigravity 与 Codex。GitHub 保存 Issue、PR、review 和工程 CI；
+调查、实现与反馈修复由当前启用的本机执行器执行，不使用托管 API 或付费模型 API key。
 
 本文件负责运行环境、命令契约和 GitHub 门禁。各项规则只在一处维护：
 
@@ -17,7 +17,7 @@
 
 ```mermaid
 flowchart TD
-  A[本地 Codex 周期检查 GitHub] --> B[Issue / 已确认 Spec / 新 main 变更]
+  A[本地执行器周期检查 GitHub] --> B[Issue / 已确认 Spec / 新 main 变更]
   B --> C[真实调查、复现、按根因查重]
   C -->|范围明确| D[同一 Issue 内拆本地 ticket、TDD、Ponytail full]
   C -->|需要决策| E[返回 grill / spec / docs]
@@ -30,38 +30,50 @@ flowchart TD
   I -->|medium / high / unclassified| K[人工审阅和合并]
 ```
 
-## 运行方式与计费
+## 运行方式、执行器与计费
 
-机器和 Codex 桌面应用需要保持运行。使用当前聊天的 heartbeat，每五分钟检查一次；
-这属于轮询，不承诺 webhook 实时响应。应用离线、订阅限额耗尽或连接器失效时不能执行，
-恢复后重新读取 GitHub 状态；不切到付费 API，不把失败报告为没有任务。
+机器和当前启用的本地执行器（Antigravity 或 Codex）需要保持运行。任一时刻**禁止同时运行两个主动调度器**
+（例如启用 Antigravity 调度前须关闭 Codex 定时任务，反之亦然）。轮询检查不承诺 webhook 实时响应；
+应用离线、额度耗尽或 GitHub 认证失效时不能执行，恢复后重新读取 GitHub 状态；不切到付费 API，
+不把失败报告为没有任务。
 
 ```bash
-bun run agents:check        # 检查协议、skills 和仓库中是否残留托管 API 执行入口
-bun run agents:local-check  # 另检查本机 ChatGPT CLI 登录及 API-key 环境变量
-bun test tests/agent-issue.test.ts tests/pr-feedback.test.ts tests/defect-scan.test.ts
+bun run agents:check                            # 检查协议、skills 和仓库中是否残留托管 API 执行入口（零本机登录）
+bun run agents:local-check                      # 默认本地/Antigravity 预检：拒绝 API key 并校验 gh auth status
+bun run agents:local-check -- --executor codex  # 显式 Codex 预检（CODEX_THREAD_ID 非空时自动启用）：校验 codex login status
+bun test tests/agent-workflow-check.test.ts tests/agent-issue.test.ts tests/pr-feedback.test.ts tests/defect-scan.test.ts
 ```
 
-GitHub CI 只执行第一个命令，不需要本机登录或 OpenAI API key。`agents:check` 只验证
+`agents:local-check` 支持 `--executor local|antigravity|codex`（亦支持 `--executor=<name>`）：
+
+- 始终拒绝 `CODEX_API_KEY`、`OPENAI_API_KEY` 与仓库中残留的托管 API workflow。
+- 默认（`local`）与 `antigravity` 校验已认证的 `gh auth status`（不输出 token），不强依赖未运行的 `codex` CLI。
+- 显式 `--executor codex` 或环境中 `CODEX_THREAD_ID` 非空时校验 `codex login status`（ChatGPT 登录）。
+
+GitHub CI 只执行 `bun run agents:check`，不需要本机登录或模型 API key。`agents:check` 只验证
 仓库执行契约，不能证明调度器已启用或某个任务已经完成；本地登录检查也不证明剩余额度。
 
-GitHub 操作优先使用本地 Codex 已连接的 GitHub 工具；已登录的 Git client 也可使用。
+GitHub 操作使用当前执行器已连接的 GitHub 工具，或本机已认证的 `gh` / `gh api` CLI 与 Git client。
 不要求复制连接器凭据或创建 `AGENT_PR_TOKEN`。个人 `auth.json`、订阅登录文件和 API key
 都不能上传到 GitHub；本方案不安装公开仓库的 self-hosted Actions runner。证据 publisher
-使用 Actions 自带的 GitHub token。官方说明见
-[认证](https://learn.chatgpt.com/docs/auth#openai-authentication)、
-[自动化认证](https://learn.chatgpt.com/docs/non-interactive-mode#authenticate-in-automation)和
-[本地聊天定时任务](https://learn.chatgpt.com/docs/automations#schedule-a-task-inside-a-chat)。
+使用 Actions 自带的 GitHub token。
 
-在 Codex Scheduled 中关闭这条本地自动化可停止新调度，正在运行的 turn 另行取消。
+在当前启用的执行器（Antigravity 或 Codex Scheduled）中关闭本地自动化即可停止新调度，
+正在运行的 turn 另行取消。工作流协议与检查脚本改动属于 [pr-risk](../../.agents/skills/pr-risk/SKILL.md)
+强制 `high / full-human`，需完整人工审阅和人工合并。
 
 ## 命令契约
 
+状态目录由 `scripts/check-agent-workflows.ts` 的 `resolveAgentStateDir` 解析：优先读取
+`NODEBRAID_AGENT_STATE_DIR`，未设置时依次回退到 `$CODEX_HOME/local-workflows/nodebraid/` 与
+`~/.codex/local-workflows/nodebraid/`。默认路径直接兼容既有 `runs/` 与 `issues/` 历史归档，
+不迁移或改写历史收据。
+
 执行使用版本管理的 `scripts/local-agent.ts`。每次 Issue 或 PR 反馈请求有独立 run 目录，
-通常放在 `$CODEX_HOME/local-workflows/nodebraid/runs/<run-id>/`。
+通常放在 `<state-dir>/runs/<run-id>/`（默认 `~/.codex/local-workflows/nodebraid/runs/<run-id>/`）。
 
 ```bash
-bun run agents:run archive-issue snapshot.json ~/.codex/local-workflows/nodebraid/issues
+bun run agents:run archive-issue snapshot.json "${NODEBRAID_AGENT_STATE_DIR:-${CODEX_HOME:-$HOME/.codex}/local-workflows/nodebraid}/issues"
 bun run agents:run normalize raw-github.json published-feedback.json snapshot.json
 bun run agents:run reconcile reconciliation-source.json reconciliation.json
 bun run agents:run prepare task-input.json /absolute/path/to/run

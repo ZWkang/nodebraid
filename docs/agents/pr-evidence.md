@@ -25,7 +25,7 @@ bun run agents:publish-evidence prepare <output-dir> ZWkang/nodebraid <pr-number
   报告按 [pr-risk](../../.agents/skills/pr-risk/SKILL.md) 展示两轴风险依据、验证证据、
   回滚方案和最终分级/路由。历史记录缺失分级时明确显示 unclassified，需要人工审阅。
 - `agents:publish-evidence prepare` 校验本地 manifest、身份和 artifact 字节，生成
-  `publication-input.json`，供已连接的 GitHub 工具发布。它本身不写 GitHub。
+  `publication-input.json`，供已连接的 GitHub 工具或已认证的 `gh api` 发布。它本身不写 GitHub。
 
 两个 manifest 的 `source` 都含 `base`、`head`、`tree`、完整 binary patch 的 SHA-256；
 其中 `base` 使用 prepared task 的目标分支审查起点，追加修复时也不改用源分支 head。
@@ -87,10 +87,12 @@ type BehaviorEvidence = {
 这份输入整理已有真实验证，不启动另一套测试系统。缺少文件时报告明确显示
 `Behavior evidence: not provided`；空数组显示没有声明检查，不推断 red/green 已通过。
 
-## 本地连接器发布
+## 本地发布（连接器或 `gh api`）
 
-没有现成 `GITHUB_TOKEN` 时使用已连接的 GitHub 工具；不复制连接器或订阅登录凭据。
-以下步骤在已有发布授权内执行，并保留原始工具结果：
+没有现成 `GITHUB_TOKEN` 时使用已连接的 GitHub 工具，或使用已认证的 `gh` / `gh api` CLI；
+不复制连接器或订阅登录凭据。使用 `gh api` 时，下述操作分别对应
+`repos/ZWkang/nodebraid/git/blobs`、`git/trees`、`git/commits`、`git/refs` 与
+`pulls/<pr>` REST 端点。以下步骤在已有发布授权内执行，并保留原始工具结果：
 
 1. 读取目标 PR，确认仍 open、所属仓库与当前 head；读取该 head 的 Git commit，核对
    tree 与 manifest。运行上述 `prepare`，读取 `publication-input.json`。发布前再次
@@ -174,7 +176,8 @@ workflow run、证据分支与 PR 回读结果前，只能报告本地实现/验
 `agents:run evaluate` 校验该回执。有可见变化时还须核验 preview 或明确未完成原因。
 `evaluate` 不读取本地 ticket 完成记录，合并前 ticket/验收仍由协调者核对。
 
-该实现沿用现有本地 Codex 调度，不增加模型 API、外部模型调用或新调度器；审阅和合并
+该实现沿用现有单执行器本地工作流（兼容 Antigravity 与 Codex，不并行运行多个主动调度器），
+不增加模型 API、外部模型调用或新调度器；审阅和合并
 按 [pr-risk](../../.agents/skills/pr-risk/SKILL.md) 路由。GitHub 分支保护/合并门禁仍是独立 [Issue #10](https://github.com/ZWkang/nodebraid/issues/10)，
 本流程不修改其设置，也不把本地配置文件当成远端生效证据。
 
