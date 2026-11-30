@@ -4,10 +4,11 @@ import type { PluginDiagnostics } from '@nodebraid/diagnostics';
 import {
   createWorldRect,
   type ConnectionAnchorIdentity,
+  type ConnectionAnchorRole,
   type ConnectionFeedbackTarget,
   type WorldRect,
 } from '@nodebraid/interaction-api';
-import type { CanvasNode, NodeId, Point } from '@nodebraid/kernel';
+import type { CanvasNode, EdgeEndpoint, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import { commandService, type CommandRegistration, type CommandService } from '@nodebraid/plugin-command';
 import { kernelService } from '@nodebraid/plugin-kernel';
 import { createNodeCommand } from '@nodebraid/plugin-node-editing';
@@ -31,6 +32,7 @@ import { createDeleteSelectionHandler, deleteSelectionCommand } from './delete-s
 import { interactionDiagnosticEvents } from './diagnostic-events';
 import { InteractionError } from './interaction-error';
 import { createMoveNodesHandler, moveNodesCommand } from './move-nodes-command';
+import { createReconnectEdgeHandler, reconnectEdgeCommand, reconnectionFailures } from './reconnect-edge-command';
 import type { InteractionShortcutService } from './shortcut-contracts';
 import { createShortcutRuntime } from './shortcut-runtime';
 import type { NodeMaterializer, NodePlacementResult, NodePlacementService } from './node-placement';
@@ -89,6 +91,21 @@ interface ConnectionGesture {
   target: ConnectionFeedbackTarget;
 }
 
+interface EdgeReconnectionGesture {
+  readonly type: 'edge-reconnection';
+  readonly pointerId: number;
+  readonly edgeId: EdgeId;
+  readonly endpoint: ConnectionAnchorRole;
+  readonly baseSource: EdgeEndpoint;
+  readonly baseTarget: EdgeEndpoint;
+  readonly fixedAnchor: ConnectionAnchorIdentity;
+  readonly originalMovingAnchor: ConnectionAnchorIdentity;
+  pointerWorldPoint: Point;
+  target: ConnectionFeedbackTarget;
+}
+
+type ConnectionLikeGesture = ConnectionGesture | EdgeReconnectionGesture;
+
 interface NodePlacementRequest {
   readonly materializeNode: NodeMaterializer;
   readonly resolve: (result: NodePlacementResult) => void;
@@ -111,6 +128,7 @@ type ActiveGesture =
   | ViewportPanGesture
   | BoxSelectionGesture
   | ConnectionGesture
+  | EdgeReconnectionGesture
   | NodePlacementGesture;
 type GestureCancellationReason =
   'lifecycle' | 'pointer-cancel' | 'stale' | 'escape' | 'invalid-target' | 'cancelled' | 'replaced';
@@ -136,11 +154,12 @@ export function activateInteractionRuntime(
   const feedback = createConnectionFeedback(context.signal, (error) =>
     context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.connectionFeedbackFault }),
   );
-  let latestConnection: ConnectionGesture | undefined;
+  let latestConnection: ConnectionLikeGesture | undefined;
   let spacePressed = false;
   const rejectedPointerIds = new Set<number>();
   let moveRegistration: CommandRegistration | undefined;
   let createEdgeRegistration: CommandRegistration | undefined;
+  let reconnectEdgeRegistration: CommandRegistration | undefined;
   let deleteSelectionRegistration: CommandRegistration | undefined;
   let stopKernel = (): void => undefined;
   let stopSession = (): void => undefined;
@@ -172,6 +191,38 @@ export function activateInteractionRuntime(
       });
       if (activeGesture === gesture)
         feedback.publish({ type: 'preview', source: gesture.source, target: gesture.target });
+    } else if (gesture.type === 'edge-reconnection') {
+      projection.update({
+        type: 'edge-reconnection',
+        edgeId: gesture.edgeId,
+        endpoint: gesture.endpoint,
+        fixedAnchor: gesture.fixedAnchor,
+        pointerWorldPoint: gesture.pointerWorldPoint,
+        target: gesture.target,
+      });
+      if (activeGesture === gesture) {
+        if (gesture.target.type === 'none') {
+          feedback.publish({
+            type: 'preview',
+            edgeId: gesture.edgeId,
+            endpoint: gesture.endpoint,
+            source: gesture.endpoint === 'target' ? gesture.fixedAnchor : gesture.originalMovingAnchor,
+            target: { type: 'none' },
+          });
+        } else {
+          const directed = reconnectionEndpoints(gesture, gesture.target.anchor);
+          feedback.publish({
+            type: 'preview',
+            edgeId: gesture.edgeId,
+            endpoint: gesture.endpoint,
+            source: directed.source,
+            target:
+              gesture.target.type === 'valid'
+                ? { type: 'valid', anchor: directed.target }
+                : { type: 'invalid', anchor: directed.target, reason: gesture.target.reason },
+          });
+        }
+      }
     } else if (gesture.type === 'box-selection' && gesture.active && gesture.rect) {
       projection.update({ type: 'box-selection', rect: gesture.rect });
     }
@@ -190,7 +241,9 @@ export function activateInteractionRuntime(
     };
     if (hasPreview(gesture)) attempt(() => projection.update(null));
     if (releasePointer) attempt(() => renderer.releasePointer(gesture.pointerId));
-    if (gesture.type === 'connection' && latestConnection === gesture) feedback.publish({ type: 'idle' });
+    if ((gesture.type === 'connection' || gesture.type === 'edge-reconnection') && latestConnection === gesture) {
+      feedback.publish({ type: 'idle' });
+    }
     attempt(() => emitGestureCancellation(context.diagnostics, gesture.type, reason));
     if (errors.length === 1) throw errors[0];
     if (errors.length > 1) throw new AggregateError(errors, 'Interaction Gesture cancellation failed.');
@@ -341,6 +394,13 @@ export function activateInteractionRuntime(
         cleanupErrors.push(error);
       }
     }
+    if (reconnectEdgeRegistration) {
+      try {
+        await reconnectEdgeRegistration.dispose();
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+    }
     if (deleteSelectionRegistration) {
       try {
         await deleteSelectionRegistration.dispose();
@@ -355,14 +415,39 @@ export function activateInteractionRuntime(
 
   moveRegistration = commands.register(moveNodesCommand, createMoveNodesHandler(kernel));
   createEdgeRegistration = commands.register(createEdgeCommand, createEdgeHandler(kernel, ports, rules));
+  reconnectEdgeRegistration = commands.register(reconnectEdgeCommand, createReconnectEdgeHandler(kernel, ports, rules));
   deleteSelectionRegistration = commands.register(deleteSelectionCommand, createDeleteSelectionHandler(kernel));
-  function refreshConnection(gesture: ConnectionGesture): boolean {
+  function refreshConnection(gesture: ConnectionLikeGesture): boolean {
     const target = gesture.target;
     const candidate = target.type === 'none' ? undefined : target.anchor;
     if (rules) {
       return rules.evaluate((evidence) => {
         const exists = (anchor: ConnectionAnchorIdentity) =>
           !!evidence.view.query.getNode(anchor.nodeId) && isConnectionTargetDefined(evidence.ports, anchor);
+        if (gesture.type === 'edge-reconnection') {
+          const edge = evidence.view.query.getEdge(gesture.edgeId);
+          if (
+            !edge ||
+            !endpointsEqual(edge.source, gesture.baseSource) ||
+            !endpointsEqual(edge.target, gesture.baseTarget) ||
+            !exists(gesture.fixedAnchor)
+          ) {
+            return false;
+          }
+          if (!candidate || !exists(candidate)) gesture.target = { type: 'none' };
+          else if (candidate.nodeId === gesture.fixedAnchor.nodeId) gesture.target = invalidSelfLoop(candidate);
+          else if (sameAnchor(candidate, gesture.originalMovingAnchor)) {
+            gesture.target = { type: 'valid', anchor: candidate };
+          } else {
+            const { source, target: nextTarget } = reconnectionEndpoints(gesture, candidate);
+            const decision = evidence.decide(source, nextTarget, gesture.edgeId);
+            gesture.target =
+              decision.type === 'allow'
+                ? { type: 'valid', anchor: candidate }
+                : { type: 'invalid', anchor: candidate, reason: Object.freeze({ origin: 'rule', ...decision.reason }) };
+          }
+          return true;
+        }
         if (!exists(gesture.source)) return false;
         if (!candidate || !exists(candidate)) gesture.target = { type: 'none' };
         else if (candidate.nodeId === gesture.source.nodeId) gesture.target = invalidSelfLoop(candidate);
@@ -377,13 +462,28 @@ export function activateInteractionRuntime(
       });
     }
     const view = kernel.read();
+    if (gesture.type === 'edge-reconnection') {
+      const edge = view.query.getEdge(gesture.edgeId);
+      if (
+        !edge ||
+        !endpointsEqual(edge.source, gesture.baseSource) ||
+        !endpointsEqual(edge.target, gesture.baseTarget) ||
+        !connectionAnchorAvailable(ports, gesture.fixedAnchor, view.query.getNode(gesture.fixedAnchor.nodeId))
+      ) {
+        return false;
+      }
+      if (candidate && !connectionAnchorAvailable(ports, candidate, view.query.getNode(candidate.nodeId))) {
+        gesture.target = { type: 'none' };
+      }
+      return true;
+    }
     if (!connectionAnchorAvailable(ports, gesture.source, view.query.getNode(gesture.source.nodeId))) return false;
     if (candidate && !connectionAnchorAvailable(ports, candidate, view.query.getNode(candidate.nodeId)))
       gesture.target = { type: 'none' };
     return true;
   }
 
-  function refreshActiveConnection(gesture: ConnectionGesture) {
+  function refreshActiveConnection(gesture: ConnectionLikeGesture) {
     try {
       if (!refreshConnection(gesture)) cancelGesture(gesture, 'stale', true);
       else if (activeGesture === gesture) reapplyGestureProjection(gesture);
@@ -396,9 +496,9 @@ export function activateInteractionRuntime(
       throw error;
     }
   }
-  let pendingRefresh: ConnectionGesture | undefined;
+  let pendingRefresh: ConnectionLikeGesture | undefined;
   function graphChangedDuringEvaluation(gesture: ActiveGesture) {
-    if (gesture.type !== 'connection' || !rules?.evaluating) return false;
+    if ((gesture.type !== 'connection' && gesture.type !== 'edge-reconnection') || !rules?.evaluating) return false;
     // A failed command may have invalidated a different, held gesture.
     if (rules.evaluating === 'command' && pendingRefresh !== gesture) {
       pendingRefresh = gesture;
@@ -427,7 +527,7 @@ export function activateInteractionRuntime(
       else reapplyGestureProjection(gesture);
     } else if (gesture.type === 'viewport-pan') {
       reapplyGestureProjection(gesture);
-    } else if (gesture.type === 'connection') {
+    } else if (gesture.type === 'connection' || gesture.type === 'edge-reconnection') {
       refreshActiveConnection(gesture);
     } else if (gesture.type === 'box-selection') {
       reapplyGestureProjection(gesture);
@@ -437,11 +537,17 @@ export function activateInteractionRuntime(
     rules?.portsChanged();
     if (closing || !activeGesture || graphChangedDuringEvaluation(activeGesture)) return;
     const gesture = activeGesture;
-    if (gesture.type === 'connection') refreshActiveConnection(gesture);
+    if (gesture.type === 'connection' || gesture.type === 'edge-reconnection') refreshActiveConnection(gesture);
     else reapplyGestureProjection(gesture);
   });
   stopSession = session.subscribe(() => {
-    if (closing || !activeGesture || (activeGesture.type === 'connection' && rules?.evaluating)) return;
+    if (
+      closing ||
+      !activeGesture ||
+      ((activeGesture.type === 'connection' || activeGesture.type === 'edge-reconnection') && rules?.evaluating)
+    ) {
+      return;
+    }
     const gesture = activeGesture;
     if (gesture.type === 'viewport-pan' || gesture.type === 'box-selection' || gesture.type === 'node-placement') {
       if (!viewportsEqual(session.getSnapshot().viewport, gesture.baseViewport)) {
@@ -454,7 +560,7 @@ export function activateInteractionRuntime(
       } else {
         reapplyGestureProjection(gesture);
       }
-    } else if (gesture.type === 'node-drag' || gesture.type === 'connection') {
+    } else if (gesture.type === 'node-drag' || gesture.type === 'connection' || gesture.type === 'edge-reconnection') {
       reapplyGestureProjection(gesture);
     }
   });
@@ -497,7 +603,9 @@ export function activateInteractionRuntime(
         if (
           input.type === 'key.down' &&
           input.code === 'Escape' &&
-          (activeGesture?.type === 'connection' || activeGesture?.type === 'box-selection')
+          (activeGesture?.type === 'connection' ||
+            activeGesture?.type === 'edge-reconnection' ||
+            activeGesture?.type === 'box-selection')
         ) {
           cancelGesture(activeGesture, 'escape', true);
         }
@@ -603,11 +711,26 @@ export function activateInteractionRuntime(
         }
         const additive = input.modifiers.shift || input.modifiers.meta || input.modifiers.control;
         const connectionHit = toConnectionAnchor(hit);
+        const edgeEndpointHit = isEdgeEndpointHit(hit) ? hit : undefined;
         if (connectionHit?.role === 'source' && config.connection && !additive && input.pointerType !== 'mouse') {
           context.diagnostics.emit({
             name: interactionDiagnosticEvents.inputRejected,
             level: 'info',
             attributes: { inputType: 'pointer.down', gestureType: 'connection', reason: 'unsupported-pointer' },
+          });
+          return;
+        }
+        if (
+          edgeEndpointHit &&
+          !additive &&
+          input.button === 'primary' &&
+          !spacePressed &&
+          input.pointerType !== 'mouse'
+        ) {
+          context.diagnostics.emit({
+            name: interactionDiagnosticEvents.inputRejected,
+            level: 'info',
+            attributes: { inputType: 'pointer.down', gestureType: 'edge-reconnection', reason: 'unsupported-pointer' },
           });
           return;
         }
@@ -638,6 +761,35 @@ export function activateInteractionRuntime(
             activeGesture = gesture;
             reapplyGestureProjection(gesture);
             return;
+          }
+          if (edgeEndpointHit && !additive && input.button === 'primary') {
+            const view = kernel.read();
+            const edge = view.query.getEdge(edgeEndpointHit.edgeId);
+            if (edge) {
+              const fixedRole: ConnectionAnchorRole = edgeEndpointHit.endpoint === 'source' ? 'target' : 'source';
+              const fixedEndpoint = fixedRole === 'source' ? edge.source : edge.target;
+              const movingEndpoint = edgeEndpointHit.endpoint === 'source' ? edge.source : edge.target;
+              const fixedAnchor = endpointToAnchor(fixedEndpoint, fixedRole);
+              const originalMovingAnchor = endpointToAnchor(movingEndpoint, edgeEndpointHit.endpoint);
+              if (connectionAnchorAvailable(ports, fixedAnchor, view.query.getNode(fixedAnchor.nodeId))) {
+                const gesture: EdgeReconnectionGesture = {
+                  type: 'edge-reconnection',
+                  pointerId: input.pointerId,
+                  edgeId: edge.id,
+                  endpoint: edgeEndpointHit.endpoint,
+                  baseSource: edge.source,
+                  baseTarget: edge.target,
+                  fixedAnchor,
+                  originalMovingAnchor,
+                  pointerWorldPoint: input.worldPoint,
+                  target: { type: 'none' },
+                };
+                latestConnection = gesture;
+                activeGesture = gesture;
+                reapplyGestureProjection(gesture);
+                return;
+              }
+            }
           }
           if (hit.type === 'canvas') {
             activeGesture = {
@@ -747,6 +899,10 @@ export function activateInteractionRuntime(
           updateConnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
           if (rules) refreshActiveConnection(gesture);
           else reapplyGestureProjection(gesture);
+        } else if (gesture.type === 'edge-reconnection') {
+          updateReconnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
+          if (rules) refreshActiveConnection(gesture);
+          else reapplyGestureProjection(gesture);
         } else if (gesture.type === 'box-selection') {
           if (
             !gesture.active &&
@@ -829,6 +985,73 @@ export function activateInteractionRuntime(
           }
           return;
         }
+        if (gesture.type === 'edge-reconnection') {
+          activeGesture = undefined;
+          const terminalErrors: unknown[] = [];
+          try {
+            updateReconnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
+            if (rules && !refreshConnection(gesture)) gesture.target = { type: 'none' };
+          } catch (error) {
+            terminalErrors.push(error);
+          }
+          for (const cleanup of [() => projection.update(null), () => renderer.releasePointer(gesture.pointerId)]) {
+            try {
+              cleanup();
+            } catch (error) {
+              terminalErrors.push(error);
+            }
+          }
+          if (latestConnection === gesture) {
+            const target = gesture.target;
+            if (!terminalErrors.length && target.type === 'invalid') {
+              const directed = reconnectionEndpoints(gesture, target.anchor);
+              feedback.publish({
+                type: 'rejected',
+                edgeId: gesture.edgeId,
+                endpoint: gesture.endpoint,
+                source: directed.source,
+                target: directed.target,
+                reason: target.reason,
+              });
+            } else {
+              feedback.publish({ type: 'idle' });
+            }
+          }
+          if (terminalErrors.length === 1) throw terminalErrors[0];
+          if (terminalErrors.length > 1) {
+            throw new AggregateError(terminalErrors, 'Edge Reconnection Gesture terminal failed.');
+          }
+          if (gesture.target.type === 'valid') {
+            if (sameAnchor(gesture.target.anchor, gesture.originalMovingAnchor)) {
+              emitGestureCancellation(context.diagnostics, 'edge-reconnection', 'cancelled');
+            } else {
+              const directed = reconnectionEndpoints(gesture, gesture.target.anchor);
+              executeReconnectEdge(
+                commands,
+                context.diagnostics,
+                gesture,
+                directed.source,
+                directed.target,
+                () => closing,
+                (error) => {
+                  if (latestConnection === gesture) {
+                    feedback.publish({
+                      type: 'rejected',
+                      edgeId: gesture.edgeId,
+                      endpoint: gesture.endpoint,
+                      source: directed.source,
+                      target: directed.target,
+                      reason: Object.freeze({ origin: 'rule', ...error.reason }),
+                    });
+                  }
+                },
+              );
+            }
+          } else {
+            emitGestureCancellation(context.diagnostics, 'edge-reconnection', 'invalid-target');
+          }
+          return;
+        }
         activeGesture = undefined;
         if (gesture.type === 'node-drag' && gesture.active) {
           projection.update(null);
@@ -874,6 +1097,7 @@ export function activateInteractionRuntime(
 function hasPreview(gesture: ActiveGesture): boolean {
   return (
     gesture.type === 'connection' ||
+    gesture.type === 'edge-reconnection' ||
     ((gesture.type === 'node-drag' || gesture.type === 'viewport-pan' || gesture.type === 'box-selection') &&
       gesture.active)
   );
@@ -904,6 +1128,64 @@ function updateConnectionGesture(gesture: ConnectionGesture, pointerWorldPoint: 
     return;
   }
   gesture.target = hit.nodeId !== gesture.source.nodeId ? { type: 'valid', anchor } : invalidSelfLoop(anchor);
+}
+
+function updateReconnectionGesture(
+  gesture: EdgeReconnectionGesture,
+  pointerWorldPoint: Point,
+  hit: HitResult | null,
+): void {
+  gesture.pointerWorldPoint = pointerWorldPoint;
+  if (!isConnectionAnchorHit(hit) || hit.role !== gesture.endpoint) {
+    gesture.target = { type: 'none' };
+    return;
+  }
+  const anchor = toConnectionAnchor(hit);
+  if (!anchor) {
+    gesture.target = { type: 'none' };
+    return;
+  }
+  gesture.target = anchor.nodeId !== gesture.fixedAnchor.nodeId ? { type: 'valid', anchor } : invalidSelfLoop(anchor);
+}
+
+function isEdgeEndpointHit(hit: unknown): hit is Readonly<{
+  type: 'edge-endpoint';
+  edgeId: EdgeId;
+  endpoint: ConnectionAnchorRole;
+}> {
+  return (
+    typeof hit === 'object' &&
+    hit !== null &&
+    Reflect.get(hit, 'type') === 'edge-endpoint' &&
+    typeof Reflect.get(hit, 'edgeId') === 'string' &&
+    (Reflect.get(hit, 'edgeId') as string).length > 0 &&
+    (Reflect.get(hit, 'endpoint') === 'source' || Reflect.get(hit, 'endpoint') === 'target')
+  );
+}
+
+function endpointToAnchor(endpoint: EdgeEndpoint, role: ConnectionAnchorRole): ConnectionAnchorIdentity {
+  return Object.freeze({
+    nodeId: endpoint.nodeId,
+    ...(endpoint.portId === undefined ? {} : { portId: endpoint.portId }),
+    role,
+  });
+}
+
+function reconnectionEndpoints(
+  gesture: EdgeReconnectionGesture,
+  candidate: ConnectionAnchorIdentity,
+): Readonly<{ source: ConnectionAnchorIdentity; target: ConnectionAnchorIdentity }> {
+  return gesture.endpoint === 'target'
+    ? { source: gesture.fixedAnchor, target: candidate }
+    : { source: candidate, target: gesture.fixedAnchor };
+}
+
+function sameAnchor(left: ConnectionAnchorIdentity, right: ConnectionAnchorIdentity): boolean {
+  return left.nodeId === right.nodeId && left.portId === right.portId && left.role === right.role;
+}
+
+function endpointsEqual(left: EdgeEndpoint, right: EdgeEndpoint): boolean {
+  return left.nodeId === right.nodeId && left.portId === right.portId;
 }
 
 function invalidSelfLoop(anchor: ConnectionAnchorIdentity): ConnectionFeedbackTarget {
@@ -1020,6 +1302,39 @@ function executeCreateEdge(
     diagnostics.reportFault(error, {
       name: interactionDiagnosticEvents.commandFault,
       attributes: { gestureType: 'connection' },
+    });
+  });
+}
+
+function executeReconnectEdge(
+  commands: CommandService,
+  diagnostics: PluginDiagnostics,
+  gesture: EdgeReconnectionGesture,
+  source: ConnectionAnchorIdentity,
+  target: ConnectionAnchorIdentity,
+  isClosing: () => boolean,
+  rejected: (error: RejectedConnection) => void,
+): void {
+  const input = {
+    edgeId: gesture.edgeId,
+    baseSource: gesture.baseSource,
+    baseTarget: gesture.baseTarget,
+    source,
+    target,
+  };
+  void commands.execute(reconnectEdgeCommand, input).catch((error) => {
+    if (isClosing()) return;
+    if (reconnectionFailures.get(input) === error && error instanceof RejectedConnection) {
+      rejected(error);
+      return;
+    }
+    if (reconnectionFailures.get(input) === error && error instanceof StaleConnection) {
+      emitGestureCancellation(diagnostics, 'edge-reconnection', 'stale');
+      return;
+    }
+    diagnostics.reportFault(error, {
+      name: interactionDiagnosticEvents.commandFault,
+      attributes: { gestureType: 'edge-reconnection' },
     });
   });
 }

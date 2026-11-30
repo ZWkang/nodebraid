@@ -1,4 +1,4 @@
-import type { NodeId, Point } from '@nodebraid/kernel';
+import type { EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { ConnectionTargetReference } from '@nodebraid/port-api';
 import type { Viewport } from '@nodebraid/session-api';
 
@@ -24,9 +24,17 @@ export type ConnectionPreviewTarget =
 
 export type ConnectionFeedbackSnapshot =
   | { readonly type: 'idle' }
-  | { readonly type: 'preview'; readonly source: ConnectionAnchorIdentity; readonly target: ConnectionFeedbackTarget }
+  | {
+      readonly type: 'preview';
+      readonly edgeId?: EdgeId;
+      readonly endpoint?: ConnectionAnchorRole;
+      readonly source: ConnectionAnchorIdentity;
+      readonly target: ConnectionFeedbackTarget;
+    }
   | {
       readonly type: 'rejected';
+      readonly edgeId?: EdgeId;
+      readonly endpoint?: ConnectionAnchorRole;
       readonly source: ConnectionAnchorIdentity;
       readonly target: ConnectionAnchorIdentity;
       readonly reason: ConnectionFeedbackReason;
@@ -35,6 +43,15 @@ export type ConnectionFeedbackSnapshot =
 export interface ConnectionPreviewInteractionProjection {
   readonly type: 'connection-preview';
   readonly source: ConnectionAnchorIdentity;
+  readonly pointerWorldPoint: Point;
+  readonly target: ConnectionPreviewTarget;
+}
+
+export interface EdgeReconnectionInteractionProjection {
+  readonly type: 'edge-reconnection';
+  readonly edgeId: EdgeId;
+  readonly endpoint: ConnectionAnchorRole;
+  readonly fixedAnchor: ConnectionAnchorIdentity;
   readonly pointerWorldPoint: Point;
   readonly target: ConnectionPreviewTarget;
 }
@@ -72,4 +89,5 @@ export type InteractionProjection =
   | NodeDragInteractionProjection
   | ViewportPanInteractionProjection
   | ConnectionPreviewInteractionProjection
+  | EdgeReconnectionInteractionProjection
   | BoxSelectionInteractionProjection;

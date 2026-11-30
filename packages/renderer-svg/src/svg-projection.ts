@@ -1,6 +1,8 @@
 import type {
   BoxSelectionInteractionProjection,
   ConnectionPreviewInteractionProjection,
+  EdgeReconnectionInteractionProjection,
+  InteractionProjection,
   NodeDragInteractionProjection,
 } from '@nodebraid/interaction-api';
 import type {
@@ -9,8 +11,10 @@ import type {
   CanvasNode,
   CanvasSnapshot,
   CanvasView,
+  EdgeId,
   GraphChange,
   NodeId,
+  Point,
 } from '@nodebraid/kernel';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { PortSnapshot } from '@nodebraid/port-api';
@@ -19,7 +23,7 @@ import type { SessionSnapshot } from '@nodebraid/session-api';
 import { validateCanvasView, validateSessionSnapshot } from './renderer-state';
 import { getNodePortGeometries, resolveConnectionAnchorPoint, resolveEdgeEndpointPoint } from './port-geometry';
 import type { NodeContentBuilder } from './node-content';
-import { createEdgeGeometry, type EdgeGeometries } from './edge-geometry';
+import { createEdgeGeometry, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
 import { appendEdgeVisuals, createRoutedEdgeElement } from './edge-projection';
 import type { SvgEdgePath } from './contracts';
 
@@ -170,7 +174,87 @@ export function syncConnectionTargets(
     }
   }
   for (const element of existingTargetsByKey.values()) element.remove();
-  interactionLayer.append(...ordered, ...interactionLayer.querySelectorAll('[data-nodebraid-connection-preview]'));
+  interactionLayer.append(
+    ...ordered,
+    ...interactionLayer.querySelectorAll(
+      '[data-nodebraid-edge-endpoint-edge-id], [data-nodebraid-connection-preview], [data-nodebraid-box-selection]',
+    ),
+  );
+}
+
+/** @internal */
+export function showsEdgeEndpoints(interaction: InteractionProjection | null): boolean {
+  return interaction === null || interaction.type === 'viewport-pan' || interaction.type === 'node-drag';
+}
+
+/** @internal */
+export function syncEdgeEndpoints(
+  snapshot: CanvasSnapshot,
+  ports: PortSnapshot,
+  session: SessionSnapshot,
+  interaction: InteractionProjection | null,
+  document: Document,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+  edgeGeometries?: EdgeGeometries,
+): void {
+  const showHandles = showsEdgeEndpoints(interaction);
+  const existing = Array.from(
+    interactionLayer.querySelectorAll<SVGCircleElement>('[data-nodebraid-edge-endpoint-edge-id]'),
+  );
+  if (!showHandles || session.selection.edgeIds.length === 0) {
+    for (const element of existing) element.remove();
+    return;
+  }
+  const existingByKey = new Map(existing.map((element) => [edgeEndpointKey(element), element]));
+  const selectedEdges = new Set<string>(session.selection.edgeIds);
+  const nodesById = edgeGeometries ? undefined : new Map(snapshot.nodes.map((node) => [node.id, node]));
+  const ordered: SVGCircleElement[] = [];
+  for (const edge of snapshot.edges) {
+    if (!selectedEdges.has(edge.id)) continue;
+    const handles = resolveEdgeEndpointHandles(edge, nodesById ?? new Map(), ports, edgeGeometries);
+    for (const endpoint of ['source', 'target'] as const) {
+      const point = endpoint === 'source' ? handles.source : handles.target;
+      const key = `${edge.id}\u0000${endpoint}`;
+      const reused = existingByKey.get(key);
+      if (reused) {
+        setElementAttribute(reused, 'cx', String(point.x), journal);
+        setElementAttribute(reused, 'cy', String(point.y), journal);
+        ordered.push(reused);
+        existingByKey.delete(key);
+      } else {
+        const element = createSvgElement(document, 'circle');
+        element.setAttribute('class', 'nodebraid-renderer-svg__edge-endpoint');
+        element.setAttribute('data-nodebraid-edge-endpoint-edge-id', edge.id);
+        element.setAttribute('data-nodebraid-edge-endpoint', endpoint);
+        element.setAttribute('cx', String(point.x));
+        element.setAttribute('cy', String(point.y));
+        ordered.push(element);
+      }
+    }
+  }
+  for (const element of existingByKey.values()) element.remove();
+  interactionLayer.append(
+    ...ordered,
+    ...interactionLayer.querySelectorAll('[data-nodebraid-connection-preview], [data-nodebraid-box-selection]'),
+  );
+}
+
+function edgeEndpointKey(element: SVGElement): string {
+  return `${element.getAttribute('data-nodebraid-edge-endpoint-edge-id')}\u0000${element.getAttribute('data-nodebraid-edge-endpoint')}`;
+}
+
+/** @internal */
+export function setReconnectingEdge(
+  edgesLayer: SVGGElement,
+  edgeId: EdgeId | null,
+  journal?: DomMutationJournal,
+): void {
+  for (const edge of edgesLayer.children) {
+    const matches = edgeId !== null && edge.getAttribute('data-nodebraid-edge-id') === edgeId;
+    if (matches) setElementAttribute(edge as SVGElement, 'data-nodebraid-reconnecting', 'true', journal);
+    else removeElementAttribute(edge as SVGElement, 'data-nodebraid-reconnecting', journal);
+  }
 }
 
 function createConnectionTargetElements(
@@ -222,19 +306,71 @@ export function applyConnectionPreview(
   path?: SvgEdgePath,
 ): void {
   const source = resolveConnectionAnchorPoint(snapshot, ports, preview.source);
-  let endpoint = preview.pointerWorldPoint;
-  if (preview.target.type !== 'none') {
-    const targetAnchor = preview.target.anchor;
-    endpoint = resolveConnectionAnchorPoint(snapshot, ports, targetAnchor);
-  }
+  const previewTarget = preview.target;
+  const endpoint =
+    previewTarget.type === 'none'
+      ? preview.pointerWorldPoint
+      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor);
+  const sourceNode = snapshot.nodes.find((node) => node.id === preview.source.nodeId)!;
+  const targetTop =
+    previewTarget.type === 'none'
+      ? endpoint.y
+      : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
+  renderConnectionPreviewElement(
+    source,
+    endpoint,
+    Math.min(sourceNode.position.y, targetTop),
+    previewTarget.type,
+    interactionLayer,
+    journal,
+    path,
+  );
+}
+
+/** @internal */
+export function applyEdgeReconnectionPreview(
+  preview: EdgeReconnectionInteractionProjection,
+  snapshot: CanvasSnapshot,
+  ports: PortSnapshot,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+  path?: SvgEdgePath,
+): void {
+  const fixedPoint = resolveConnectionAnchorPoint(snapshot, ports, preview.fixedAnchor);
+  const previewTarget = preview.target;
+  const movingPoint =
+    previewTarget.type === 'none'
+      ? preview.pointerWorldPoint
+      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor);
+  const source = preview.endpoint === 'target' ? fixedPoint : movingPoint;
+  const target = preview.endpoint === 'target' ? movingPoint : fixedPoint;
+  const fixedNode = snapshot.nodes.find((node) => node.id === preview.fixedAnchor.nodeId)!;
+  const movingTop =
+    previewTarget.type === 'none'
+      ? movingPoint.y
+      : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
+  renderConnectionPreviewElement(
+    source,
+    target,
+    Math.min(fixedNode.position.y, movingTop),
+    previewTarget.type,
+    interactionLayer,
+    journal,
+    path,
+  );
+}
+
+function renderConnectionPreviewElement(
+  source: Point,
+  endpoint: Point,
+  top: number,
+  targetState: 'none' | 'valid' | 'invalid',
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+  path?: SvgEdgePath,
+): void {
   if (path) {
-    const sourceNode = snapshot.nodes.find((node) => node.id === preview.source.nodeId)!;
-    const previewTarget = preview.target;
-    const targetTop =
-      previewTarget.type === 'none'
-        ? endpoint.y
-        : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
-    const geometry = createEdgeGeometry(source, endpoint, { path }, 0, 1, Math.min(sourceNode.position.y, targetTop));
+    const geometry = createEdgeGeometry(source, endpoint, { path }, 0, 1, top);
     const candidate = createSvgElement(interactionLayer.ownerDocument, 'g');
     appendEdgeVisuals(candidate, geometry);
     let element = interactionLayer.querySelector<SVGGElement>('[data-nodebraid-connection-preview]');
@@ -246,7 +382,7 @@ export function applyConnectionPreview(
     } else {
       journal.replaceChildren(element, [...candidate.childNodes]);
     }
-    setElementAttribute(element, 'data-nodebraid-connection-target', preview.target.type, journal);
+    setElementAttribute(element, 'data-nodebraid-connection-target', targetState, journal);
     return;
   }
   let element = interactionLayer.querySelector<SVGLineElement>('[data-nodebraid-connection-preview]');
@@ -260,7 +396,7 @@ export function applyConnectionPreview(
   setElementAttribute(element, 'y1', String(source.y), journal);
   setElementAttribute(element, 'x2', String(endpoint.x), journal);
   setElementAttribute(element, 'y2', String(endpoint.y), journal);
-  setElementAttribute(element, 'data-nodebraid-connection-target', preview.target.type, journal);
+  setElementAttribute(element, 'data-nodebraid-connection-target', targetState, journal);
 }
 
 /** @internal */

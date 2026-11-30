@@ -174,7 +174,7 @@ Document 更新时捕获并验证应用结果；Session、Viewport、拖动与�
 
 新模式普通 Endpoint 使用 source 右边界、target 左边界；带 Port 的端点使用真实 Port Geometry。同一无向端点对（包含 Port ID）的平行边按 Edge ID 确定性分道，增删同组 Edge 可使路径重新排布。短距离、反向和节点重叠保持可表示，不保证自动避障或消除遮挡；自环仍拒绝。
 
-每条 Edge 使用一个稳定的 `g[data-nodebraid-edge-id]`，其内为 `path[data-nodebraid-edge-path]`、`path[data-nodebraid-edge-arrow]` 与可选 `text[data-nodebraid-edge-label]`。路径属性值为 `orthogonal` 或 `bezier`；连续提交和路径切换保持外层 identity。新预览是一个 `g[data-nodebraid-connection-preview]`，内含路径与箭头，不含标签。
+每条 Edge 使用一个稳定的 `g[data-nodebraid-edge-id]`，其内为 `path[data-nodebraid-edge-path]`、`path[data-nodebraid-edge-arrow]` 与可选 `text[data-nodebraid-edge-label]`。路径属性值为 `orthogonal` 或 `bezier`；连续提交和路径切换保持外层 identity。已选中 Edge 在交互层沿路径两端向内偏移投影 `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` 改接手柄，精确 Port/Anchor 中心仍优先于手柄。新建与改接预览均使用 `g[data-nodebraid-connection-preview]`（内含路径与箭头，不含标签），改接期间原边带有 `data-nodebraid-reconnecting="true"`。
 
 命中选择容差内最近的路径/箭头，等距时保持逆 ID 优先；Port、Anchor 与 Node 优先级不变。标签是显示内容，不新增文字命中区域。绘制、箭头、标签位置与命中共享已接受的几何，容差仍是 CSS pixels。
 

@@ -124,6 +124,7 @@ assert.ok(corePackage.historyService);
 assert.ok(corePackage.interactionPlugin);
 assert.equal(typeof corePackage.createBasicCanvasPlugin, 'function');
 assert.equal(corePackage.moveNodesCommand.id, 'interaction.nodes.move');
+assert.equal(corePackage.reconnectEdgeCommand.id, 'interaction.edge.reconnect');
 assert.equal(corePackage.interactionDiagnosticEvents.inputRejected, 'nodebraid.plugin.interaction.input.rejected');
 assert.equal(corePackage.undoCommand.id, 'history.undo');
 assert.equal(corePackage.redoCommand.id, 'history.redo');

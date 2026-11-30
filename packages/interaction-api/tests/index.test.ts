@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { nodeId } from '@nodebraid/kernel';
+import { edgeId, nodeId } from '@nodebraid/kernel';
 
 import { createWorldRect, type InteractionProjection, type WorldRect } from '../src';
 
@@ -33,6 +33,17 @@ test('describes backend-neutral Interaction Projection values', () => {
     target: { type: 'valid', anchor: { nodeId: nodeId('target'), role: 'target' } },
   };
   expect(connection.target.type).toBe('valid');
+
+  const reconnection: InteractionProjection = {
+    type: 'edge-reconnection',
+    edgeId: edgeId('existing-edge'),
+    endpoint: 'source',
+    fixedAnchor: { nodeId: nodeId('target'), portId: 'in', role: 'target' },
+    pointerWorldPoint: { x: 20, y: 40 },
+    target: { type: 'valid', anchor: { nodeId: nodeId('next-source'), portId: 'out', role: 'source' } },
+  };
+  expect(reconnection.endpoint).toBe('source');
+  expect(reconnection.target.type).toBe('valid');
 
   const rect: WorldRect = { x: 10, y: 20, width: 30, height: 40 };
   const boxSelection: InteractionProjection = { type: 'box-selection', rect };

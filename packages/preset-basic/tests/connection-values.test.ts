@@ -13,10 +13,12 @@ import {
 import type { HitResult, PointerInput, RendererInputListener, ScreenPoint } from '@nodebraid/renderer-api';
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
-import type {
-  ConnectionConfig,
-  ConnectionMaterializationInput,
-  ConnectionMaterializer,
+import {
+  connectionFeedbackService,
+  type ConnectionConfig,
+  type ConnectionFeedbackService,
+  type ConnectionMaterializationInput,
+  type ConnectionMaterializer,
 } from '@nodebraid/plugin-interaction';
 
 import { createBasicCanvasPlugin } from '../src';
@@ -318,6 +320,114 @@ test('Composition preserves unknown own Connection fields for Interaction valida
       message: 'Interaction connection config contains an unknown field.',
     });
     expect(calls).toBe(0);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('Basic Canvas Composition supports edge reconnection with ConnectionRule and 1-step Undo', async () => {
+  const renderer = new ConnectionRenderer();
+  const host = createPluginHost();
+  let services:
+    | {
+        kernel: KernelService;
+        commands: CommandService;
+        history: HistoryService;
+        feedback: ConnectionFeedbackService;
+      }
+    | undefined;
+  const nodeA = nodeId('a');
+  const nodeB = nodeId('b');
+  const nodeC = nodeId('c');
+  const nodeD = nodeId('d');
+  const existingId = edgeId('existing');
+  const labelData = Object.freeze({ label: 'Keep me' });
+  const composition = host.install(
+    createBasicCanvasPlugin(() => renderer, {
+      interaction: {
+        connectionRule({ target }) {
+          return target.nodeId === nodeD
+            ? { type: 'deny', reason: { code: 'BLOCKED', message: 'Node D is blocked.' } }
+            : { type: 'allow' };
+        },
+      },
+    }),
+  );
+  const consumer = host.install(
+    definePlugin({
+      requires: {
+        kernel: kernelService,
+        commands: commandService,
+        history: historyService,
+        feedback: connectionFeedbackService,
+      },
+      setup(context) {
+        services = context.services;
+      },
+    }),
+  );
+  try {
+    await Promise.all([composition.whenActive(), consumer.whenActive()]);
+    if (!services) throw new Error('Expected Basic Canvas services.');
+    const { kernel, commands, history, feedback } = services;
+    kernel.transact((tx) => {
+      for (const id of [nodeA, nodeB, nodeC, nodeD]) {
+        tx.nodes.add({ id, type: 'step', position: { x: 0, y: 0 }, data: null });
+      }
+      tx.edges.add({
+        id: existingId,
+        type: 'flow',
+        source: { nodeId: nodeA },
+        target: { nodeId: nodeB },
+        data: labelData,
+      });
+    });
+    await commands.execute(establishHistoryBaselineCommand, () => {});
+
+    // Rejected reconnect leaves graph and History unchanged and surfaces rejection reason.
+    const before = kernel.read();
+    renderer.hit = { type: 'edge-endpoint', edgeId: existingId, endpoint: 'target', worldPoint: { x: 0, y: 0 } };
+    renderer.emit(pointerInput('pointer.down', { x: 0, y: 0 }));
+    renderer.hit = { type: 'connection-anchor', nodeId: nodeD, role: 'target', worldPoint: { x: 100, y: 0 } };
+    renderer.emit(pointerInput('pointer.move', { x: 100, y: 0 }));
+    renderer.emit(pointerInput('pointer.up', { x: 100, y: 0 }));
+    await settleCommands();
+    expect(kernel.read()).toBe(before);
+    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(feedback.getSnapshot()).toEqual({
+      type: 'rejected',
+      edgeId: existingId,
+      endpoint: 'target',
+      source: { nodeId: nodeA, role: 'source' },
+      target: { nodeId: nodeD, role: 'target' },
+      reason: { origin: 'rule', code: 'BLOCKED', message: 'Node D is blocked.' },
+    });
+
+    // Allowed reconnect preserves Edge ID, source, and opaque data; 1-step Undo restores original target.
+    renderer.hit = { type: 'edge-endpoint', edgeId: existingId, endpoint: 'target', worldPoint: { x: 0, y: 0 } };
+    renderer.emit(pointerInput('pointer.down', { x: 0, y: 0 }));
+    renderer.hit = { type: 'connection-anchor', nodeId: nodeC, role: 'target', worldPoint: { x: 100, y: 0 } };
+    renderer.emit(pointerInput('pointer.move', { x: 100, y: 0 }));
+    renderer.emit(pointerInput('pointer.up', { x: 100, y: 0 }));
+    await settleCommands();
+    expect(kernel.read().query.getEdge(existingId)).toEqual({
+      id: existingId,
+      type: 'flow',
+      source: { nodeId: nodeA },
+      target: { nodeId: nodeC },
+      data: labelData,
+    });
+    expect(kernel.read().query.getEdge(existingId)!.data).toBe(labelData);
+    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+
+    await commands.execute(undoCommand, undefined);
+    expect(kernel.read().query.getEdge(existingId)).toEqual({
+      id: existingId,
+      type: 'flow',
+      source: { nodeId: nodeA },
+      target: { nodeId: nodeB },
+      data: labelData,
+    });
   } finally {
     await host.dispose();
   }

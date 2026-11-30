@@ -1,4 +1,4 @@
-import type { CanvasView, EdgeEndpoint } from '@nodebraid/kernel';
+import type { CanvasView, EdgeEndpoint, EdgeId } from '@nodebraid/kernel';
 import type { KernelService } from '@nodebraid/plugin-kernel';
 import type { PortService } from '@nodebraid/plugin-port';
 import type { PortSnapshot } from '@nodebraid/port-api';
@@ -21,7 +21,7 @@ export class RejectedConnection extends InteractionError {
 export interface ConnectionEvidence {
   readonly view: CanvasView;
   readonly ports: PortSnapshot;
-  decide(source: EdgeEndpoint, target: EdgeEndpoint): ConnectionDecision;
+  decide(source: EdgeEndpoint, target: EdgeEndpoint, reconnectingEdgeId?: EdgeId): ConnectionDecision;
   check(): void;
 }
 
@@ -74,11 +74,13 @@ export class ConnectionRules {
       check();
       const ports = this.ports.snapshot(view.snapshot);
       check();
-      const decide = (source: EdgeEndpoint, target: EdgeEndpoint) => {
+      const decide = (source: EdgeEndpoint, target: EdgeEndpoint, reconnectingEdgeId?: EdgeId) => {
         const { rule } = this;
-        const decision = captureDecision(
-          rule(Object.freeze({ source: endpoint(source), target: endpoint(target), view, ports })),
-        );
+        const context =
+          reconnectingEdgeId === undefined
+            ? Object.freeze({ source: endpoint(source), target: endpoint(target), view, ports })
+            : Object.freeze({ source: endpoint(source), target: endpoint(target), view, ports, reconnectingEdgeId });
+        const decision = captureDecision(rule(context));
         check();
         return decision;
       };

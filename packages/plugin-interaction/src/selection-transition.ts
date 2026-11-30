@@ -3,7 +3,7 @@ import type { SelectionInput, SelectionSnapshot } from '@nodebraid/plugin-sessio
 
 export function computeClickSelection(current: SelectionSnapshot, hit: HitResult, additive: boolean): SelectionInput {
   if (hit.type === 'canvas') return additive ? current : { nodeIds: [], edgeIds: [] };
-  if (hit.type === 'edge') {
+  if (hit.type === 'edge' || hit.type === 'edge-endpoint') {
     if (!additive) return { nodeIds: [], edgeIds: [hit.edgeId] };
     const selected = current.edgeIds.includes(hit.edgeId);
     return {

@@ -297,7 +297,7 @@ Renderer Target 接收 Keyboard Input 所需的逻辑输入焦点，不等同于
 _Avoid_: DOM Active Element, Native Focus Handle, Selection Focus
 
 **Hit Result**:
-Renderer 按当前已接受的投影 Geometry，对一个 Screen Point 报告的最上层 Canvas、Node、Edge、Port 或 Connection Anchor 语义目标及其 World Point；Target 外没有 Hit Result，调用方的后端 DOM 或样式不会改变该语义结果。
+Renderer 按当前已接受的投影 Geometry，对一个 Screen Point 报告的最上层 Canvas、Node、Edge、Edge Endpoint 手柄、Port 或 Connection Anchor 语义目标及其 World Point；Target 外没有 Hit Result，调用方的后端 DOM 或样式不会改变该语义结果。
 _Avoid_: Native Target, Event Target, Renderer Object
 
 **Renderer Runtime Plugin**:
@@ -408,6 +408,10 @@ _Avoid_: Tool Registry, Node Draft, Drop Import
 **Create Edge Command**:
 仅在完整 Edge 与 source、target Connection Anchor 证据一致，且所需 Node、Port 定义与 Edge ID 仍可用时，原子提交该 Edge 的强类型 Command。
 _Avoid_: Edge Factory, Direct Edge Write, Connection Commit
+
+**Reconnect Edge Command**:
+仅在目标 Edge 仍与起点 source、target Endpoint 一致，且至多更改一端并满足目标 Node、Port 定义与 Connection Rule 时，在一个同步 Transaction 中保留 Edge ID、type、data 与另一端并替换连接的强类型 Command。
+_Avoid_: Rewire Patch, Edge Recreate, Delete-and-Create
 
 **Port Capability**:
 由专用 Runtime Plugin 提供、在 Activation 生命周期内注册 Port Contribution，并针对已提交 Node 值解析确定性 Port Snapshot 的窄能力。

@@ -19,6 +19,7 @@ A Renderer publishes input facts and Hit Results; it should not decide product b
 - `InteractionConfig`: `dragThreshold`, `wheelZoomSensitivity`, `minZoom`, and `maxZoom`;
 - `moveNodesCommand`: ID `interaction.nodes.move`, updating all target Nodes in one synchronous Transaction;
 - `createEdgeCommand`: ID `interaction.edge.create`, creating one complete Edge in a synchronous Transaction;
+- `reconnectEdgeCommand`: ID `interaction.edge.reconnect`, reconnecting one endpoint of an existing Edge in one synchronous Transaction while preserving Edge ID, type, opaque data, and the untouched endpoint;
 - `deleteSelectionCommand`: ID `interaction.selection.delete`, deleting one canonical target closure in a synchronous Transaction;
 - `InteractionError`: `INVALID_CONFIG`, `INVALID_MOVE`, `INVALID_CONNECTION`, `INVALID_DELETE`, `STALE_GESTURE`, and `STALE_SELECTION`;
 - `interactionDiagnosticEvents`: Pointer/Input rejection, Gesture cancellation, and Command fault events.
@@ -59,8 +60,8 @@ Interaction routes placement and ordinary gestures together. A primary click beg
 
 ## Connection rules and feedback
 
-Supply a synchronous function as `interaction.connectionRule` in Basic Composition. It receives `{ source, target, view, ports }` and returns `{ type: 'allow' }` or `{ type: 'deny', reason: { code, message } }`. Both reason fields must be nonempty strings. Each installation captures its rule. Compute decisions from these inputs and fixed configuration, without writing the graph or allocating IDs.
+Supply a synchronous function as `interaction.connectionRule` in Basic Composition. It receives `{ source, target, view, ports, reconnectingEdgeId? }` and returns `{ type: 'allow' }` or `{ type: 'deny', reason: { code, message } }`. Both reason fields must be nonempty strings. Each installation captures its rule. Compute decisions from these inputs and fixed configuration, without writing the graph or allocating IDs. When reconnecting an existing Edge, `reconnectingEdgeId` identifies the moving Edge so rules can exclude it.
 
-Create Edge Command also checks the latest state when called without a mouse materializer. A denial rejects with `CONNECTION_REJECTED` and details containing `reasonCode` and `reasonMessage`. Invalid results raise `INVALID_CONNECTION_DECISION`. Callback errors retain their identity. Import, Paste, Duplicate, History and direct Transactions retain their respective contracts.
+Create Edge and Reconnect Edge Commands also check the latest state when called without a mouse materializer. A denial rejects with `CONNECTION_REJECTED` and details containing `reasonCode` and `reasonMessage`. Invalid results raise `INVALID_CONNECTION_DECISION`. Callback errors retain their identity. Import, Paste, Duplicate, History and direct Transactions retain their respective contracts.
 
 Read idle, preview or rejected snapshots through `connectionFeedbackService.getSnapshot()` on the bound service and subscribe with `subscribe(listener)`. Graph and Port changes refresh a stationary candidate. Render the invalid or rejected reason message as plain text. Subscription does not immediately call the listener. Obtain a new service after Activation ends.

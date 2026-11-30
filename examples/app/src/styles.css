@@ -432,6 +432,10 @@ h1 {
   stroke-width: 3;
 }
 
+.nodebraid-renderer-svg__edge[data-nodebraid-reconnecting='true'] {
+  opacity: 0.35;
+}
+
 .nodebraid-renderer-svg__box-selection {
   fill: rgb(66 99 235 / 12%);
   stroke: #4263eb;
@@ -446,6 +450,14 @@ h1 {
   fill: #3156d3;
   stroke: #fff;
   stroke-width: 2;
+}
+
+.nodebraid-renderer-svg__edge-endpoint {
+  r: 5px;
+  fill: #fff;
+  stroke: #2448c6;
+  stroke-width: 2;
+  cursor: grab;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -501,6 +513,11 @@ h1 {
 
   .nodebraid-renderer-svg__edge[data-nodebraid-selected='true'] {
     color: #b7c6ff;
+    stroke: #b7c6ff;
+  }
+
+  .nodebraid-renderer-svg__edge-endpoint {
+    fill: #11182b;
     stroke: #b7c6ff;
   }
 

@@ -9,6 +9,7 @@ import {
   interactionShortcutService,
   moveNodesCommand,
   nodePlacementService,
+  reconnectEdgeCommand,
   type CreateEdgeInput,
   type CreateEdgeResult,
   type DeleteSelectionInput,
@@ -21,6 +22,8 @@ import {
   type NodePlacement,
   type NodePlacementResult,
   type NodePlacementService,
+  type ReconnectEdgeInput,
+  type ReconnectEdgeResult,
 } from '../src';
 
 test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribution Service', () => {
@@ -42,6 +45,12 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
   };
   expectCommand(createEdgeCommand.id);
   void verifyCreateEdge;
+  const verifyReconnectEdge = (input: ReconnectEdgeInput): ReconnectEdgeResult | PromiseLike<ReconnectEdgeResult> => {
+    void input;
+    return Promise.resolve(null);
+  };
+  expectCommand(reconnectEdgeCommand.id);
+  void verifyReconnectEdge;
   const verifyDeleteSelection = (
     input: DeleteSelectionInput,
   ): DeleteSelectionResult | PromiseLike<DeleteSelectionResult> => {
@@ -60,7 +69,12 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
 });
 
 function expectCommand(id: string): void {
-  if (id !== 'interaction.nodes.move' && id !== 'interaction.edge.create' && id !== 'interaction.selection.delete') {
+  if (
+    id !== 'interaction.nodes.move' &&
+    id !== 'interaction.edge.create' &&
+    id !== 'interaction.edge.reconnect' &&
+    id !== 'interaction.selection.delete'
+  ) {
     throw new Error('Unexpected Interaction Command ID.');
   }
 }
@@ -77,9 +91,14 @@ test('rule and invalid feedback declarations require synchronous complete decisi
 function feedbackTypes(service: import('../src').ConnectionFeedbackService) {
   const state = service.getSnapshot();
   if (state.type === 'preview' && state.target.type === 'invalid') {
+    const endpoint: 'source' | 'target' | undefined = state.endpoint;
     const message: string = state.target.reason.message;
+    void endpoint;
     // @ts-expect-error Feedback values are read-only.
     state.target.reason.code = message;
+  } else if (state.type === 'rejected') {
+    const endpoint: 'source' | 'target' | undefined = state.endpoint;
+    void endpoint;
   }
 }
 void feedbackTypes;

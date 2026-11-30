@@ -1,4 +1,4 @@
-import type { CanvasSnapshot, EdgeEndpoint, EdgeId, Point } from '@nodebraid/kernel';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeEndpoint, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SvgEdgeConfig, SvgEdgePath, SvgEdgePresentation } from './contracts';
@@ -17,6 +17,8 @@ export interface EdgeGeometry {
   readonly pathData: string;
   readonly arrow: readonly [Point, Point, Point];
   readonly arrowData: string;
+  readonly sourceHandle: Point;
+  readonly targetHandle: Point;
   readonly label?: string;
   readonly labelPoint: Point;
 }
@@ -136,7 +138,12 @@ export function createEdgeGeometry(
   }
   // Both routes approach the target from its left, matching the Provider's target Anchor/Port direction.
   const arrow = [target, { x: target.x - 10, y: target.y - 5 }, { x: target.x - 10, y: target.y + 5 }] as const;
-  if (![...segments.flat(), ...arrow, middle].every((point) => Number.isFinite(point.x) && Number.isFinite(point.y))) {
+  const { source: sourceHandle, target: targetHandle } = computeHandlesAlongSegments(source, target, segments);
+  if (
+    ![...segments.flat(), ...arrow, middle, sourceHandle, targetHandle].every(
+      (point) => Number.isFinite(point.x) && Number.isFinite(point.y),
+    )
+  ) {
     throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Edge Geometry must be finite.', {
       issue: 'NON_FINITE_EDGE_GEOMETRY',
     });
@@ -154,9 +161,75 @@ export function createEdgeGeometry(
     pathData,
     arrow,
     arrowData: `M ${pointText(arrow[0])} L ${pointText(arrow[1])} L ${pointText(arrow[2])} Z`,
+    sourceHandle,
+    targetHandle,
     ...(presentation.label === undefined ? {} : { label: presentation.label }),
     labelPoint: middle,
   };
+}
+
+const EDGE_ENDPOINT_HANDLE_OFFSET = 16;
+
+export function resolveEdgeEndpointHandles(
+  edge: CanvasEdge,
+  nodesById: ReadonlyMap<NodeId, CanvasNode>,
+  ports: PortSnapshot,
+  edgeGeometries?: EdgeGeometries,
+): Readonly<{ source: Point; target: Point }> {
+  if (edgeGeometries) {
+    const geometry = edgeGeometries.get(edge.id);
+    if (!geometry) throw new Error('Accepted Edge Geometry is missing.');
+    return { source: geometry.sourceHandle, target: geometry.targetHandle };
+  }
+  const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id);
+  const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id);
+  return computeHandlesAlongSegments(source, target, [[source, target]]);
+}
+
+function computeHandlesAlongSegments(
+  source: Point,
+  target: Point,
+  segments: readonly (Line | Cubic)[],
+): Readonly<{ source: Point; target: Point }> {
+  const polyline: Point[] = [];
+  for (const segment of segments) {
+    if (segment.length === 2) {
+      if (polyline.length === 0) polyline.push(segment[0]);
+      polyline.push(segment[1]);
+    } else {
+      const steps = 16;
+      for (let step = polyline.length === 0 ? 0 : 1; step <= steps; step += 1) {
+        polyline.push(cubicPoint(segment, step / steps));
+      }
+    }
+  }
+  if (polyline.length < 2) return { source, target };
+  let totalLength = 0;
+  for (let index = 1; index < polyline.length; index += 1) {
+    totalLength += Math.hypot(polyline[index]!.x - polyline[index - 1]!.x, polyline[index]!.y - polyline[index - 1]!.y);
+  }
+  if (!Number.isFinite(totalLength) || totalLength === 0) return { source, target };
+  const offset = Math.min(EDGE_ENDPOINT_HANDLE_OFFSET, totalLength / 4);
+  return {
+    source: pointAtPolylineDistance(polyline, offset),
+    target: pointAtPolylineDistance(polyline, totalLength - offset),
+  };
+}
+
+function pointAtPolylineDistance(polyline: readonly Point[], targetDistance: number): Point {
+  let traversed = 0;
+  for (let index = 1; index < polyline.length; index += 1) {
+    const start = polyline[index - 1]!;
+    const end = polyline[index]!;
+    const segmentLength = Math.hypot(end.x - start.x, end.y - start.y);
+    if (segmentLength === 0) continue;
+    if (traversed + segmentLength >= targetDistance) {
+      const ratio = (targetDistance - traversed) / segmentLength;
+      return { x: start.x + (end.x - start.x) * ratio, y: start.y + (end.y - start.y) * ratio };
+    }
+    traversed += segmentLength;
+  }
+  return polyline[polyline.length - 1]!;
 }
 
 function pointText(point: Point): string {
