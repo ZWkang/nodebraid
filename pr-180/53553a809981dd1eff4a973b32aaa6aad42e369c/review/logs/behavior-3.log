@@ -1,0 +1,22 @@
+SVG export browser verification failed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-168-SVG-Export-Implementer-self-feca8942/.tmp/svg-export-browser-24rjjz
+93 | 
+94 | try {
+95 |   await browser(['open', `${server.url.origin}/basic-svg?lang=en`]);
+96 |   await browser(['set', 'viewport', '1280', '960']);
+97 |   await waitForMetrics({ nodes: '3', edges: '1', history: 'Undo / —' });
+98 |   assert.equal(await evaluate(`document.querySelector('[aria-label="Export SVG"]')?.disabled`), false);
+              ^
+AssertionError: Expected values to be strictly equal:
+
+null !== false
+
+ generatedMessage: true,
+     actual: null,
+   expected: false,
+   operator: "strictEqual",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-168-SVG-Export-Implementer-self-feca8942/examples/app/browser-tests/svg-export.browser.ts:98:10
+
+Bun v1.4.2 (macOS arm64)

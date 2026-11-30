@@ -1,0 +1,163 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/layout-direction.test.ts:
+(pass) default Basic SVG layout direction is LR [0.02ms]
+(pass) same three-node path supports LR and TB main axes while preserving ports, edges, selection, viewport, and single-step undo [12.98ms]
+(pass) switching directly from LR to TB commits one undoable step back to the LR layout [2.73ms]
+
+examples/app/tests/edge-label.test.ts:
+(pass) label changes preserve the exact endpoints, tags and other edges and reject a replaced edge [0.45ms]
+
+examples/app/tests/local-draft.test.ts:
+(pass) autosaves committed edits and atomically restores full graph with a fresh History Baseline [3.94ms]
+(pass) corrupted draft preserves graph, History, and raw draft while pausing autosave until explicit clear [8.31ms]
+(pass) explicit clear stops further autosaves from the old runtime and propagates clear failures [0.70ms]
+(pass) storage getter failure preserves the usable graph and lets explicit clear retry storage access [0.51ms]
+(pass) save failure reports the cause, preserves the usable graph and previous draft, and recovers on later commits [0.65ms]
+
+examples/app/tests/connection-rule.test.ts:
+(pass) an indirect path from the candidate target back to the source would close a cycle [0.20ms]
+(pass) reconnectingEdgeId excludes the moving edge from input capacity and cycle checks [0.14ms]
+
+examples/app/tests/node-draft.test.ts:
+(pass) an unchanged application form preserves the original opaque data, including null [0.10ms]
+(pass) editing a label preserves exact tag values without mutating the source [0.04ms]
+(pass) invalid application tag input fails before a Node Command is called [0.06ms]
+(pass) formatting-only tag changes preserve the original data reference [0.03ms]
+(pass) clean drafts follow selection while unsaved input remains bound to its source [0.05ms]
+(pass) the editor only selects a single Node and keeps an explicit apply-and-switch target [0.16ms]
+(pass) a dirty draft exposes replacement or deletion without treating unrelated edits as stale [0.15ms]
+
+examples/app/tests/svg-export.test.ts:
+(pass) empty graph disables SVG export and produces no viewBox or SVG document [0.36ms]
+(pass) computes world viewBox with 24-unit padding across negative, off-screen, and zero-size nodes [0.06ms]
+(pass) parses orthogonal and cubic bezier edge path bounds tightly and expands viewBox around outer routes [0.50ms]
+(pass) rejects unsupported path commands and truncated coordinate tuples instead of returning partial bounds [0.04ms]
+(pass) missing or empty line and text coordinates do not stretch an off-origin viewBox back to (0, 0) [0.47ms]
+(pass) serializes a standalone SVG with inline styles, light background, arrows, labels, defs, and stripped chrome independent of pan/zoom [0.52ms]
+
+examples/app/tests/example-data-codec.test.ts:
+(pass) Example document data round trips null and the explicit application record [0.04ms]
+(pass) Example data rejects values outside the application schema rather than dropping them [0.06ms]
+(pass) Example data validates and serializes the same captured tags [0.03ms]
+(pass) Clipboard accepts the same business data as the Document file [0.36ms]
+(pass) Clipboard serializes the application data snapshot that passed validation [0.06ms]
+
+examples/app/tests/node-draft-apply.test.ts:
+(pass) applying a draft edits through History and returns a clean draft of the committed Node [2.20ms]
+(pass) apply keeps the captured switch target but reads its current Node after the Command [0.70ms]
+(pass) unchanged and formatting-only drafts do not advance the Document or History [0.59ms]
+(pass) applying a draft after move preserves the Command conflict and current graph [0.61ms]
+(pass) applying a draft after delete preserves the Command conflict and current graph [0.59ms]
+(pass) applying a draft after undo-redo preserves the Command conflict and current graph [0.77ms]
+(pass) form conversion failures preserve their original cause and leave the graph unchanged [0.91ms]
+
+examples/app/tests/viewport.test.ts:
+(pass) center zoom preserves the world point at the middle of the measured Target [0.05ms]
+(pass) center zoom keeps the same anchor when it reaches the application zoom limits [0.01ms]
+(pass) Fit View fits the limiting dimension and centers Node bounds with 48 CSS pixels of padding [0.06ms]
+(pass) Fit View returns no update for an empty Document
+(pass) Fit View treats missing Node size as zero and retains the maximum zoom [0.02ms]
+(pass) Fit View retains the minimum zoom even when the graph is larger than the Target [0.01ms]
+
+ 42 pass
+ 0 fail
+ 319 expect() calls
+Ran 42 tests across 9 files. [71.00ms]
+$ bun run --cwd examples/app check
+$ bun run build && bun run typecheck:self && bun run test:browser:self
+$ bun run ../../scripts/build-workspaces.ts @nodebraid/examples
+[build] @nodebraid/diagnostics
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/kernel
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/runtime-cordis
+$ tsgo -p tsconfig.build.json
+[build] @nodebraid/plugin-command
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-kernel
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-history
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/session-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-session
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/adapter-react
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/canvas-fragment
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/port-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/interaction-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-api
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-node-editing
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-port
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-renderer
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-interaction
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-clipboard
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-duplicate-selection
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-layout
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/preset-basic
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/document
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/core
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-dagre
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-svg
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/examples
+$ vite build
+vite v8.2.2 building client environment for production...
+transforming...
+✓ 2211 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                              0.62 kB │ gzip:   0.34 kB
+dist/assets/geist-cyrillic-ext-wght-normal-DjL33-gN.woff2    7.42 kB
+dist/assets/geist-vietnamese-wght-normal-6IgcOCM7.woff2      8.00 kB
+dist/assets/geist-cyrillic-wght-normal-BEAKL7Jp.woff2       15.08 kB
+dist/assets/geist-latin-ext-wght-normal-DC-KSUi6.woff2      16.51 kB
+dist/assets/geist-latin-wght-normal-BgDaEnEv.woff2          29.40 kB
+dist/assets/index-DMMc3bYH.css                              41.32 kB │ gzip:   8.78 kB
+dist/assets/routes-kxhOwKP7.js                               0.56 kB │ gzip:   0.41 kB
+dist/assets/rolldown-runtime-CbXtAM7H.js                     0.58 kB │ gzip:   0.36 kB
+dist/assets/preload-helper-nlOK6TZ5.js                      35.01 kB │ gzip:  12.63 kB
+dist/assets/basic-svg-DU67JZ12.js                          307.94 kB │ gzip:  93.57 kB
+dist/assets/index-CSFKm2zD.js                              348.54 kB │ gzip: 113.55 kB
+
+✓ built in 324ms
+$ tsgo --noEmit -p tsconfig.json
+$ bun run ./browser-tests/basic-svg.browser.ts && bun run ./browser-tests/clipboard.browser.ts && bun run ./browser-tests/document.browser.ts && bun run ./browser-tests/node-authoring.browser.ts && bun run ./browser-tests/layout-direction.browser.ts && bun run ./browser-tests/svg-export.browser.ts
+Document file workflow passed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-168-SVG-Export-Implementer-self-feca8942/.tmp/document-browser-eplZrf
+Node authoring workflow passed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-168-SVG-Export-Implementer-self-feca8942/.tmp/node-authoring-browser-r93ijv
+SVG export browser verification passed; evidence: /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-168-SVG-Export-Implementer-self-feca8942/.tmp/svg-export-browser-u51ecI

@@ -1,0 +1,57 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/svg-export.test.ts:
+(pass) empty graph disables SVG export and produces no viewBox or SVG document [0.32ms]
+(pass) computes world viewBox with 24-unit padding across negative, off-screen, and zero-size nodes [0.08ms]
+(pass) parses orthogonal and cubic bezier edge path bounds tightly and expands viewBox around outer routes [0.65ms]
+ 98 |     'M 0 0 Q 20 20 40 0',
+ 99 |     'M 0 0 H 40',
+100 |     'M 0 0 V 40',
+101 |     'm 0 0 l 10 10',
+102 |   ]) {
+103 |     expect(parseSvgPathBounds(invalid)).toBeNull();
+                                              ^
+error: expect(received).toBeNull()
+
+Received: {
+  minX: 0,
+  minY: 0,
+  maxX: 0,
+  maxY: 0,
+}
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-168-SVG-Export-Implementer-self-feca8942/examples/app/tests/svg-export.test.ts:103:41)
+(fail) rejects unsupported path commands and truncated coordinate tuples instead of returning partial bounds [0.33ms]
+141 |       data: null,
+142 |     },
+143 |   ];
+144 |   const exported = serializeExampleSvg(target as unknown as SVGSVGElement, nodes);
+145 |   expect(exported).not.toBeNull();
+146 |   expect(exported).toContain('viewBox="1776 876 208 136"');
+                         ^
+error: expect(received).toContain(expected)
+
+Expected to contain: "viewBox=\"1776 876 208 136\""
+Received: "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns=\"http://www.w3.org/2000/svg\" width=\"2008\" height=\"1036\" viewBox=\"-24 -24 2008 1036\"><style>.nodebraid-renderer-svg { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }\n.nodebraid-renderer-svg__node { fill: #f8faff; stroke: #4263eb; stroke-width: 2; }\n.example-node-label { fill: #14213d; stroke: none; font-size: 14px; font-weight: 600; }\n.nodebraid-renderer-svg__edge { color: #7180a0; stroke: #7180a0; stroke-width: 2; }\n[data-nodebraid-edge-path] { fill: none; }\n[data-nodebraid-edge-arrow] { fill: #7180a0; stroke: none; }\n[data-nodebraid-edge-label] { fill: #7180a0; stroke: #ffffff; stroke-width: 4; paint-order: stroke; font-size: 12px; text-anchor: middle; }</style><rect data-export-background=\"\" x=\"-24\" y=\"-24\" width=\"2008\" height=\"1036\" fill=\"#ffffff\"/><g class=\"nodebraid-renderer-svg\" data-nodebraid-renderer-svg-root=\"\"><g class=\"nodebraid-renderer-svg__edges\"><text class=\"nodebraid-renderer-svg__edge-label\">Unpositioned</text><text class=\"nodebraid-renderer-svg__edge-label\" x=\"\" y=\" \">Blank</text><line class=\"nodebraid-renderer-svg__edge\" x1=\"1800\" y1=\"900\" x2=\"\"/></g><g class=\"nodebraid-renderer-svg__nodes\"><g class=\"nodebraid-renderer-svg__node\" data-nodebraid-node-id=\"offscreen\" transform=\"translate(1800 900)\"/></g></g></svg>"
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-168-SVG-Export-Implementer-self-feca8942/examples/app/tests/svg-export.test.ts:146:20)
+(fail) missing or empty line and text coordinates do not stretch an off-origin viewBox back to (0, 0) [0.83ms]
+160 |   ];
+161 |   const { target, root, interactionLayer, discoverNode, edgeGroup } = createFakeSvgTarget();
+162 | 
+163 |   const svg = buildStandaloneSvg(target, nodes);
+164 |   expect(svg).not.toBeNull();
+165 |   expect(svg!.getAttributeNS(XMLNS_NAMESPACE, 'xmlns')).toBe(SVG_NAMESPACE);
+                                                              ^
+error: expect(received).toBe(expected)
+
+Expected: "http://www.w3.org/2000/svg"
+Received: null
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-168-SVG-Export-Implementer-self-feca8942/examples/app/tests/svg-export.test.ts:165:57)
+(fail) serializes a standalone SVG with inline styles, light background, arrows, labels, defs, and stripped chrome independent of pan/zoom [0.43ms]
+
+ 3 pass
+ 3 fail
+ 29 expect() calls
+Ran 6 tests across 1 file. [39.00ms]

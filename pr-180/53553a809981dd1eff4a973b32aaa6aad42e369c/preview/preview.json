@@ -1,0 +1,619 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "af6a0ffbf004c2fa0c02f30dbef9e7a3bdf5f20b",
+    "head": "53553a809981dd1eff4a973b32aaa6aad42e369c",
+    "tree": "658a5ecd4060f57ea7b00127bd52c530573f0835",
+    "patch": "c2a48fc363ef17e2d9f2e28591dd8d37d095b4f02e0210ecd7a989523660db8b"
+  },
+  "status": "passed",
+  "limitations": [],
+  "scenes": [
+    {
+      "id": "viewport",
+      "title": "Viewport zoom and reset",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Zoom in through the toolbar; verify 1.20× and unchanged Document",
+        "Reset view; verify the initial 1.00× Viewport"
+      ],
+      "artifacts": [
+        "viewport/before.png",
+        "viewport/before.snapshot.json",
+        "viewport/zoomed.png",
+        "viewport/zoomed.snapshot.json",
+        "viewport/after.png",
+        "viewport/after.snapshot.json",
+        "viewport/recording.mp4",
+        "viewport/review-encoding.log",
+        "viewport/review.mp4",
+        "viewport/actions.log"
+      ]
+    },
+    {
+      "id": "selection-history",
+      "title": "Selection, duplication and history",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Select Discover and duplicate using a native keyboard shortcut",
+        "Undo and redo the duplicate; verify Document counts and revision"
+      ],
+      "artifacts": [
+        "selection-history/before.png",
+        "selection-history/before.snapshot.json",
+        "selection-history/duplicated.png",
+        "selection-history/duplicated.snapshot.json",
+        "selection-history/after.png",
+        "selection-history/after.snapshot.json",
+        "selection-history/recording.mp4",
+        "selection-history/review-encoding.log",
+        "selection-history/review.mp4",
+        "selection-history/actions.log"
+      ]
+    },
+    {
+      "id": "port-connection",
+      "title": "Connect source and target Ports",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Check the initial orthogonal Edge, direction arrow and application label",
+        "Drag Compose output Port onto Ship input Port to create a Bezier Edge",
+        "Repeat the same connection and select each separate parallel path with native input",
+        "Reject a third connection and restore capacity with Undo"
+      ],
+      "artifacts": [
+        "port-connection/before.png",
+        "port-connection/before.snapshot.json",
+        "port-connection/connecting.png",
+        "port-connection/connecting.snapshot.json",
+        "port-connection/parallel-connecting.png",
+        "port-connection/parallel-connecting.snapshot.json",
+        "port-connection/selected-example-edge-1.png",
+        "port-connection/selected-example-edge-1.snapshot.json",
+        "port-connection/selected-example-edge-2.png",
+        "port-connection/selected-example-edge-2.snapshot.json",
+        "port-connection/full-input.png",
+        "port-connection/full-input.snapshot.json",
+        "port-connection/connection-rejected.png",
+        "port-connection/connection-rejected.snapshot.json",
+        "port-connection/capacity-restored.png",
+        "port-connection/capacity-restored.snapshot.json",
+        "port-connection/after.png",
+        "port-connection/after.snapshot.json",
+        "port-connection/recording.mp4",
+        "port-connection/review-encoding.log",
+        "port-connection/review.mp4",
+        "port-connection/actions.log"
+      ]
+    },
+    {
+      "id": "clipboard",
+      "title": "Copy and paste through the system clipboard",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Grant clipboard permission only to this isolated browser context",
+        "Copy Discover, paste it, and verify the resulting Canvas"
+      ],
+      "artifacts": [
+        "clipboard/before.png",
+        "clipboard/before.snapshot.json",
+        "clipboard/after.png",
+        "clipboard/after.snapshot.json",
+        "clipboard/recording.mp4",
+        "clipboard/review-encoding.log",
+        "clipboard/review.mp4",
+        "clipboard/actions.log"
+      ]
+    },
+    {
+      "id": "document-files",
+      "title": "Export and restore a complete Document file",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Edit and download a real complete Document file",
+        "Reopen the application and upload the downloaded file",
+        "Continue editing and Undo only the new edit",
+        "Label a conditional edge and undo the edit"
+      ],
+      "artifacts": [
+        "document-files/before.png",
+        "document-files/before.snapshot.json",
+        "document-files/document.json",
+        "document-files/exported.png",
+        "document-files/exported.snapshot.json",
+        "document-files/draft-restored-on-refresh.png",
+        "document-files/draft-restored-on-refresh.snapshot.json",
+        "document-files/restored.json",
+        "document-files/restored.png",
+        "document-files/restored.snapshot.json",
+        "document-files/edge-label-applied.png",
+        "document-files/edge-label-applied.snapshot.json",
+        "document-files/after.png",
+        "document-files/after.snapshot.json",
+        "document-files/recording.mp4",
+        "document-files/review-encoding.log",
+        "document-files/review.mp4",
+        "document-files/actions.log"
+      ]
+    },
+    {
+      "id": "node-authoring",
+      "title": "Create custom SVG Nodes and edit application data",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Select a generic type and place one custom SVG Node using a native click",
+        "Apply application data once, then Undo and Redo that edit",
+        "Create a second visual type and restore both types and edited data from a real file",
+        "Edit the title in place and undo the committed change"
+      ],
+      "artifacts": [
+        "node-authoring/before.png",
+        "node-authoring/before.snapshot.json",
+        "node-authoring/created.png",
+        "node-authoring/created.snapshot.json",
+        "node-authoring/edited.png",
+        "node-authoring/edited.snapshot.json",
+        "node-authoring/nodes.json",
+        "node-authoring/restored-nodes.json",
+        "node-authoring/inline-title-draft.png",
+        "node-authoring/inline-title-draft.snapshot.json",
+        "node-authoring/inline-title-applied.png",
+        "node-authoring/inline-title-applied.snapshot.json",
+        "node-authoring/after.png",
+        "node-authoring/after.snapshot.json",
+        "node-authoring/recording.mp4",
+        "node-authoring/review-encoding.log",
+        "node-authoring/review.mp4",
+        "node-authoring/actions.log"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "build.log",
+      "kind": "log",
+      "sha256": "a52069e18c36bdc28609a05569bb5568a783c17674f2e92a0e824a250e1aa0da"
+    },
+    {
+      "path": "ffmpeg.log",
+      "kind": "log",
+      "sha256": "a8e768d2591df7eba04d27fcc21b1efd4f11d10a5134bc992125ae97a9d9462f"
+    },
+    {
+      "path": "viewport/before.png",
+      "kind": "screenshot",
+      "sha256": "ec1552dc3c50834d9a5a2dbe6a2977df28f159defe7b115ee7fc7e38ac06e800"
+    },
+    {
+      "path": "viewport/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "b0fb0e8d55681e68b3748aa15429744f8068ea95f9d92c7cc23111436796ca88"
+    },
+    {
+      "path": "viewport/zoomed.png",
+      "kind": "screenshot",
+      "sha256": "21adeef11b5f09a805cc421a7a6e0e080ad6a8e74d701389a8fae52a7abc07bb"
+    },
+    {
+      "path": "viewport/zoomed.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "7d81a03f95f786b0105e65fbbebb0d206c89e8537d5af993d1754ef16634d5a3"
+    },
+    {
+      "path": "viewport/after.png",
+      "kind": "screenshot",
+      "sha256": "a295e12d21abc9963d07c8ab1fcc603c04dc3e649125840bfc3adc0e6dac77ef"
+    },
+    {
+      "path": "viewport/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "bc83aa768dc6f834037edf6fd8772c35ef7f91bdc24c25a758f253a314086ebd"
+    },
+    {
+      "path": "viewport/recording.mp4",
+      "kind": "recording",
+      "sha256": "ec9a3c1b65c53749d141ed5d61fdf250c6ef73314ca7e7c04e42f3934aa53d87"
+    },
+    {
+      "path": "viewport/review-encoding.log",
+      "kind": "log",
+      "sha256": "f086909d375ba591ea1e66b9d5582a8f98bf456c6e655d40c01a8aaba8a79454"
+    },
+    {
+      "path": "viewport/review.mp4",
+      "kind": "recording",
+      "sha256": "c9e42e6010026ca0e09eebd7271d4981bb84296a1b1aa60ebdd84b1954a9122e"
+    },
+    {
+      "path": "viewport/actions.log",
+      "kind": "log",
+      "sha256": "5f77f093a207b71dccafbca9a6c5acb7715c70732c7ce970a545dcf50a35220b"
+    },
+    {
+      "path": "selection-history/before.png",
+      "kind": "screenshot",
+      "sha256": "ec1552dc3c50834d9a5a2dbe6a2977df28f159defe7b115ee7fc7e38ac06e800"
+    },
+    {
+      "path": "selection-history/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "b0fb0e8d55681e68b3748aa15429744f8068ea95f9d92c7cc23111436796ca88"
+    },
+    {
+      "path": "selection-history/duplicated.png",
+      "kind": "screenshot",
+      "sha256": "a7e2aedb46641b5f33d66b03b3dc99c8be40680847e098c253f2f86d4f09b23e"
+    },
+    {
+      "path": "selection-history/duplicated.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "ccd6c759fa2b4080c6fd376273669d2d32495df227bfc5310a32769a586935cc"
+    },
+    {
+      "path": "selection-history/after.png",
+      "kind": "screenshot",
+      "sha256": "c72e71ce2cf5876c23d570a949f62d9e1fd64798c6dc5e30746eade1a0ac9d11"
+    },
+    {
+      "path": "selection-history/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "2ee62b8f3cdfb72baf5af6ebdb83b117861e17914c93947912c7bc35da5eaf4c"
+    },
+    {
+      "path": "selection-history/recording.mp4",
+      "kind": "recording",
+      "sha256": "46eee9cbb63adf7c5dc8e9ce6d722d915cc3babd51443015311da380cd290ecb"
+    },
+    {
+      "path": "selection-history/review-encoding.log",
+      "kind": "log",
+      "sha256": "7267aaa94973f7e5925f461eeffdb3843729e6979381fe875b3bba1873cf4321"
+    },
+    {
+      "path": "selection-history/review.mp4",
+      "kind": "recording",
+      "sha256": "aa10b3571fd04d1848ecdb55f4a37727ced38658af7290ebc25443aa1ea6f2c9"
+    },
+    {
+      "path": "selection-history/actions.log",
+      "kind": "log",
+      "sha256": "9adb3936dd042944014eb15b1cf7f1352bc22fb1a12a68637b950f1d21ce29f7"
+    },
+    {
+      "path": "port-connection/before.png",
+      "kind": "screenshot",
+      "sha256": "ec1552dc3c50834d9a5a2dbe6a2977df28f159defe7b115ee7fc7e38ac06e800"
+    },
+    {
+      "path": "port-connection/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "b0fb0e8d55681e68b3748aa15429744f8068ea95f9d92c7cc23111436796ca88"
+    },
+    {
+      "path": "port-connection/connecting.png",
+      "kind": "screenshot",
+      "sha256": "2d07d529d13e982b732fbd5c8c13228ab5821821b3901ecfc867c26cfbd31461"
+    },
+    {
+      "path": "port-connection/connecting.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "dbcf021b3a6fdd4cf4b1db2f915a1487c8aa8bc2e51e56756760a2549fe158d7"
+    },
+    {
+      "path": "port-connection/parallel-connecting.png",
+      "kind": "screenshot",
+      "sha256": "e86e91221f0ccb8a7ceaf5d067bfe1152d3bb9aff1ceb5be871d170c3cd7f11e"
+    },
+    {
+      "path": "port-connection/parallel-connecting.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "03b39f952a2956d4aa02fc7b9b92b66bda553308aab1eb08accb85659290c3b5"
+    },
+    {
+      "path": "port-connection/selected-example-edge-1.png",
+      "kind": "screenshot",
+      "sha256": "36ba6177df1147bccd6771c882768f4789fba5a4f3ff8c6bb70afe053c2b70ec"
+    },
+    {
+      "path": "port-connection/selected-example-edge-1.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "7f76e0746457b25e6248fe2d464088ed4c4572392f49f5e63b24a9deb41a8095"
+    },
+    {
+      "path": "port-connection/selected-example-edge-2.png",
+      "kind": "screenshot",
+      "sha256": "280140044c2c60ec4d905976e1aa3b2920f2b4f6074a6ebf65c1e013418289d5"
+    },
+    {
+      "path": "port-connection/selected-example-edge-2.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "92f2f54821ba7c8c5f42a151f60025073d23fbbc69810bd9ff56d44019ed11e3"
+    },
+    {
+      "path": "port-connection/full-input.png",
+      "kind": "screenshot",
+      "sha256": "20816982b13296046f58442a7644402c0d1890f17929c1e6b9437edc5bd86cc7"
+    },
+    {
+      "path": "port-connection/full-input.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "5e8a21b83851be24f445ee3c9e871ba381a90507d170302073b6efd7cc498e1f"
+    },
+    {
+      "path": "port-connection/connection-rejected.png",
+      "kind": "screenshot",
+      "sha256": "d4c2b73a86c1995db6acc11ed6b9585066cf694145386d58a514f539bc4060c7"
+    },
+    {
+      "path": "port-connection/connection-rejected.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "5e8a21b83851be24f445ee3c9e871ba381a90507d170302073b6efd7cc498e1f"
+    },
+    {
+      "path": "port-connection/capacity-restored.png",
+      "kind": "screenshot",
+      "sha256": "187ce9db92d60ff1aa48b622b6608a84f127b7eb1db66f15d6c783f7e1de9ee3"
+    },
+    {
+      "path": "port-connection/capacity-restored.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "8853bce81322b87025e77a1c2676bdd4b3958e816980d02d0e6b7e0669b60986"
+    },
+    {
+      "path": "port-connection/after.png",
+      "kind": "screenshot",
+      "sha256": "9da038108ce6b7dd28cb8d492f446b152d835b4ddf7c9b66f48862aa88de61cc"
+    },
+    {
+      "path": "port-connection/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "7f996a4978aca60e979d74b31f51f119ef3c32fcdb5b6ed1dcab68fb11004512"
+    },
+    {
+      "path": "port-connection/recording.mp4",
+      "kind": "recording",
+      "sha256": "b62143d7558b3f798638974181e5431981827a3556c6778325063286722ebe70"
+    },
+    {
+      "path": "port-connection/review-encoding.log",
+      "kind": "log",
+      "sha256": "be0f001c30cafe17e70794273dcb0514a9c44fe739cb428f30059e943914abea"
+    },
+    {
+      "path": "port-connection/review.mp4",
+      "kind": "recording",
+      "sha256": "bf6d6a5dc0bda6fb6b138fd1b793c77e2cfdb9818470b066edb2d1f3fd1658c3"
+    },
+    {
+      "path": "port-connection/actions.log",
+      "kind": "log",
+      "sha256": "370b04dd06fa902848c1d8237e46696c3c04ab62f8be84ea48d3d67d67ec936c"
+    },
+    {
+      "path": "clipboard/before.png",
+      "kind": "screenshot",
+      "sha256": "ec1552dc3c50834d9a5a2dbe6a2977df28f159defe7b115ee7fc7e38ac06e800"
+    },
+    {
+      "path": "clipboard/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "b0fb0e8d55681e68b3748aa15429744f8068ea95f9d92c7cc23111436796ca88"
+    },
+    {
+      "path": "clipboard/after.png",
+      "kind": "screenshot",
+      "sha256": "77f163947ce10eaf8af6b604270b10286071e851401e0377790d0dfe2d25707a"
+    },
+    {
+      "path": "clipboard/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "33730a7998466600d307ca3254a15dcd62e15254f31fda080d5b3857bbd8fb97"
+    },
+    {
+      "path": "clipboard/recording.mp4",
+      "kind": "recording",
+      "sha256": "5f49f47cdf4361436cdf549cfd8b09cf9d22c5c85e94afe749ef724d606e941a"
+    },
+    {
+      "path": "clipboard/review-encoding.log",
+      "kind": "log",
+      "sha256": "59a9cb968b0697daa6be7801c4b3661bbb53f1eaa8a0faa406f2c524152d74e1"
+    },
+    {
+      "path": "clipboard/review.mp4",
+      "kind": "recording",
+      "sha256": "cbca44cb47cc371863b5690331cc56365d0f9a2fa2ca1ffc035fd7ca3a62bf8f"
+    },
+    {
+      "path": "clipboard/actions.log",
+      "kind": "log",
+      "sha256": "8d352c752ee70bb97eac2e76be99a94d339bca8dae6d2ab2a9c19055d49761d6"
+    },
+    {
+      "path": "document-files/before.png",
+      "kind": "screenshot",
+      "sha256": "ec1552dc3c50834d9a5a2dbe6a2977df28f159defe7b115ee7fc7e38ac06e800"
+    },
+    {
+      "path": "document-files/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "b0fb0e8d55681e68b3748aa15429744f8068ea95f9d92c7cc23111436796ca88"
+    },
+    {
+      "path": "document-files/document.json",
+      "kind": "snapshot",
+      "sha256": "1a360d4bf65a8e5ff0ad34031fa1cae85ccedc5ec35fe61d129e763e70f2d8c3"
+    },
+    {
+      "path": "document-files/exported.png",
+      "kind": "screenshot",
+      "sha256": "4b400eec55efc65fb47bc901937a31536aa493832a03893a89e843d194f646e1"
+    },
+    {
+      "path": "document-files/exported.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "473a828c141ec5581a93b7bc9943993d211e26fe8b8fba7f889cb039ad45ab92"
+    },
+    {
+      "path": "document-files/draft-restored-on-refresh.png",
+      "kind": "screenshot",
+      "sha256": "ae9e3beb711e428b4f71c68ca0685ac872dd4c988f3d292735cb0f58c87233c1"
+    },
+    {
+      "path": "document-files/draft-restored-on-refresh.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "5c2e9f47258a381ca3aac90aa40bdfe2cb9458d34443813073a534311052c0f6"
+    },
+    {
+      "path": "document-files/restored.json",
+      "kind": "snapshot",
+      "sha256": "1a360d4bf65a8e5ff0ad34031fa1cae85ccedc5ec35fe61d129e763e70f2d8c3"
+    },
+    {
+      "path": "document-files/restored.png",
+      "kind": "screenshot",
+      "sha256": "6bd788648b7c6e5aa70270ecb63b5480b659f41869d3ea0a28c5863fed6a9b1b"
+    },
+    {
+      "path": "document-files/restored.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "c972c95a0304880149060ddd94249d514817dc720584359cb83aaf1594623695"
+    },
+    {
+      "path": "document-files/edge-label-applied.png",
+      "kind": "screenshot",
+      "sha256": "224ced52ea61d4359194e837f9da18b7f86a711c6c4b826cf36632a522a6c8a9"
+    },
+    {
+      "path": "document-files/edge-label-applied.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "2f519e6979e5db98decb16622a8bac571747e0d60d54b1442e399f2ef180a238"
+    },
+    {
+      "path": "document-files/after.png",
+      "kind": "screenshot",
+      "sha256": "0bc9268797aee510cefcf85fac3a25ecd478731df11befa678f366d37181f2b8"
+    },
+    {
+      "path": "document-files/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "f259db6af54deaa8dc84f84800fdab27f06ad2f536545ab30ef340676889ade3"
+    },
+    {
+      "path": "document-files/recording.mp4",
+      "kind": "recording",
+      "sha256": "6ebf9597f547cf2e7126892c7fc4ba506dd7abfefb7f329ead1d0d3a6ba1cb46"
+    },
+    {
+      "path": "document-files/review-encoding.log",
+      "kind": "log",
+      "sha256": "1eda31c7b6207655f1179d39adcb7938aed916e14ea6779526ee9e5d9aa25e7f"
+    },
+    {
+      "path": "document-files/review.mp4",
+      "kind": "recording",
+      "sha256": "597649e30a58bd17457b6666126bfb1f6bdb686e23d4f74d1e80b01259acfceb"
+    },
+    {
+      "path": "document-files/actions.log",
+      "kind": "log",
+      "sha256": "1d717569db9d4f8ee390b254d735d22135fa9982854896e31d76eb27340baa11"
+    },
+    {
+      "path": "node-authoring/before.png",
+      "kind": "screenshot",
+      "sha256": "ec1552dc3c50834d9a5a2dbe6a2977df28f159defe7b115ee7fc7e38ac06e800"
+    },
+    {
+      "path": "node-authoring/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "b0fb0e8d55681e68b3748aa15429744f8068ea95f9d92c7cc23111436796ca88"
+    },
+    {
+      "path": "node-authoring/created.png",
+      "kind": "screenshot",
+      "sha256": "2cf8667fc1c65104ee627c3027e7f4e99b1fef71481a60ba46bf3609d1c30bfe"
+    },
+    {
+      "path": "node-authoring/created.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "ffdc69528dee6804bc893957b5a5db5e4049cf5ccbc46203a8e53798c1d9cb6f"
+    },
+    {
+      "path": "node-authoring/edited.png",
+      "kind": "screenshot",
+      "sha256": "24e695cbf9d525782f9f9847f7e85d0c6b7ba0bab78891e09a1a99bded2fdc50"
+    },
+    {
+      "path": "node-authoring/edited.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "1df3d1bbe97c6ec3bc82e7d6800fb64abad4a1767e78be36f80dee9a3b0feebd"
+    },
+    {
+      "path": "node-authoring/nodes.json",
+      "kind": "snapshot",
+      "sha256": "5fb0accce3f1b32e8ef38ae1657bf6ebdda86fa76b7991266e5b56f632669c6f"
+    },
+    {
+      "path": "node-authoring/restored-nodes.json",
+      "kind": "snapshot",
+      "sha256": "5fb0accce3f1b32e8ef38ae1657bf6ebdda86fa76b7991266e5b56f632669c6f"
+    },
+    {
+      "path": "node-authoring/inline-title-draft.png",
+      "kind": "screenshot",
+      "sha256": "58b96fa3181b65b70caf1d868bb3dcddd2655d9007143879998fba1caf387c2e"
+    },
+    {
+      "path": "node-authoring/inline-title-draft.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "ceab641af19e19afd4f5a70cfd6a594cc5f9eb086954cb78d84eb3516b8fa3df"
+    },
+    {
+      "path": "node-authoring/inline-title-applied.png",
+      "kind": "screenshot",
+      "sha256": "c0bef00f0c0014d96e69f57f2e88ff8eb161f44450f6245bc09976467fd319fc"
+    },
+    {
+      "path": "node-authoring/inline-title-applied.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "662c11e1639a7f2d6e1efc1f4b8848eab1d40c08b5595bcc61aef16fd184caca"
+    },
+    {
+      "path": "node-authoring/after.png",
+      "kind": "screenshot",
+      "sha256": "7c0fdea372d8c176635c6749300d906196d7876ecdc9ed758727208b2272069b"
+    },
+    {
+      "path": "node-authoring/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "8f84cdfa149873438db4a5602bc0d845780c97a6e4e7211bf819c83933aec9be"
+    },
+    {
+      "path": "node-authoring/recording.mp4",
+      "kind": "recording",
+      "sha256": "eec4ecabc8527093e32f8b61e46f0dc10472a5598aca0154a342ccec31e5ab0c"
+    },
+    {
+      "path": "node-authoring/review-encoding.log",
+      "kind": "log",
+      "sha256": "a56832d5cd972f0d1a22287bfb2123a47bca05437f636e99ee9b553edf36986a"
+    },
+    {
+      "path": "node-authoring/review.mp4",
+      "kind": "recording",
+      "sha256": "c3f384b98a0a43dfaa392a532285cd2360167e691010963e62c83e9a903b077b"
+    },
+    {
+      "path": "node-authoring/actions.log",
+      "kind": "log",
+      "sha256": "d389cb869bdea0cfd3084a06bd1d96ddb2aaee765d790fd04a07ccba0b90598e"
+    }
+  ]
+}

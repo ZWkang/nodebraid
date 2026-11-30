@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "af6a0ffbf004c2fa0c02f30dbef9e7a3bdf5f20b",
+    "expectedParent": "af6a0ffbf004c2fa0c02f30dbef9e7a3bdf5f20b",
+    "head": "53553a809981dd1eff4a973b32aaa6aad42e369c",
+    "tree": "658a5ecd4060f57ea7b00127bd52c530573f0835",
+    "patch": "c2a48fc363ef17e2d9f2e28591dd8d37d095b4f02e0210ecd7a989523660db8b",
+    "localHead": "53553a809981dd1eff4a973b32aaa6aad42e369c"
+  },
+  "task": {
+    "run": "20261130-issue-168-r2",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 168
+    },
+    "request": "Issue #168: spec: 将完整流程图导出为 SVG 图片 (Standards fixes + rebased onto main 8192a03)",
+    "plan": [
+      {
+        "id": "standalone-svg-export-and-tests",
+        "blockedBy": [],
+        "acceptance": "Basic SVG toolbar exports full flowchart as standalone .svg with W3C xmlns namespace, light background, inline styles, world viewBox with 24-unit padding covering all nodes/edges/arrows/labels, stripped selection/preview/editing chrome, pan/zoom invariance, and empty-graph disabled button; verified by unit and Chromium download + file:// open tests."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "standalone-svg-export-and-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check, feat/issue-168 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Merge to main, verify main push CI green, and close Issue #168."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "53553a809981dd1eff4a973b32aaa6aad42e369c",
+      "tree": "658a5ecd4060f57ea7b00127bd52c530573f0835",
+      "patch": "c2a48fc363ef17e2d9f2e28591dd8d37d095b4f02e0210ecd7a989523660db8b",
+      "report": "Standards re-review for Issue #168 after clean rebase onto main af6a0ffb: feature and test blobs unchanged from verified 88cb6e28; conflict resolution in package.json keeps all 8 upstream suites plus svg-export.browser.ts (9 total); basic-svg.tsx and basic-svg.browser.ts preserve CanvasMinimap, NodeSearch, SelectionArrange, LayoutDirectionControl, and Fragment key={generation}; no SVG style or pan-coordinate collisions with upstream features. Verdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Functional edits scoped to private @nodebraid/examples with no public package changes; examples/app/package.json (test:browser:self) hits the mandatory high pr-risk path floor.",
+        "evidence": "Reviewed immutable rebased patch (sha256 c2a48fc363ef17e2d9f2e28591dd8d37d095b4f02e0210ecd7a989523660db8b) at base af6a0ffbf004c2fa0c02f30dbef9e7a3bdf5f20b, head 53553a809981dd1eff4a973b32aaa6aad42e369c, tree 658a5ecd4060f57ea7b00127bd52c530573f0835: 6 files under examples/app/; examples/app/package.json preserves all 8 upstream browser suites plus svg-export.browser.ts (9 total); basic-svg.tsx and basic-svg.browser.ts preserve #163/#165/#166/#167 cleanly; core svg-export.ts/tests match previously passed 88cb6e28. Full bun run check runs in agents:run verify.",
+        "rollback": "Revert commit 53553a809981dd1eff4a973b32aaa6aad42e369c; additive example-app SVG export, toolbar control, tests, and one test:browser:self entry, no persisted schema or public API changes."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "53553a809981dd1eff4a973b32aaa6aad42e369c",
+      "tree": "658a5ecd4060f57ea7b00127bd52c530573f0835",
+      "patch": "c2a48fc363ef17e2d9f2e28591dd8d37d095b4f02e0210ecd7a989523660db8b",
+      "report": "Spec re-review for Issue #168 after clean rebase onto main af6a0ffb: (a) no missing requirements (Basic SVG Export SVG / '导出 SVG 图片' button, world-coordinate viewBox + 24 padding, standalone .svg with single XMLNS_NAMESPACE xmlns, #ffffff background and inline light styles, all nodes/arrows/edge labels, stripped chrome/selection/editing controls without live DOM mutation, pan/zoom invariance, reactive empty-graph disable, Chromium download + file:// standalone open); (b) no scope creep; (c) no wrong behavior. Verdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Functional edits isolated to private @nodebraid/examples; examples/app/package.json updates test:browser:self triggering the mandatory high pr-risk path floor.",
+        "evidence": "Reviewed immutable rebased patch (sha256 c2a48fc363ef17e2d9f2e28591dd8d37d095b4f02e0210ecd7a989523660db8b) at base af6a0ffbf004c2fa0c02f30dbef9e7a3bdf5f20b, head 53553a809981dd1eff4a973b32aaa6aad42e369c, tree 658a5ecd4060f57ea7b00127bd52c530573f0835: 6 files under examples/app/; examples/app/package.json preserves all 8 upstream browser suites plus svg-export.browser.ts (9 total); basic-svg.tsx and basic-svg.browser.ts preserve #163/#165/#166/#167 cleanly; core svg-export.ts/tests match previously passed 88cb6e28. Full bun run check runs in agents:run verify.",
+        "rollback": "Revert commit 53553a809981dd1eff4a973b32aaa6aad42e369c; additive example-app SVG export, toolbar control, tests, and one test:browser:self entry, no persisted schema or public API changes."
+      }
+    }
+  },
+  "changedFiles": [
+    "examples/app/browser-tests/basic-svg.browser.ts",
+    "examples/app/browser-tests/svg-export.browser.ts",
+    "examples/app/package.json",
+    "examples/app/src/example-runtime/svg-export.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/tests/svg-export.test.ts"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Functional edits scoped to private @nodebraid/examples with no public package changes; examples/app/package.json (test:browser:self) hits the mandatory high pr-risk path floor.",
+      "spec: high — Functional edits isolated to private @nodebraid/examples; examples/app/package.json updates test:browser:self triggering the mandatory high pr-risk path floor.",
+      "examples/app/package.json: minimum high risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "unit-red",
+      "acceptance": "Red before implementing svg-export helpers",
+      "command": "bun test examples/app/tests/svg-export.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "unit-green",
+      "acceptance": "Green: world viewBox + 24 padding, path bounds, chrome stripping, live DOM non-mutation",
+      "command": "bun test examples/app/tests/svg-export.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "browser-red",
+      "acceptance": "Red before wiring Export SVG toolbar button",
+      "command": "bun run examples/app/browser-tests/svg-export.browser.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "browser-green",
+      "acceptance": "Green Chromium download, file:// standalone open, pan/zoom invariance, empty-graph disable",
+      "command": "bun run example:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-4.log"
+    },
+    {
+      "id": "fix-red",
+      "acceptance": "Red reproducing null-namespace xmlns duplicate, blank-attr zero coercion, and truncated path bounds",
+      "command": "bun test examples/app/tests/svg-export.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-5.log"
+    },
+    {
+      "id": "fix-green",
+      "acceptance": "Green after XMLNS_NAMESPACE, readFiniteAttribute, strict M/L/C/Z parser, and dead selector removal",
+      "command": "bun test examples/app/tests/svg-export.test.ts && bun run example:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-6.log"
+    },
+    {
+      "id": "rebase-green",
+      "acceptance": "Post-rebase unit, example:check (all 9 Chromium suites), lint, format:check on main af6a0ffb",
+      "command": "bun test examples/app/tests/ && bun run example:check && bun run lint && bun run format:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-7.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "66173cecb6e04c23d71e0537c412a693cfc5247b19a094377b5dbcdb0827e5fd"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "b0be1785d7d59511c7f50ecbcb3cabb26b133b56239800242e08667e9878e093"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "acaa0cef67760987a40ae98987bd8942bcef60941395ecd61abfa2747b555a08"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "9b01c3c3f6081ef2d6ce18f2c57d5da2a3eec7fde42a6c8d4d198d6119fb06c9"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "aa742594c5543349fc75caad11b82c585127c990adf1c76a354e41340d5d70cc"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "ad6e55353da5b7a3eed7b82d8298f07d1debd2e46fd11c1d920ca371232f1f9b"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "3e0257b8fca4006ddf74bbb1ebf496f15772e51f80269b0dd50eb8d40c247455"
+    },
+    {
+      "path": "logs/behavior-5.log",
+      "kind": "log",
+      "sha256": "54e45af3eb5163a30f2a00c3aa12d9d19e71c5ac3beddb2369257455dbe15a2d"
+    },
+    {
+      "path": "logs/behavior-6.log",
+      "kind": "log",
+      "sha256": "069abdf39960a276145d667ea04ebd7c4fe6ee759ec64d93e318a394c0db6574"
+    },
+    {
+      "path": "logs/behavior-7.log",
+      "kind": "log",
+      "sha256": "5d90142757d33f51901d1cc34fad029941bf570a715f4b638a1054e1c73e4287"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "45efc3c726dc9ea1ad4f50847e97114fda45a1d2cf1e7ea507dec8162c525c7f"
+    }
+  ]
+}

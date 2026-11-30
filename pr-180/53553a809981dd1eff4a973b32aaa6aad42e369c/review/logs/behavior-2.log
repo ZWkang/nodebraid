@@ -1,0 +1,12 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/svg-export.test.ts:
+(pass) empty graph disables SVG export and produces no viewBox or SVG document [0.30ms]
+(pass) computes world viewBox with 24-unit padding across negative, off-screen, and zero-size nodes [0.07ms]
+(pass) parses orthogonal and cubic bezier edge path bounds tightly and expands viewBox around outer routes [0.35ms]
+(pass) serializes a standalone SVG with inline styles, light background, arrows, labels, defs, and stripped chrome independent of pan/zoom [1.34ms]
+
+ 4 pass
+ 0 fail
+ 54 expect() calls
+Ran 4 tests across 1 file. [26.00ms]
