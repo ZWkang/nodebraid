@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "dffb9ac1b01aa258dedecc654ad5af749877eab9",
+    "expectedParent": "f7743ff93771fee5a73e28408feafb46a72e34fd",
+    "head": "93b2ac840474703f5ad96176b71b157bfaa3b331",
+    "tree": "933dae65039df81a5249fdd23dd93bf366fc327e",
+    "patch": "6aa549d5bc2a24f98f00e968a4d479a1323156268ad09d4a071143fcbcbf394e",
+    "localHead": "93b2ac840474703f5ad96176b71b157bfaa3b331"
+  },
+  "task": {
+    "run": "20261130-issue-162-sync",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "pr",
+      "number": 173
+    },
+    "request": "PR #173 (Issue #162): append-only merge sync of main dffb9ac (#171 draft recovery + #172 grid snap) into feat/issue-162 to resolve mechanical conflicts",
+    "plan": [
+      {
+        "id": "sync-main-resolve-conflicts",
+        "blockedBy": [],
+        "acceptance": "Append-only merge commit integrates main dffb9ac into feat/issue-162 with all #160, #158, and #162 behavior, declarations, and tests intact."
+      },
+      {
+        "id": "independent-sync-review",
+        "blockedBy": [
+          "sync-main-resolve-conflicts"
+        ],
+        "acceptance": "Independent Standards and Spec reviews pass at the synced head/tree/patch against base dffb9ac."
+      },
+      {
+        "id": "verify-publish-evidence-merge",
+        "blockedBy": [
+          "independent-sync-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check, append-only push + publication verified, preview + report published and read back, GitHub CI green, and PR #173 squash-merged."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-evidence-merge"
+        ],
+        "acceptance": "Verify main merge ancestry and main push CI green, then close Issue #162."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "93b2ac840474703f5ad96176b71b157bfaa3b331",
+      "tree": "933dae65039df81a5249fdd23dd93bf366fc327e",
+      "patch": "6aa549d5bc2a24f98f00e968a4d479a1323156268ad09d4a071143fcbcbf394e",
+      "report": "## Standards Review — Issue #162 Main-Sync Merge (93b2ac8)\n\nWhat this change does: Syncs feat/issue-162 (f7743ff) append-only with origin/main (dffb9ac, containing #160 draft recovery and #158 grid-snap drag) in merge commit 93b2ac8, preserving all #162 edge-reconnection capabilities.\n\n### (a) Hard Violations / Must Fix\nNone. Audited full diff against dffb9ac and every conflict-resolved/auto-merged file: interaction-runtime.ts preserves #158 gridSnap service, snapped node-drag, normalizeZero, and Escape cancellation for all four gestures alongside #162 reconnection; tests/boundary-reads.test.ts reuses scanRenderer() for reconnectEdgeCommand while keeping all gridSnap single-read cases; basic-svg.browser.ts & basic-svg.tsx retain #160 draft failure/reset, #158 grid snap, and #162 reconnection cleanly; declarations and renderer-svg fixes remain intact.\n\n### (b) Judgement Calls (Non-Blocking Smells)\n1. Duplicated Code (judgement call): pointer.up terminal handling in interaction-runtime.ts mirrors connection; captureEndpoint/captureConnectionAnchor mirror create-edge-command.ts. No contract or regression risk.\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Mandatory high path floor applies to .agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/port-connection.md, and declaration checks in packages/{core,interaction-api,plugin-interaction}/artifacts/check-declarations.ts. Also extends public contracts across interaction-api, renderer-api, plugin-interaction, and renderer-svg (HitResult, InteractionProjection, ConnectionFeedbackSnapshot, ConnectionRuleContext, reconnectEdgeCommand) and resolves main-sync conflicts touching interaction-runtime.ts, boundary-reads.test.ts, and basic-svg.browser.ts.",
+        "evidence": "Reviewed complete immutable diff against new base dffb9ac1b01aa258dedecc654ad5af749877eab9..93b2ac840474703f5ad96176b71b157bfaa3b331 (tree 933dae65039df81a5249fdd23dd93bf366fc327e, binary patch sha256 6aa549d5bc2a24f98f00e968a4d479a1323156268ad09d4a071143fcbcbf394e) and full merged files. Verified zero regressions to #160 (draft recovery), #158 (grid-snap drag), or #162 (reconnection + f7743ff fixes). Observed reported sync-main-green.log passing format:check, lint, workspace builds + declaration checks, tsgo across touched packages + examples/app, 562 Bun tests, renderer-svg Chromium suite, and basic-svg.browser.ts Chromium suite; formal full agents:run verify remains pending post-review.",
+        "rollback": "Reverting the PR merge commit on main (git revert -m 1 <pr-merge-sha>) cleanly restores dffb9ac1b01aa258dedecc654ad5af749877eab9 (preserving #158 and #160) with no persistent storage or Document format migration, since edge reconnection uses existing Kernel edges.replace and transient SVG/Interaction projections; any callers adopting reconnectEdgeCommand, edge-endpoint, edge-reconnection, reconnectingEdgeId, or ConnectionFeedbackSnapshot.endpoint must revert with it."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "93b2ac840474703f5ad96176b71b157bfaa3b331",
+      "tree": "933dae65039df81a5249fdd23dd93bf366fc327e",
+      "patch": "6aa549d5bc2a24f98f00e968a4d479a1323156268ad09d4a071143fcbcbf394e",
+      "report": "## Spec Review (Issue #162, dffb9ac...93b2ac8)\n\n(a) Missing or partial requirements: None. Against synced origin/main base dffb9ac (including #158 grid snap drag and #160 draft recovery), every Issue #162 requirement remains completely implemented and verified: selected-edge inset handles, reconnectEdgeCommand atomic edges.replace preserving id/type/data/untouched endpoint with 1-step Undo, Escape/blank/cancel/stale preservation, connectionRule reconnectingEdgeId exclusion and directed ConnectionFeedbackSnapshot with endpoint and rejection reason, plus Interaction/Command and Chromium suites.\n\n(b) Unrequested behaviour (scope creep): None.\n\n(c) Implemented but looks wrong: None. Merge sync preserved #158 and #160 behavior cleanly with zero regressions.\n\nVerdict: passed",
+      "risk": {
+        "level": "high",
+        "rationale": "Mandatory high-risk path floors under pr-risk apply to Agent skill updates (.agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/port-connection.md) and declaration validation tools (packages/core/artifacts/check-declarations.ts, packages/interaction-api/artifacts/check-declarations.ts, packages/plugin-interaction/artifacts/check-declarations.ts). Also extends public contracts across @nodebraid/interaction-api, @nodebraid/renderer-api, @nodebraid/plugin-interaction, and @nodebraid/renderer-svg (HitResult, InteractionProjection, ConnectionFeedbackSnapshot, ConnectionRuleContext, reconnectEdgeCommand) and modifies SVG hit-test ordering; Issue #162 requirements and merged #158/#160 behavior are all intact, while full human review remains required by policy.",
+        "evidence": "Reviewed full immutable diff dffb9ac1b01aa258dedecc654ad5af749877eab9...93b2ac840474703f5ad96176b71b157bfaa3b331 (tree 933dae65039df81a5249fdd23dd93bf366fc327e, patch SHA-256 6aa549d5bc2a24f98f00e968a4d479a1323156268ad09d4a071143fcbcbf394e, 41 files) and merged committed files. Confirmed Issue #162 implementation and prior fixes remain intact and #158 grid snap + #160 draft recovery were preserved without dropped lines. Observed sync-main-green.log checks at 93b2ac8 passed: format:check, lint, builds + declaration checks, tsgo, 562 Bun tests, renderer-svg Chromium, and examples/app basic-svg.browser.ts Chromium; formal agents:run verify runs after both reviews pass.",
+        "rollback": "Before merge, revert or reset the PR branch off dffb9ac1b01aa258dedecc654ad5af749877eab9; if already merged to main, revert the PR merge commit with git revert -m 1 <merge-commit-sha> (no persisted schema migration or destructive state changes), then re-run bun run check and bun run agents:check."
+      }
+    }
+  },
+  "changedFiles": [
+    ".agents/skills/control-nodebraid/references/capabilities.md",
+    ".agents/skills/verify-nodebraid/features/port-connection.md",
+    "CONTEXT.md",
+    "docs/adr/0091-reconnect-edges-through-selected-endpoint-handles.md",
+    "examples/app/browser-tests/basic-svg.browser.ts",
+    "examples/app/src/example-runtime/connection-rule.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/src/styles.css",
+    "examples/app/tests/connection-rule.test.ts",
+    "packages/core/artifacts/check-declarations.ts",
+    "packages/interaction-api/artifacts/check-declarations.ts",
+    "packages/interaction-api/src/contracts.ts",
+    "packages/interaction-api/src/index.ts",
+    "packages/interaction-api/tests/index.test.ts",
+    "packages/plugin-interaction/README.md",
+    "packages/plugin-interaction/artifacts/check-declarations.ts",
+    "packages/plugin-interaction/src/connection-feedback.ts",
+    "packages/plugin-interaction/src/connection-rule.ts",
+    "packages/plugin-interaction/src/contracts.ts",
+    "packages/plugin-interaction/src/index.ts",
+    "packages/plugin-interaction/src/interaction-runtime.ts",
+    "packages/plugin-interaction/src/reconnect-edge-command.ts",
+    "packages/plugin-interaction/src/selection-transition.ts",
+    "packages/plugin-interaction/tests/reconnect-edge.test.ts",
+    "packages/plugin-interaction/tests/types.test.ts",
+    "packages/preset-basic/tests/connection-values.test.ts",
+    "packages/renderer-api/src/contracts.ts",
+    "packages/renderer-api/tests/types.test.ts",
+    "packages/renderer-svg/README.md",
+    "packages/renderer-svg/browser-tests/edge-presentation.entry.ts",
+    "packages/renderer-svg/browser-tests/renderer-contract.browser.ts",
+    "packages/renderer-svg/src/edge-geometry.ts",
+    "packages/renderer-svg/src/hit-test.ts",
+    "packages/renderer-svg/src/interaction-projection.ts",
+    "packages/renderer-svg/src/svg-projection.ts",
+    "packages/renderer-svg/src/svg-renderer.ts",
+    "tests/boundary-reads.test.ts",
+    "website/en/modules/plugin-interaction.md",
+    "website/en/modules/renderer-svg.md",
+    "website/modules/plugin-interaction.md",
+    "website/modules/renderer-svg.md"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Mandatory high path floor applies to .agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/port-connection.md, and declaration checks in packages/{core,interaction-api,plugin-interaction}/artifacts/check-declarations.ts. Also extends public contracts across interaction-api, renderer-api, plugin-interaction, and renderer-svg (HitResult, InteractionProjection, ConnectionFeedbackSnapshot, ConnectionRuleContext, reconnectEdgeCommand) and resolves main-sync conflicts touching interaction-runtime.ts, boundary-reads.test.ts, and basic-svg.browser.ts.",
+      "spec: high — Mandatory high-risk path floors under pr-risk apply to Agent skill updates (.agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/port-connection.md) and declaration validation tools (packages/core/artifacts/check-declarations.ts, packages/interaction-api/artifacts/check-declarations.ts, packages/plugin-interaction/artifacts/check-declarations.ts). Also extends public contracts across @nodebraid/interaction-api, @nodebraid/renderer-api, @nodebraid/plugin-interaction, and @nodebraid/renderer-svg (HitResult, InteractionProjection, ConnectionFeedbackSnapshot, ConnectionRuleContext, reconnectEdgeCommand) and modifies SVG hit-test ordering; Issue #162 requirements and merged #158/#160 behavior are all intact, while full human review remains required by policy.",
+      ".agents/skills/control-nodebraid/references/capabilities.md: minimum high risk.",
+      ".agents/skills/verify-nodebraid/features/port-connection.md: minimum high risk.",
+      "packages/core/artifacts/check-declarations.ts: minimum high risk.",
+      "packages/interaction-api/artifacts/check-declarations.ts: minimum high risk.",
+      "packages/interaction-api/src/contracts.ts: minimum medium risk.",
+      "packages/interaction-api/src/index.ts: minimum medium risk.",
+      "packages/plugin-interaction/artifacts/check-declarations.ts: minimum high risk.",
+      "packages/plugin-interaction/src/connection-feedback.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/connection-rule.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/contracts.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/index.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/interaction-runtime.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/reconnect-edge-command.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/selection-transition.ts: minimum medium risk.",
+      "packages/renderer-api/src/contracts.ts: minimum medium risk.",
+      "packages/renderer-svg/src/edge-geometry.ts: minimum medium risk.",
+      "packages/renderer-svg/src/hit-test.ts: minimum medium risk.",
+      "packages/renderer-svg/src/interaction-projection.ts: minimum medium risk.",
+      "packages/renderer-svg/src/svg-projection.ts: minimum medium risk.",
+      "packages/renderer-svg/src/svg-renderer.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "sync-main-targeted-checks",
+      "acceptance": "After append-only merge of main dffb9ac (#160 + #158) into feat/issue-162, lint, format, builds + declaration checks, tsgo, 562 Bun tests, renderer-svg Chromium, and basic-svg.browser.ts Chromium all pass.",
+      "command": "bun test packages/renderer-api/tests packages/interaction-api/tests packages/plugin-interaction/tests packages/preset-basic/tests examples/app/tests tests/boundary-reads.test.ts && bun run --filter '@nodebraid/renderer-svg' test:browser && bun run example:build && bun run examples/app/browser-tests/basic-svg.browser.ts",
+      "exitCode": 0,
+      "phase": "check",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-1.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "c56d40a2dd79592f463c16764e32b5c679c6b7241b01b93f41a6686bb6afd1cf"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "adac3c144d025284fdec11a99c33e72c0a312666b4afe60556dcdad8c8a6d1c0"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "12d5659fbb8034da010fec3c434f2048b22bcd03ee78abe4d6bd594809c4398e"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "786f2bdbfd4b5b7b2d045f4134269c15f2c03fd8dd075e4fa3c7b5100055a2ac"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "cef39a056f5915a96ae4c745ffa75dfc8585a70c7d9a0a1282fd82b2e43425ad"
+    }
+  ]
+}

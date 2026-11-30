@@ -1,0 +1,1889 @@
+=== 0. git diff --check (conflict markers) ===
+=== 1. format:check & lint ===
+$ prettier --write --ignore-unknown .
+.agents/skills/pr-risk/SKILL.md 39ms (unchanged)
+.agents/skills/principle-attack-the-premise/SKILL.md 8ms (unchanged)
+.agents/skills/principle-boundary-discipline/SKILL.md 6ms (unchanged)
+.agents/skills/principle-build-the-lever/SKILL.md 5ms (unchanged)
+.agents/skills/principle-encode-lessons-in-structure/SKILL.md 4ms (unchanged)
+.agents/skills/principle-exhaust-the-design-space/SKILL.md 6ms (unchanged)
+.agents/skills/principle-experience-first/SKILL.md 4ms (unchanged)
+.agents/skills/principle-explain-the-number/SKILL.md 3ms (unchanged)
+.agents/skills/principle-fix-root-causes/SKILL.md 4ms (unchanged)
+.agents/skills/principle-foundational-thinking/SKILL.md 3ms (unchanged)
+.agents/skills/principle-guard-the-context-window/SKILL.md 3ms (unchanged)
+.agents/skills/principle-laziness-protocol/SKILL.md 2ms (unchanged)
+.agents/skills/principle-make-operations-idempotent/SKILL.md 3ms (unchanged)
+.agents/skills/principle-migrate-callers-then-delete-legacy-apis/SKILL.md 3ms (unchanged)
+.agents/skills/principle-minimize-reader-load/SKILL.md 3ms (unchanged)
+.agents/skills/principle-model-the-domain/SKILL.md 3ms (unchanged)
+.agents/skills/principle-never-block-on-the-human/SKILL.md 3ms (unchanged)
+.agents/skills/principle-outcome-oriented-execution/SKILL.md 2ms (unchanged)
+.agents/skills/principle-prove-it-works/SKILL.md 3ms (unchanged)
+.agents/skills/principle-redesign-from-first-principles/SKILL.md 2ms (unchanged)
+.agents/skills/principle-separate-before-serializing-shared-state/SKILL.md 2ms (unchanged)
+.agents/skills/principle-sequence-verifiable-units/SKILL.md 2ms (unchanged)
+.agents/skills/principle-subtract-before-you-add/SKILL.md 2ms (unchanged)
+.agents/skills/principle-test-behavior-not-implementation/SKILL.md 2ms (unchanged)
+.agents/skills/principle-type-system-discipline/SKILL.md 3ms (unchanged)
+.agents/workflows/local-agent.md 20ms (unchanged)
+.github/workflows/pr-evidence.yml 4ms (unchanged)
+.github/workflows/test.yml 6ms (unchanged)
+.prettierrc.js 10ms (unchanged)
+.scratch/agent-workflow-reliability/spec.md 4ms (unchanged)
+.scratch/basic-canvas-composition/issues/01-establish-basic-canvas-composition.md 3ms (unchanged)
+.scratch/basic-canvas-composition/issues/02-complete-readiness-config-and-rollback.md 2ms (unchanged)
+.scratch/basic-canvas-composition/issues/03-complete-conflicts-isolation-and-disposal.md 2ms (unchanged)
+.scratch/basic-canvas-composition/issues/04-prove-composition-with-real-svg.md 2ms (unchanged)
+.scratch/basic-canvas-composition/issues/05-publish-facade-docs-and-completion-gate.md 4ms (unchanged)
+.scratch/basic-canvas-composition/spec.md 18ms (unchanged)
+.scratch/clipboard-copy-paste/spec.md 5ms (unchanged)
+.scratch/command-runtime-plugin/issues/01-register-and-execute-command.md 1ms (unchanged)
+.scratch/command-runtime-plugin/issues/02-enforce-command-identity.md 1ms (unchanged)
+.scratch/command-runtime-plugin/issues/03-own-command-executions.md 1ms (unchanged)
+.scratch/command-runtime-plugin/issues/04-publish-command-seam.md 1ms (unchanged)
+.scratch/command-runtime-plugin/spec.md 5ms (unchanged)
+.scratch/cordis-plugin-host/issues/01-run-and-dispose-first-plugin.md 2ms (unchanged)
+.scratch/cordis-plugin-host/issues/02-connect-provider-and-consumer.md 2ms (unchanged)
+.scratch/cordis-plugin-host/issues/03-reactivate-consumers-with-service-availability.md 2ms (unchanged)
+.scratch/cordis-plugin-host/issues/04-compose-and-clean-plugin-tree.md 2ms (unchanged)
+.scratch/cordis-plugin-host/issues/05-publish-plugin-host-through-core.md 2ms (unchanged)
+.scratch/cordis-plugin-host/spec.md 24ms (unchanged)
+.scratch/documentation-site/issues/01-launch-docs-site-and-quick-start.md 2ms (unchanged)
+.scratch/documentation-site/issues/02-document-foundations.md 1ms (unchanged)
+.scratch/documentation-site/issues/03-document-graph-state-and-session.md 1ms (unchanged)
+.scratch/documentation-site/issues/04-document-command-and-history.md 1ms (unchanged)
+.scratch/documentation-site/issues/05-document-layout-capabilities.md 1ms (unchanged)
+.scratch/documentation-site/issues/06-document-renderer-contract.md 1ms (unchanged)
+.scratch/documentation-site/issues/07-complete-capability-navigation.md 2ms (unchanged)
+.scratch/documentation-site/issues/08-publish-github-pages.md 1ms (unchanged)
+.scratch/documentation-site/issues/09-publish-english-locale.md 1ms (unchanged)
+.scratch/documentation-site/recover-from-session.mjs 17ms (unchanged)
+.scratch/documentation-site/spec.md 19ms (unchanged)
+.scratch/edge-connection/issues/01-establish-connection-contract-and-command.md 2ms (unchanged)
+.scratch/edge-connection/issues/02-project-svg-anchors-and-preview.md 2ms (unchanged)
+.scratch/edge-connection/issues/03-connect-edge-through-real-runtime.md 2ms (unchanged)
+.scratch/edge-connection/issues/04-complete-cancellation-stale-and-recovery.md 2ms (unchanged)
+.scratch/edge-connection/issues/05-publish-connection-and-pass-gates.md 1ms (unchanged)
+.scratch/edge-connection/spec.md 8ms (unchanged)
+.scratch/history-runtime-plugin/issues/01-activate-history-and-undo-first-commit.md 2ms (unchanged)
+.scratch/history-runtime-plugin/issues/02-complete-redo-and-branch-semantics.md 1ms (unchanged)
+.scratch/history-runtime-plugin/issues/03-publish-stable-history-snapshots.md 1ms (unchanged)
+.scratch/history-runtime-plugin/issues/04-serialize-reentrant-history-replay.md 2ms (unchanged)
+.scratch/history-runtime-plugin/issues/05-own-cancellation-and-activation-lifecycle.md 2ms (unchanged)
+.scratch/history-runtime-plugin/issues/06-publish-history-package-seam.md 2ms (unchanged)
+.scratch/history-runtime-plugin/spec.md 28ms (unchanged)
+.scratch/interaction-v3-delete-selection/spec.md 4ms (unchanged)
+.scratch/interaction-v4-duplicate-selection/spec.md 6ms (unchanged)
+.scratch/kernel-runtime-plugin/issues/01-provide-revision-zero-kernel-service.md 2ms (unchanged)
+.scratch/kernel-runtime-plugin/issues/02-dispatch-only-committed-changes.md 1ms (unchanged)
+.scratch/kernel-runtime-plugin/issues/03-serialize-reentrant-commit-delivery.md 1ms (unchanged)
+.scratch/kernel-runtime-plugin/issues/04-own-service-lifecycle-and-publish.md 1ms (unchanged)
+.scratch/kernel-runtime-plugin/spec.md 5ms (unchanged)
+.scratch/kernel/issues/01-create-readable-empty-kernel.md 2ms (unchanged)
+.scratch/kernel/issues/02-commit-first-node-transaction.md 2ms (unchanged)
+.scratch/kernel/issues/03-enforce-transaction-lifecycle.md 2ms (unchanged)
+.scratch/kernel/issues/04-edit-nodes-and-collapse-net-zero.md 2ms (unchanged)
+.scratch/kernel/issues/05-connect-nodes-and-query-edges.md 2ms (unchanged)
+.scratch/kernel/issues/06-validate-hierarchy-and-geometry.md 2ms (unchanged)
+.scratch/kernel/issues/07-replay-change-sets.md 2ms (unchanged)
+.scratch/kernel/issues/08-publish-reversible-kernel-through-core.md 2ms (unchanged)
+.scratch/kernel/spec.md 37ms (unchanged)
+.scratch/nodebraid-layout/issues/01-compute-full-layout-proposal.md 1ms (unchanged)
+.scratch/nodebraid-layout/issues/02-commit-full-layout-command.md 1ms (unchanged)
+.scratch/nodebraid-layout/issues/03-reject-invalid-layout-requests.md 1ms (unchanged)
+.scratch/nodebraid-layout/issues/04-protect-layout-commit.md 1ms (unchanged)
+.scratch/nodebraid-layout/issues/05-layout-with-dagre.md 1ms (unchanged)
+.scratch/nodebraid-layout/issues/06-layout-with-elk.md 1ms (unchanged)
+.scratch/nodebraid-layout/issues/07-earn-elk-incremental-fixed-capabilities.md 1ms (unchanged)
+.scratch/nodebraid-layout/issues/08-publish-layout-facade.md 1ms (unchanged)
+.scratch/plugin-interaction/issues/01-establish-interaction-projection-runtime.md 2ms (unchanged)
+.scratch/plugin-interaction/issues/02-implement-complete-selection-interaction.md 2ms (unchanged)
+.scratch/plugin-interaction/issues/03-commit-reversible-multi-node-drag.md 2ms (unchanged)
+.scratch/plugin-interaction/issues/04-implement-pan-zoom-and-focus.md 2ms (unchanged)
+.scratch/plugin-interaction/issues/05-complete-cancellation-recovery-and-lifecycle.md 2ms (unchanged)
+.scratch/plugin-interaction/issues/06-publish-interaction-and-pass-completion-gate.md 1ms (unchanged)
+.scratch/plugin-interaction/spec.md 30ms (unchanged)
+.scratch/port-aware-connection/spec.md 4ms (unchanged)
+.scratch/renderer-svg/issues/01-create-provider-and-project-first-node.md 1ms (unchanged)
+.scratch/renderer-svg/issues/02-project-edges-and-reject-unsupported-geometry.md 1ms (unchanged)
+.scratch/renderer-svg/issues/03-apply-keyed-contiguous-commits.md 1ms (unchanged)
+.scratch/renderer-svg/issues/04-validate-commit-evidence-and-derived-edges.md 2ms (unchanged)
+.scratch/renderer-svg/issues/05-rollback-failed-dom-patches.md 1ms (unchanged)
+.scratch/renderer-svg/issues/06-project-session-and-svg-coordinate-systems.md 1ms (unchanged)
+.scratch/renderer-svg/issues/07-provide-semantic-hit-testing.md 1ms (unchanged)
+.scratch/renderer-svg/issues/08-normalize-real-browser-input.md 1ms (unchanged)
+.scratch/renderer-svg/issues/09-own-input-order-focus-and-pointer-capture.md 1ms (unchanged)
+.scratch/renderer-svg/issues/10-own-target-reservation-and-terminal-disposal.md 1ms (unchanged)
+.scratch/renderer-svg/issues/11-integrate-runtime-and-publish-provider.md 2ms (unchanged)
+.scratch/renderer-svg/spec.md 35ms (unchanged)
+.scratch/unified-diagnostics/issues/01-create-diagnostics-deep-module.md 1ms (unchanged)
+.scratch/unified-diagnostics/issues/02-migrate-structural-errors.md 1ms (unchanged)
+.scratch/unified-diagnostics/issues/03-inject-host-scoped-diagnostics.md 1ms (unchanged)
+.scratch/unified-diagnostics/issues/04-unify-subscriber-fault-reporting.md 1ms (unchanged)
+.scratch/unified-diagnostics/issues/05-publish-runtime-event-catalog.md 2ms (unchanged)
+.scratch/unified-diagnostics/issues/06-publish-diagnostics-contract.md 2ms (unchanged)
+.scratch/unified-diagnostics/spec.md 50ms (unchanged)
+AGENTS.md 16ms (unchanged)
+ARCHITECTURE.md 32ms (unchanged)
+CLAUDE.md 1ms (unchanged)
+commitlint.config.js 1ms (unchanged)
+CONTEXT.md 33ms (unchanged)
+CONTRIBUTING.md 5ms (unchanged)
+docs/adr/0001-hide-cordis-behind-plugin-host.md 1ms (unchanged)
+docs/adr/0002-drive-plugin-activation-by-service-availability.md 1ms (unchanged)
+docs/adr/0003-keep-service-dependencies-static-and-strict.md 1ms (unchanged)
+docs/adr/0004-own-resources-per-plugin-activation.md 1ms (unchanged)
+docs/adr/0005-enforce-an-acyclic-plugin-graph.md 1ms (unchanged)
+docs/adr/0006-compose-the-canvas-from-plugins.md 1ms (unchanged)
+docs/adr/0007-use-a-small-nodebraid-plugin-host-interface.md 1ms (unchanged)
+docs/adr/0008-use-current-cordis-4-inside-runtime-cordis.md 1ms (unchanged)
+docs/adr/0009-keep-kernel-independent-from-plugin-adapter.md 1ms (unchanged)
+docs/adr/0010-bind-canvas-query-to-snapshot-revision.md 1ms (unchanged)
+docs/adr/0011-replay-change-sets-through-transactions.md 1ms (unchanged)
+docs/adr/0012-keep-domain-data-opaque-to-kernel.md 1ms (unchanged)
+docs/adr/0013-provide-kernel-through-a-narrow-runtime-service.md 1ms (unchanged)
+docs/adr/0014-keep-command-dependencies-in-feature-plugins.md 1ms (unchanged)
+docs/adr/0015-keep-history-replay-single-flight.md 1ms (unchanged)
+docs/adr/0016-publish-history-only-when-caught-up.md 1ms (unchanged)
+docs/adr/0017-bind-selection-to-current-kernel-view.md 1ms (unchanged)
+docs/adr/0018-use-logical-screen-units-for-viewport.md 1ms (unchanged)
+docs/adr/0019-separate-layout-computation-from-document-commit.md 1ms (unchanged)
+docs/adr/0020-define-layout-contracts-outside-runtime.md 1ms (unchanged)
+docs/adr/0021-reject-stale-or-incomplete-layout-proposals.md 1ms (unchanged)
+docs/adr/0022-linearize-session-transitions-breadth-first.md 1ms (unchanged)
+docs/adr/0023-model-incremental-layout-with-soft-and-hard-position-constraints.md 1ms (unchanged)
+docs/adr/0024-use-provider-specific-layout-commands-without-a-registry.md 1ms (unchanged)
+docs/adr/0025-commit-each-layout-proposal-as-one-transaction.md 1ms (unchanged)
+docs/adr/0026-validate-layout-contracts-at-their-ownership-boundaries.md 2ms (unchanged)
+docs/adr/0027-use-top-left-world-coordinates-for-node-position.md 1ms (unchanged)
+docs/adr/0028-separate-diagnostics-from-error-propagation.md 2ms (unchanged)
+docs/adr/0029-preserve-domain-and-external-error-identity.md 1ms (unchanged)
+docs/adr/0030-centralize-diagnostics-in-an-independent-leaf-package.md 1ms (unchanged)
+docs/adr/0031-keep-renderer-semantic-and-write-free.md 1ms (unchanged)
+docs/adr/0032-update-renderer-document-with-reset-or-commit.md 1ms (unchanged)
+docs/adr/0033-keep-renderer-targets-in-provider-factories.md 1ms (unchanged)
+docs/adr/0034-require-contiguous-renderer-commits.md 1ms (unchanged)
+docs/adr/0035-own-session-values-outside-runtime-plugin.md 1ms (unchanged)
+docs/adr/0036-keep-renderer-session-resolvable.md 1ms (unchanged)
+docs/adr/0037-bind-renderer-instance-to-one-target.md 1ms (unchanged)
+docs/adr/0038-publish-renderer-input-through-subscriptions.md 1ms (unchanged)
+docs/adr/0039-limit-hit-results-to-canvas-targets.md 1ms (unchanged)
+docs/adr/0040-limit-renderer-input-to-pointer-wheel-and-keyboard.md 1ms (unchanged)
+docs/adr/0041-linearize-renderer-input-breadth-first.md 1ms (unchanged)
+docs/adr/0042-use-function-renderer-factories-without-a-registry.md 1ms (unchanged)
+docs/adr/0043-control-input-without-native-events.md 1ms (unchanged)
+docs/adr/0044-own-renderer-state-sync-in-runtime-plugin.md 1ms (unchanged)
+docs/adr/0045-use-structured-renderer-errors.md 2ms (unchanged)
+docs/adr/0046-bind-svg-renderer-to-existing-svg-target.md 1ms (unchanged)
+docs/adr/0047-keep-svg-provider-generic-and-reference-quality.md 1ms (unchanged)
+docs/adr/0048-require-explicit-svg-projection-geometry.md 1ms (unchanged)
+docs/adr/0049-own-an-svg-projection-subtree.md 1ms (unchanged)
+docs/adr/0050-publish-a-stable-svg-dom-seam.md 1ms (unchanged)
+docs/adr/0051-map-screen-pixels-into-existing-svg-user-space.md 1ms (unchanged)
+docs/adr/0052-integrate-svg-input-with-browser-primitives.md 1ms (unchanged)
+docs/adr/0053-hit-test-semantic-svg-geometry.md 1ms (unchanged)
+docs/adr/0054-preflight-svg-projection-updates.md 1ms (unchanged)
+docs/adr/0055-separate-svg-provider-errors.md 1ms (unchanged)
+docs/adr/0056-retain-svg-target-reservation-through-cleanup.md 1ms (unchanged)
+docs/adr/0057-keep-the-svg-provider-api-narrow-and-synchronous.md 1ms (unchanged)
+docs/adr/0058-own-interaction-values-outside-runtime-plugin.md 1ms (unchanged)
+docs/adr/0059-treat-interaction-projection-as-effective-renderer-state.md 1ms (unchanged)
+docs/adr/0060-guard-node-moves-with-per-node-position-evidence.md 1ms (unchanged)
+docs/adr/0061-publish-logical-focus-as-renderer-input.md 1ms (unchanged)
+docs/adr/0062-project-interaction-through-existing-svg-geometry.md 1ms (unchanged)
+docs/adr/0063-separate-interaction-behavior-and-renderer-projection-errors.md 1ms (unchanged)
+docs/adr/0064-bind-one-interaction-projection-writer-per-renderer.md 1ms (unchanged)
+docs/adr/0065-clear-interaction-on-reset-and-stop-after-failed-recovery.md 1ms (unchanged)
+docs/adr/0066-publish-a-backend-neutral-basic-canvas-composition.md 1ms (unchanged)
+docs/adr/0067-keep-connection-anchors-outside-the-document.md 1ms (unchanged)
+docs/adr/0068-extend-the-single-interaction-authority-for-connection.md 1ms (unchanged)
+docs/adr/0069-materialize-complete-edges-before-the-create-command.md 1ms (unchanged)
+docs/adr/0070-rename-the-project-to-nodebraid.md 1ms (unchanged)
+docs/adr/0071-select-box-nodes-from-current-world-geometry.md 1ms (unchanged)
+docs/adr/0072-guard-selection-deletion-with-target-evidence.md 1ms (unchanged)
+docs/adr/0073-own-duplicate-selection-as-one-plugin-behavior.md 1ms (unchanged)
+docs/adr/0074-compose-shortcuts-through-interaction-authority.md 1ms (unchanged)
+docs/adr/0075-publish-duplicate-selection-as-a-dedicated-package.md 1ms (unchanged)
+docs/adr/0076-guard-duplication-with-source-identity.md 1ms (unchanged)
+docs/adr/0077-separate-duplicate-selection-errors.md 1ms (unchanged)
+docs/adr/0078-extract-an-in-memory-canvas-fragment-contract.md 1ms (unchanged)
+docs/adr/0079-keep-clipboard-text-and-transport-application-owned.md 1ms (unchanged)
+docs/adr/0080-own-copy-paste-as-one-clipboard-behavior.md 1ms (unchanged)
+docs/adr/0081-resolve-ports-through-a-dedicated-capability.md 1ms (unchanged)
+docs/adr/0082-split-port-connection-ownership-by-semantics.md 1ms (unchanged)
+docs/adr/0083-bind-react-runtime-lifecycle-to-a-callback-ref.md 4ms (unchanged)
+docs/adr/0084-serialize-complete-documents-with-application-data-codecs.md 2ms (unchanged)
+docs/adr/0085-establish-history-baselines-with-atomic-transactions.md 2ms (unchanged)
+docs/adr/0086-own-custom-svg-content-with-provider-geometry.md 2ms (unchanged)
+docs/adr/0087-guard-node-data-edits-with-source-identity.md 2ms (unchanged)
+docs/adr/0088-route-node-placement-through-interaction.md 1ms (unchanged)
+docs/adr/0089-project-readable-edges-with-shared-svg-geometry.md 1ms (unchanged)
+docs/adr/0090-evaluate-connection-rules-before-commit.md 1ms (unchanged)
+docs/adr/0091-reconnect-edges-through-selected-endpoint-handles.md 1ms (unchanged)
+docs/agents/agentic-workflows.md 12ms (unchanged)
+docs/agents/discussion-workflow.md 7ms (unchanged)
+docs/agents/domain.md 3ms (unchanged)
+docs/agents/issue-tracker.md 13ms (unchanged)
+docs/agents/legacy-recovery.md 4ms (unchanged)
+docs/agents/main-ruleset.json 2ms (unchanged)
+docs/agents/pr-evidence.md 13ms (unchanged)
+docs/agents/principles.md 8ms (unchanged)
+docs/architecture-baseline-v0.md 22ms (unchanged)
+docs/layout-roadmap.md 10ms (unchanged)
+docs/react-adapter-v0-ecosystem-comparison.md 4ms (unchanged)
+examples/app/browser-tests/basic-svg.browser.ts 58ms (unchanged)
+examples/app/browser-tests/browser-test-harness.ts 13ms (unchanged)
+examples/app/browser-tests/clipboard.browser.ts 10ms (unchanged)
+examples/app/browser-tests/document.browser.ts 27ms (unchanged)
+examples/app/browser-tests/node-authoring.browser.ts 17ms (unchanged)
+examples/app/components.json 1ms (unchanged)
+examples/app/index.html 12ms (unchanged)
+examples/app/package.json 1ms (unchanged)
+examples/app/src/components/edge-label-editor.tsx 5ms (unchanged)
+examples/app/src/components/inline-node-title.tsx 4ms (unchanged)
+examples/app/src/components/node-authoring.tsx 10ms (unchanged)
+examples/app/src/components/ui/badge.tsx 2ms (unchanged)
+examples/app/src/components/ui/button.tsx 1ms (unchanged)
+examples/app/src/components/ui/card.tsx 2ms (unchanged)
+examples/app/src/components/ui/separator.tsx 1ms (unchanged)
+examples/app/src/components/ui/tooltip.tsx 2ms (unchanged)
+examples/app/src/example-runtime/clipboard-adapters.ts 3ms (unchanged)
+examples/app/src/example-runtime/connection-rule.ts 2ms (unchanged)
+examples/app/src/example-runtime/create-example-runtime.ts 11ms (unchanged)
+examples/app/src/example-runtime/document-adapters.ts 3ms (unchanged)
+examples/app/src/example-runtime/edge-label.ts 1ms (unchanged)
+examples/app/src/example-runtime/example-data-codec.ts 2ms (unchanged)
+examples/app/src/example-runtime/node-content.ts 2ms (unchanged)
+examples/app/src/example-runtime/node-draft.ts 3ms (unchanged)
+examples/app/src/example-runtime/use-clipboard-failure.ts 1ms (unchanged)
+examples/app/src/example-runtime/viewport.ts 2ms (unchanged)
+examples/app/src/lib/utils.ts 1ms (unchanged)
+examples/app/src/main.tsx 2ms (unchanged)
+examples/app/src/routes/__root.tsx 2ms (unchanged)
+examples/app/src/routes/basic-svg.tsx 18ms (unchanged)
+examples/app/src/routes/index.tsx 1ms (unchanged)
+examples/app/src/styles.css 42ms (unchanged)
+examples/app/tests/connection-rule.test.ts 6ms (unchanged)
+examples/app/tests/edge-label.test.ts 3ms (unchanged)
+examples/app/tests/example-data-codec.test.ts 6ms (unchanged)
+examples/app/tests/local-draft.test.ts 18ms (unchanged)
+examples/app/tests/node-draft-apply.test.ts 8ms (unchanged)
+examples/app/tests/node-draft.test.ts 5ms (unchanged)
+examples/app/tests/viewport.test.ts 3ms (unchanged)
+examples/app/tsconfig.json 1ms (unchanged)
+examples/app/vite.config.ts 1ms (unchanged)
+package.json 1ms (unchanged)
+packages/adapter-react/artifacts/check-declarations.ts 2ms (unchanged)
+packages/adapter-react/browser-tests/runtime-mount.browser.ts 5ms (unchanged)
+packages/adapter-react/browser-tests/runtime-mount.entry.tsx 19ms (unchanged)
+packages/adapter-react/package.json 1ms (unchanged)
+packages/adapter-react/README.md 3ms (unchanged)
+packages/adapter-react/src/contracts.ts 1ms (unchanged)
+packages/adapter-react/src/index.ts 1ms (unchanged)
+packages/adapter-react/src/runtime-mount.ts 6ms (unchanged)
+packages/adapter-react/src/runtime-snapshots.ts 1ms (unchanged)
+packages/adapter-react/tests/index.test.ts 1ms (unchanged)
+packages/adapter-react/tests/server-rendering.test.tsx 1ms (unchanged)
+packages/adapter-react/tests/types.test.ts 2ms (unchanged)
+packages/adapter-react/tsconfig.build.json 1ms (unchanged)
+packages/adapter-react/tsconfig.json 0ms (unchanged)
+packages/canvas-fragment/artifacts/check-declarations.ts 1ms (unchanged)
+packages/canvas-fragment/package.json 1ms (unchanged)
+packages/canvas-fragment/README.md 2ms (unchanged)
+packages/canvas-fragment/src/accept-canvas-fragment.ts 8ms (unchanged)
+packages/canvas-fragment/src/canvas-fragment-error.ts 1ms (unchanged)
+packages/canvas-fragment/src/capture-canvas-fragment.ts 2ms (unchanged)
+packages/canvas-fragment/src/contracts.ts 1ms (unchanged)
+packages/canvas-fragment/src/index.ts 1ms (unchanged)
+packages/canvas-fragment/src/map-array-values.ts 1ms (unchanged)
+packages/canvas-fragment/src/materialize-canvas-fragment.ts 7ms (unchanged)
+packages/canvas-fragment/tests/array-input.test.ts 9ms (unchanged)
+packages/canvas-fragment/tests/index.test.ts 5ms (unchanged)
+packages/canvas-fragment/tsconfig.build.json 0ms (unchanged)
+packages/canvas-fragment/tsconfig.json 0ms (unchanged)
+packages/core/artifacts/check-declarations.ts 7ms (unchanged)
+packages/core/package.json 1ms (unchanged)
+packages/core/README.md 6ms (unchanged)
+packages/core/src/index.ts 1ms (unchanged)
+packages/core/tests/document-roundtrip.test.ts 3ms (unchanged)
+packages/core/tests/index.test.ts 9ms (unchanged)
+packages/core/tests/layout.test.ts 1ms (unchanged)
+packages/core/tests/preset-basic.test.ts 1ms (unchanged)
+packages/core/tsconfig.build.json 0ms (unchanged)
+packages/core/tsconfig.json 0ms (unchanged)
+packages/diagnostics/artifacts/check-declarations.ts 1ms (unchanged)
+packages/diagnostics/package.json 1ms (unchanged)
+packages/diagnostics/README.md 2ms (unchanged)
+packages/diagnostics/src/diagnostic-event.ts 1ms (unchanged)
+packages/diagnostics/src/diagnostic-events.ts 0ms (unchanged)
+packages/diagnostics/src/diagnostic-value.ts 4ms (unchanged)
+packages/diagnostics/src/diagnostics-error.ts 1ms (unchanged)
+packages/diagnostics/src/error-description.ts 4ms (unchanged)
+packages/diagnostics/src/index.ts 1ms (unchanged)
+packages/diagnostics/src/nodebraid-error.ts 1ms (unchanged)
+packages/diagnostics/tests/error-description.test.ts 4ms (unchanged)
+packages/diagnostics/tests/index.test.ts 9ms (unchanged)
+packages/diagnostics/tests/package-import.test.ts 1ms (unchanged)
+packages/diagnostics/tests/types.test.ts 1ms (unchanged)
+packages/diagnostics/tsconfig.build.json 0ms (unchanged)
+packages/diagnostics/tsconfig.json 0ms (unchanged)
+packages/document/artifacts/check-declarations.ts 2ms (unchanged)
+packages/document/package.json 1ms (unchanged)
+packages/document/README.md 4ms (unchanged)
+packages/document/src/contracts.ts 1ms (unchanged)
+packages/document/src/document-error.ts 1ms (unchanged)
+packages/document/src/document.ts 7ms (unchanged)
+packages/document/src/index.ts 0ms (unchanged)
+packages/document/tests/capture.test.ts 16ms (unchanged)
+packages/document/tests/index.test.ts 10ms (unchanged)
+packages/document/tests/types.test.ts 1ms (unchanged)
+packages/document/tsconfig.build.json 1ms (unchanged)
+packages/document/tsconfig.json 0ms (unchanged)
+packages/interaction-api/artifacts/check-declarations.ts 1ms (unchanged)
+packages/interaction-api/package.json 1ms (unchanged)
+packages/interaction-api/README.md 1ms (unchanged)
+packages/interaction-api/src/contracts.ts 2ms (unchanged)
+packages/interaction-api/src/index.ts 0ms (unchanged)
+packages/interaction-api/src/world-rect.ts 1ms (unchanged)
+packages/interaction-api/tests/index.test.ts 2ms (unchanged)
+packages/interaction-api/tsconfig.build.json 0ms (unchanged)
+packages/interaction-api/tsconfig.json 0ms (unchanged)
+packages/kernel/artifacts/check-declarations.ts 1ms (unchanged)
+packages/kernel/package.json 0ms (unchanged)
+packages/kernel/README.md 2ms (unchanged)
+packages/kernel/src/canvas-kernel.ts 5ms (unchanged)
+packages/kernel/src/canvas-view.ts 2ms (unchanged)
+packages/kernel/src/change-set.ts 5ms (unchanged)
+packages/kernel/src/contracts.ts 4ms (unchanged)
+packages/kernel/src/entity-collection.ts 4ms (unchanged)
+packages/kernel/src/entity-values.ts 5ms (unchanged)
+packages/kernel/src/graph-index.ts 6ms (unchanged)
+packages/kernel/src/graph-validation.ts 5ms (unchanged)
+packages/kernel/src/identifiers.ts 2ms (unchanged)
+packages/kernel/src/index.ts 1ms (unchanged)
+packages/kernel/src/kernel-error.ts 1ms (unchanged)
+packages/kernel/src/ordering.ts 0ms (unchanged)
+packages/kernel/src/revision.ts 1ms (unchanged)
+packages/kernel/tests/commit-preparation.test.ts 4ms (unchanged)
+packages/kernel/tests/edge-endpoint-values.test.ts 11ms (unchanged)
+packages/kernel/tests/error-contract.test.ts 2ms (unchanged)
+packages/kernel/tests/index.test.ts 32ms (unchanged)
+packages/kernel/tests/node-owned-values.test.ts 9ms (unchanged)
+packages/kernel/tests/replay-collection.test.ts 15ms (unchanged)
+packages/kernel/tests/replay-record-values.test.ts 22ms (unchanged)
+packages/kernel/tests/replay-revision-values.test.ts 10ms (unchanged)
+packages/kernel/tests/revision.test.ts 1ms (unchanged)
+packages/kernel/tests/snapshot-reuse.test.ts 4ms (unchanged)
+packages/kernel/tests/transaction-index.test.ts 13ms (unchanged)
+packages/kernel/tests/types.test.ts 2ms (unchanged)
+packages/kernel/tests/writer-id-values.test.ts 12ms (unchanged)
+packages/kernel/tsconfig.build.json 0ms (unchanged)
+packages/kernel/tsconfig.json 0ms (unchanged)
+packages/layout-api/artifacts/check-declarations.ts 1ms (unchanged)
+packages/layout-api/package.json 0ms (unchanged)
+packages/layout-api/README.md 1ms (unchanged)
+packages/layout-api/src/capability-validation.ts 1ms (unchanged)
+packages/layout-api/src/contracts.ts 1ms (unchanged)
+packages/layout-api/src/index.ts 0ms (unchanged)
+packages/layout-api/src/layout-engine.ts 1ms (unchanged)
+packages/layout-api/src/layout-error.ts 1ms (unchanged)
+packages/layout-api/src/layout-input.ts 3ms (unchanged)
+packages/layout-api/src/owned-values.ts 1ms (unchanged)
+packages/layout-api/src/proposal-validation.ts 2ms (unchanged)
+packages/layout-api/tests/capability-validation.test.ts 2ms (unchanged)
+packages/layout-api/tests/capability-values.test.ts 7ms (unchanged)
+packages/layout-api/tests/error-contract.test.ts 1ms (unchanged)
+packages/layout-api/tests/index.test.ts 4ms (unchanged)
+packages/layout-api/tests/input-validation.test.ts 3ms (unchanged)
+packages/layout-api/tests/input-values.test.ts 5ms (unchanged)
+packages/layout-api/tests/proposal-validation.test.ts 3ms (unchanged)
+packages/layout-api/tests/proposal-values.test.ts 6ms (unchanged)
+packages/layout-api/tsconfig.build.json 0ms (unchanged)
+packages/layout-api/tsconfig.json 0ms (unchanged)
+packages/layout-dagre/artifacts/check-declarations.ts 1ms (unchanged)
+packages/layout-dagre/package.json 0ms (unchanged)
+packages/layout-dagre/README.md 1ms (unchanged)
+packages/layout-dagre/src/contracts.ts 1ms (unchanged)
+packages/layout-dagre/src/dagre-config.ts 1ms (unchanged)
+packages/layout-dagre/src/dagre-layout-engine.ts 2ms (unchanged)
+packages/layout-dagre/src/index.ts 0ms (unchanged)
+packages/layout-dagre/tests/index.test.ts 4ms (unchanged)
+packages/layout-dagre/tsconfig.build.json 0ms (unchanged)
+packages/layout-dagre/tsconfig.json 0ms (unchanged)
+packages/layout-elk/artifacts/check-declarations.ts 1ms (unchanged)
+packages/layout-elk/package.json 0ms (unchanged)
+packages/layout-elk/README.md 2ms (unchanged)
+packages/layout-elk/src/contracts.ts 1ms (unchanged)
+packages/layout-elk/src/elk-config.ts 1ms (unchanged)
+packages/layout-elk/src/elk-layout-engine.ts 7ms (unchanged)
+packages/layout-elk/src/elk-runtime.ts 1ms (unchanged)
+packages/layout-elk/src/index.ts 0ms (unchanged)
+packages/layout-elk/tests/incremental.test.ts 5ms (unchanged)
+packages/layout-elk/tests/index.test.ts 5ms (unchanged)
+packages/layout-elk/tsconfig.build.json 0ms (unchanged)
+packages/layout-elk/tsconfig.json 0ms (unchanged)
+packages/plugin-clipboard/artifacts/check-declarations.ts 1ms (unchanged)
+packages/plugin-clipboard/package.json 0ms (unchanged)
+packages/plugin-clipboard/README.md 1ms (unchanged)
+packages/plugin-clipboard/src/clipboard-commands.ts 4ms (unchanged)
+packages/plugin-clipboard/src/clipboard-error.ts 1ms (unchanged)
+packages/plugin-clipboard/src/clipboard-plugin.ts 4ms (unchanged)
+packages/plugin-clipboard/src/clipboard-shortcut-plugin.ts 3ms (unchanged)
+packages/plugin-clipboard/src/contracts.ts 1ms (unchanged)
+packages/plugin-clipboard/src/index.ts 0ms (unchanged)
+packages/plugin-clipboard/tests/behavior.test.ts 15ms (unchanged)
+packages/plugin-clipboard/tests/duplicate-composition.test.ts 5ms (unchanged)
+packages/plugin-clipboard/tests/factory.test.ts 8ms (unchanged)
+packages/plugin-clipboard/tests/failures.test.ts 13ms (unchanged)
+packages/plugin-clipboard/tests/index.test.ts 7ms (unchanged)
+packages/plugin-clipboard/tests/lifecycle.test.ts 6ms (unchanged)
+packages/plugin-clipboard/tests/shortcut.test.ts 6ms (unchanged)
+packages/plugin-clipboard/tests/types.test.ts 1ms (unchanged)
+packages/plugin-clipboard/tsconfig.build.json 0ms (unchanged)
+packages/plugin-clipboard/tsconfig.json 0ms (unchanged)
+packages/plugin-command/artifacts/check-declarations.ts 2ms (unchanged)
+packages/plugin-command/package.json 0ms (unchanged)
+packages/plugin-command/README.md 9ms (unchanged)
+packages/plugin-command/src/command-definition.ts 2ms (unchanged)
+packages/plugin-command/src/command-error.ts 1ms (unchanged)
+packages/plugin-command/src/command-plugin.ts 6ms (unchanged)
+packages/plugin-command/src/contracts.ts 2ms (unchanged)
+packages/plugin-command/src/index.ts 1ms (unchanged)
+packages/plugin-command/tests/index.test.ts 18ms (unchanged)
+packages/plugin-command/tests/types.test.ts 2ms (unchanged)
+packages/plugin-command/tsconfig.build.json 1ms (unchanged)
+packages/plugin-command/tsconfig.json 0ms (unchanged)
+packages/plugin-duplicate-selection/artifacts/check-declarations.ts 1ms (unchanged)
+packages/plugin-duplicate-selection/package.json 0ms (unchanged)
+packages/plugin-duplicate-selection/README.md 2ms (unchanged)
+packages/plugin-duplicate-selection/src/contracts.ts 1ms (unchanged)
+packages/plugin-duplicate-selection/src/duplicate-selection-command.ts 6ms (unchanged)
+packages/plugin-duplicate-selection/src/duplicate-selection-error.ts 1ms (unchanged)
+packages/plugin-duplicate-selection/src/duplicate-selection-plugin.ts 2ms (unchanged)
+packages/plugin-duplicate-selection/src/duplicate-selection-shortcut-plugin.ts 2ms (unchanged)
+packages/plugin-duplicate-selection/src/index.ts 0ms (unchanged)
+packages/plugin-duplicate-selection/tests/index.test.ts 31ms (unchanged)
+packages/plugin-duplicate-selection/tests/lifecycle.test.ts 4ms (unchanged)
+packages/plugin-duplicate-selection/tests/mapping-input.test.ts 6ms (unchanged)
+packages/plugin-duplicate-selection/tests/shortcut.test.ts 4ms (unchanged)
+packages/plugin-duplicate-selection/tests/types.test.ts 2ms (unchanged)
+packages/plugin-duplicate-selection/tsconfig.build.json 0ms (unchanged)
+packages/plugin-duplicate-selection/tsconfig.json 0ms (unchanged)
+packages/plugin-history/artifacts/check-declarations.ts 1ms (unchanged)
+packages/plugin-history/package.json 0ms (unchanged)
+packages/plugin-history/README.md 10ms (unchanged)
+packages/plugin-history/src/contracts.ts 1ms (unchanged)
+packages/plugin-history/src/diagnostic-events.ts 0ms (unchanged)
+packages/plugin-history/src/history-commands.ts 1ms (unchanged)
+packages/plugin-history/src/history-error.ts 1ms (unchanged)
+packages/plugin-history/src/history-plugin.ts 9ms (unchanged)
+packages/plugin-history/src/index.ts 1ms (unchanged)
+packages/plugin-history/tests/baseline.test.ts 12ms (unchanged)
+packages/plugin-history/tests/index.test.ts 33ms (unchanged)
+packages/plugin-history/tests/types.test.ts 2ms (unchanged)
+packages/plugin-history/tsconfig.build.json 1ms (unchanged)
+packages/plugin-history/tsconfig.json 0ms (unchanged)
+packages/plugin-interaction/artifacts/check-declarations.ts 2ms (unchanged)
+packages/plugin-interaction/package.json 0ms (unchanged)
+packages/plugin-interaction/README.md 7ms (unchanged)
+packages/plugin-interaction/src/box-selection.ts 2ms (unchanged)
+packages/plugin-interaction/src/canvas-value-validation.ts 3ms (unchanged)
+packages/plugin-interaction/src/connection-feedback.ts 3ms (unchanged)
+packages/plugin-interaction/src/connection-rule.ts 4ms (unchanged)
+packages/plugin-interaction/src/contracts.ts 2ms (unchanged)
+packages/plugin-interaction/src/create-edge-command.ts 6ms (unchanged)
+packages/plugin-interaction/src/delete-selection-command.ts 5ms (unchanged)
+packages/plugin-interaction/src/diagnostic-events.ts 1ms (unchanged)
+packages/plugin-interaction/src/grid-snap.ts 4ms (unchanged)
+packages/plugin-interaction/src/index.ts 1ms (unchanged)
+packages/plugin-interaction/src/interaction-config.ts 3ms (unchanged)
+packages/plugin-interaction/src/interaction-error.ts 1ms (unchanged)
+packages/plugin-interaction/src/interaction-plugin.ts 1ms (unchanged)
+packages/plugin-interaction/src/interaction-runtime.ts 48ms (unchanged)
+packages/plugin-interaction/src/move-nodes-command.ts 3ms (unchanged)
+packages/plugin-interaction/src/node-placement.ts 1ms (unchanged)
+packages/plugin-interaction/src/reconnect-edge-command.ts 4ms (unchanged)
+packages/plugin-interaction/src/selection-transition.ts 1ms (unchanged)
+packages/plugin-interaction/src/shortcut-contracts.ts 1ms (unchanged)
+packages/plugin-interaction/src/shortcut-runtime.ts 5ms (unchanged)
+packages/plugin-interaction/src/shortcut-service.ts 1ms (unchanged)
+packages/plugin-interaction/src/shortcut-value.ts 1ms (unchanged)
+packages/plugin-interaction/tests/config.test.ts 7ms (unchanged)
+packages/plugin-interaction/tests/create-edge-command.test.ts 6ms (unchanged)
+packages/plugin-interaction/tests/create-edge-input-values.test.ts 19ms (unchanged)
+packages/plugin-interaction/tests/delete-selection-command.test.ts 49ms (unchanged)
+packages/plugin-interaction/tests/delete-selection-input.test.ts 14ms (unchanged)
+packages/plugin-interaction/tests/diagnostic-events.test.ts 1ms (unchanged)
+packages/plugin-interaction/tests/grid-snap.test.ts 21ms (unchanged)
+packages/plugin-interaction/tests/input-cleanup.test.ts 2ms (unchanged)
+packages/plugin-interaction/tests/lifecycle.test.ts 32ms (unchanged)
+packages/plugin-interaction/tests/move-input-values.test.ts 18ms (unchanged)
+packages/plugin-interaction/tests/move-nodes-command.test.ts 4ms (unchanged)
+packages/plugin-interaction/tests/node-placement.test.ts 14ms (unchanged)
+packages/plugin-interaction/tests/port-connection.test.ts 12ms (unchanged)
+packages/plugin-interaction/tests/reconnect-edge.test.ts 24ms (unchanged)
+packages/plugin-interaction/tests/shortcut-values.test.ts 4ms (unchanged)
+packages/plugin-interaction/tests/types.test.ts 2ms (unchanged)
+packages/plugin-interaction/tsconfig.build.json 1ms (unchanged)
+packages/plugin-interaction/tsconfig.json 0ms (unchanged)
+packages/plugin-kernel/artifacts/check-declarations.ts 1ms (unchanged)
+packages/plugin-kernel/package.json 0ms (unchanged)
+packages/plugin-kernel/README.md 5ms (unchanged)
+packages/plugin-kernel/src/contracts.ts 1ms (unchanged)
+packages/plugin-kernel/src/diagnostic-events.ts 0ms (unchanged)
+packages/plugin-kernel/src/index.ts 1ms (unchanged)
+packages/plugin-kernel/src/kernel-plugin-error.ts 1ms (unchanged)
+packages/plugin-kernel/src/kernel-plugin.ts 2ms (unchanged)
+packages/plugin-kernel/tests/index.test.ts 7ms (unchanged)
+packages/plugin-kernel/tests/types.test.ts 1ms (unchanged)
+packages/plugin-kernel/tsconfig.build.json 0ms (unchanged)
+packages/plugin-kernel/tsconfig.json 0ms (unchanged)
+packages/plugin-layout/artifacts/check-declarations.ts 1ms (unchanged)
+packages/plugin-layout/package.json 0ms (unchanged)
+packages/plugin-layout/README.md 2ms (unchanged)
+packages/plugin-layout/src/contracts.ts 1ms (unchanged)
+packages/plugin-layout/src/index.ts 0ms (unchanged)
+packages/plugin-layout/src/layout-plugin.ts 2ms (unchanged)
+packages/plugin-layout/tests/cancellation-boundary.test.ts 7ms (unchanged)
+packages/plugin-layout/tests/commit-protection.test.ts 5ms (unchanged)
+packages/plugin-layout/tests/engine-binding.test.ts 3ms (unchanged)
+packages/plugin-layout/tests/index.test.ts 2ms (unchanged)
+packages/plugin-layout/tests/port-commit-protection.test.ts 3ms (unchanged)
+packages/plugin-layout/tests/request-validation.test.ts 3ms (unchanged)
+packages/plugin-layout/tsconfig.build.json 0ms (unchanged)
+packages/plugin-layout/tsconfig.json 0ms (unchanged)
+packages/plugin-node-editing/artifacts/check-declarations.ts 1ms (unchanged)
+packages/plugin-node-editing/package.json 0ms (unchanged)
+packages/plugin-node-editing/README.md 3ms (unchanged)
+packages/plugin-node-editing/src/contracts.ts 1ms (unchanged)
+packages/plugin-node-editing/src/index.ts 0ms (unchanged)
+packages/plugin-node-editing/src/node-editing-error.ts 1ms (unchanged)
+packages/plugin-node-editing/src/node-editing-plugin.ts 2ms (unchanged)
+packages/plugin-node-editing/tests/index.test.ts 6ms (unchanged)
+packages/plugin-node-editing/tsconfig.build.json 0ms (unchanged)
+packages/plugin-node-editing/tsconfig.json 0ms (unchanged)
+packages/plugin-port/artifacts/check-declarations.ts 1ms (unchanged)
+packages/plugin-port/package.json 0ms (unchanged)
+packages/plugin-port/README.md 1ms (unchanged)
+packages/plugin-port/src/contracts.ts 1ms (unchanged)
+packages/plugin-port/src/diagnostic-events.ts 0ms (unchanged)
+packages/plugin-port/src/index.ts 0ms (unchanged)
+packages/plugin-port/src/port-error.ts 1ms (unchanged)
+packages/plugin-port/src/port-plugin.ts 1ms (unchanged)
+packages/plugin-port/src/port-runtime.ts 4ms (unchanged)
+packages/plugin-port/tests/index.test.ts 3ms (unchanged)
+packages/plugin-port/tests/property-values.test.ts 5ms (unchanged)
+packages/plugin-port/tsconfig.build.json 0ms (unchanged)
+packages/plugin-port/tsconfig.json 0ms (unchanged)
+packages/plugin-renderer/artifacts/check-declarations.ts 1ms (unchanged)
+packages/plugin-renderer/package.json 0ms (unchanged)
+packages/plugin-renderer/README.md 1ms (unchanged)
+packages/plugin-renderer/src/contracts.ts 1ms (unchanged)
+packages/plugin-renderer/src/diagnostic-events.ts 0ms (unchanged)
+packages/plugin-renderer/src/index.ts 0ms (unchanged)
+packages/plugin-renderer/src/renderer-plugin-error.ts 1ms (unchanged)
+packages/plugin-renderer/src/renderer-plugin.ts 7ms (unchanged)
+packages/plugin-renderer/tests/index.test.ts 13ms (unchanged)
+packages/plugin-renderer/tests/types.test.ts 1ms (unchanged)
+packages/plugin-renderer/tsconfig.build.json 0ms (unchanged)
+packages/plugin-renderer/tsconfig.json 0ms (unchanged)
+packages/plugin-session/artifacts/check-declarations.ts 2ms (unchanged)
+packages/plugin-session/package.json 0ms (unchanged)
+packages/plugin-session/README.md 3ms (unchanged)
+packages/plugin-session/src/contracts.ts 1ms (unchanged)
+packages/plugin-session/src/diagnostic-events.ts 0ms (unchanged)
+packages/plugin-session/src/index.ts 0ms (unchanged)
+packages/plugin-session/src/session-error.ts 1ms (unchanged)
+packages/plugin-session/src/session-plugin.ts 9ms (unchanged)
+packages/plugin-session/tests/index.test.ts 15ms (unchanged)
+packages/plugin-session/tests/input-values.test.ts 9ms (unchanged)
+packages/plugin-session/tests/types.test.ts 1ms (unchanged)
+packages/plugin-session/tsconfig.build.json 0ms (unchanged)
+packages/plugin-session/tsconfig.json 0ms (unchanged)
+packages/port-api/artifacts/check-declarations.ts 1ms (unchanged)
+packages/port-api/package.json 0ms (unchanged)
+packages/port-api/README.md 1ms (unchanged)
+packages/port-api/src/contracts.ts 1ms (unchanged)
+packages/port-api/src/index.ts 0ms (unchanged)
+packages/port-api/src/port-query.ts 1ms (unchanged)
+packages/port-api/tests/index.test.ts 1ms (unchanged)
+packages/port-api/tsconfig.build.json 0ms (unchanged)
+packages/port-api/tsconfig.json 0ms (unchanged)
+packages/preset-basic/artifacts/check-declarations.ts 1ms (unchanged)
+packages/preset-basic/package.json 0ms (unchanged)
+packages/preset-basic/README.md 1ms (unchanged)
+packages/preset-basic/src/index.ts 0ms (unchanged)
+packages/preset-basic/src/preset-basic-plugin.ts 2ms (unchanged)
+packages/preset-basic/tests/connection-values.test.ts 14ms (unchanged)
+packages/preset-basic/tests/index.test.ts 2ms (unchanged)
+packages/preset-basic/tests/lifecycle.test.ts 6ms (unchanged)
+packages/preset-basic/tests/node-editing.test.ts 2ms (unchanged)
+packages/preset-basic/tests/numeric-policy.test.ts 7ms (unchanged)
+packages/preset-basic/tests/package-import.test.ts 1ms (unchanged)
+packages/preset-basic/tests/readiness.test.ts 8ms (unchanged)
+packages/preset-basic/tests/test-renderer.ts 1ms (unchanged)
+packages/preset-basic/tests/types.test.ts 1ms (unchanged)
+packages/preset-basic/tsconfig.build.json 0ms (unchanged)
+packages/preset-basic/tsconfig.json 0ms (unchanged)
+packages/renderer-api/artifacts/check-declarations.ts 1ms (unchanged)
+packages/renderer-api/package.json 0ms (unchanged)
+packages/renderer-api/README.md 1ms (unchanged)
+packages/renderer-api/src/contracts.ts 2ms (unchanged)
+packages/renderer-api/src/index.ts 0ms (unchanged)
+packages/renderer-api/src/renderer-error.ts 1ms (unchanged)
+packages/renderer-api/tests/index.test.ts 1ms (unchanged)
+packages/renderer-api/tests/types.test.ts 1ms (unchanged)
+packages/renderer-api/tsconfig.build.json 0ms (unchanged)
+packages/renderer-api/tsconfig.json 0ms (unchanged)
+packages/renderer-svg/artifacts/check-declarations.ts 1ms (unchanged)
+packages/renderer-svg/browser-tests/dom-policy-capture.entry.ts 6ms (unchanged)
+packages/renderer-svg/browser-tests/edge-presentation.entry.ts 27ms (unchanged)
+packages/renderer-svg/browser-tests/interaction-geometry-values.entry.ts 15ms (unchanged)
+packages/renderer-svg/browser-tests/node-content.entry.ts 17ms (unchanged)
+packages/renderer-svg/browser-tests/renderer-contract.browser.ts 43ms (unchanged)
+packages/renderer-svg/browser-tests/renderer-contract.entry.ts 151ms (unchanged)
+packages/renderer-svg/package.json 1ms (unchanged)
+packages/renderer-svg/README.md 14ms (unchanged)
+packages/renderer-svg/src/contracts.ts 1ms (unchanged)
+packages/renderer-svg/src/edge-geometry.ts 13ms (unchanged)
+packages/renderer-svg/src/edge-projection.ts 2ms (unchanged)
+packages/renderer-svg/src/hit-test.ts 5ms (unchanged)
+packages/renderer-svg/src/index.ts 0ms (unchanged)
+packages/renderer-svg/src/input-normalization.ts 4ms (unchanged)
+packages/renderer-svg/src/interaction-projection.ts 9ms (unchanged)
+packages/renderer-svg/src/node-content.ts 2ms (unchanged)
+packages/renderer-svg/src/port-geometry.ts 3ms (unchanged)
+packages/renderer-svg/src/renderer-state.ts 9ms (unchanged)
+packages/renderer-svg/src/svg-config.ts 3ms (unchanged)
+packages/renderer-svg/src/svg-projection.ts 22ms (unchanged)
+packages/renderer-svg/src/svg-renderer-error.ts 1ms (unchanged)
+packages/renderer-svg/src/svg-renderer.ts 17ms (unchanged)
+packages/renderer-svg/src/target-mapping.ts 2ms (unchanged)
+packages/renderer-svg/tests/types.test.ts 3ms (unchanged)
+packages/renderer-svg/tsconfig.build.json 0ms (unchanged)
+packages/renderer-svg/tsconfig.json 0ms (unchanged)
+packages/runtime-cordis/package.json 0ms (unchanged)
+packages/runtime-cordis/README.md 2ms (unchanged)
+packages/runtime-cordis/src/cleanup-errors.ts 1ms (unchanged)
+packages/runtime-cordis/src/cordis-plugin-host.ts 6ms (unchanged)
+packages/runtime-cordis/src/diagnostic-events.ts 1ms (unchanged)
+packages/runtime-cordis/src/host-diagnostics.ts 7ms (unchanged)
+packages/runtime-cordis/src/index.ts 1ms (unchanged)
+packages/runtime-cordis/src/internal-contracts.ts 1ms (unchanged)
+packages/runtime-cordis/src/plain-record.ts 1ms (unchanged)
+packages/runtime-cordis/src/plugin-activation.ts 3ms (unchanged)
+packages/runtime-cordis/src/plugin-contracts.ts 2ms (unchanged)
+packages/runtime-cordis/src/plugin-definition.ts 3ms (unchanged)
+packages/runtime-cordis/src/plugin-graph.ts 3ms (unchanged)
+packages/runtime-cordis/src/plugin-host-error.ts 1ms (unchanged)
+packages/runtime-cordis/src/plugin-installation.ts 8ms (unchanged)
+packages/runtime-cordis/src/provided-services.ts 2ms (unchanged)
+packages/runtime-cordis/src/service-token.ts 2ms (unchanged)
+packages/runtime-cordis/tests/binding-records.test.ts 3ms (unchanged)
+packages/runtime-cordis/tests/diagnostic-cleanup.test.ts 12ms (unchanged)
+packages/runtime-cordis/tests/diagnostic-description.test.ts 2ms (unchanged)
+packages/runtime-cordis/tests/diagnostic-input-values.test.ts 12ms (unchanged)
+packages/runtime-cordis/tests/diagnostic-inspection.test.ts 9ms (unchanged)
+packages/runtime-cordis/tests/diagnostics.test.ts 16ms (unchanged)
+packages/runtime-cordis/tests/error-contract.test.ts 1ms (unchanged)
+packages/runtime-cordis/tests/index.test.ts 61ms (unchanged)
+packages/runtime-cordis/tsconfig.build.json 0ms (unchanged)
+packages/runtime-cordis/tsconfig.json 0ms (unchanged)
+packages/session-api/artifacts/check-declarations.ts 1ms (unchanged)
+packages/session-api/package.json 0ms (unchanged)
+packages/session-api/README.md 1ms (unchanged)
+packages/session-api/src/contracts.ts 1ms (unchanged)
+packages/session-api/src/index.ts 0ms (unchanged)
+packages/session-api/tests/index.test.ts 1ms (unchanged)
+packages/session-api/tsconfig.build.json 0ms (unchanged)
+packages/session-api/tsconfig.json 0ms (unchanged)
+README.md 12ms (unchanged)
+README.zh-CN.md 12ms (unchanged)
+renovate.json 0ms (unchanged)
+scripts/build-workspaces.ts 3ms (unchanged)
+scripts/check-affected.ts 5ms (unchanged)
+scripts/check-agent-workflows.ts 2ms (unchanged)
+scripts/collect-declarations.ts 1ms (unchanged)
+scripts/collect-preview.ts 20ms (unchanged)
+scripts/discovery-queue.ts 4ms (unchanged)
+scripts/discovery.ts 3ms (unchanged)
+scripts/github-feedback.ts 5ms (unchanged)
+scripts/local-agent-issue-archive.ts 5ms (unchanged)
+scripts/local-agent-reconcile.ts 10ms (unchanged)
+scripts/local-agent-run.ts 5ms (unchanged)
+scripts/local-agent.ts 7ms (unchanged)
+scripts/pr-evidence.ts 13ms (unchanged)
+scripts/pr-feedback.ts 5ms (unchanged)
+scripts/pr-risk.ts 3ms (unchanged)
+scripts/prepare-agent-issue.ts 1ms (unchanged)
+scripts/prepare-defect-scan.ts 2ms (unchanged)
+scripts/preview-scenarios.ts 2ms (unchanged)
+scripts/publish-pr-evidence.ts 4ms (unchanged)
+scripts/verification-report.ts 10ms (unchanged)
+skills-lock.json 1ms (unchanged)
+src/index.ts 0ms (unchanged)
+tests/agent-issue.test.ts 1ms (unchanged)
+tests/boundary-reads.test.ts 9ms (unchanged)
+tests/build-workspaces.test.ts 3ms (unchanged)
+tests/check-affected.test.ts 7ms (unchanged)
+tests/defect-scan.test.ts 2ms (unchanged)
+tests/discovery-cli.test.ts 2ms (unchanged)
+tests/discovery-queue.test.ts 2ms (unchanged)
+tests/evidence-producer.test.ts 5ms (unchanged)
+tests/fixtures/evidence-github-api.js 3ms (unchanged)
+tests/fixtures/read-tracker.ts 3ms (unchanged)
+tests/github-feedback.test.ts 4ms (unchanged)
+tests/index.test.ts 1ms (unchanged)
+tests/kernel-commit-preparation.test.ts 3ms (unchanged)
+tests/layout-provider-contract.ts 4ms (unchanged)
+tests/layout-providers.test.ts 10ms (unchanged)
+tests/local-agent-bases.test.ts 7ms (unchanged)
+tests/local-agent-cli.test.ts 9ms (unchanged)
+tests/local-agent-issue-archive.test.ts 5ms (unchanged)
+tests/local-agent-reconcile.test.ts 14ms (unchanged)
+tests/local-agent-run.test.ts 7ms (unchanged)
+tests/pr-evidence.test.ts 12ms (unchanged)
+tests/pr-feedback.test.ts 7ms (unchanged)
+tests/pr-risk.test.ts 3ms (unchanged)
+tests/preview-scenes.test.ts 6ms (unchanged)
+tests/verification-report.test.ts 11ms (unchanged)
+tsconfig.agents.json 0ms (unchanged)
+tsconfig.base.json 0ms (unchanged)
+tsconfig.json 0ms (unchanged)
+website/.vitepress/config.mts 3ms (unchanged)
+website/.vitepress/module-catalog.mts 3ms (unchanged)
+website/.vitepress/search.mts 1ms (unchanged)
+website/.vitepress/theme/components/FlowArchitecture.vue 9ms (unchanged)
+website/.vitepress/theme/components/ModuleCatalog.vue 7ms (unchanged)
+website/.vitepress/theme/components/ProjectStats.vue 3ms (unchanged)
+website/.vitepress/theme/custom.css 13ms (unchanged)
+website/.vitepress/theme/index.ts 1ms (unchanged)
+website/capabilities/composition.md 3ms (unchanged)
+website/capabilities/execution-history.md 7ms (unchanged)
+website/capabilities/foundations.md 4ms (unchanged)
+website/capabilities/framework-integration.md 3ms (unchanged)
+website/capabilities/graph-state.md 7ms (unchanged)
+website/capabilities/index.md 3ms (unchanged)
+website/capabilities/interaction.md 4ms (unchanged)
+website/capabilities/layout.md 5ms (unchanged)
+website/capabilities/rendering-contract.md 7ms (unchanged)
+website/en/capabilities/composition.md 3ms (unchanged)
+website/en/capabilities/execution-history.md 7ms (unchanged)
+website/en/capabilities/foundations.md 4ms (unchanged)
+website/en/capabilities/framework-integration.md 3ms (unchanged)
+website/en/capabilities/graph-state.md 8ms (unchanged)
+website/en/capabilities/index.md 3ms (unchanged)
+website/en/capabilities/interaction.md 4ms (unchanged)
+website/en/capabilities/layout.md 6ms (unchanged)
+website/en/capabilities/rendering-contract.md 8ms (unchanged)
+website/en/guide/interactive-example.md 6ms (unchanged)
+website/en/guide/quick-start.md 3ms (unchanged)
+website/en/index.md 2ms (unchanged)
+website/en/modules/adapter-react.md 7ms (unchanged)
+website/en/modules/canvas-fragment.md 2ms (unchanged)
+website/en/modules/core.md 10ms (unchanged)
+website/en/modules/diagnostics.md 8ms (unchanged)
+website/en/modules/document.md 5ms (unchanged)
+website/en/modules/index.md 1ms (unchanged)
+website/en/modules/interaction-api.md 4ms (unchanged)
+website/en/modules/kernel.md 8ms (unchanged)
+website/en/modules/layout-api.md 6ms (unchanged)
+website/en/modules/layout-dagre.md 6ms (unchanged)
+website/en/modules/layout-elk.md 6ms (unchanged)
+website/en/modules/plugin-clipboard.md 2ms (unchanged)
+website/en/modules/plugin-command.md 9ms (unchanged)
+website/en/modules/plugin-duplicate-selection.md 3ms (unchanged)
+website/en/modules/plugin-history.md 9ms (unchanged)
+website/en/modules/plugin-interaction.md 7ms (unchanged)
+website/en/modules/plugin-kernel.md 7ms (unchanged)
+website/en/modules/plugin-layout.md 6ms (unchanged)
+website/en/modules/plugin-node-editing.md 3ms (unchanged)
+website/en/modules/plugin-port.md 2ms (unchanged)
+website/en/modules/plugin-renderer.md 13ms (unchanged)
+website/en/modules/plugin-session.md 8ms (unchanged)
+website/en/modules/port-api.md 2ms (unchanged)
+website/en/modules/preset-basic.md 5ms (unchanged)
+website/en/modules/renderer-api.md 8ms (unchanged)
+website/en/modules/renderer-svg.md 13ms (unchanged)
+website/en/modules/runtime-cordis.md 9ms (unchanged)
+website/en/modules/session-api.md 6ms (unchanged)
+website/en/roadmap.md 3ms (unchanged)
+website/en/status.md 5ms (unchanged)
+website/examples/quick-start.ts 1ms (unchanged)
+website/guide/interactive-example.md 4ms (unchanged)
+website/guide/quick-start.md 4ms (unchanged)
+website/index.md 2ms (unchanged)
+website/modules/adapter-react.md 5ms (unchanged)
+website/modules/canvas-fragment.md 1ms (unchanged)
+website/modules/core.md 6ms (unchanged)
+website/modules/diagnostics.md 6ms (unchanged)
+website/modules/document.md 5ms (unchanged)
+website/modules/index.md 1ms (unchanged)
+website/modules/interaction-api.md 3ms (unchanged)
+website/modules/kernel.md 7ms (unchanged)
+website/modules/layout-api.md 5ms (unchanged)
+website/modules/layout-dagre.md 5ms (unchanged)
+website/modules/layout-elk.md 5ms (unchanged)
+website/modules/plugin-clipboard.md 2ms (unchanged)
+website/modules/plugin-command.md 8ms (unchanged)
+website/modules/plugin-duplicate-selection.md 2ms (unchanged)
+website/modules/plugin-history.md 7ms (unchanged)
+website/modules/plugin-interaction.md 5ms (unchanged)
+website/modules/plugin-kernel.md 7ms (unchanged)
+website/modules/plugin-layout.md 5ms (unchanged)
+website/modules/plugin-node-editing.md 3ms (unchanged)
+website/modules/plugin-port.md 2ms (unchanged)
+website/modules/plugin-renderer.md 7ms (unchanged)
+website/modules/plugin-session.md 7ms (unchanged)
+website/modules/port-api.md 1ms (unchanged)
+website/modules/preset-basic.md 4ms (unchanged)
+website/modules/renderer-api.md 7ms (unchanged)
+website/modules/renderer-svg.md 12ms (unchanged)
+website/modules/runtime-cordis.md 7ms (unchanged)
+website/modules/session-api.md 6ms (unchanged)
+website/roadmap.md 2ms (unchanged)
+website/scripts/preview.ts 2ms (unchanged)
+website/scripts/verify-content.ts 3ms (unchanged)
+website/shared/navigation.ts 2ms (unchanged)
+website/shared/site-tokens.css 1ms (unchanged)
+website/status.md 4ms (unchanged)
+$ prettier --check --ignore-unknown .
+Checking formatting...
+All matched files use Prettier code style!
+$ oxlint .
+
+  ! unicorn(no-thenable): Do not add `then` to an object.
+     ,-[packages/kernel/tests/commit-preparation.test.ts:111:17]
+ 110 |           return {
+ 111 |             get then() {
+     :                 ^^^^
+ 112 |               reenter();
+     `----
+  help: If an object is defined as 'thenable', once it's accidentally used in an await expression, it may cause problems
+
+  ! eslint(require-yield): This generator function does not have `yield`
+     ,-[packages/plugin-session/tests/input-values.test.ts:105:14]
+ 104 |         Object.defineProperty(ids, Symbol.iterator, {
+ 105 | ,->       value: function* () {
+ 106 | |           iteratorCalls++;
+ 107 | `->       },
+ 108 |         });
+     `----
+  help: Add a `yield` expression inside the generator body, or convert it to a regular function if iteration behavior is not needed.
+
+  ! unicorn(no-useless-spread): Using a spread operator here creates a new array unnecessarily.
+    ,-[packages/plugin-interaction/src/connection-feedback.ts:52:33]
+ 51 |         snapshot = pending.shift()!;
+ 52 |         for (const listener of [...listeners]) {
+    :                                 ^^^
+ 53 |           if (!listeners.has(listener)) continue;
+    `----
+  help: `for…of` can iterate over iterable, it's unnecessary to convert to an array.
+
+  ! eslint(no-unsafe-optional-chaining): Unsafe usage of optional chaining
+     ,-[packages/runtime-cordis/tests/diagnostic-input-values.test.ts:361:13]
+ 360 |     expect(harness.faults).toHaveLength(1);
+ 361 |     expect((harness.faults[0]?.error as AggregateError).errors[0]).toBe(original);
+     :             ^^^^^^^^^^^^^^^^^^^^^^^^
+ 362 |     expect(harness.faults[0]?.event.attributes).toEqual({
+     `----
+  help: If this short-circuits with 'undefined' the evaluation will throw TypeError
+
+  ! eslint(no-unsafe-optional-chaining): Unsafe usage of optional chaining
+     ,-[packages/runtime-cordis/tests/diagnostic-input-values.test.ts:389:15]
+ 388 |       expect(harness.faults).toHaveLength(1);
+ 389 |       expect((harness.faults[0]?.error as AggregateError).errors).toEqual([original, marker]);
+     :               ^^^^^^^^^^^^^^^^^^^^^^^^
+ 390 |       expect(harness.faults[0]?.event.attributes).toEqual({
+     `----
+  help: If this short-circuits with 'undefined' the evaluation will throw TypeError
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/src/diagnostic-value.ts:58:22]
+ 57 |       if (Array.isArray(value)) {
+ 58 |         const copy = new Array<DiagnosticValue>(value.length);
+    :                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 59 |         for (let index = 0; index < value.length; index += 1) {
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/tests/index.test.ts:71:20]
+ 70 |     let reads = 0;
+ 71 |     const values = new Array<number>(1);
+    :                    ^^^^^^^^^^^^^^^^^^^^
+ 72 |     const owner = ownership === 'own' ? values : Object.create(Array.prototype);
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/diagnostics/tests/index.test.ts:97:18]
+ 96 | test('Diagnostic arrays validate inherited elements instead of replacing them with holes', () => {
+ 97 |   const values = new Array<number>(1);
+    :                  ^^^^^^^^^^^^^^^^^^^^
+ 98 |   Object.setPrototypeOf(values, Object.create(Array.prototype, { 0: { value: Number.NaN } }));
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+     ,-[packages/diagnostics/tests/index.test.ts:107:18]
+ 106 |   const inherited = { count: 2 };
+ 107 |   const values = new Array<{ count: number }>(2);
+     :                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 108 |   Object.setPrototypeOf(values, Object.create(Array.prototype, { 0: { value: inherited } }));
+     `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+    ,-[packages/runtime-cordis/tests/diagnostic-cleanup.test.ts:53:30]
+ 52 |   const original = new AggregateError([], 'sparse cleanup');
+ 53 |   const members: unknown[] = new Array(3);
+    :                              ^^^^^^^^^^^^
+ 54 |   Object.setPrototypeOf(members, Object.create(Array.prototype, { 1: { value: leaf } }));
+    `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+  ! eslint(no-unsafe-finally): Unsafe `finally` block.
+     ,-[examples/app/browser-tests/clipboard.browser.ts:256:30]
+ 255 |   }
+ 256 |   if (failures.length === 1) throw failures[0];
+     :                              ^^^^^^^^^^^^^^^^^^
+ 257 |   if (failures.length > 1) throw new AggregateError(failures, 'Clipboard browser scenario and cleanup failed.');
+     `----
+  help: Control flow inside `try` or `catch` blocks will be overwritten by this statement.
+
+  ! eslint(no-unsafe-finally): Unsafe `finally` block.
+     ,-[examples/app/browser-tests/clipboard.browser.ts:257:28]
+ 256 |   if (failures.length === 1) throw failures[0];
+ 257 |   if (failures.length > 1) throw new AggregateError(failures, 'Clipboard browser scenario and cleanup failed.');
+     :                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 258 | }
+     `----
+  help: Control flow inside `try` or `catch` blocks will be overwritten by this statement.
+
+  ! unicorn(no-thenable): Do not add `then` to an object.
+     ,-[packages/plugin-interaction/tests/create-edge-input-values.test.ts:194:20]
+ 193 |   Promise.resolve({ type: 'allow' }),
+ 194 |   { type: 'allow', then() {} },
+     :                    ^^^^
+ 195 |   { type: 'deny', reason: { code: '', message: 'denied' } },
+     `----
+  help: If an object is defined as 'thenable', once it's accidentally used in an await expression, it may cause problems
+
+  ! unicorn(no-new-array): Do not use `new Array(singleArgument)`.
+     ,-[packages/plugin-interaction/tests/delete-selection-command.test.ts:962:41]
+ 961 |         let reads = 0;
+ 962 |         const bad = mode === 'sparse' ? new Array(1) : [undefined];
+     :                                         ^^^^^^^^^^^^
+ 963 |         const ids =
+     `----
+  help: It's not clear whether the argument is meant to be the length of the array or the only element. If the argument is the array's length, consider using `Array.from({ length: n })`. If the argument is the only element, use `[element]`.
+
+Found 14 warnings and 0 errors.
+Finished in 34ms on 413 files with 96 rules using 12 threads.
+=== 2. build affected workspaces ===
+[build] @nodebraid/diagnostics
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/kernel
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/port-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/session-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/interaction-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/runtime-cordis
+$ tsgo -p tsconfig.build.json
+[build] @nodebraid/plugin-command
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-kernel
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-node-editing
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-port
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-session
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-renderer
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-interaction
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-svg
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-history
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/preset-basic
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/canvas-fragment
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-api
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-clipboard
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-duplicate-selection
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-layout
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/document
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/core
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+=== 3. typecheck touched packages + examples/app ===
+=== 4. unit & boundary tests ===
+bun test v1.4.2 (744846f84)
+
+tests/boundary-reads.test.ts:
+(pass) createWorldRect reads each caller input property once [0.76ms]
+(pass) Transaction nodes.add reads each caller input property once [0.46ms]
+(pass) Transaction edges.add reads each caller input property once [0.37ms]
+(pass) createLayoutInput reads each caller input property once [0.28ms]
+(pass) validateLayoutProposal reads each caller input property once [0.36ms]
+(pass) defineLayoutEngine reads each caller input property once [0.05ms]
+(pass) acceptCanvasFragment reads each caller input property once [0.30ms]
+(pass) captureCanvasFragment reads each caller input property once [0.20ms]
+(pass) materializeCanvasFragment reads each caller input property once [0.20ms]
+(pass) serializeCanvasDocument reads each caller input property once [0.30ms]
+(pass) defineInteractionShortcut reads each caller input property once [0.07ms]
+(pass) definePlugin reads each caller input property once [0.01ms]
+(pass) createLayoutPlugin reads each caller input property once [4.36ms]
+(pass) createDuplicateSelectionPlugin reads each caller input property once [1.04ms]
+(pass) createClipboardPlugin reads each caller input property once [1.03ms]
+(pass) reconnectEdgeCommand reads each caller input property once [3.26ms]
+(pass) gridSnapService.set reads each caller input property once [1.44ms]
+(pass) interactionPlugin gridSnap config reads each caller input property once [1.32ms]
+(pass) createBasicCanvasPlugin gridSnap config reads each caller input property once [2.78ms]
+
+examples/app/tests/edge-label.test.ts:
+(pass) label changes preserve the exact endpoints, tags and other edges and reject a replaced edge [0.79ms]
+
+examples/app/tests/local-draft.test.ts:
+(pass) autosaves committed edits and atomically restores full graph with a fresh History Baseline [5.65ms]
+(pass) corrupted draft preserves graph, History, and raw draft while pausing autosave until explicit clear [6.43ms]
+(pass) explicit clear stops further autosaves from the old runtime and propagates clear failures [1.14ms]
+(pass) storage getter failure preserves the usable graph and lets explicit clear retry storage access [0.50ms]
+(pass) save failure reports the cause, preserves the usable graph and previous draft, and recovers on later commits [0.67ms]
+
+examples/app/tests/connection-rule.test.ts:
+(pass) an indirect path from the candidate target back to the source would close a cycle [0.18ms]
+(pass) reconnectingEdgeId excludes the moving edge from input capacity and cycle checks [0.13ms]
+
+examples/app/tests/node-draft.test.ts:
+(pass) an unchanged application form preserves the original opaque data, including null [0.10ms]
+(pass) editing a label preserves exact tag values without mutating the source [0.03ms]
+(pass) invalid application tag input fails before a Node Command is called [0.05ms]
+(pass) formatting-only tag changes preserve the original data reference [0.03ms]
+(pass) clean drafts follow selection while unsaved input remains bound to its source [0.04ms]
+(pass) the editor only selects a single Node and keeps an explicit apply-and-switch target [0.14ms]
+(pass) a dirty draft exposes replacement or deletion without treating unrelated edits as stale [0.10ms]
+
+examples/app/tests/example-data-codec.test.ts:
+(pass) Example document data round trips null and the explicit application record [0.03ms]
+(pass) Example data rejects values outside the application schema rather than dropping them [0.05ms]
+(pass) Example data validates and serializes the same captured tags [0.03ms]
+(pass) Clipboard accepts the same business data as the Document file [0.15ms]
+(pass) Clipboard serializes the application data snapshot that passed validation [0.05ms]
+
+examples/app/tests/node-draft-apply.test.ts:
+(pass) applying a draft edits through History and returns a clean draft of the committed Node [1.20ms]
+(pass) apply keeps the captured switch target but reads its current Node after the Command [0.68ms]
+(pass) unchanged and formatting-only drafts do not advance the Document or History [0.57ms]
+(pass) applying a draft after move preserves the Command conflict and current graph [0.60ms]
+(pass) applying a draft after delete preserves the Command conflict and current graph [0.45ms]
+(pass) applying a draft after undo-redo preserves the Command conflict and current graph [0.46ms]
+(pass) form conversion failures preserve their original cause and leave the graph unchanged [1.02ms]
+
+examples/app/tests/viewport.test.ts:
+(pass) center zoom preserves the world point at the middle of the measured Target [0.04ms]
+(pass) center zoom keeps the same anchor when it reaches the application zoom limits [0.02ms]
+(pass) Fit View fits the limiting dimension and centers Node bounds with 48 CSS pixels of padding [0.05ms]
+(pass) Fit View returns no update for an empty Document
+(pass) Fit View treats missing Node size as zero and retains the maximum zoom [0.03ms]
+(pass) Fit View retains the minimum zoom even when the graph is larger than the Target [0.01ms]
+
+packages/renderer-api/tests/index.test.ts:
+(pass) publishes backend-neutral Renderer Input values [0.02ms]
+(pass) identifies Renderer contract failures structurally [0.07ms]
+
+packages/renderer-api/tests/types.test.ts:
+(pass) keeps Renderer construction and updates strongly typed
+
+packages/preset-basic/tests/node-editing.test.ts:
+(pass) Basic readiness includes Node editing Commands and one-shot placement [1.94ms]
+
+packages/preset-basic/tests/index.test.ts:
+(pass) Composition readiness publishes every base Service through static bindings [1.21ms]
+
+packages/preset-basic/tests/types.test.ts:
+(pass) Basic Canvas Composition preserves required Renderer config and provides no Service [1.66ms]
+
+packages/preset-basic/tests/numeric-policy.test.ts:
+(pass) Composition preserves invalid dragThreshold from enumerable policy fields [1.12ms]
+(pass) Composition preserves invalid dragThreshold from inherited policy fields [1.95ms]
+(pass) Composition preserves invalid dragThreshold from non-enumerable policy fields [0.92ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from enumerable policy fields [0.79ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from inherited policy fields [0.77ms]
+(pass) Composition preserves invalid wheelZoomSensitivity from non-enumerable policy fields [0.71ms]
+(pass) Composition preserves invalid minZoom from enumerable policy fields [0.71ms]
+(pass) Composition preserves invalid minZoom from inherited policy fields [0.76ms]
+(pass) Composition preserves invalid minZoom from non-enumerable policy fields [0.69ms]
+(pass) Composition preserves invalid maxZoom from enumerable policy fields [0.69ms]
+(pass) Composition preserves invalid maxZoom from inherited policy fields [0.67ms]
+(pass) Composition preserves invalid maxZoom from non-enumerable policy fields [1.47ms]
+(pass) Composition retains valid enumerable policies across mutation and fresh Hosts [3.25ms]
+(pass) Composition retains valid inherited policies across mutation and fresh Hosts [1.68ms]
+(pass) Composition retains valid non-enumerable policies across mutation and fresh Hosts [1.65ms]
+(pass) Composition preserves the original enumerable dragThreshold getter failure [0.08ms]
+(pass) Composition preserves the original inherited dragThreshold getter failure
+(pass) Composition preserves the original non-enumerable dragThreshold getter failure
+(pass) Composition preserves the original enumerable wheelZoomSensitivity getter failure
+(pass) Composition preserves the original inherited wheelZoomSensitivity getter failure
+(pass) Composition preserves the original non-enumerable wheelZoomSensitivity getter failure
+(pass) Composition preserves the original enumerable minZoom getter failure
+(pass) Composition preserves the original inherited minZoom getter failure
+(pass) Composition preserves the original non-enumerable minZoom getter failure
+(pass) Composition preserves the original enumerable maxZoom getter failure
+(pass) Composition preserves the original inherited maxZoom getter failure
+(pass) Composition preserves the original non-enumerable maxZoom getter failure
+(pass) Composition captures enumerable gridSnap once across mutation and fresh Hosts [1.89ms]
+(pass) Composition captures inherited gridSnap once across mutation and fresh Hosts [2.68ms]
+(pass) Composition captures non-enumerable gridSnap once across mutation and fresh Hosts [1.62ms]
+(pass) Composition preserves unknown gridSnap fields for Interaction validation [0.85ms]
+(pass) Composition preserves non-enumerable unknown gridSnap keys without invoking getters [2.86ms]
+
+packages/preset-basic/tests/readiness.test.ts:
+(pass) invalid Interaction options fail the Composition with the original Interaction error [1.03ms]
+(pass) Composition snapshots Interaction options when the Plugin is created [1.83ms]
+(pass) Composition snapshots nested Connection options when the Plugin is created [0.97ms]
+(pass) Composition keeps the Connection value captured before a caller getter changes [0.84ms]
+(pass) Composition owns inherited Connection options across fresh Host installations [1.58ms]
+(pass) Composition owns non-enumerable Connection options across fresh Host installations [1.45ms]
+(pass) Composition preserves the original Connection getter failure at creation [0.06ms]
+(pass) Composition leaves malformed Connection validation with Interaction [0.81ms]
+(pass) Composition creation rejects malformed or unknown top-level options [0.05ms]
+(pass) Composition waits for an asynchronous Renderer before becoming active [0.88ms]
+(pass) Renderer Factory failure keeps its identity and releases the Child tree for reinstall [2.14ms]
+
+packages/preset-basic/tests/connection-values.test.ts:
+(pass) Composition retains a declared Connection materializer inherited from its prototype [0.81ms]
+(pass) Composition retains the inherited materializer across mutation and fresh Hosts [7.01ms]
+(pass) Composition retains the non-enumerable materializer across mutation and fresh Hosts [4.31ms]
+(pass) Composition retains the enumerable materializer across mutation and fresh Hosts [5.47ms]
+(pass) Composition preserves the first inherited materializer read failure 0 [0.14ms]
+(pass) Composition preserves the first inherited materializer read failure 1 [0.01ms]
+(pass) Composition preserves the first inherited materializer read failure 2 [0.02ms]
+(pass) Composition preserves the first inherited materializer read failure 3
+(pass) Composition preserves the first inherited materializer read failure 4
+(pass) Composition preserves the first inherited materializer read failure 5
+(pass) Composition preserves the first non-enumerable materializer read failure 0
+(pass) Composition preserves the first non-enumerable materializer read failure 1
+(pass) Composition preserves the first non-enumerable materializer read failure 2
+(pass) Composition preserves the first non-enumerable materializer read failure 3
+(pass) Composition preserves the first non-enumerable materializer read failure 4
+(pass) Composition preserves the first non-enumerable materializer read failure 5
+(pass) Composition preserves the first enumerable materializer read failure 0
+(pass) Composition preserves the first enumerable materializer read failure 1
+(pass) Composition preserves the first enumerable materializer read failure 2
+(pass) Composition preserves the first enumerable materializer read failure 3
+(pass) Composition preserves the first enumerable materializer read failure 4
+(pass) Composition preserves the first enumerable materializer read failure 5
+(pass) Composition retains an invalid first inherited callback for existing validation 0 [1.02ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 1 [0.81ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 2 [0.89ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 3 [0.92ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 4 [0.76ms]
+(pass) Composition retains an invalid first inherited callback for existing validation 5 [0.64ms]
+(pass) Composition preserves original own-key reflection failure before reading an inherited callback [0.07ms]
+(pass) Composition preserves unknown own Connection fields for Interaction validation [0.77ms]
+(pass) Basic Canvas Composition supports edge reconnection with ConnectionRule and 1-step Undo [3.91ms]
+
+packages/preset-basic/tests/lifecycle.test.ts:
+(pass) existing standard Provider makes Basic Canvas Composition fail explicitly [0.49ms]
+(pass) second Basic Canvas Composition conflicts without disturbing the active one [1.08ms]
+(pass) a later Renderer Provider conflict rolls back earlier Child reservations [2.36ms]
+(pass) Composition disposes consumers before Renderer and awaits asynchronous Renderer cleanup [1.00ms]
+(pass) Composition cleanup attempts every Renderer resource and preserves all failures [0.92ms]
+(pass) Composition diagnostics expose the complete reverse Child cleanup order [0.93ms]
+
+packages/preset-basic/tests/package-import.test.ts:
+(pass) package-name import exposes the Basic Canvas Composition factory [0.05ms]
+
+packages/plugin-interaction/tests/reconnect-edge.test.ts:
+(pass) reconnectEdgeCommand rewires target or source while preserving Edge ID, untouched endpoint, type, data, and 1-step Undo [2.49ms]
+(pass) reconnectEdgeCommand returns null without advancing revision or History when endpoints are unchanged [1.16ms]
+(pass) reconnectEdgeCommand evaluates ConnectionRule with reconnectingEdgeId and preserves graph & History on denial [1.33ms]
+(pass) reconnectEdgeCommand rejects invalid shapes, self-loops, changing both endpoints, and stale edges/ports [2.76ms]
+(pass) reconnectEdgeCommand reads each caller input property once and observes abort before reading input [1.28ms]
+(pass) dragging target or source edge-endpoint reconnects without materializeEdge, preserves Edge identity/data, and undoes in one step [4.25ms]
+(pass) rule rejection and self-loop during reconnection preserve graph & History and publish directed rejection feedback [5.42ms]
+(pass) Escape, pointer.cancel, blank canvas drop, and original-endpoint drop cancel cleanly without changing graph or History [6.21ms]
+(pass) reconnection refreshes stationary feedback on concurrent commits, cancels when edge becomes stale, and guards non-mouse / additive clicks [1.87ms]
+(pass) disposing a Port Contribution mid-reconnection clears candidate loss and cancels fixed-anchor loss as stale [1.40ms]
+
+packages/plugin-interaction/tests/grid-snap.test.ts:
+(pass) free drag preserves exact world coordinates when grid snap is disabled by default [4.34ms]
+(pass) single-node drag snaps world coordinates consistently between preview and commit across zoom and pan [4.82ms]
+(pass) initial InteractionConfig gridSnap activates enabled snapping and normalizes negative zero [2.19ms]
+(pass) gridSnapService notifies subscribers, validates inputs once, isolates listener faults, and guards disposal [1.75ms]
+(pass) multi-select drag uses the dragged node as snap anchor, preserves relative offsets, and undoes in one step [3.43ms]
+(pass) cancelling a dragged node via Escape or pointer.cancel restores original positions without committing [4.32ms]
+(pass) snapping back to original on-grid position commits no change and mid-drag toggles apply to the next drag [5.87ms]
+(pass) grid snap produces finite coordinates for extreme finite step and position values [7.46ms]
+(pass) gridSnapService delivers reentrant updates breadth-first and keeps duplicate listener unsubscriptions independent [1.09ms]
+
+packages/plugin-interaction/tests/node-placement.test.ts:
+(pass) one placement creates at the accepted world point, selects the Node and records one Undo [1.40ms]
+(pass) entity clicks and drags do not create or run ordinary selection while placement remains armed [0.94ms]
+(pass) replacement, old cancellation and Escape preserve request identity and the graph [0.94ms]
+(pass) a Viewport change invalidates only the candidate click and retains placement [1.03ms]
+(pass) materializer and duplicate-ID failures reject without changing graph or Selection [2.22ms]
+(pass) cancellation during materialization prevents a later write [1.35ms]
+(pass) post-commit Selection changes are not overwritten by placement completion [0.98ms]
+(pass) lifecycle disposal cancels waiting placement and releases its captured Pointer [0.95ms]
+(pass) a zero drag threshold still accepts a stationary click [0.90ms]
+(pass) reentrant begin during Focus supersedes the outer request without losing either result [0.92ms]
+(pass) Focus failure is the request failure and does not leave placement armed [0.90ms]
+(pass) explicit cancellation exposes capture cleanup failure through its original error [0.95ms]
+(pass) an application failure after reentrant cancellation remains observable [0.99ms]
+(pass) armed placement retains normal zoom and pan before a candidate click [2.51ms]
+(pass) a failed placement Hit Test rejects the request without capturing a Pointer [1.36ms]
+
+packages/plugin-interaction/tests/input-cleanup.test.ts:
+(pass) a failed Selection transition releases Pointer Capture before reporting the Input fault [0.84ms]
+
+packages/plugin-interaction/tests/types.test.ts:
+(pass) publishes Interaction as a Runtime Plugin with a narrow Shortcut contribution Service [0.03ms]
+(pass) rule and invalid feedback declarations require synchronous complete decisions
+
+packages/plugin-interaction/tests/create-edge-input-values.test.ts:
+(pass) the public command checks remaining capacity using the current graph before reading Edge data [1.52ms]
+(pass) Port invalidation during ports rolls back creation [0.94ms]
+(pass) Port invalidation during rule rolls back creation [0.78ms]
+(pass) Port invalidation during reason rolls back creation [0.76ms]
+(pass) Port invalidation during data rolls back creation [0.83ms]
+(pass) a late abort preserves the reason and rolls back the proposed edge [0.88ms]
+(pass) malformed decisions cannot create an edge [1.72ms]
+(pass) malformed decisions cannot create an edge [0.74ms]
+(pass) malformed decisions cannot create an edge [0.70ms]
+(pass) malformed decisions cannot create an edge [0.71ms]
+(pass) Create Edge cannot replace a validated forward Edge with a later self-loop [0.99ms]
+(pass) Create Edge retains first values, receivers and late opaque data from own properties [1.08ms]
+(pass) Create Edge retains first values, receivers and late opaque data from non-enumerable properties [0.91ms]
+(pass) Create Edge retains first values, receivers and late opaque data from inherited properties [1.16ms]
+(pass) Create Edge preserves the original edge read failure and exact committed state [2.55ms]
+(pass) Create Edge preserves the original edge.id read failure and exact committed state [1.39ms]
+(pass) Create Edge preserves the original edge.type read failure and exact committed state [1.00ms]
+(pass) Create Edge preserves the original edge.source read failure and exact committed state [0.94ms]
+(pass) Create Edge preserves the original edge.source.nodeId read failure and exact committed state [0.95ms]
+(pass) Create Edge preserves the original edge.source.portId read failure and exact committed state [0.96ms]
+(pass) Create Edge preserves the original edge.target read failure and exact committed state [0.90ms]
+(pass) Create Edge preserves the original edge.target.nodeId read failure and exact committed state [0.94ms]
+(pass) Create Edge preserves the original edge.target.portId read failure and exact committed state [2.16ms]
+(pass) Create Edge preserves the original edge.data.presence read failure and exact committed state [1.12ms]
+(pass) Create Edge preserves the original source read failure and exact committed state [1.51ms]
+(pass) Create Edge preserves the original source.nodeId read failure and exact committed state [1.53ms]
+(pass) Create Edge preserves the original source.portId read failure and exact committed state [1.03ms]
+(pass) Create Edge preserves the original source.role read failure and exact committed state [0.98ms]
+(pass) Create Edge preserves the original target read failure and exact committed state [0.94ms]
+(pass) Create Edge preserves the original target.nodeId read failure and exact committed state [2.08ms]
+(pass) Create Edge preserves the original target.portId read failure and exact committed state [0.99ms]
+(pass) Create Edge preserves the original target.role read failure and exact committed state [0.87ms]
+(pass) Create Edge preserves the original edge.data read failure and exact committed state [0.82ms]
+(pass) Create Edge preserves a non-Error opaque-data failure %s [0.95ms]
+(pass) Create Edge preserves a non-Error opaque-data failure %s [0.79ms]
+(pass) Create Edge preserves a non-Error opaque-data failure %s [0.78ms]
+(pass) Create Edge preserves a non-Error opaque-data failure %s [1.93ms]
+(pass) Create Edge observes abort before input getters [1.05ms]
+(pass) Create Edge self-loop preflight wins before the opaque-data getter [0.96ms]
+(pass) Create Edge mismatched-endpoint preflight wins before the opaque-data getter [0.92ms]
+(pass) Create Edge wrong-role preflight wins before the opaque-data getter [0.83ms]
+(pass) Create Edge missing-node preflight wins before the opaque-data getter [0.72ms]
+(pass) Create Edge missing-port preflight wins before the opaque-data getter [0.75ms]
+(pass) Create Edge duplicate-id preflight wins before the opaque-data getter [0.83ms]
+(pass) Create Edge finishes every shape check before semantic role checks [0.86ms]
+(pass) Create Edge preserves invalid-ID short circuit before Edge type reads [1.53ms]
+(pass) Create Edge validates data presence before reading Anchor roots [0.90ms]
+(pass) Create Edge retains Anchor empty-Port short circuit before the target root [0.77ms]
+(pass) Create Edge keeps an empty Endpoint Port distinct from an absent Anchor Port [0.77ms]
+(pass) Create Edge retains captured Port evidence across application Definition and data callbacks [1.16ms]
+(pass) duplicate IDs fail before whole-graph port definitions for unrelated nodes are evaluated [0.87ms]
+(pass) abort in port preflight takes precedence over a stale definition [0.81ms]
+
+packages/plugin-interaction/tests/delete-selection-command.test.ts:
+(pass) Delete Selection removes a selected Node and its incident Edge as one undoable Commit [1.39ms]
+(pass) Delete Selection canonicalizes overlapping Node, explicit Edge, self-loop, and parallel Edge targets [1.21ms]
+(pass) Delete Selection allows unrelated Commits but rejects changed targets and incident Edge closure [3.68ms]
+(pass) Delete Selection rejects missing targets and replaced or removed explicit and incident Edges atomically [4.08ms]
+(pass) Delete Selection rejects same-value ABA replacement of selected Nodes and explicit or incident Edges [3.86ms]
+(pass) Delete Selection keeps Selection and History unchanged when the Kernel rejects the Transaction [0.92ms]
+(pass) Delete Selection validates malformed evidence and returns null for an empty Selection [0.79ms]
+(pass) Delete Selection rejects the first stale Snapshot when later evidence reads would return current state [0.89ms]
+(pass) Delete Selection retains the first Snapshot for explicit-edge preflight [0.85ms]
+(pass) Delete Selection retains the first Snapshot for incident-edge preflight [0.85ms]
+(pass) Delete Selection retains the first Snapshot for new-incident-edge preflight [0.99ms]
+(pass) Delete Selection accepts the first valid own evidence getter and preserves replay data [1.36ms]
+(pass) Delete Selection accepts the first valid inherited evidence getter and preserves replay data [2.14ms]
+(pass) Delete Selection accepts the first valid non-enumerable evidence getter and preserves replay data [0.99ms]
+(pass) Delete Selection rejects malformed first evidence before a later valid Snapshot can replace it [0.91ms]
+(pass) Delete Selection preserves the original evidence getter failure undefined [0.84ms]
+(pass) Delete Selection preserves the original evidence getter failure null [0.75ms]
+(pass) Delete Selection preserves the original evidence getter failure false [0.76ms]
+(pass) Delete Selection preserves the original evidence getter failure 0 [0.80ms]
+(pass) Delete Selection preserves the original evidence getter failure "" [0.79ms]
+(pass) Delete Selection preserves the original evidence getter failure Symbol(evidence failure) [0.73ms]
+(pass) Delete Selection preserves the original evidence getter failure 578 |   expect(runtime.kernel.read()).toBe(before);
+579 |   expect(runtime.history.getSnapshot()).toBe(historyBefore);
+580 |   await runtime.host.dispose();
+581 | });
+582 | 
+583 | test.each([undefined, null, false, 0, '', Symbol('evidence failure'), new Error('evidence failure')])(
+                                                                                ^
+error: evidence failure
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/delete-selection-command.test.ts:583:75
+ [1.53ms]
+(pass) Delete Selection preserves abort and malformed Selection short circuits before evidence reads [0.92ms]
+(pass) Delete Selection applies the first Selection when later root reads would choose another Node [1.16ms]
+(pass) Delete Selection captures root-own for node targets [1.59ms]
+(pass) Delete Selection captures root-inherited for node targets [1.66ms]
+(pass) Delete Selection captures root-non-enumerable for node targets [1.09ms]
+(pass) Delete Selection captures collection-root for node targets [0.95ms]
+(pass) Delete Selection captures inherited-collection for node targets [1.33ms]
+(pass) Delete Selection captures iterator for node targets [1.22ms]
+(pass) Delete Selection captures array-hooks for node targets [2.58ms]
+(pass) Delete Selection captures index-once for node targets [1.12ms]
+(pass) Delete Selection captures evidence-mutates-ids for node targets [1.07ms]
+(pass) Delete Selection keeps native fractional length 1.5 for node targets [1.06ms]
+(pass) Delete Selection keeps native fractional length "1.5" for node targets [0.83ms]
+(pass) Delete Selection keeps native fractional length {
+  valueOf: [Function: valueOf],
+} for node targets [0.83ms]
+(pass) Delete Selection validates evidence and preserves native empty length 0.5 for node targets [0.96ms]
+(pass) Delete Selection validates evidence and preserves native empty length -1 for node targets [0.85ms]
+(pass) Delete Selection validates evidence and preserves native empty length NaN for node targets [0.92ms]
+(pass) Delete Selection validates evidence and preserves native empty length undefined for node targets [2.60ms]
+(pass) Delete Selection validates evidence and preserves native empty length "0" for node targets [1.15ms]
+(pass) Delete Selection preserves native length failure 1n for node [1.03ms]
+(pass) Delete Selection preserves native length failure Symbol(length) for node [0.84ms]
+(pass) Delete Selection captures root-own for edge targets [0.85ms]
+(pass) Delete Selection captures root-inherited for edge targets [0.80ms]
+(pass) Delete Selection captures root-non-enumerable for edge targets [0.84ms]
+(pass) Delete Selection captures collection-root for edge targets [0.89ms]
+(pass) Delete Selection captures inherited-collection for edge targets [0.88ms]
+(pass) Delete Selection captures iterator for edge targets [1.90ms]
+(pass) Delete Selection captures array-hooks for edge targets [0.82ms]
+(pass) Delete Selection captures index-once for edge targets [0.77ms]
+(pass) Delete Selection captures evidence-mutates-ids for edge targets [0.75ms]
+(pass) Delete Selection keeps native fractional length 1.5 for edge targets [0.74ms]
+(pass) Delete Selection keeps native fractional length "1.5" for edge targets [0.70ms]
+(pass) Delete Selection keeps native fractional length {
+  valueOf: [Function: valueOf],
+} for edge targets [0.75ms]
+(pass) Delete Selection validates evidence and preserves native empty length 0.5 for edge targets [0.94ms]
+(pass) Delete Selection validates evidence and preserves native empty length -1 for edge targets [0.88ms]
+(pass) Delete Selection validates evidence and preserves native empty length NaN for edge targets [1.88ms]
+(pass) Delete Selection validates evidence and preserves native empty length undefined for edge targets [0.75ms]
+(pass) Delete Selection validates evidence and preserves native empty length "0" for edge targets [0.74ms]
+(pass) Delete Selection preserves native length failure 1n for edge [0.79ms]
+(pass) Delete Selection preserves native length failure Symbol(length) for edge [0.76ms]
+(pass) Delete Selection preserves original selection read failures [6.20ms]
+(pass) Delete Selection preserves original length read failures [7.16ms]
+(pass) Delete Selection preserves original index read failures [5.12ms]
+(pass) Delete Selection rejects sparse and invalid indexed IDs before evidence and preserves lazy first failure [5.72ms]
+(pass) Delete Selection admits node IDs before edge IDs and evidence and retains the first coercion [0.91ms]
+(pass) Delete Selection rejects stale first evidence Nodes when later collection reads return current roots [0.93ms]
+(pass) Delete Selection rejects first stale node evidence through root collection access [1.09ms]
+(pass) Delete Selection rejects first stale node evidence through index collection access [0.94ms]
+(pass) Delete Selection rejects first stale node evidence through map collection access [0.88ms]
+(pass) Delete Selection rejects first stale node evidence through hooks collection access [1.91ms]
+(pass) Delete Selection rejects first stale node evidence through later-field-mutation collection access [0.79ms]
+(pass) Delete Selection accepts first valid own node evidence and preserves Undo data [1.12ms]
+(pass) Delete Selection accepts first valid inherited node evidence and preserves Undo data [0.86ms]
+(pass) Delete Selection accepts first valid non-enumerable node evidence and preserves Undo data [0.75ms]
+(pass) Delete Selection uses valid first node entities independently of caller iterator [0.92ms]
+(pass) Delete Selection uses valid first node entities independently of caller methods [0.81ms]
+(pass) Delete Selection uses valid first node entities independently of caller index [0.85ms]
+(pass) Delete Selection uses valid first node entities independently of caller length [0.81ms]
+(pass) Delete Selection rejects first stale edge evidence through root collection access [1.64ms]
+(pass) Delete Selection rejects first stale edge evidence through index collection access [0.71ms]
+(pass) Delete Selection rejects first stale edge evidence through map collection access [0.69ms]
+(pass) Delete Selection rejects first stale edge evidence through hooks collection access [0.69ms]
+(pass) Delete Selection rejects first stale edge evidence through later-field-mutation collection access [0.72ms]
+(pass) Delete Selection accepts first valid own edge evidence and preserves Undo data [0.75ms]
+(pass) Delete Selection accepts first valid inherited edge evidence and preserves Undo data [0.86ms]
+(pass) Delete Selection accepts first valid non-enumerable edge evidence and preserves Undo data [0.90ms]
+(pass) Delete Selection uses valid first edge entities independently of caller iterator [1.89ms]
+(pass) Delete Selection uses valid first edge entities independently of caller methods [0.92ms]
+(pass) Delete Selection uses valid first edge entities independently of caller index [0.74ms]
+(pass) Delete Selection uses valid first edge entities independently of caller length [0.71ms]
+(pass) Delete Selection validates the first malformed evidence revision before later valid values [0.80ms]
+(pass) Delete Selection validates the first malformed evidence nodes before later valid values [0.67ms]
+(pass) Delete Selection validates the first malformed evidence edges before later valid values [0.71ms]
+(pass) Delete Selection preserves original revision evidence failure undefined [0.96ms]
+(pass) Delete Selection preserves original revision evidence failure null [0.82ms]
+(pass) Delete Selection preserves original revision evidence failure false [0.82ms]
+(pass) Delete Selection preserves original revision evidence failure 0 [1.54ms]
+(pass) Delete Selection preserves original revision evidence failure "" [0.76ms]
+(pass) Delete Selection preserves original revision evidence failure Symbol(evidence read) [0.69ms]
+(pass) Delete Selection preserves original revision evidence failure 1411 |     }
+1412 |   },
+1413 | );
+1414 | 
+1415 | for (const field of ['revision', 'nodes', 'edges', 'length', 'index'] as const) {
+1416 |   test.each([undefined, null, false, 0, '', Symbol('evidence read'), new Error('evidence read')])(
+                                                                                ^
+error: evidence read
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/delete-selection-command.test.ts:1416:74
+ [0.68ms]
+(pass) Delete Selection preserves original nodes evidence failure undefined [0.70ms]
+(pass) Delete Selection preserves original nodes evidence failure null [0.72ms]
+(pass) Delete Selection preserves original nodes evidence failure false [0.75ms]
+(pass) Delete Selection preserves original nodes evidence failure 0 [0.83ms]
+(pass) Delete Selection preserves original nodes evidence failure "" [0.94ms]
+(pass) Delete Selection preserves original nodes evidence failure Symbol(evidence read) [1.93ms]
+(pass) Delete Selection preserves original nodes evidence failure 1411 |     }
+1412 |   },
+1413 | );
+1414 | 
+1415 | for (const field of ['revision', 'nodes', 'edges', 'length', 'index'] as const) {
+1416 |   test.each([undefined, null, false, 0, '', Symbol('evidence read'), new Error('evidence read')])(
+                                                                                ^
+error: evidence read
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/delete-selection-command.test.ts:1416:74
+ [0.81ms]
+(pass) Delete Selection preserves original edges evidence failure undefined [0.72ms]
+(pass) Delete Selection preserves original edges evidence failure null [0.73ms]
+(pass) Delete Selection preserves original edges evidence failure false [0.74ms]
+(pass) Delete Selection preserves original edges evidence failure 0 [0.73ms]
+(pass) Delete Selection preserves original edges evidence failure "" [0.78ms]
+(pass) Delete Selection preserves original edges evidence failure Symbol(evidence read) [0.79ms]
+(pass) Delete Selection preserves original edges evidence failure 1411 |     }
+1412 |   },
+1413 | );
+1414 | 
+1415 | for (const field of ['revision', 'nodes', 'edges', 'length', 'index'] as const) {
+1416 |   test.each([undefined, null, false, 0, '', Symbol('evidence read'), new Error('evidence read')])(
+                                                                                ^
+error: evidence read
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/delete-selection-command.test.ts:1416:74
+ [0.79ms]
+(pass) Delete Selection preserves original length evidence failure undefined [1.59ms]
+(pass) Delete Selection preserves original length evidence failure null [0.85ms]
+(pass) Delete Selection preserves original length evidence failure false [0.69ms]
+(pass) Delete Selection preserves original length evidence failure 0 [0.65ms]
+(pass) Delete Selection preserves original length evidence failure "" [0.63ms]
+(pass) Delete Selection preserves original length evidence failure Symbol(evidence read) [0.64ms]
+(pass) Delete Selection preserves original length evidence failure 1411 |     }
+1412 |   },
+1413 | );
+1414 | 
+1415 | for (const field of ['revision', 'nodes', 'edges', 'length', 'index'] as const) {
+1416 |   test.each([undefined, null, false, 0, '', Symbol('evidence read'), new Error('evidence read')])(
+                                                                                ^
+error: evidence read
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/delete-selection-command.test.ts:1416:74
+ [0.70ms]
+(pass) Delete Selection preserves original index evidence failure undefined [0.80ms]
+(pass) Delete Selection preserves original index evidence failure null [0.78ms]
+(pass) Delete Selection preserves original index evidence failure false [0.81ms]
+(pass) Delete Selection preserves original index evidence failure 0 [1.96ms]
+(pass) Delete Selection preserves original index evidence failure "" [0.74ms]
+(pass) Delete Selection preserves original index evidence failure Symbol(evidence read) [0.70ms]
+(pass) Delete Selection preserves original index evidence failure 1411 |     }
+1412 |   },
+1413 | );
+1414 | 
+1415 | for (const field of ['revision', 'nodes', 'edges', 'length', 'index'] as const) {
+1416 |   test.each([undefined, null, false, 0, '', Symbol('evidence read'), new Error('evidence read')])(
+                                                                                ^
+error: evidence read
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/delete-selection-command.test.ts:1416:74
+ [0.67ms]
+(pass) Delete Selection rejects sparse, hidden-invalid and lazily invalid evidence entities [0.95ms]
+(pass) Delete Selection captures evidence revision before Nodes before Edges and rejects malformed empty Selection evidence [0.86ms]
+(pass) Delete Selection preserves native evidence nodes length normalization and failures [0.93ms]
+(pass) Delete Selection preserves native evidence edges length normalization and failures [0.81ms]
+
+packages/plugin-interaction/tests/shortcut-values.test.ts:
+(pass) Shortcut definition retains the nonempty code accepted from a getter [0.06ms]
+(pass) Shortcut definition retains the nonempty alternatives accepted from a getter [0.03ms]
+(pass) Shortcut definition retains the modifier value accepted from a getter [0.03ms]
+(pass) Shortcut retains first enumerable alt value false [0.04ms]
+(pass) Shortcut retains first enumerable alt value true
+(pass) Shortcut retains first inherited alt value false
+(pass) Shortcut retains first inherited alt value true
+(pass) Shortcut retains first non-enumerable alt value false
+(pass) Shortcut retains first non-enumerable alt value true
+(pass) Shortcut retains first enumerable control value false
+(pass) Shortcut retains first enumerable control value true
+(pass) Shortcut retains first inherited control value false
+(pass) Shortcut retains first inherited control value true
+(pass) Shortcut retains first non-enumerable control value false
+(pass) Shortcut retains first non-enumerable control value true
+(pass) Shortcut retains first enumerable meta value false
+(pass) Shortcut retains first enumerable meta value true
+(pass) Shortcut retains first inherited meta value false [0.01ms]
+(pass) Shortcut retains first inherited meta value true
+(pass) Shortcut retains first non-enumerable meta value false
+(pass) Shortcut retains first non-enumerable meta value true
+(pass) Shortcut retains first enumerable shift value false
+(pass) Shortcut retains first enumerable shift value true
+(pass) Shortcut retains first inherited shift value false
+(pass) Shortcut retains first inherited shift value true
+(pass) Shortcut retains first non-enumerable shift value false
+(pass) Shortcut retains first non-enumerable shift value true
+(pass) Shortcut preserves the original code getter failure undefined [0.05ms]
+(pass) Shortcut preserves the original code getter failure null
+(pass) Shortcut preserves the original code getter failure false
+(pass) Shortcut preserves the original code getter failure 0
+(pass) Shortcut preserves the original code getter failure ""
+(pass) Shortcut preserves the original code getter failure Symbol(Shortcut getter)
+(pass) Shortcut preserves the original modifierAlternatives getter failure undefined [0.01ms]
+(pass) Shortcut preserves the original modifierAlternatives getter failure null
+(pass) Shortcut preserves the original modifierAlternatives getter failure false
+(pass) Shortcut preserves the original modifierAlternatives getter failure 0
+(pass) Shortcut preserves the original modifierAlternatives getter failure ""
+(pass) Shortcut preserves the original modifierAlternatives getter failure Symbol(Shortcut getter)
+(pass) Shortcut preserves the original alt getter failure undefined [0.02ms]
+(pass) Shortcut preserves the original alt getter failure null [0.01ms]
+(pass) Shortcut preserves the original alt getter failure false
+(pass) Shortcut preserves the original alt getter failure 0
+(pass) Shortcut preserves the original alt getter failure ""
+(pass) Shortcut preserves the original alt getter failure Symbol(Shortcut getter)
+(pass) Shortcut preserves the original control getter failure undefined
+(pass) Shortcut preserves the original control getter failure null
+(pass) Shortcut preserves the original control getter failure false
+(pass) Shortcut preserves the original control getter failure 0
+(pass) Shortcut preserves the original control getter failure ""
+(pass) Shortcut preserves the original control getter failure Symbol(Shortcut getter)
+(pass) Shortcut preserves the original meta getter failure undefined
+(pass) Shortcut preserves the original meta getter failure null
+(pass) Shortcut preserves the original meta getter failure false
+(pass) Shortcut preserves the original meta getter failure 0
+(pass) Shortcut preserves the original meta getter failure ""
+(pass) Shortcut preserves the original meta getter failure Symbol(Shortcut getter)
+(pass) Shortcut preserves the original shift getter failure undefined
+(pass) Shortcut preserves the original shift getter failure null
+(pass) Shortcut preserves the original shift getter failure false
+(pass) Shortcut preserves the original shift getter failure 0
+(pass) Shortcut preserves the original shift getter failure ""
+(pass) Shortcut preserves the original shift getter failure Symbol(Shortcut getter)
+(pass) Shortcut rejects the first empty code before reading alternatives [0.05ms]
+(pass) Shortcut rejects the first empty alternatives instead of accepting a later collection [0.03ms]
+(pass) Shortcut rejects the first invalid alt without reading later fields [0.06ms]
+(pass) Shortcut rejects the first invalid control without reading later fields [0.01ms]
+(pass) Shortcut rejects the first invalid meta without reading later fields
+(pass) Shortcut rejects the first invalid shift without reading later fields
+(pass) Shortcut owns its alternatives and modifier shells after caller mutation [0.03ms]
+
+packages/plugin-interaction/tests/create-edge-command.test.ts:
+(pass) Create Edge commits one complete Node-level Edge [1.47ms]
+
+packages/plugin-interaction/tests/config.test.ts:
+(pass) Interaction accepts an explicit synchronous Connection materializer [1.53ms]
+(pass) Interaction accepts explicit disabled or positive-step gridSnap config [1.14ms]
+(pass) Interaction rejects unknown config fields through Plugin installation [0.61ms]
+(pass) Interaction rejects malformed numeric config without coercion [2.91ms]
+(pass) Interaction revalidates the materializer on recovery and preserves its read failure [1.14ms]
+(pass) independent installations capture the rule once and retain it through dependency recovery [1.89ms]
+
+packages/plugin-interaction/tests/move-input-values.test.ts:
+(pass) Move Nodes cannot substitute a stale target through repeated caller array traversal [3.05ms]
+(pass) Move Nodes retains valid first values from own fields and receivers [1.10ms]
+(pass) Move Nodes retains valid first values from non-enumerable fields and receivers [0.76ms]
+(pass) Move Nodes retains valid first values from inherited fields and receivers [0.74ms]
+(pass) Move Nodes preserves the original moves read failure before committing [0.82ms]
+(pass) Move Nodes preserves the original length read failure before committing [0.73ms]
+(pass) Move Nodes preserves the original entry read failure before committing [0.76ms]
+(pass) Move Nodes preserves the original nodeId read failure before committing [0.76ms]
+(pass) Move Nodes preserves the original basePosition read failure before committing [0.82ms]
+(pass) Move Nodes preserves the original base.x read failure before committing [4.00ms]
+(pass) Move Nodes preserves the original base.y read failure before committing [1.02ms]
+(pass) Move Nodes preserves the original position read failure before committing [0.81ms]
+(pass) Move Nodes preserves the original position.x read failure before committing [0.75ms]
+(pass) Move Nodes preserves the original position.y read failure before committing [0.72ms]
+(pass) Move Nodes preserves the original non-Error thrown value %s [0.81ms]
+(pass) Move Nodes preserves the original non-Error thrown value %s [0.74ms]
+(pass) Move Nodes preserves the original non-Error thrown value %s [0.79ms]
+(pass) Move Nodes preserves the original non-Error thrown value %s [0.82ms]
+(pass) Move Nodes observes abort before any input read [0.97ms]
+(pass) Move Nodes retains the first nonfinite basePosition.x, rather than a later finite value [2.14ms]
+(pass) Move Nodes retains the first nonfinite basePosition.y, rather than a later finite value [0.74ms]
+(pass) Move Nodes retains the first nonfinite position.x, rather than a later finite value [0.69ms]
+(pass) Move Nodes retains the first nonfinite position.y, rather than a later finite value [0.67ms]
+(pass) Move Nodes keeps whole-input shape failures before duplicate validation [0.83ms]
+(pass) Move Nodes keeps whole-input shape failures before nonfinite validation [0.75ms]
+(pass) Move Nodes rejects a sparse indexed entry even if caller hooks hide it [1.13ms]
+(pass) Move Nodes does not call caller traversal, map, constructor or species hooks [1.12ms]
+(pass) Move Nodes retains native array-like positive length normalization %s [1.05ms]
+(pass) Move Nodes retains native array-like positive length normalization 1.5 [1.79ms]
+(pass) Move Nodes rejects a native-normalized empty input length %s [0.94ms]
+(pass) Move Nodes rejects a native-normalized empty input length %s [0.73ms]
+(pass) Move Nodes rejects a native-normalized empty input length %s [0.70ms]
+(pass) Move Nodes rejects a native-normalized empty input length %s [0.66ms]
+(pass) Move Nodes rejects a native-normalized empty input length 0 [0.75ms]
+(pass) Move Nodes exposes native length coercion failure %s before entries [0.88ms]
+(pass) Move Nodes exposes native length coercion failure %s before entries [0.78ms]
+(pass) Move Nodes reads the length conversion once and cannot hide the original first entry failure behind allocation [0.93ms]
+(pass) Move Nodes retains owned earlier Point values, Node fields and one atomic History entry [3.50ms]
+
+packages/plugin-interaction/tests/lifecycle.test.ts:
+(pass) Shortcut rejection inspection retains failures and releases the Binding [1.47ms]
+(pass) Shortcut prototype inspection preserves raw failure 0, Sink false, dispose first false [2.44ms]
+(pass) Shortcut prototype inspection preserves raw failure 1, Sink false, dispose first false [1.81ms]
+(pass) Shortcut prototype inspection preserves raw failure 2, Sink false, dispose first false [1.73ms]
+(pass) Shortcut prototype inspection preserves raw failure 3, Sink false, dispose first false [1.74ms]
+(pass) Shortcut prototype inspection preserves raw failure 4, Sink false, dispose first false [1.78ms]
+(pass) Shortcut prototype inspection preserves raw failure 5, Sink false, dispose first false [1.75ms]
+(pass) Shortcut prototype inspection preserves raw failure 6, Sink false, dispose first false [1.76ms]
+(pass) Shortcut prototype inspection preserves raw failure 0, Sink false, dispose first true [1.74ms]
+(pass) Shortcut prototype inspection preserves raw failure 1, Sink false, dispose first true [1.80ms]
+(pass) Shortcut prototype inspection preserves raw failure 2, Sink false, dispose first true [1.95ms]
+(pass) Shortcut prototype inspection preserves raw failure 3, Sink false, dispose first true [1.81ms]
+(pass) Shortcut prototype inspection preserves raw failure 4, Sink false, dispose first true [1.75ms]
+(pass) Shortcut prototype inspection preserves raw failure 5, Sink false, dispose first true [1.76ms]
+(pass) Shortcut prototype inspection preserves raw failure 6, Sink false, dispose first true [1.77ms]
+(pass) Shortcut prototype inspection preserves raw failure 0, Sink true, dispose first false [1.86ms]
+(pass) Shortcut prototype inspection preserves raw failure 1, Sink true, dispose first false [1.77ms]
+(pass) Shortcut prototype inspection preserves raw failure 2, Sink true, dispose first false [1.80ms]
+(pass) Shortcut prototype inspection preserves raw failure 3, Sink true, dispose first false [1.83ms]
+(pass) Shortcut prototype inspection preserves raw failure 4, Sink true, dispose first false [1.89ms]
+(pass) Shortcut prototype inspection preserves raw failure 5, Sink true, dispose first false [1.80ms]
+(pass) Shortcut prototype inspection preserves raw failure 6, Sink true, dispose first false [1.78ms]
+(pass) Shortcut prototype inspection preserves raw failure 0, Sink true, dispose first true [1.76ms]
+(pass) Shortcut prototype inspection preserves raw failure 1, Sink true, dispose first true [1.77ms]
+(pass) Shortcut prototype inspection preserves raw failure 2, Sink true, dispose first true [2.81ms]
+(pass) Shortcut prototype inspection preserves raw failure 3, Sink true, dispose first true [1.95ms]
+(pass) Shortcut prototype inspection preserves raw failure 4, Sink true, dispose first true [1.84ms]
+(pass) Shortcut prototype inspection preserves raw failure 5, Sink true, dispose first true [1.83ms]
+(pass) Shortcut prototype inspection preserves raw failure 6, Sink true, dispose first true [1.89ms]
+(pass) Shortcut code inspection preserves raw failure 0, Sink false, dispose first false [1.86ms]
+(pass) Shortcut code inspection preserves raw failure 1, Sink false, dispose first false [1.75ms]
+(pass) Shortcut code inspection preserves raw failure 2, Sink false, dispose first false [1.76ms]
+(pass) Shortcut code inspection preserves raw failure 3, Sink false, dispose first false [1.78ms]
+(pass) Shortcut code inspection preserves raw failure 4, Sink false, dispose first false [1.76ms]
+(pass) Shortcut code inspection preserves raw failure 5, Sink false, dispose first false [1.78ms]
+(pass) Shortcut code inspection preserves raw failure 6, Sink false, dispose first false [1.79ms]
+(pass) Shortcut code inspection preserves raw failure 0, Sink false, dispose first true [1.75ms]
+(pass) Shortcut code inspection preserves raw failure 1, Sink false, dispose first true [1.86ms]
+(pass) Shortcut code inspection preserves raw failure 2, Sink false, dispose first true [1.74ms]
+(pass) Shortcut code inspection preserves raw failure 3, Sink false, dispose first true [1.73ms]
+(pass) Shortcut code inspection preserves raw failure 4, Sink false, dispose first true [1.72ms]
+(pass) Shortcut code inspection preserves raw failure 5, Sink false, dispose first true [1.76ms]
+(pass) Shortcut code inspection preserves raw failure 6, Sink false, dispose first true [1.79ms]
+(pass) Shortcut code inspection preserves raw failure 0, Sink true, dispose first false [2.44ms]
+(pass) Shortcut code inspection preserves raw failure 1, Sink true, dispose first false [1.91ms]
+(pass) Shortcut code inspection preserves raw failure 2, Sink true, dispose first false [1.86ms]
+(pass) Shortcut code inspection preserves raw failure 3, Sink true, dispose first false [1.96ms]
+(pass) Shortcut code inspection preserves raw failure 4, Sink true, dispose first false [1.88ms]
+(pass) Shortcut code inspection preserves raw failure 5, Sink true, dispose first false [1.82ms]
+(pass) Shortcut code inspection preserves raw failure 6, Sink true, dispose first false [1.81ms]
+(pass) Shortcut code inspection preserves raw failure 0, Sink true, dispose first true [1.85ms]
+(pass) Shortcut code inspection preserves raw failure 1, Sink true, dispose first true [1.81ms]
+(pass) Shortcut code inspection preserves raw failure 2, Sink true, dispose first true [1.78ms]
+(pass) Shortcut code inspection preserves raw failure 3, Sink true, dispose first true [1.74ms]
+(pass) Shortcut code inspection preserves raw failure 4, Sink true, dispose first true [1.76ms]
+(pass) Shortcut code inspection preserves raw failure 5, Sink true, dispose first true [1.86ms]
+(pass) Shortcut code inspection preserves raw failure 6, Sink true, dispose first true [1.81ms]
+(pass) Shortcut Binding preserves the Command accepted from a caller getter [0.90ms]
+(pass) captured modifier values retain distinct Shortcut matching and reservations [0.81ms]
+(pass) Shortcut disposal aborts and awaits execution, retains reservation, and reactivates fresh [1.33ms]
+(pass) Delete Selection registration follows dependency reactivation and disposal lifecycle [1.05ms]
+(pass) Connection materializer failure keeps identity and reports exactly once after terminal cleanup [2.08ms]
+(pass) Connection dependency recovery creates a fresh idle Activation [0.94ms]
+(pass) Connection final Hit Test failure still clears Preview and releases Capture [0.58ms]
+(pass) Connection Escape attempts every terminal cleanup and never materializes after cleanup failure [0.61ms]
+(pass) Box Selection disposal continues after every public Renderer cleanup failure [0.78ms]
+(pass) Box Selection escape exposes every terminal cleanup failure [0.61ms]
+(pass) Box Selection pointer-cancel exposes every terminal cleanup failure [1.56ms]
+(pass) Interaction dependency recovery creates a fresh idle Activation [1.21ms]
+(pass) an input-driven Command rejection is reported exactly once while Interaction is active [1.99ms]
+(pass) a late Command rejection cannot report through an ended Interaction Activation [1.95ms]
+(pass) a recovered Renderer reset receives the still-compatible Active Gesture again [1.95ms]
+
+packages/plugin-interaction/tests/move-nodes-command.test.ts:
+(pass) Move Nodes rejects an empty input without changing Document [0.89ms]
+
+packages/plugin-interaction/tests/diagnostic-events.test.ts:
+(pass) publishes the stable Interaction diagnostic event catalog
+
+packages/plugin-interaction/tests/port-connection.test.ts:
+(pass) Port Gesture tracks target loss, materializes exact Endpoints once, and cancels on source loss [2.52ms]
+(pass) Connection Gesture uses the materializer accepted before its getter changes [1.96ms]
+(pass) a stationary candidate follows commits; rejected feedback survives release and stale services expire [5.02ms]
+
+packages/plugin-interaction/tests/delete-selection-input.test.ts:
+(pass) a live Interaction Shortcut Binding executes its Command and prevents the matched input default [3.68ms]
+(pass) Port clicks select and toggle their owning Node through Renderer Input [1.05ms]
+(pass) logical Delete key removes the current Selection through the public Renderer Input seam [1.96ms]
+(pass) physical Delete accepts modifiers and repeat while empty Selection and Backspace remain no-ops [3.15ms]
+(pass) Delete rejects active Box Selection, Node Drag, Viewport Pan, and Connection without cancelling them [8.11ms]
+(pass) Delete Transaction failure preserves state and reports the original diagnostic identity exactly once [2.04ms]
+
+packages/interaction-api/tests/index.test.ts:
+(pass) describes backend-neutral Interaction Projection values [0.04ms]
+(pass) creates immutable direction-independent World Rect values including zero area [0.02ms]
+
+ 562 pass
+ 0 fail
+ 4398 expect() calls
+Ran 562 tests across 35 files. [676.00ms]
+=== 5. renderer-svg Chromium browser suite ===
+@nodebraid/renderer-svg test:browser: $ bun run ../../scripts/build-workspaces.ts --test-dependencies @nodebraid/renderer-svg
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/diagnostics
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/kernel
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/port-api
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/session-api
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/interaction-api
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/renderer-api
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/runtime-cordis
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-command
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-kernel
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-history
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-node-editing
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-port
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-session
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-renderer
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-interaction
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: $ bun run ./browser-tests/renderer-contract.browser.ts
+@nodebraid/renderer-svg test:browser: SVG readable Edges: public paths, labels, direction and semantic Hit Test passed.
+@nodebraid/renderer-svg test:browser: SVG custom Node content: public projection, update, rollback, ownership and legacy cases passed.
+@nodebraid/renderer-svg test:browser: SVG Interaction Geometry capture: 214 public browser cases passed.
+@nodebraid/renderer-svg test:browser: SVG DOM policy capture: 72 trusted native and 72 constructor failure cases passed.
+@nodebraid/renderer-svg test:browser: SVG tolerance capture: 48 public browser cases passed.
+@nodebraid/renderer-svg test:browser: Exited with code 0
+=== 6. example:build + basic-svg.browser.ts ===
+$ bun run --cwd examples/app build
+$ bun run ../../scripts/build-workspaces.ts @nodebraid/examples
+[build] @nodebraid/diagnostics
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/kernel
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/runtime-cordis
+$ tsgo -p tsconfig.build.json
+[build] @nodebraid/plugin-command
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-kernel
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-history
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/session-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-session
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/adapter-react
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/canvas-fragment
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/port-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/interaction-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-api
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-node-editing
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-port
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-api
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-renderer
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-interaction
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-clipboard
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-duplicate-selection
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-layout
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/preset-basic
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/document
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/core
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-dagre
+$ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-svg
+$ tsgo -p tsconfig.build.json && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/examples
+$ vite build
+vite v8.2.2 building client environment for production...
+transforming...
+✓ 2209 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                              0.62 kB │ gzip:   0.34 kB
+dist/assets/geist-cyrillic-ext-wght-normal-DjL33-gN.woff2    7.42 kB
+dist/assets/geist-vietnamese-wght-normal-6IgcOCM7.woff2      8.00 kB
+dist/assets/geist-cyrillic-wght-normal-BEAKL7Jp.woff2       15.08 kB
+dist/assets/geist-latin-ext-wght-normal-DC-KSUi6.woff2      16.51 kB
+dist/assets/geist-latin-wght-normal-BgDaEnEv.woff2          29.40 kB
+dist/assets/index-CnZ0NWoJ.css                              40.97 kB │ gzip:   8.71 kB
+dist/assets/routes-B4NarGZt.js                               0.56 kB │ gzip:   0.41 kB
+dist/assets/rolldown-runtime-CbXtAM7H.js                     0.58 kB │ gzip:   0.36 kB
+dist/assets/preload-helper-nlOK6TZ5.js                      35.01 kB │ gzip:  12.63 kB
+dist/assets/basic-svg-Byg2WNDi.js                          300.51 kB │ gzip:  90.95 kB
+dist/assets/index-ChcXQLbq.js                              348.54 kB │ gzip: 113.54 kB
+
+✓ built in 409ms
