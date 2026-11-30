@@ -1,0 +1,32 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/connection-rule.test.ts:
+(pass) an indirect path from the candidate target back to the source would close a cycle [0.72ms]
+66 |       target: { nodeId: c, portId: 'input' },
+67 |       view,
+68 |       ports,
+69 |       reconnectingEdgeId: edgeAC,
+70 |     }),
+71 |   ).toEqual({ type: 'allow' });
+         ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "type": "allow",
++   "reason": {
++     "code": "INPUT_FULL",
++     "message": "This input already has two connections.",
++   },
++   "type": "deny",
+  }
+
+- Expected  - 1
++ Received  + 5
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/examples/app/tests/connection-rule.test.ts:71:5)
+(fail) reconnectingEdgeId excludes the moving edge from input capacity and cycle checks [1.07ms]
+
+ 1 pass
+ 1 fail
+ 2 expect() calls
+Ran 2 tests across 1 file. [23.00ms]

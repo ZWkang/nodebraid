@@ -1,0 +1,342 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "03e33ab643731da0b7d3a642bf035cf1fbcccd71",
+    "expectedParent": "03e33ab643731da0b7d3a642bf035cf1fbcccd71",
+    "head": "f7743ff93771fee5a73e28408feafb46a72e34fd",
+    "tree": "3ac249f855df8b8567cc5d06c70a3af1b3fd5a15",
+    "patch": "416a124b8b331ba8ae5cd71c4920f2c8001aaf91c6c649bc3eade4950bacbeca",
+    "localHead": "f7743ff93771fee5a73e28408feafb46a72e34fd"
+  },
+  "task": {
+    "run": "20261130-issue-162",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 162
+    },
+    "request": "Issue #162: spec: 将已有连线改接到其他端口 (confirmed 2026-11-26 #issuecomment-7187153962; prerequisite #154 delivered in PR #155)",
+    "plan": [
+      {
+        "id": "contracts-and-reconnect-command",
+        "blockedBy": [],
+        "acceptance": "renderer-api, interaction-api, and plugin-interaction define edge-endpoint HitResult, EdgeReconnectionInteractionProjection, reconnectingEdgeId rule context, and reconnectEdgeCommand preserving Edge ID, untouched endpoint, and edge data/label in one Kernel Transaction with stale guard and single-read boundary validation."
+      },
+      {
+        "id": "svg-handles-and-interaction-gesture",
+        "blockedBy": [
+          "contracts-and-reconnect-command"
+        ],
+        "acceptance": "renderer-svg projects inset reconnect handles on selected edges with Port-priority hit arbitration and atomic reconnection preview; plugin-interaction drives source/target reconnection gestures with live rule feedback, rejection reporting, and clean cancellation."
+      },
+      {
+        "id": "examples-and-browser-tests",
+        "blockedBy": [
+          "svg-handles-and-interaction-gesture"
+        ],
+        "acceptance": "Basic SVG connection rule excludes reconnectingEdgeId, styles handles/reconnecting edge, and Chromium + public-seam suites verify allowed (target & source + 1-step undo), rule-rejected (graph/history preserved + reason shown), and cancelled paths."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "examples-and-browser-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check cleanly, feat/issue-162 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back on the current head."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Requires human review/merge to main and post-merge main CI verification before closing #162."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "f7743ff93771fee5a73e28408feafb46a72e34fd",
+      "tree": "3ac249f855df8b8567cc5d06c70a3af1b3fd5a15",
+      "patch": "416a124b8b331ba8ae5cd71c4920f2c8001aaf91c6c649bc3eade4950bacbeca",
+      "report": "## Standards Re-Review — Issue #162 (f7743ff)\n\nWhat this change does: Adds selected-edge endpoint reconnection handles in @nodebraid/renderer-svg, an edge-reconnection projection/gesture and reconnectEdgeCommand (interaction.edge.reconnect) in @nodebraid/plugin-interaction, directed ConnectionFeedbackSnapshot fields (edgeId, endpoint), reconnectingEdgeId on ConnectionRuleContext, and Basic SVG example/tests.\n\n### (a) Hard Violations / Must Fix\nNone. All prior Must-Fix findings are resolved cleanly at f7743ff:\n- Fixed — Nearest Port/Anchor scan (hit-test.ts:31-94): Removed early breaks and compared distance <= connectionAnchorHitTolerance && distance < bestHandleDistance across all Ports/Anchors before scanning selected edge-endpoint handles, preserving reverse-ID tie-breaks and exact Port/Anchor priority. Verified by multi-port low-zoom Chromium regression in edge-presentation.entry.ts:809-844.\n- Fixed — Unified handle visibility (svg-projection.ts:186-201, svg-renderer.ts:710): Shared showsEdgeEndpoints(interaction) keeps DOM projection and hitTest synchronized during box-selection and previews, verified in edge-presentation.entry.ts:794-805.\n- Fixed — Directed ConnectionFeedbackSnapshot + test gaps (contracts.ts:25-41, connection-feedback.ts:75, interaction-runtime.ts:203-225): Both preview and rejected always report directed source/target roles plus endpoint, equality compares edgeId/endpoint, live Port Contribution disposal is covered in reconnect-edge.test.ts:835-906, and cycle exclusion is asserted in connection-rule.test.ts:82-121.\n\n### (b) Judgement Calls (Non-Blocking Smells)\n1. Duplicated Code (judgement call): pointer.up terminal handling in interaction-runtime.ts mirrors connection; captureEndpoint/captureConnectionAnchor in reconnect-edge-command.ts mirror create-edge-command.ts. Acceptable local repetition; no contract risk.\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Mandatory high path floor triggered by edits to .agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/port-connection.md, and declaration checks in packages/{core,interaction-api,plugin-interaction}/artifacts/check-declarations.ts. Also extends public contracts across interaction-api, renderer-api, plugin-interaction, and renderer-svg (HitResult, InteractionProjection, ConnectionFeedbackSnapshot, ConnectionRuleContext, reconnectEdgeCommand) with non-trivial SVG hit-test arbitration and gesture-lifecycle changes.",
+        "evidence": "Reviewed updated immutable commit f7743ff93771fee5a73e28408feafb46a72e34fd (base 03e33ab643731da0b7d3a642bf035cf1fbcccd71, tree 3ac249f855df8b8567cc5d06c70a3af1b3fd5a15, patch sha256 416a124b8b331ba8ae5cd71c4920f2c8001aaf91c6c649bc3eade4950bacbeca) and all connected callers. Verified resolution of nearest Port/Anchor hit arbitration, unified showsEdgeEndpoints visibility, directed ConnectionFeedbackSnapshot with endpoint, Port Contribution disposal tests, and cycle-exclusion assertions. Observed reported RED->GREEN verification: lint, format:check, builds + declaration isolation checks, tsgo across touched packages + examples/app, 513 Bun tests, and renderer-svg Chromium browser suite; formal full agents:run verify remains pending post-review.",
+        "rollback": "Single-commit git revert f7743ff93771fee5a73e28408feafb46a72e34fd cleanly restores all 41 files with no persistent storage or Document format migration (reconnection uses existing Kernel edges.replace and transient SVG/Interaction projections); any downstream callers adopting reconnectEdgeCommand, edge-endpoint, edge-reconnection, reconnectingEdgeId, or ConnectionFeedbackSnapshot.endpoint must revert with it."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "f7743ff93771fee5a73e28408feafb46a72e34fd",
+      "tree": "3ac249f855df8b8567cc5d06c70a3af1b3fd5a15",
+      "patch": "416a124b8b331ba8ae5cd71c4920f2c8001aaf91c6c649bc3eade4950bacbeca",
+      "report": "## Spec Review (Issue #162, 03e33ab...f7743ff)\n\n(a) Missing or partial requirements: None. Selected Edges project inset source/target endpoint handles (HitResult.type = 'edge-endpoint') supporting Port and node-level Anchor reconnection on either end without blocking Port-initiated connections; reconnectEdgeCommand commits via one synchronous edges.replace Transaction preserving id, type, opaque data (label), and untouched endpoint with 1-step Undo; Escape, blank drop, original-endpoint drop, pointer.cancel, and stale invalidation preserve Document/History; connectionRule receives reconnectingEdgeId for capacity/cycle exclusion and surfaces rejection reasons via connectionFeedbackService; Interaction/Command public-seam and Chromium allow/reject/cancel suites are covered.\n\n(b) Unrequested behaviour (scope creep): None.\n\n(c) Implemented but looks wrong: None. Both prior Spec findings (directed ConnectionFeedbackSnapshot roles + endpoint; nearest Port/Anchor scan + unified showsEdgeEndpoints during box-selection) are cleanly resolved with regression coverage.\n\nVerdict: passed",
+      "risk": {
+        "level": "high",
+        "rationale": "Mandatory high-risk path floors under pr-risk apply to Agent skill updates (.agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/port-connection.md) and declaration validation tools (packages/core/artifacts/check-declarations.ts, packages/interaction-api/artifacts/check-declarations.ts, packages/plugin-interaction/artifacts/check-declarations.ts). Also extends public contracts across @nodebraid/interaction-api, @nodebraid/renderer-api, @nodebraid/plugin-interaction, and @nodebraid/renderer-svg (HitResult, InteractionProjection, ConnectionFeedbackSnapshot, ConnectionRuleContext, reconnectEdgeCommand) and modifies SVG hit-test priority; both prior Spec defects are fixed cleanly, but full human review remains required by policy.",
+        "evidence": "Re-reviewed immutable commit f7743ff93771fee5a73e28408feafb46a72e34fd against base 03e33ab643731da0b7d3a642bf035cf1fbcccd71 (tree 3ac249f855df8b8567cc5d06c70a3af1b3fd5a15, patch SHA-256 416a124b8b331ba8ae5cd71c4920f2c8001aaf91c6c649bc3eade4950bacbeca), updated committed files, CONTEXT.md, and ADR 0091. Verified directed ConnectionFeedbackSnapshot roles + endpoint equality (interaction-runtime.ts:203-225, :1004-1048; connection-feedback.ts:75), nearest Port/Anchor scan + unified showsEdgeEndpoints (hit-test.ts:31-94; svg-projection.ts:186-201; svg-renderer.ts:710), and added tests (reconnect-edge.test.ts, types.test.ts, connection-values.test.ts, connection-rule.test.ts, edge-presentation.entry.ts). Observed reported checks at f7743ff: RED/GREEN regression logs, lint, format:check, builds + declaration isolation, tsgo, 513 Bun tests, and renderer-svg Chromium suite passed; full formal agents:run verify will run after both reviews pass.",
+        "rollback": "Revert single commit f7743ff93771fee5a73e28408feafb46a72e34fd via git revert f7743ff93771fee5a73e28408feafb46a72e34fd (no persisted schema migration or destructive state changes; pre-merge PR), then re-run bun run check and bun run agents:check."
+      }
+    }
+  },
+  "changedFiles": [
+    ".agents/skills/control-nodebraid/references/capabilities.md",
+    ".agents/skills/verify-nodebraid/features/port-connection.md",
+    "CONTEXT.md",
+    "docs/adr/0091-reconnect-edges-through-selected-endpoint-handles.md",
+    "examples/app/browser-tests/basic-svg.browser.ts",
+    "examples/app/src/example-runtime/connection-rule.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/src/styles.css",
+    "examples/app/tests/connection-rule.test.ts",
+    "packages/core/artifacts/check-declarations.ts",
+    "packages/interaction-api/artifacts/check-declarations.ts",
+    "packages/interaction-api/src/contracts.ts",
+    "packages/interaction-api/src/index.ts",
+    "packages/interaction-api/tests/index.test.ts",
+    "packages/plugin-interaction/README.md",
+    "packages/plugin-interaction/artifacts/check-declarations.ts",
+    "packages/plugin-interaction/src/connection-feedback.ts",
+    "packages/plugin-interaction/src/connection-rule.ts",
+    "packages/plugin-interaction/src/contracts.ts",
+    "packages/plugin-interaction/src/index.ts",
+    "packages/plugin-interaction/src/interaction-runtime.ts",
+    "packages/plugin-interaction/src/reconnect-edge-command.ts",
+    "packages/plugin-interaction/src/selection-transition.ts",
+    "packages/plugin-interaction/tests/reconnect-edge.test.ts",
+    "packages/plugin-interaction/tests/types.test.ts",
+    "packages/preset-basic/tests/connection-values.test.ts",
+    "packages/renderer-api/src/contracts.ts",
+    "packages/renderer-api/tests/types.test.ts",
+    "packages/renderer-svg/README.md",
+    "packages/renderer-svg/browser-tests/edge-presentation.entry.ts",
+    "packages/renderer-svg/browser-tests/renderer-contract.browser.ts",
+    "packages/renderer-svg/src/edge-geometry.ts",
+    "packages/renderer-svg/src/hit-test.ts",
+    "packages/renderer-svg/src/interaction-projection.ts",
+    "packages/renderer-svg/src/svg-projection.ts",
+    "packages/renderer-svg/src/svg-renderer.ts",
+    "tests/boundary-reads.test.ts",
+    "website/en/modules/plugin-interaction.md",
+    "website/en/modules/renderer-svg.md",
+    "website/modules/plugin-interaction.md",
+    "website/modules/renderer-svg.md"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Mandatory high path floor triggered by edits to .agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/port-connection.md, and declaration checks in packages/{core,interaction-api,plugin-interaction}/artifacts/check-declarations.ts. Also extends public contracts across interaction-api, renderer-api, plugin-interaction, and renderer-svg (HitResult, InteractionProjection, ConnectionFeedbackSnapshot, ConnectionRuleContext, reconnectEdgeCommand) with non-trivial SVG hit-test arbitration and gesture-lifecycle changes.",
+      "spec: high — Mandatory high-risk path floors under pr-risk apply to Agent skill updates (.agents/skills/control-nodebraid/references/capabilities.md, .agents/skills/verify-nodebraid/features/port-connection.md) and declaration validation tools (packages/core/artifacts/check-declarations.ts, packages/interaction-api/artifacts/check-declarations.ts, packages/plugin-interaction/artifacts/check-declarations.ts). Also extends public contracts across @nodebraid/interaction-api, @nodebraid/renderer-api, @nodebraid/plugin-interaction, and @nodebraid/renderer-svg (HitResult, InteractionProjection, ConnectionFeedbackSnapshot, ConnectionRuleContext, reconnectEdgeCommand) and modifies SVG hit-test priority; both prior Spec defects are fixed cleanly, but full human review remains required by policy.",
+      ".agents/skills/control-nodebraid/references/capabilities.md: minimum high risk.",
+      ".agents/skills/verify-nodebraid/features/port-connection.md: minimum high risk.",
+      "packages/core/artifacts/check-declarations.ts: minimum high risk.",
+      "packages/interaction-api/artifacts/check-declarations.ts: minimum high risk.",
+      "packages/interaction-api/src/contracts.ts: minimum medium risk.",
+      "packages/interaction-api/src/index.ts: minimum medium risk.",
+      "packages/plugin-interaction/artifacts/check-declarations.ts: minimum high risk.",
+      "packages/plugin-interaction/src/connection-feedback.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/connection-rule.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/contracts.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/index.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/interaction-runtime.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/reconnect-edge-command.ts: minimum medium risk.",
+      "packages/plugin-interaction/src/selection-transition.ts: minimum medium risk.",
+      "packages/renderer-api/src/contracts.ts: minimum medium risk.",
+      "packages/renderer-svg/src/edge-geometry.ts: minimum medium risk.",
+      "packages/renderer-svg/src/hit-test.ts: minimum medium risk.",
+      "packages/renderer-svg/src/interaction-projection.ts: minimum medium risk.",
+      "packages/renderer-svg/src/svg-projection.ts: minimum medium risk.",
+      "packages/renderer-svg/src/svg-renderer.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "slice1-red-reconnect-command",
+      "acceptance": "Red phase before implementing reconnectEdgeCommand and reconnection contracts.",
+      "command": "bun test packages/plugin-interaction/tests/reconnect-edge.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "slice1-green-reconnect-command",
+      "acceptance": "Green phase: reconnectEdgeCommand, contracts, and boundary-reads tests pass (427 pass).",
+      "command": "bun test packages/interaction-api/tests packages/renderer-api/tests packages/plugin-interaction/tests tests/boundary-reads.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "slice2-red-interaction-gesture",
+      "acceptance": "Red phase before wiring EdgeReconnectionGesture and feedback in interaction-runtime.",
+      "command": "bun test packages/plugin-interaction/tests/reconnect-edge.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "slice2-green-interaction-gesture",
+      "acceptance": "Green phase: source/target reconnection gesture, rule feedback, cancellation, stale handling, and 1-step undo pass (410 pass).",
+      "command": "bun test packages/plugin-interaction/tests",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-4.log"
+    },
+    {
+      "id": "slice3-red-svg-handles",
+      "acceptance": "Red phase before projecting selected-edge endpoint handles and reconnection preview in renderer-svg.",
+      "command": "bun run --filter '@nodebraid/renderer-svg' test:browser",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-5.log"
+    },
+    {
+      "id": "slice3-green-svg-handles",
+      "acceptance": "Green phase: renderer-svg Chromium suite verifies selected-edge handles, hit arbitration, and atomic reconnection preview.",
+      "command": "bun run --filter '@nodebraid/renderer-svg' test:browser",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-6.log"
+    },
+    {
+      "id": "slice4-red-example-rule",
+      "acceptance": "Red phase before excluding reconnectingEdgeId in Basic SVG connection rule.",
+      "command": "bun test examples/app/tests/connection-rule.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-7.log"
+    },
+    {
+      "id": "slice4-green-example-browser",
+      "acceptance": "Green phase: Basic SVG connection rule and all 4 Chromium suites verify allowed, rule-rejected, and cancelled reconnection paths.",
+      "command": "bun test examples/app/tests/connection-rule.test.ts && bun run example:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-8.log"
+    },
+    {
+      "id": "review-fix-red",
+      "acceptance": "Red phase reproducing inverted source-end ConnectionFeedbackSnapshot preview roles and box-selection handle hit mismatch.",
+      "command": "bun test packages/plugin-interaction/tests/reconnect-edge.test.ts && bun run --filter '@nodebraid/renderer-svg' test:browser",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-9.log"
+    },
+    {
+      "id": "review-fix-green",
+      "acceptance": "Green phase verifying directed ConnectionFeedbackSnapshot + endpoint, nearest Port/Anchor hit scan, unified showsEdgeEndpoints, live Port Contribution disposal, and cycle exclusion (513 Bun tests + renderer-svg Chromium pass).",
+      "command": "bun test packages/renderer-api/tests packages/interaction-api/tests packages/plugin-interaction/tests packages/preset-basic/tests examples/app/tests/connection-rule.test.ts tests/boundary-reads.test.ts && bun run --filter '@nodebraid/renderer-svg' test:browser",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-10.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "957a6e7cdb83b7e175c05a81170c1d16def575c442320ebe02e92a80d729d6d2"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "638b2605d4832e9d92f5388830b5e49590b536d781e779b5aabf7fdf14f6655f"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "08b71c1e2089c8e34bf67abfd89bd2069fc72a147c29bd52f1a6c37d80df2f5b"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "a4c6c7aed6fefbd7704b78a50f160ce80af12354062f6b9ed1131f8a4e20160c"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "80f835973fb35f7c429b8ffc69d7da6abfb8d446c7a2824993c44d8bd937940c"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "39b71d83f7433bb6069fd8d116a3d94a7dc3fcba73b2ca34c93ba765c055a889"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "59a495f79f6c98bff397536044cf32c239f0065bc05788cdfe2bc9a786b88f8c"
+    },
+    {
+      "path": "logs/behavior-5.log",
+      "kind": "log",
+      "sha256": "6169d95eb6a943ec404fd66147f5262510765bdc021b8f5a11770c5e03af7ab7"
+    },
+    {
+      "path": "logs/behavior-6.log",
+      "kind": "log",
+      "sha256": "bb3478a962b2f65f96efb4620ab4f07a0f540d7e75adab789608d4085dc19268"
+    },
+    {
+      "path": "logs/behavior-7.log",
+      "kind": "log",
+      "sha256": "6626b06dddb2b905be0e9ed353dd8ebb021cb5e9ae37c893f15b924a0d0d6e0d"
+    },
+    {
+      "path": "logs/behavior-8.log",
+      "kind": "log",
+      "sha256": "0926c1f17565a7529b658000b810956368559803d38c4f2e9ddc77e00ccd1f96"
+    },
+    {
+      "path": "logs/behavior-9.log",
+      "kind": "log",
+      "sha256": "ee5b089e4091db2628f274acc18923bde1dbf3d7434ecc1be2f96c0ef0825f11"
+    },
+    {
+      "path": "logs/behavior-10.log",
+      "kind": "log",
+      "sha256": "ea8fbd1bd439ffaa67dd8925be2929f959796b6e237c66d3bddb2a9965861b7e"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "3343e266c06cf76813899fbe242571d43ceda31bdb4fc9b1d7604c33d3ba4ce0"
+    }
+  ]
+}

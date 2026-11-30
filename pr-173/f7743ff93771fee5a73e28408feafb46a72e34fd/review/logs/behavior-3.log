@@ -1,0 +1,131 @@
+bun test v1.4.2 (744846f84)
+
+packages/plugin-interaction/tests/reconnect-edge.test.ts:
+(pass) reconnectEdgeCommand rewires target or source while preserving Edge ID, untouched endpoint, type, data, and 1-step Undo [35.87ms]
+(pass) reconnectEdgeCommand returns null without advancing revision or History when endpoints are unchanged [2.97ms]
+(pass) reconnectEdgeCommand evaluates ConnectionRule with reconnectingEdgeId and preserves graph & History on denial [4.57ms]
+(pass) reconnectEdgeCommand rejects invalid shapes, self-loops, changing both endpoints, and stale edges/ports [2.69ms]
+(pass) reconnectEdgeCommand reads each caller input property once and observes abort before reading input [10.71ms]
+482 |   const { host, renderer, commands, kernel, feedback, faults } = await activate();
+483 |   try {
+484 |     // 1. Reconnect target end from B:in -> C:in
+485 |     renderer.hit = { type: 'edge-endpoint', edgeId: edgeAB, endpoint: 'target', worldPoint: { x: 184, y: 30 } };
+486 |     renderer.emit(pointer('pointer.down', { x: 184, y: 30 }));
+487 |     expect(renderer.projections.at(-1)).toEqual({
+                                              ^
+error: expect(received).toEqual(expected)
+
+- {
+-   "edgeId": "edge-ab",
+-   "endpoint": "target",
+-   "fixedAnchor": {
+-     "nodeId": "node-a",
+-     "portId": "out",
+-     "role": "source",
+-   },
+-   "pointerWorldPoint": {
+-     "x": 184,
+-     "y": 30,
+-   },
+-   "target": {
+-     "type": "none",
+-   },
+-   "type": "edge-reconnection",
+- }
++ undefined
+
+- Expected  - 17
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/reconnect-edge.test.ts:487:41)
+(fail) dragging target or source edge-endpoint reconnects without materializeEdge, preserves Edge identity/data, and undoes in one step [9.00ms]
+606 |     // Drag edgeAB target to full D:in -> denied by rule
+607 |     renderer.hit = { type: 'edge-endpoint', edgeId: edgeAB, endpoint: 'target', worldPoint: { x: 184, y: 30 } };
+608 |     renderer.emit(pointer('pointer.down', { x: 184, y: 30 }));
+609 |     renderer.hit = { type: 'port', nodeId: nodeD, portId: 'in', role: 'target', worldPoint: { x: 600, y: 30 } };
+610 |     renderer.emit(pointer('pointer.move', { x: 600, y: 30 }));
+611 |     expect(feedback.getSnapshot()).toEqual({
+                                         ^
+error: expect(received).toEqual(expected)
+
+  {
+-   "edgeId": "edge-ab",
+-   "source": {
+-     "nodeId": "node-a",
+-     "portId": "out",
+-     "role": "source",
+-   },
+-   "target": {
+-     "anchor": {
+-       "nodeId": "node-d",
+-       "portId": "in",
+-       "role": "target",
+-     },
+-     "reason": {
+-       "code": "FULL",
+-       "message": "Port already connected.",
+-       "origin": "rule",
+-     },
+-     "type": "invalid",
+-   },
+-   "type": "preview",
++   "type": "idle",
+  }
+
+- Expected  - 20
++ Received  + 1
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/reconnect-edge.test.ts:611:36)
+(fail) rule rejection and self-loop during reconnection preserve graph & History and publish directed rejection feedback [2.80ms]
+677 |     renderer.hit = { type: 'edge-endpoint', edgeId: edgeAB, endpoint: 'target', worldPoint: { x: 184, y: 30 } };
+678 |     renderer.emit(pointer('pointer.down', { x: 184, y: 30 }));
+679 |     renderer.hit = { type: 'port', nodeId: nodeC, portId: 'in', role: 'target', worldPoint: { x: 400, y: 30 } };
+680 |     renderer.emit(pointer('pointer.move', { x: 400, y: 30 }));
+681 |     renderer.emit(keyDown('Escape'));
+682 |     expect(renderer.projections.at(-1)).toBeNull();
+                                              ^
+error: expect(received).toBeNull()
+
+Received: undefined
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/reconnect-edge.test.ts:682:41)
+(fail) Escape, pointer.cancel, blank canvas drop, and original-endpoint drop cancel cleanly without changing graph or History [2.48ms]
+736 |   });
+737 |   try {
+738 |     // Non-mouse pointer rejected
+739 |     renderer.hit = { type: 'edge-endpoint', edgeId: edgeAB, endpoint: 'target', worldPoint: { x: 184, y: 30 } };
+740 |     renderer.emit(pointer('pointer.down', { x: 184, y: 30 }, { pointerType: 'touch' }));
+741 |     expect(events.at(-1)).toMatchObject({
+                                ^
+error: expect(received).toMatchObject(expected)
+
+  {
+    "attributes": {
+-     "gestureType": "edge-reconnection",
+-     "reason": "unsupported-pointer",
++     "from": "pending",
++     "to": "active",
+    },
+-   "name": "nodebraid.plugin.interaction.input.rejected",
++   "id": "nodebraid.host.9.event.28",
++   "level": "debug",
++   "name": "nodebraid.runtime.installation.status.changed",
++   "scope": {
++     "hostId": "nodebraid.host.9",
++     "installationId": "nodebraid.host.9.installation.8",
++   },
++   "sequence": 28,
++   "timestamp": 1796028082953,
++   "version": 1,
+  }
+
+- Expected  - 3
++ Received  + 12
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/reconnect-edge.test.ts:741:27)
+(fail) reconnection refreshes stationary feedback on concurrent commits, cancels when edge becomes stale, and guards non-mouse / additive clicks [9.61ms]
+
+ 5 pass
+ 4 fail
+ 53 expect() calls
+Ran 9 tests across 1 file. [157.00ms]

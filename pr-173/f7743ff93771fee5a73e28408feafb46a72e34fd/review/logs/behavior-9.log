@@ -1,0 +1,182 @@
+=== RED 1: plugin-interaction ===
+bun test v1.4.2 (744846f84)
+
+packages/plugin-interaction/tests/reconnect-edge.test.ts:
+(pass) reconnectEdgeCommand rewires target or source while preserving Edge ID, untouched endpoint, type, data, and 1-step Undo [14.35ms]
+(pass) reconnectEdgeCommand returns null without advancing revision or History when endpoints are unchanged [2.78ms]
+(pass) reconnectEdgeCommand evaluates ConnectionRule with reconnectingEdgeId and preserves graph & History on denial [2.97ms]
+(pass) reconnectEdgeCommand rejects invalid shapes, self-loops, changing both endpoints, and stale edges/ports [2.79ms]
+(pass) reconnectEdgeCommand reads each caller input property once and observes abort before reading input [5.49ms]
+490 |       endpoint: 'target',
+491 |       fixedAnchor: { nodeId: nodeA, portId: 'out', role: 'source' },
+492 |       pointerWorldPoint: { x: 184, y: 30 },
+493 |       target: { type: 'none' },
+494 |     });
+495 |     expect(feedback.getSnapshot()).toEqual({
+                                         ^
+error: expect(received).toEqual(expected)
+
+  {
+    "edgeId": "edge-ab",
+-   "endpoint": "target",
+    "source": {
+      "nodeId": "node-a",
+      "portId": "out",
+      "role": "source",
+    },
+    "target": {
+      "type": "none",
+    },
+    "type": "preview",
+  }
+
+- Expected  - 1
++ Received  + 0
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/reconnect-edge.test.ts:495:36)
+(fail) dragging target or source edge-endpoint reconnects without materializeEdge, preserves Edge identity/data, and undoes in one step [5.45ms]
+627 |     // Drag edgeAB target to full D:in -> denied by rule
+628 |     renderer.hit = { type: 'edge-endpoint', edgeId: edgeAB, endpoint: 'target', worldPoint: { x: 184, y: 30 } };
+629 |     renderer.emit(pointer('pointer.down', { x: 184, y: 30 }));
+630 |     renderer.hit = { type: 'port', nodeId: nodeD, portId: 'in', role: 'target', worldPoint: { x: 600, y: 30 } };
+631 |     renderer.emit(pointer('pointer.move', { x: 600, y: 30 }));
+632 |     expect(feedback.getSnapshot()).toEqual({
+                                         ^
+error: expect(received).toEqual(expected)
+
+  {
+    "edgeId": "edge-ab",
+-   "endpoint": "target",
+    "source": {
+      "nodeId": "node-a",
+      "portId": "out",
+      "role": "source",
+    },
+    "target": {
+      "anchor": {
+        "nodeId": "node-d",
+        "portId": "in",
+        "role": "target",
+      },
+      "reason": {
+        "code": "FULL",
+        "message": "Port already connected.",
+        "origin": "rule",
+      },
+      "type": "invalid",
+    },
+    "type": "preview",
+  }
+
+- Expected  - 1
++ Received  + 0
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/reconnect-edge.test.ts:632:36)
+(fail) rule rejection and self-loop during reconnection preserve graph & History and publish directed rejection feedback [2.58ms]
+(pass) Escape, pointer.cancel, blank canvas drop, and original-endpoint drop cancel cleanly without changing graph or History [7.44ms]
+(pass) reconnection refreshes stationary feedback on concurrent commits, cancels when edge becomes stale, and guards non-mouse / additive clicks [3.80ms]
+874 |     await candidatePorts.dispose();
+875 |     expect(renderer.projections.at(-1)).toMatchObject({
+876 |       type: 'edge-reconnection',
+877 |       target: { type: 'none' },
+878 |     });
+879 |     expect(feedback.getSnapshot()).toEqual({
+                                         ^
+error: expect(received).toEqual(expected)
+
+  {
+    "edgeId": "edge-ab",
+-   "endpoint": "target",
+    "source": {
+      "nodeId": "node-a",
+      "portId": "out",
+      "role": "source",
+    },
+    "target": {
+      "type": "none",
+    },
+    "type": "preview",
+  }
+
+- Expected  - 1
++ Received  + 0
+
+      at <anonymous> (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/tests/reconnect-edge.test.ts:879:36)
+(fail) disposing a Port Contribution mid-reconnection clears candidate loss and cancels fixed-anchor loss as stale [2.48ms]
+
+ 7 pass
+ 3 fail
+ 79 expect() calls
+Ran 10 tests across 1 file. [109.00ms]
+EXIT=1
+=== RED 2: renderer-svg browser ===
+@nodebraid/renderer-svg test:browser: $ bun run ../../scripts/build-workspaces.ts --test-dependencies @nodebraid/renderer-svg
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/diagnostics
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/kernel
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/port-api
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/session-api
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/interaction-api
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/renderer-api
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/runtime-cordis
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-command
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-kernel
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-history
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-node-editing
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-port
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-session
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-renderer
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: [build] @nodebraid/plugin-interaction
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: $ tsgo -p tsconfig.build.json && bun run test:artifacts
+@nodebraid/renderer-svg test:browser: $ bun run ./artifacts/check-declarations.ts
+@nodebraid/renderer-svg test:browser: $ bun run ./browser-tests/renderer-contract.browser.ts
+@nodebraid/renderer-svg test:browser: 2005 |   const [stdout, stderr, exitCode] = await Promise.all([
+@nodebraid/renderer-svg test:browser: 2006 |     new Response(process.stdout).text(),
+@nodebraid/renderer-svg test:browser: 2007 |     new Response(process.stderr).text(),
+@nodebraid/renderer-svg test:browser: 2008 |     process.exited,
+@nodebraid/renderer-svg test:browser: 2009 |   ]);
+@nodebraid/renderer-svg test:browser: 2010 |   assert.equal(exitCode, 0, stderr || stdout);
+@nodebraid/renderer-svg test:browser:                 ^
+@nodebraid/renderer-svg test:browser: AssertionError: {"success":false,"data":null,"error":"Evaluation error: Error: Hit Test must not return edge-endpoint while handles are hidden during box-selection.\n    at check2 (http://127.0.0.1:63346/renderer-contract.js:7626:13)\n    at http://127.0.0.1:63346/renderer-contract.js:8191:9\n    at withFixture (http://127.0.0.1:63346/renderer-contract.js:7669:7)\n    at edgeReconnectionHandlesAndPreview (http://127.0.0.1:63346/renderer-contract.js:8102:13)\n    at runEdgePresentationCases (http://127.0.0.1:63346/renderer-contract.js:8267:11)"}
+@nodebraid/renderer-svg test:browser: 
+@nodebraid/renderer-svg test:browser: 
+@nodebraid/renderer-svg test:browser: 1 !== 0
+@nodebraid/renderer-svg test:browser: 
+@nodebraid/renderer-svg test:browser:  generatedMessage: false,
+@nodebraid/renderer-svg test:browser:      actual: 1,
+@nodebraid/renderer-svg test:browser:    expected: 0,
+@nodebraid/renderer-svg test:browser:    operator: "strictEqual",
+@nodebraid/renderer-svg test:browser:        diff: "simple",
+@nodebraid/renderer-svg test:browser:        code: "ERR_ASSERTION"
+@nodebraid/renderer-svg test:browser: 
+@nodebraid/renderer-svg test:browser:       at runAgentBrowser (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/renderer-svg/browser-tests/renderer-contract.browser.ts:2010:10)
+@nodebraid/renderer-svg test:browser:       at evaluateBrowserScenario (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/renderer-svg/browser-tests/renderer-contract.browser.ts:2015:24)
+@nodebraid/renderer-svg test:browser:       at assertBrowserScenario (/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/renderer-svg/browser-tests/renderer-contract.browser.ts:2023:26)
+@nodebraid/renderer-svg test:browser: 
+@nodebraid/renderer-svg test:browser: Bun v1.4.2 (macOS arm64)
+@nodebraid/renderer-svg test:browser: error: script "test:browser:self" exited with code 1
+@nodebraid/renderer-svg test:browser: Exited with code 1
+EXIT=1

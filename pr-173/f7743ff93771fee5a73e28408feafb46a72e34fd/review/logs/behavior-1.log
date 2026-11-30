@@ -1,0 +1,14 @@
+bun test v1.4.2 (744846f84)
+
+packages/plugin-interaction/tests/reconnect-edge.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+SyntaxError: Export named 'reconnectEdgeCommand' not found in module '/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-162-Edge-Reconnection-Implementer-self-4378b41b/packages/plugin-interaction/src/index.ts'.
+-------------------------------
+
+
+ 0 pass
+ 1 fail
+ 1 error
+Ran 1 test across 1 file. [17.00ms]
