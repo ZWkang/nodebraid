@@ -1,0 +1,41 @@
+35 |   await runAgentBrowser(['set', 'viewport', '1280', '960']);
+36 |   await waitForReady();
+37 |   await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
+38 | 
+39 |   // 1. Verify default direction is LR and bilingual labels switch cleanly.
+40 |   assert.deepEqual(await readDirectionControl('en'), {
+              ^
+AssertionError: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
++   direction: null,
++   groupExists: false,
++   lrPressed: null,
++   tbPressed: null
+-   direction: 'LR',
+-   groupExists: true,
+-   lrPressed: 'true',
+-   tbPressed: 'false'
+  }
+
+ generatedMessage: true,
+     actual: {
+  direction: null,
+  groupExists: false,
+  lrPressed: null,
+  tbPressed: null,
+},
+   expected: {
+  groupExists: true,
+  direction: "LR",
+  lrPressed: "true",
+  tbPressed: "false",
+},
+   operator: "deepStrictEqual",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at /Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-165-Layout-Direction-Implementer-self-ebe3a965/examples/app/browser-tests/layout-direction.browser.ts:40:10
+
+Bun v1.4.2 (macOS arm64)

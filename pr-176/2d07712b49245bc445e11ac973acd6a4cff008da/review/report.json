@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "dffb9ac1b01aa258dedecc654ad5af749877eab9",
+    "expectedParent": "dffb9ac1b01aa258dedecc654ad5af749877eab9",
+    "head": "2d07712b49245bc445e11ac973acd6a4cff008da",
+    "tree": "b2b50aa1aa43154598b6c702addb6db7c7621d5e",
+    "patch": "03cd06c3f9e286a79393e680b1fcd9655cf45cc7cc4570e6da34a98af9f8b06d",
+    "localHead": "2d07712b49245bc445e11ac973acd6a4cff008da"
+  },
+  "task": {
+    "run": "20261130-issue-165",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 165
+    },
+    "request": "Issue #165: spec: 选择自动布局方向 (confirmed 2026-11-30: LR default and TB toggle in Basic SVG toolbar reusing DagreDirection, manual execution only on Auto layout click, preserving ports/edges/selection/viewport with 1-step undo)",
+    "plan": [
+      {
+        "id": "layout-direction-ui-and-tests",
+        "blockedBy": [],
+        "acceptance": "Basic SVG toolbar offers LR (default) and TB toggle reusing DagreDirection without auto-triggering layout on switch; public-seam Dagre+Layout+History tests and Chromium browser suite verify 3-node path LR/TB axes, port/edge/selection/viewport preservation, and 1-step undo."
+      },
+      {
+        "id": "independent-two-axis-review",
+        "blockedBy": [
+          "layout-direction-ui-and-tests"
+        ],
+        "acceptance": "Independent Standards (with ponytail-review and pr-risk) and Spec (with pr-risk) reviews both pass at the pinned head/tree/patch."
+      },
+      {
+        "id": "verify-publish-and-evidence",
+        "blockedBy": [
+          "independent-two-axis-review"
+        ],
+        "acceptance": "agents:run verify passes bun run check, feat/issue-165 is pushed with publication verified, non-draft [local-agent] PR opened targeting main, and preview + report evidence published and read back."
+      },
+      {
+        "id": "post-merge-main-acceptance",
+        "blockedBy": [
+          "verify-publish-and-evidence"
+        ],
+        "acceptance": "Merge to main, verify main push CI green, and close Issue #165."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "2d07712b49245bc445e11ac973acd6a4cff008da",
+      "tree": "b2b50aa1aa43154598b6c702addb6db7c7621d5e",
+      "patch": "03cd06c3f9e286a79393e680b1fcd9655cf45cc7cc4570e6da34a98af9f8b06d",
+      "report": "What this change does: Adds a bilingual LR/TB layout-direction toggle (LayoutDirectionControl) to the Basic SVG Example toolbar, forwards the chosen direction to exampleLayoutCommand only on manual Auto layout, resets selection on Reset example, updates the control-nodebraid capability map, and adds unit + real Chromium browser tests.\n\nRe-review verification (head 2d07712):\n1. Duplicate sibling key resolved (basic-svg.tsx:126-149): <Fragment key={generation}> wraps <NodeCreation> and <CanvasToolbar> with both redundant child keys removed.\n2. Language-switch ready race resolved (layout-direction.browser.ts:296-317): waitForHeading requires both expected h1 text and [data-example-status] === 'ready'.\n3. Capability map updated (capabilities.md:19-70): lists all five Basic SVG browser suites, documents LR/TB direction group and selectors, and links both new test files.\n\nNice to have (non-blocking): Possible Duplicated Code smell in layout-direction.browser.ts CDP/DOM helpers matching existing per-suite pattern.\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Functional edits remain localized to the private Examples Application UI, tests, and skill reference doc with no public @nodebraid/* package changes and all prior Standards findings resolved. Both examples/app/package.json (test:browser:self) and .agents/skills/control-nodebraid/references/capabilities.md hit the mandatory high path floor under pr-risk/SKILL.md (scripts/pr-risk.ts), routing to full-human review.",
+        "evidence": "Reviewed immutable diff at head 2d07712b49245bc445e11ac973acd6a4cff008da (base dffb9ac1b01aa258dedecc654ad5af749877eab9, tree b2b50aa1aa43154598b6c702addb6db7c7621d5e, patch 03cd06c3f9e286a79393e680b1fcd9655cf45cc7cc4570e6da34a98af9f8b06d), full changed files, connected callers, and caller-reported passing unit, Chromium (example:check), lint, format:check, agents:check, and git diff --check results.",
+        "rollback": "Revert commit 2d07712b49245bc445e11ac973acd6a4cff008da (or squash merge commit); no persisted Document schema, localStorage format, or public package contract requires migration."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "2d07712b49245bc445e11ac973acd6a4cff008da",
+      "tree": "b2b50aa1aa43154598b6c702addb6db7c7621d5e",
+      "patch": "03cd06c3f9e286a79393e680b1fcd9655cf45cc7cc4570e6da34a98af9f8b06d",
+      "report": "Spec Re-Review - Issue #165 (base dffb9ac -> head 2d07712, tree b2b50aa, patch 03cd06c3, 7 files).\n\nPrior Finding Resolution: layout-direction.browser.ts now gates waitForHeading on currentHeading === expected && status === 'ready', eliminating the post-navigation async mount race.\n(a) Missing or partial requirements: None. Basic SVG toolbar LR (default) and TB toggle reusing DagreDirection, configuration-only switch with manual Auto layout execution, 3-node path LR/TB main axis verification preserving ports/edges/selection/viewport with 1-step undo, and unit + Chromium suites are all satisfied.\n(b) Scope creep: None.\n(c) Implemented-but-wrong behavior: None.\n\nVerdict: passed.",
+      "risk": {
+        "level": "high",
+        "rationale": "Functional changes are scoped to private Basic SVG Examples Application toolbar behavior and tests with no public framework package or API contract changes, but two changed files trigger high-risk path floors under pr-risk: .agents/skills/control-nodebraid/references/capabilities.md (skill reference) and examples/app/package.json (validation script test:browser:self). Full bun run check runs separately in agents:run verify.",
+        "evidence": "Read-only inspection of immutable patch 03cd06c3f9e286a79393e680b1fcd9655cf45cc7cc4570e6da34a98af9f8b06d (base dffb9ac -> head 2d07712, tree b2b50aa), all 7 committed files under .tmp/review-165/files/, archived Issue #165 (current.md, digest d6d03a4a), @nodebraid/layout-dagre contracts/engine, @nodebraid/plugin-layout, @nodebraid/adapter-react runtime-mount, and existing Basic SVG browser suites.",
+        "rollback": "Revert commit 2d07712b49245bc445e11ac973acd6a4cff008da (or revert the 7 changed files across examples/app/ and .agents/skills/control-nodebraid/references/capabilities.md) to restore fixed LR Auto layout, the prior test:browser:self command, and the previous capability map; no persistent storage schema, public API, or destructive state changes exist."
+      }
+    }
+  },
+  "changedFiles": [
+    ".agents/skills/control-nodebraid/references/capabilities.md",
+    "examples/app/browser-tests/layout-direction.browser.ts",
+    "examples/app/package.json",
+    "examples/app/src/components/layout-direction-control.tsx",
+    "examples/app/src/example-runtime/create-example-runtime.ts",
+    "examples/app/src/routes/basic-svg.tsx",
+    "examples/app/tests/layout-direction.test.ts"
+  ],
+  "risk": {
+    "level": "high",
+    "route": "full-human",
+    "reasons": [
+      "standards: high — Functional edits remain localized to the private Examples Application UI, tests, and skill reference doc with no public @nodebraid/* package changes and all prior Standards findings resolved. Both examples/app/package.json (test:browser:self) and .agents/skills/control-nodebraid/references/capabilities.md hit the mandatory high path floor under pr-risk/SKILL.md (scripts/pr-risk.ts), routing to full-human review.",
+      "spec: high — Functional changes are scoped to private Basic SVG Examples Application toolbar behavior and tests with no public framework package or API contract changes, but two changed files trigger high-risk path floors under pr-risk: .agents/skills/control-nodebraid/references/capabilities.md (skill reference) and examples/app/package.json (validation script test:browser:self). Full bun run check runs separately in agents:run verify.",
+      ".agents/skills/control-nodebraid/references/capabilities.md: minimum high risk.",
+      "examples/app/package.json: minimum high risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "unit-red-layout-direction",
+      "acceptance": "Red phase before implementing ExampleLayoutDirection LR/TB configuration and 3-node path unit tests.",
+      "command": "bun test examples/app/tests/layout-direction.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "unit-green-layout-direction",
+      "acceptance": "Green phase verifying LR default, 3-node path LR and TB axes, preservation of ports/edges/selection/viewport, and 1-step undo.",
+      "command": "bun test examples/app/tests/layout-direction.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-2.log"
+    },
+    {
+      "id": "browser-red-layout-direction",
+      "acceptance": "Red phase before adding Basic SVG toolbar LR/TB direction selector.",
+      "command": "bun run examples/app/browser-tests/layout-direction.browser.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-3.log"
+    },
+    {
+      "id": "browser-green-layout-direction",
+      "acceptance": "Green phase verifying Chromium LR/TB selection, configuration-only toggle, manual Auto layout, and 1-step undo.",
+      "command": "bun run examples/app/browser-tests/layout-direction.browser.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-4.log"
+    },
+    {
+      "id": "review-fix-green-targeted-checks",
+      "acceptance": "Post-review fix checks verifying Fragment key fix, locale readiness gate, capabilities.md sync, unit tests, example:check (all 5 Chromium suites), lint, format:check, and agents:check.",
+      "command": "bun test examples/app/tests/layout-direction.test.ts && bun run example:check && bun run lint && bun run format:check && bun run agents:check",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "expectedExitCode": 0,
+      "log": "logs/behavior-5.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "e4dae5c06589310f9cfea8fc995601a931e427108cba51f32ce175b00384b0d2"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "011b957283d1e70bc8f5c42be12801f8cfe89c4af54938e91307be0c01050ce6"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "6f528bc98656e8222e0fef64e3557e76cb5d243cf2ea54feb0e6394a2df78499"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "91adb2005e91358ec94c59cb33b0977762ae478cf312dfc35c404d116d39d22c"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "a8dfc55b66522545a5151d80360d4f7a1d6e04423c7b6e63c249526a38f73616"
+    },
+    {
+      "path": "logs/behavior-3.log",
+      "kind": "log",
+      "sha256": "7b156f600b00cd91b5700057d23fd464256e769a736ec5320cd4805689f01550"
+    },
+    {
+      "path": "logs/behavior-4.log",
+      "kind": "log",
+      "sha256": "e8b75747879be2d94c118d189ebc024873c8bf4b9f5f8cd6ee45523c6397704f"
+    },
+    {
+      "path": "logs/behavior-5.log",
+      "kind": "log",
+      "sha256": "6d3f4076d482d3864fff6c8cf732b1e944dc1ba6f2074856c3c40abec856186d"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "d5e7d6e0a336096944d675140f4bb3cca61bda5e00dccf6f6b4dbe011a2b31a9"
+    }
+  ]
+}

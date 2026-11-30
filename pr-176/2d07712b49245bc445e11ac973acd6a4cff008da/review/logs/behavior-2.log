@@ -1,0 +1,11 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/layout-direction.test.ts:
+(pass) default Basic SVG layout direction is LR [0.01ms]
+(pass) same three-node path supports LR and TB main axes while preserving ports, edges, selection, viewport, and single-step undo [14.81ms]
+(pass) switching directly from LR to TB commits one undoable step back to the LR layout [2.87ms]
+
+ 3 pass
+ 0 fail
+ 52 expect() calls
+Ran 3 tests across 1 file. [56.00ms]

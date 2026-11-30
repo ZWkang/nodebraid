@@ -1,0 +1,14 @@
+bun test v1.4.2 (744846f84)
+
+examples/app/tests/layout-direction.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+SyntaxError: Export named 'defaultExampleLayoutDirection' not found in module '/Users/zhou/.gemini/antigravity/worktrees/ecdf9d55-8a84-495a-a2c5-5615dbeba9ec/subagent-Issue-165-Layout-Direction-Implementer-self-ebe3a965/examples/app/src/example-runtime/create-example-runtime.ts'.
+-------------------------------
+
+
+ 0 pass
+ 1 fail
+ 1 error
+Ran 1 test across 1 file. [39.00ms]

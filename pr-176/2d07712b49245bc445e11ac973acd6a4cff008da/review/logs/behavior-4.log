@@ -1,0 +1,2 @@
+$ bun run examples/app/browser-tests/layout-direction.browser.ts
+PASS: layout-direction.browser.ts exited 0
