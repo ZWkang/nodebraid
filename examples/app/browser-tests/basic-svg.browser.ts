@@ -75,6 +75,7 @@ try {
       'Fit view',
       'Reset view',
       'Export document',
+      'Export SVG',
       'Import document',
       'Reset example',
       'Disable clipboard shortcuts',
@@ -132,6 +133,7 @@ try {
     await evaluateBrowserScenario(`document.querySelector('[aria-label="网格吸附"]')?.getAttribute('aria-pressed')`),
     'false',
   );
+  assert.equal(await evaluateBrowserScenario(`document.querySelector('[aria-label="导出 SVG 图片"]') !== null`), true);
   await runAgentBrowser(['click', '[aria-label="Switch to English"]']);
   assert.deepEqual(await waitForPageCopy({ heading: 'Basic SVG Canvas', firstControl: 'Undo', lang: 'en' }), {
     heading: 'Basic SVG Canvas',
