@@ -70,7 +70,7 @@ $ tsgo -p tsconfig.build.json && bun run test:artifacts
 $ bun run ./artifacts/check-declarations.ts
 [build] @nodebraid/examples
 $ vite build
-vite v8.2.2 building client environment for production...
+[36mvite v8.2.2 [32mbuilding client environment for production...[36m[39m
 transforming...
 ✓ 2208 modules transformed.
 rendering chunks...
@@ -88,4 +88,4 @@ dist/assets/preload-helper-nlOK6TZ5.js                      35.01 kB │ gzip:  
 dist/assets/basic-svg-GhZpGzMR.js                          287.48 kB │ gzip:  87.72 kB
 dist/assets/index-BGEcX5Ex.js                              348.54 kB │ gzip: 113.55 kB
 
-✓ built in 365ms
+[32m✓ built in 498ms[39m
