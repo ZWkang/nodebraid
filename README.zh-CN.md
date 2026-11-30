@@ -156,9 +156,10 @@ docs/           架构决策与贡献流程
 [架构决策](./docs/adr/)开始。每个新需求使用一个 GitHub spec Issue 和一个面向 `main` 的
 PR，实施 ticket 保留在本地 run 中，具体遵循 [Issue tracker 约定](./docs/agents/issue-tracker.md)。
 
-本地 Codex 工作流使用 ChatGPT 登录开展调查、实现、独立 Standards／Spec 审查和 PR 反馈修复；
-GitHub 保存权威 Issue、PR 与 CI。设置和命令见 [Agent 工作流](./docs/agents/agentic-workflows.md)，
-验证遵循[能力验证地图](./.agents/skills/control-nodebraid/references/capabilities.md)、
+执行器无关的本地 Agent 工作流（兼容 Antigravity 与 Codex，任一时刻只运行一个主动调度器）
+在不使用付费模型 API key 的前提下开展调查、实现、独立 Standards／Spec 审查和 PR 反馈修复；
+GitHub 保存权威 Issue、PR 与 CI。环境配置、状态目录覆盖（`NODEBRAID_AGENT_STATE_DIR`）与命令见
+[Agent 工作流](./docs/agents/agentic-workflows.md)，验证遵循[能力验证地图](./.agents/skills/control-nodebraid/references/capabilities.md)、
 [PR 证据流程](./docs/agents/pr-evidence.md)与 [PR 风险规则](./.agents/skills/pr-risk/SKILL.md)。
 
 [Checks workflow](./.github/workflows/test.yml) 在推送到 `main` 或在 `main` 上手动运行时，

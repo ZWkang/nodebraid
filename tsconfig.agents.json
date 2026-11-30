@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.base.json",
   "include": [
+    "scripts/check-agent-workflows.ts",
     "scripts/local-agent*.ts",
     "scripts/*evidence.ts",
     "scripts/*preview*.ts",

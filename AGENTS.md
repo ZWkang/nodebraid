@@ -6,7 +6,7 @@
 
 每个新需求/spec 在 `ZWkang/nodebraid` 使用一个 GitHub Issue 和一个面向 main 的 PR。Issue 保存规格、讨论和验收；实施 ticket 只保留在本地 run 的计划及完成记录中，多次提交和内部协作持续更新同一个 PR。开始需求整理、拆票、实现或审查前，先读取 [Issue tracker 约定](docs/agents/issue-tracker.md)。`.scratch/` 仅保留历史资料。
 
-GitHub 继续作为事实源；完整读取需求/spec 及相关任务后，将只读副本与历史版本保存到 `$CODEX_HOME/local-workflows/nodebraid/issues/`，便于本地查看和归档。副本不回写 GitHub，不作为实时执行资格依据。
+GitHub 继续作为事实源；完整读取需求/spec 及相关任务后，将只读副本与历史版本保存到本地状态目录的 `issues/`（解析规则见 [agentic-workflows.md](docs/agents/agentic-workflows.md#命令契约)），便于本地查看和归档。副本不回写 GitHub，不作为实时执行资格依据。
 
 ### Domain docs
 
@@ -24,7 +24,7 @@ GitHub 继续作为事实源；完整读取需求/spec 及相关任务后，将�
 
 新任务先与用户确认 grill、spec、领域文档和公共测试 seam；确认后，Agent 自主拆分任务、审查计划、实现、验证和双轴 code review，无需逐票再次确认。需求、公开契约或架构决策变化时回到前期讨论。
 
-Issue 调查、自主交付和 PR 反馈修复由本地 Codex 聊天自动化执行，使用现有 ChatGPT 订阅登录；GitHub 保留任务记录和工程 CI。每条规则只在一处维护：
+Issue 调查、自主交付和 PR 反馈修复由执行器无关的本地代理工作流执行（兼容 Antigravity 与 Codex，任一时刻只运行一个主动调度器）；GitHub 保留任务记录和工程 CI。每条规则只在一处维护：
 
 - [local-agent.md](.agents/workflows/local-agent.md)：执行协议，包括资格、实现、发布、反馈修复和按根因合并同类缺陷。
 - [agentic-workflows.md](docs/agents/agentic-workflows.md)：运行环境、`agents:run` 等命令契约和 GitHub 合并门禁。
@@ -39,19 +39,20 @@ Issue 调查、自主交付和 PR 反馈修复由本地 Codex 聊天自动化执
 开发循环使用 `bun run check:affected`，定向通过不算完成交付；托管交付的全量 `bun run check` 只由 `agents:run verify` 执行，GitHub CI 另行全量检查。
 
 - `bun run agents:check`：检查本地工作流协议、skills 和残留的托管 API 执行入口；CI 在完整工程检查前执行。
-- `bun run agents:local-check`：另检查本机 ChatGPT CLI 登录；有 API-key 环境变量时明确失败，不切换计费入口。
+- `bun run agents:local-check [-- --executor local|antigravity|codex]`：执行本地执行器预检并拒绝付费 API-key 环境变量；模式与校验规则见 agentic-workflows.md。
 - `bun run agents:scan [base-sha]`：在已 fetch 的干净 main worktree 记录固定 SHA 调查范围。
 - `bun run agents:run <mode> ...`：`archive-issue`、`normalize`、`reconcile`、`prepare`、`frontier`、`inspect`、`verify`、`publication`、`evaluate`；参数与输入契约见 agentic-workflows.md。
 - `bun run agents:discovery init|sync|finish <queue.json> [report.json]`：维护按公共 seam 保存的调查待办。
 - `bun run agents:typecheck`：检查本地工作流命令及其共享状态模块的 TypeScript 类型；包含在完整工程类型检查中。
 - `bun run agents:preview --base <sha> (--out <empty-dir> | --plan) [--all]`：在干净提交上采集 Examples Application 场景、截图、录屏与 manifest，失败证据也保留；`--plan` 只输出选中场景。
 - `bun run agents:report <run-dir> <output-dir>`：生成绑定发布 head 的完整审查/验证报告和声明日志；可追加到同一 preview 目录，只创建新文件。
-- `bun run agents:publish-evidence prepare <dir> <repository> <pr> <head>`：生成连接器发布计划；已有 `GITHUB_TOKEN` 和 `GITHUB_REPOSITORY` 时，使用 `bun run agents:publish-evidence <dir> <pr> <head>` 实际发布、回读并写入发布回执。
+- `bun run agents:publish-evidence prepare <dir> <repository> <pr> <head>`：生成发布计划（供已连接 GitHub 工具或已认证 `gh api` 执行）；已有 `GITHUB_TOKEN` 和 `GITHUB_REPOSITORY` 时，使用 `bun run agents:publish-evidence <dir> <pr> <head>` 实际发布、回读并写入发布回执。
 - `bun run agents:publish-evidence preflight`：CI 下载 artifact 前只读检查源 PR 资格；已关闭或过期 head 明确记录 `not-applicable` 并禁用发布，读取或身份错误仍失败。
+- `bun test tests/agent-workflow-check.test.ts`：验证本地工作流源码、执行器预检与状态目录解析。
 - `bun test tests/pr-feedback.test.ts`：验证 PR 当前 head 的 CI／review 状态、反馈去重和交接校验。
 - `bun test tests/defect-scan.test.ts`：验证主动调查的固定 SHA 和成功运行基线。
 
-GitHub 写入使用已连接工具或已认证 Git client，不复制订阅登录文件或连接器凭据。修改本地工作流后格式化并执行 `agents:check` 及相关状态测试。GitHub 不保留 API Agent 或 gh-aw 编译入口。
+GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订阅登录文件或连接器凭据。修改本地工作流后格式化并执行 `agents:check` 及相关状态测试。GitHub 不保留 API Agent 或 gh-aw 编译入口。
 
 ## 项目结构与模块组织
 

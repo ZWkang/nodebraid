@@ -169,9 +169,11 @@ relevant [architecture decisions](./docs/adr/). Each new requirement uses one
 GitHub spec Issue and one PR to `main`; implementation tickets stay in the local
 run. Follow the [Issue tracker conventions](./docs/agents/issue-tracker.md).
 
-Local Codex workflows use ChatGPT sign-in for investigation, implementation,
-independent Standards/Spec review, and PR feedback repairs. GitHub holds the
-canonical Issues, PRs, and CI. Setup and commands live in
+Executor-agnostic local agent workflows (compatible with Antigravity and Codex,
+with only one active scheduler at a time) handle investigation, implementation,
+independent Standards/Spec review, and PR feedback repairs without hosted model
+API keys. GitHub holds the canonical Issues, PRs, and CI. Setup, state directory
+override (`NODEBRAID_AGENT_STATE_DIR`), and commands live in
 [Agentic workflows](./docs/agents/agentic-workflows.md); verification follows the
 [capability map](./.agents/skills/control-nodebraid/references/capabilities.md),
 [PR evidence workflow](./docs/agents/pr-evidence.md), and

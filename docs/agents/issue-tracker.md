@@ -8,13 +8,14 @@ status. Implementation tickets and their progress stay in the local run.
 ## Local reading and archive copies
 
 After completely reading or reading back a requirement/spec Issue and any
-relevant existing Issues, save each Issue to
-`$CODEX_HOME/local-workflows/nodebraid/issues/<number>/` (normally under `~/.codex/`).
-Use the existing GitHub connector or authenticated client; read the full body and
-all comment pages, including edited comments. Save open and closed Issues alike.
+relevant existing Issues, save each Issue under `<state-dir>/issues/<number>/`,
+preserving existing archives in place (state-directory resolution lives in
+[agentic-workflows.md](./agentic-workflows.md#命令契约)). Use the existing
+GitHub connector or authenticated `gh` client; read the full body and all
+comment pages, including edited comments. Save open and closed Issues alike.
 
 ```bash
-bun run agents:run archive-issue snapshot.json ~/.codex/local-workflows/nodebraid/issues
+bun run agents:run archive-issue snapshot.json "<state-dir>/issues"
 ```
 
 The input is `{ repository: "ZWkang/nodebraid", readAt, issue, comments }`:

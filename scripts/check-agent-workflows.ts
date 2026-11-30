@@ -1,4 +1,36 @@
 import { spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+export type WorkflowExecutor = 'local' | 'antigravity' | 'codex';
+
+export interface CommandResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  error?: Error;
+}
+
+export type RunCommand = (command: string, args: string[], env: NodeJS.ProcessEnv) => CommandResult;
+
+export interface WorkflowCheckOptions {
+  rootDir?: string;
+  local?: boolean;
+  executor?: WorkflowExecutor;
+  env?: NodeJS.ProcessEnv;
+  runCommand?: RunCommand;
+}
+
+export interface ParsedCheckArgs {
+  local: boolean;
+  executor?: WorkflowExecutor;
+}
+
+export type WorkflowCheckResult =
+  | { readonly mode: 'repo' }
+  | { readonly mode: 'local'; readonly executor: WorkflowExecutor; readonly stateDir: string };
+
+const validExecutors = new Set<WorkflowExecutor>(['local', 'antigravity', 'codex']);
 
 const requiredFiles = [
   'AGENTS.md',
@@ -50,27 +82,130 @@ const requiredFiles = [
     'type-system-discipline',
   ].map((name) => `.agents/skills/principle-${name}/SKILL.md`),
 ];
-for (const path of requiredFiles) {
-  if (!(await Bun.file(path).exists())) throw new Error(`Missing local workflow source: ${path}`);
+
+function assertWorkflowExecutor(value: string): WorkflowExecutor {
+  if (validExecutors.has(value as WorkflowExecutor)) return value as WorkflowExecutor;
+  throw new Error(`Invalid --executor value "${value}". Expected one of: local, antigravity, codex.`);
 }
 
-// The selected executor is subscription-authenticated local Codex, so hosted AI must be absent.
-for await (const path of new Bun.Glob('.github/workflows/*').scan('.')) {
-  if (!/\.(?:ya?ml|md)$/.test(path)) continue;
-  const source = await Bun.file(path).text();
-  if (/CODEX_API_KEY|OPENAI_API_KEY|github\/gh-aw|pr-feedback\.lock\.yml/.test(source)) {
-    throw new Error(`Hosted API execution remains in ${path}; local subscription mode must not dispatch it.`);
-  }
+export function resolveAgentStateDir(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.NODEBRAID_AGENT_STATE_DIR?.trim();
+  if (override) return resolve(override);
+  const codexHome = env.CODEX_HOME?.trim();
+  if (codexHome) return join(resolve(codexHome), 'local-workflows', 'nodebraid');
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
+  return join(resolve(home), '.codex', 'local-workflows', 'nodebraid');
 }
 
-if (process.argv.includes('--local')) {
-  if (process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY) {
-    throw new Error('API-key environment variables are set; local workflow requires ChatGPT authentication.');
+export function resolveWorkflowExecutor(explicit?: string, env: NodeJS.ProcessEnv = process.env): WorkflowExecutor {
+  if (explicit !== undefined) return assertWorkflowExecutor(explicit);
+  return env.CODEX_THREAD_ID?.trim() ? 'codex' : 'local';
+}
+
+export function parseWorkflowCheckArgs(argv: readonly string[]): ParsedCheckArgs {
+  let local = false;
+  let executor: WorkflowExecutor | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--local') {
+      local = true;
+    } else if (arg === '--executor') {
+      if (executor !== undefined) throw new Error('Duplicate --executor option.');
+      const next = argv[++i];
+      if (next === undefined) {
+        throw new Error('Missing value for --executor. Expected one of: local, antigravity, codex.');
+      }
+      executor = assertWorkflowExecutor(next);
+    } else if (arg.startsWith('--executor=')) {
+      if (executor !== undefined) throw new Error('Duplicate --executor option.');
+      executor = assertWorkflowExecutor(arg.slice('--executor='.length));
+    } else {
+      throw new Error(
+        `Unknown argument "${arg}". Usage: check-agent-workflows [--local] [--executor <local|antigravity|codex>]`,
+      );
+    }
   }
-  const result = spawnSync('codex', ['login', 'status'], { encoding: 'utf8' });
-  if (result.error) throw result.error;
-  if (result.status !== 0 || !`${result.stdout}${result.stderr}`.includes('Logged in using ChatGPT')) {
-    throw new Error('Local Codex is not authenticated with ChatGPT. Complete codex login before running the worker.');
+  if (executor !== undefined && !local) {
+    throw new Error('--executor requires --local.');
+  }
+  return executor === undefined ? { local } : { local, executor };
+}
+
+function defaultRunCommand(command: string, args: string[], env: NodeJS.ProcessEnv): CommandResult {
+  const result = spawnSync(command, args, { encoding: 'utf8', env });
+  return {
+    status: result.status,
+    stdout: result.stdout ?? '',
+    stderr: result.stderr ?? '',
+    error: result.error,
+  };
+}
+
+export async function checkAgentWorkflows(options: WorkflowCheckOptions = {}): Promise<WorkflowCheckResult> {
+  if (!options.local && options.executor !== undefined) {
+    throw new Error('--executor requires --local.');
+  }
+  const rootDir = resolve(options.rootDir ?? '.');
+  const env = options.env ?? process.env;
+  const runCommand = options.runCommand ?? defaultRunCommand;
+
+  for (const relativePath of requiredFiles) {
+    if (!(await Bun.file(join(rootDir, relativePath)).exists())) {
+      throw new Error(`Missing local workflow source: ${relativePath}`);
+    }
+  }
+
+  // Hosted API execution must remain absent regardless of which local executor is active.
+  for await (const relativePath of new Bun.Glob('.github/workflows/*').scan({ cwd: rootDir })) {
+    if (!/\.(?:ya?ml|md)$/.test(relativePath)) continue;
+    const source = await Bun.file(join(rootDir, relativePath)).text();
+    if (/CODEX_API_KEY|OPENAI_API_KEY|github\/gh-aw|pr-feedback\.lock\.yml/.test(source)) {
+      throw new Error(`Hosted API execution remains in ${relativePath}; local agent workflow must not dispatch it.`);
+    }
+  }
+
+  if (!options.local) {
+    return { mode: 'repo' };
+  }
+
+  if (env.CODEX_API_KEY || env.OPENAI_API_KEY) {
+    throw new Error(
+      'API-key environment variables (CODEX_API_KEY/OPENAI_API_KEY) are set; local workflow forbids paid API keys.',
+    );
+  }
+
+  const executor = resolveWorkflowExecutor(options.executor, env);
+  if (executor === 'codex') {
+    const result = runCommand('codex', ['login', 'status'], env);
+    if (result.error) {
+      throw new Error(`Unable to run codex CLI for local Codex check: ${result.error.message}`);
+    }
+    if (result.status !== 0 || !`${result.stdout}${result.stderr}`.includes('Logged in using ChatGPT')) {
+      throw new Error(
+        'Local Codex is not authenticated with ChatGPT. Complete `codex login` before running with --executor codex.',
+      );
+    }
+  } else {
+    const result = runCommand('gh', ['auth', 'status'], env);
+    if (result.error) {
+      throw new Error(`Unable to run GitHub CLI (gh) for local check: ${result.error.message}`);
+    }
+    if (result.status !== 0) {
+      throw new Error('GitHub CLI is not authenticated. Complete `gh auth login` before running the local workflow.');
+    }
+  }
+
+  return { mode: 'local', executor, stateDir: resolveAgentStateDir(env) };
+}
+
+if (import.meta.main) {
+  const parsed = parseWorkflowCheckArgs(process.argv.slice(2));
+  const result = await checkAgentWorkflows(parsed);
+  if (result.mode === 'local') {
+    console.log(
+      `Local agent workflow verified (executor: ${result.executor}; state dir: ${result.stateDir}); no hosted API workflow is active in this checkout.`,
+    );
+  } else {
+    console.log('Local agent workflow sources verified; no hosted API workflow is active in this checkout.');
   }
 }
-console.log('Local agent workflow sources verified; no hosted API workflow is active in this checkout.');
