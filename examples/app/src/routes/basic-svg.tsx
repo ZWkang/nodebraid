@@ -9,6 +9,7 @@ import {
   Focus,
   Grid3x3,
   History as HistoryIcon,
+  ImageDown,
   KeyboardOff,
   Maximize2,
   Minus,
@@ -59,6 +60,7 @@ import {
   restoreExampleDocument,
   type DraftFailure,
 } from '@/example-runtime/document-adapters';
+import { canExportSvg, downloadExampleSvg } from '@/example-runtime/svg-export';
 import { useClipboardFailure } from '@/example-runtime/use-clipboard-failure';
 import { fitViewport, zoomViewportAtCenter } from '@/example-runtime/viewport';
 
@@ -212,8 +214,10 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
   const [duplicateShortcutEnabled, setDuplicateShortcutEnabled] = useState(true);
   const [importing, setImporting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const view = useKernelView(runtime.kernel);
   const history = useHistorySnapshot(runtime.history);
   const gridSnap = useSyncExternalStore(runtime.gridSnap.subscribe, runtime.gridSnap.getSnapshot);
+  const hasNodes = canExportSvg(view.snapshot.nodes);
   const run = (operation: () => void | Promise<void>) => {
     try {
       void Promise.resolve(operation()).catch(onError);
@@ -268,7 +272,7 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
       <ToolbarButton
         label={copy.fitView}
         icon={<Maximize2 />}
-        disabled={runtime.kernel.read().snapshot.nodes.length === 0}
+        disabled={!hasNodes}
         onClick={() => fitView(runtime, target)}
       />
       <ToolbarButton
@@ -283,6 +287,18 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
         onClick={() => {
           try {
             downloadExampleDocument(runtime);
+          } catch (error) {
+            onFileError(error);
+          }
+        }}
+      />
+      <ToolbarButton
+        label={copy.exportSvg}
+        icon={<ImageDown />}
+        disabled={!hasNodes}
+        onClick={() => {
+          try {
+            downloadExampleSvg(runtime, target);
           } catch (error) {
             onFileError(error);
           }
@@ -474,6 +490,7 @@ interface Copy {
   readonly resetExample: string;
   readonly draftFailure: Readonly<Record<DraftFailure['operation'], string>>;
   readonly exportDocument: string;
+  readonly exportSvg: string;
   readonly importDocument: string;
   readonly documentFile: string;
   readonly disableClipboardShortcuts: string;
@@ -519,6 +536,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       reset: 'Local draft could not be cleared.',
     },
     exportDocument: 'Export document',
+    exportSvg: 'Export SVG',
     importDocument: 'Import document',
     documentFile: 'Document file',
     disableClipboardShortcuts: 'Disable clipboard shortcuts',
@@ -575,6 +593,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       reset: '本地草稿清除失败。',
     },
     exportDocument: '导出文档',
+    exportSvg: '导出 SVG 图片',
     importDocument: '导入文档',
     documentFile: '文档文件',
     disableClipboardShortcuts: '停用剪贴板快捷键',
