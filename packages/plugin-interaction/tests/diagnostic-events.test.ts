@@ -9,6 +9,7 @@ test('publishes the stable Interaction diagnostic event catalog', () => {
     gestureCancelled: 'nodebraid.plugin.interaction.gesture.cancelled',
     connectionFeedbackFault: 'nodebraid.plugin.interaction.connection-feedback.fault',
     connectionMaterializerFault: 'nodebraid.plugin.interaction.connection-materializer.fault',
+    gridSnapFault: 'nodebraid.plugin.interaction.grid-snap.fault',
     nodePlacementFault: 'nodebraid.plugin.interaction.node-placement.fault',
     commandFault: 'nodebraid.plugin.interaction.command.fault',
   });

@@ -11,7 +11,8 @@ restores the old label and Redo restores the edited label. Inspect
 `[data-example-node-label]` within the new Node outer group.
 
 Choose `Note` and place a second Node. Verify its ellipse content, download a
-real Document file, reopen and upload it. The restored graph has five Nodes,
+real Document file, reload to confirm the local draft restores all five Nodes,
+click `Reset example` back to the initial graph, and upload the saved file. The restored graph has five Nodes,
 the original Edge, both types and exact edited data, with a fresh History
 Baseline. Re-export and compare the complete file.
 

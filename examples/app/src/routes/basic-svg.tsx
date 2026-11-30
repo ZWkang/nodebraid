@@ -5,6 +5,7 @@ import {
   ClipboardX,
   Download,
   Focus,
+  Grid3x3,
   History as HistoryIcon,
   KeyboardOff,
   Maximize2,
@@ -35,10 +36,15 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   createExampleRuntime,
+  exampleGridSnapStep,
   exampleLayoutCommand,
   type ExampleRuntime,
 } from '@/example-runtime/create-example-runtime';
-import { downloadExampleDocument, restoreExampleDocument } from '@/example-runtime/document-adapters';
+import {
+  downloadExampleDocument,
+  restoreExampleDocument,
+  type DraftFailure,
+} from '@/example-runtime/document-adapters';
 import { useClipboardFailure } from '@/example-runtime/use-clipboard-failure';
 import { fitViewport, zoomViewportAtCenter } from '@/example-runtime/viewport';
 
@@ -71,6 +77,7 @@ function BasicSvgExample() {
   const { lang } = Route.useSearch();
   const [generation, setGeneration] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string>();
+  const [draftFailure, setDraftFailure] = useState<DraftFailure>();
   const [placing, setPlacing] = useState(false);
   const reportFailure = (error: unknown) => {
     setErrorMessage(describeExampleError(error));
@@ -83,14 +90,18 @@ function BasicSvgExample() {
       throw error;
     });
   }, []);
-  const runtimeFactory = useCallback((target: SVGSVGElement) => createExampleRuntime(target), [generation]);
+  const runtimeFactory = useCallback(
+    (target: SVGSVGElement) => createExampleRuntime(target, setDraftFailure),
+    [generation],
+  );
   const mount = useRuntimeMount(runtimeFactory, reportMountFailure);
   const ready = mount.snapshot.status === 'ready' ? mount.snapshot : undefined;
   const status = mount.snapshot.status === 'pending' ? 'loading' : mount.snapshot.status;
+  const copy = translations[lang];
   const displayedError =
     mount.snapshot.status === 'failed' ? describeExampleError(mount.snapshot.failure.error) : errorMessage;
-
-  const copy = translations[lang];
+  const draftError =
+    draftFailure && `${copy.draftFailure[draftFailure.operation]} ${describeExampleError(draftFailure.cause)}`;
 
   return (
     <main className="basic-svg-page" data-example-status={status} data-node-placement={placing}>
@@ -109,6 +120,13 @@ function BasicSvgExample() {
                 runtime={ready.runtime}
                 target={ready.target}
                 onResetExample={() => {
+                  try {
+                    ready.runtime.clearLocalDraft();
+                  } catch (error) {
+                    setDraftFailure({ operation: 'reset', cause: error });
+                    return;
+                  }
+                  setDraftFailure(undefined);
                   setErrorMessage(undefined);
                   setGeneration((value) => value + 1);
                 }}
@@ -131,11 +149,12 @@ function BasicSvgExample() {
           ) : (
             <LoadingStatus copy={copy} status={mount.snapshot.status === 'failed' ? 'failed' : 'loading'} />
           )}
-          {displayedError ? (
+          {displayedError || draftError ? (
             <Card className="error-card" role="alert">
               <CardHeader>
                 <CardTitle>{copy.error}</CardTitle>
-                <CardDescription>{displayedError}</CardDescription>
+                {displayedError && <CardDescription>{displayedError}</CardDescription>}
+                {draftError && <CardDescription>{draftError}</CardDescription>}
               </CardHeader>
             </Card>
           ) : null}
@@ -173,6 +192,7 @@ function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileE
   const [importing, setImporting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const history = useHistorySnapshot(runtime.history);
+  const gridSnap = useSyncExternalStore(runtime.gridSnap.subscribe, runtime.gridSnap.getSnapshot);
   const run = (operation: () => void | Promise<void>) => {
     try {
       void Promise.resolve(operation()).catch(onError);
@@ -207,6 +227,15 @@ function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileE
                 config: { direction: 'LR' },
               })),
           )
+        }
+      />
+      <ToolbarButton
+        label={copy.snapToGrid}
+        icon={<Grid3x3 />}
+        variant={gridSnap.enabled ? 'default' : 'outline'}
+        aria-pressed={gridSnap.enabled}
+        onClick={() =>
+          runtime.gridSnap.set(gridSnap.enabled ? { enabled: false } : { enabled: true, step: exampleGridSnapStep })
         }
       />
       <Separator orientation="vertical" className="toolbar-separator" />
@@ -293,12 +322,17 @@ function CanvasToolbar({ copy, runtime, target, onResetExample, onError, onFileE
   );
 }
 
-function ToolbarButton({ label, icon, ...props }: ComponentProps<typeof Button> & { label: string; icon: ReactNode }) {
+function ToolbarButton({
+  label,
+  icon,
+  variant = 'outline',
+  ...props
+}: ComponentProps<typeof Button> & { label: string; icon: ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button aria-label={label} data-example-control variant="outline" size="icon" {...props}>
+          <Button aria-label={label} data-example-control variant={variant} size="icon" {...props}>
             {icon}
           </Button>
         }
@@ -408,11 +442,13 @@ interface Copy {
   readonly undo: string;
   readonly redo: string;
   readonly autoLayout: string;
+  readonly snapToGrid: string;
   readonly zoomIn: string;
   readonly zoomOut: string;
   readonly fitView: string;
   readonly resetView: string;
   readonly resetExample: string;
+  readonly draftFailure: Readonly<Record<DraftFailure['operation'], string>>;
   readonly exportDocument: string;
   readonly importDocument: string;
   readonly documentFile: string;
@@ -447,11 +483,17 @@ const translations: Readonly<Record<Language, Copy>> = {
     undo: 'Undo',
     redo: 'Redo',
     autoLayout: 'Auto layout',
+    snapToGrid: 'Snap to grid',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     fitView: 'Fit view',
     resetView: 'Reset view',
     resetExample: 'Reset example',
+    draftFailure: {
+      restore: 'Local draft could not be restored. Autosave is paused to preserve it.',
+      save: 'Local draft could not be saved.',
+      reset: 'Local draft could not be cleared.',
+    },
     exportDocument: 'Export document',
     importDocument: 'Import document',
     documentFile: 'Document file',
@@ -480,7 +522,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       'Press Ctrl/Cmd+C and Ctrl/Cmd+V while the canvas is focused to copy and paste the Selection.',
       'Press Ctrl/Cmd+D while the canvas is focused to duplicate the Selection.',
       'Press Delete while the canvas is focused to remove the Selection.',
-      'Drag a selected node.',
+      'Drag a selected node, or enable Snap to grid to align dragged nodes to the 16-unit world grid.',
       'Use Auto layout to arrange nodes from left to right; Undo restores their previous positions.',
       'Drag from a source anchor to a target anchor.',
       'Select an edge and drag either endpoint handle to reconnect it to another port; Esc cancels.',
@@ -497,11 +539,17 @@ const translations: Readonly<Record<Language, Copy>> = {
     undo: '撤销',
     redo: '重做',
     autoLayout: '自动布局',
+    snapToGrid: '网格吸附',
     zoomIn: '放大',
     zoomOut: '缩小',
     fitView: '适应画布',
     resetView: '重置视图',
     resetExample: '重置示例',
+    draftFailure: {
+      restore: '本地草稿恢复失败。为保留原稿，本次编辑已暂停自动保存。',
+      save: '本地草稿保存失败。',
+      reset: '本地草稿清除失败。',
+    },
     exportDocument: '导出文档',
     importDocument: '导入文档',
     documentFile: '文档文件',
@@ -530,7 +578,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       '画布获得焦点后按 Ctrl/Cmd+C 与 Ctrl/Cmd+V，复制并粘贴当前 Selection。',
       '画布获得焦点后按 Ctrl/Cmd+D，复制当前 Selection。',
       '画布获得焦点后按 Delete，删除当前 Selection。',
-      '拖动已选择的 Node。',
+      '拖动已选择的 Node，或开启网格吸附按 16 世界坐标步长对齐。',
       '点击自动布局，从左到右排列 Node；撤销可恢复布局前的位置。',
       '从 source anchor 拖向 target anchor。',
       '选中已有连线后拖动任意一端手柄改接到其他端口；按 Esc 取消。',

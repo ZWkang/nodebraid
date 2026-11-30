@@ -95,3 +95,5 @@ bun run --filter '@nodebraid/plugin-interaction' build
 [MIT](./LICENSE)
 
 Optional `connectionRule` validates both candidate previews and public Create/Reconnect Edge commands. Dragging an `edge-endpoint` Hit Result starts an `edge-reconnection` preview without requiring `materializeEdge`, passes `reconnectingEdgeId` to `connectionRule`, and commits `reconnectEdgeCommand` (`interaction.edge.reconnect`) in one Kernel Transaction preserving Edge ID, type, opaque data, and the untouched endpoint. Read live and rejected candidate snapshots from the bound `connectionFeedbackService`. See the Interaction module guide for decision, lifecycle and failure contracts.
+
+Optional `gridSnap` config and the live `gridSnapService` snap Node Drag candidates in world coordinates using the dragged Node as the anchor, preserving relative positions across multi-selection; `Escape` or `pointer.cancel` cancels an active Node Drag without committing.

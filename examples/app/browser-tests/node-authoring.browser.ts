@@ -195,6 +195,9 @@ try {
   assert.equal(saved.document.edges.length, 2);
   assert.equal(saved.document.nodes.find((node) => node.id === noteId)?.type, 'note');
   await browser(['reload']);
+  await waitForMetrics({ nodes: '5', edges: '2', history: '— / —' });
+  assert.equal((await download('refreshed-nodes')).text, saved.text);
+  await browser(['click', '[aria-label="Reset example"]']);
   await waitForMetrics({ revision: '1', nodes: '3', edges: '1' });
   await browser(['upload', '[aria-label="Document file"]', saved.path]);
   await waitForMetrics({ nodes: '5', edges: '2', history: '— / —' });

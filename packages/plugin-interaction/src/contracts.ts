@@ -12,6 +12,8 @@ import type {
 import type { PortSnapshot } from '@nodebraid/port-api';
 import type { SelectionSnapshot } from '@nodebraid/plugin-session';
 
+import type { GridSnap } from './grid-snap';
+
 export interface ConnectionRuleContext {
   readonly source: EdgeEndpoint;
   readonly target: EdgeEndpoint;
@@ -45,6 +47,7 @@ export interface InteractionConfig {
   readonly maxZoom?: number;
   readonly connectionRule?: ConnectionRule;
   readonly connection?: ConnectionConfig;
+  readonly gridSnap?: GridSnap;
 }
 
 export interface EffectiveInteractionConfig {
@@ -54,6 +57,7 @@ export interface EffectiveInteractionConfig {
   readonly maxZoom: number;
   readonly connectionRule?: ConnectionRule;
   readonly connection?: ConnectionConfig;
+  readonly gridSnap: GridSnap;
 }
 
 export interface MoveNodeInput {

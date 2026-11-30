@@ -53,7 +53,7 @@ function resolveInteractionOptions(options: BasicCanvasPluginOptions | undefined
 function snapshotInteractionConfig(config: InteractionConfig | undefined): InteractionConfig | undefined {
   const input: unknown = config;
   if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return config;
-  const { connection, connectionRule, dragThreshold, wheelZoomSensitivity, minZoom, maxZoom, ...snapshot } =
+  const { connection, connectionRule, dragThreshold, gridSnap, wheelZoomSensitivity, minZoom, maxZoom, ...snapshot } =
     config as InteractionConfig;
   let ownedConnection = connection;
   if (connection !== undefined && connection !== null && typeof connection === 'object' && !Array.isArray(connection)) {
@@ -71,5 +71,26 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
     minZoom,
     maxZoom,
     connection: ownedConnection,
+    gridSnap: snapshotGridSnap(gridSnap),
   });
+}
+
+function snapshotGridSnap(gridSnap: InteractionConfig['gridSnap']): InteractionConfig['gridSnap'] {
+  const input: unknown = gridSnap;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return gridSnap;
+  let hasStep = false;
+  for (const key of Reflect.ownKeys(input)) {
+    if (key === 'step') hasStep = true;
+    else if (key !== 'enabled') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['gridSnap'];
+    }
+  }
+  const enabled: unknown = Reflect.get(input, 'enabled');
+  if (enabled !== true) {
+    const disabledSnapshot: Record<PropertyKey, unknown> = { enabled };
+    if (hasStep) disabledSnapshot.step = undefined;
+    return Object.freeze(disabledSnapshot) as unknown as InteractionConfig['gridSnap'];
+  }
+  const step: unknown = Reflect.get(input, 'step');
+  return Object.freeze({ enabled: true, step }) as unknown as InteractionConfig['gridSnap'];
 }

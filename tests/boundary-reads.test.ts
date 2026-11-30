@@ -7,12 +7,20 @@ import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@
 import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
-import { defineInteractionShortcut, interactionPlugin, reconnectEdgeCommand } from '@nodebraid/plugin-interaction';
+import {
+  defineInteractionShortcut,
+  gridSnapService,
+  interactionPlugin,
+  reconnectEdgeCommand,
+  type GridSnapService,
+} from '@nodebraid/plugin-interaction';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { createLayoutPlugin } from '@nodebraid/plugin-layout';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
 import { sessionPlugin } from '@nodebraid/plugin-session';
+import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
+import type { CanvasRenderer } from '@nodebraid/renderer-api';
 import { createPluginHost, definePlugin, type Plugin } from '@nodebraid/runtime-cordis';
 import { trackReads } from './fixtures/read-tracker';
 
@@ -54,6 +62,55 @@ async function activate(plugin: Plugin) {
   const installations = [kernelPlugin, commandPlugin, sessionPlugin, plugin].map((entry) => host.install(entry));
   await Promise.all(installations.map((installation) => installation.whenActive()));
   await Promise.all(installations.map((installation) => installation.dispose()));
+}
+
+function scanRenderer(): CanvasRenderer {
+  return {
+    updateDocument() {},
+    updateSession() {},
+    updateInteraction() {},
+    subscribeInput() {
+      return () => undefined;
+    },
+    hitTest() {
+      return null;
+    },
+    capturePointer() {},
+    releasePointer() {},
+    focus() {},
+    async dispose() {},
+  };
+}
+
+async function activateInteraction(
+  config: Parameters<ReturnType<typeof createPluginHost>['install']>[1],
+  use?: (gridSnap: GridSnapService) => void,
+) {
+  const host = createPluginHost();
+  let gridSnap: GridSnapService | undefined;
+  const installations = [
+    host.install(kernelPlugin),
+    host.install(portPlugin),
+    host.install(commandPlugin),
+    host.install(sessionPlugin),
+    host.install(createRendererPlugin(() => scanRenderer())),
+    host.install(interactionPlugin, config as never),
+    host.install(
+      definePlugin({
+        requires: { gridSnap: gridSnapService },
+        setup(context) {
+          gridSnap = context.services.gridSnap;
+        },
+      }),
+    ),
+  ];
+  try {
+    await Promise.all(installations.map((installation) => installation.whenActive()));
+    if (!gridSnap) throw new Error('Expected gridSnap service.');
+    use?.(gridSnap);
+  } finally {
+    await host.dispose();
+  }
 }
 
 // Each boundary receives tracked caller input; the tracker reports any own property path read twice.
@@ -165,23 +222,12 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       const host = createPluginHost();
       let kernel!: KernelService;
       let commands!: CommandService;
-      const renderer = {
-        updateDocument() {},
-        updateSession() {},
-        updateInteraction() {},
-        subscribeInput: () => () => {},
-        hitTest: () => null,
-        capturePointer() {},
-        releasePointer() {},
-        focus() {},
-        dispose: async () => {},
-      };
       const installs = [
         host.install(kernelPlugin),
         host.install(portPlugin),
         host.install(commandPlugin),
         host.install(sessionPlugin),
-        host.install(createRendererPlugin(() => renderer)),
+        host.install(createRendererPlugin(() => scanRenderer())),
         host.install(interactionPlugin),
         host.install(
           definePlugin({
@@ -214,6 +260,33 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
             'reconnect',
           ),
         );
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'gridSnapService.set',
+    (t) =>
+      activateInteraction(undefined, (gridSnap) => {
+        gridSnap.set(t({ enabled: true as const, step: 16 }, 'enabled'));
+        gridSnap.set(t({ enabled: false as const }, 'disabled'));
+      }),
+  ],
+  [
+    'interactionPlugin gridSnap config',
+    (t) => activateInteraction(t({ gridSnap: { enabled: true as const, step: 16 } }, 'config')),
+  ],
+  [
+    'createBasicCanvasPlugin gridSnap config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t({ interaction: { gridSnap: { enabled: true as const, step: 16 } } }, 'options'),
+        );
+        await host.install(plugin).whenActive();
       } finally {
         await host.dispose();
       }

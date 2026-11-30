@@ -1,8 +1,14 @@
 import { expect, test } from 'bun:test';
-import { InteractionError, type InteractionConfig } from '@nodebraid/plugin-interaction';
+import {
+  gridSnapService,
+  InteractionError,
+  type GridSnap,
+  type GridSnapService,
+  type InteractionConfig,
+} from '@nodebraid/plugin-interaction';
 import type { SessionSnapshot } from '@nodebraid/plugin-session';
 import type { RendererInput, RendererInputListener } from '@nodebraid/renderer-api';
-import { createPluginHost } from '@nodebraid/runtime-cordis';
+import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 import { createBasicCanvasPlugin } from '../src';
 import { TestCanvasRenderer } from './test-renderer';
 
@@ -108,6 +114,115 @@ for (const [field] of fields) {
     expect(actual).toBe(original);
   });
 }
+
+test.each([...propertyKinds])('Composition captures %s gridSnap once across mutation and fresh Hosts', async (kind) => {
+  const values = { enabled: true, step: 16 };
+  const reads = { enabled: 0, step: 0 };
+  const properties = {
+    enabled: {
+      enumerable: kind === 'enumerable',
+      get() {
+        reads.enabled += 1;
+        return values.enabled;
+      },
+    },
+    step: {
+      enumerable: kind === 'enumerable',
+      get() {
+        reads.step += 1;
+        return values.step;
+      },
+    },
+  };
+  const gridSnap: GridSnap =
+    kind === 'inherited'
+      ? Object.create(Object.defineProperties({}, properties))
+      : Object.defineProperties({}, properties);
+  const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction: { gridSnap } });
+  expect(reads).toEqual({ enabled: 1, step: 1 });
+  values.step = -1;
+
+  for (let generation = 0; generation < 2; generation += 1) {
+    const host = createPluginHost();
+    let service: GridSnapService | undefined;
+    const composition = host.install(plugin);
+    const consumer = host.install(
+      definePlugin({
+        requires: { gridSnap: gridSnapService },
+        setup(context) {
+          service = context.services.gridSnap;
+        },
+      }),
+    );
+    try {
+      await Promise.all([composition.whenActive(), consumer.whenActive()]);
+      expect(service?.getSnapshot()).toEqual({ enabled: true, step: 16 });
+    } finally {
+      await host.dispose();
+    }
+  }
+  expect(reads).toEqual({ enabled: 1, step: 1 });
+});
+
+test('Composition preserves unknown gridSnap fields for Interaction validation', async () => {
+  const host = createPluginHost();
+  const composition = host.install(
+    createBasicCanvasPlugin(() => new TestCanvasRenderer(), {
+      interaction: { gridSnap: { enabled: false, step: 16 } as never },
+    }),
+  );
+  try {
+    await expect(composition.whenActive()).rejects.toMatchObject({
+      domain: 'interaction',
+      code: 'INVALID_CONFIG',
+    });
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('Composition preserves non-enumerable unknown gridSnap keys without invoking getters', async () => {
+  const unknownCases = [
+    Object.defineProperty({ enabled: false }, 'unexpected', { value: true, enumerable: false }),
+    Object.defineProperty(
+      {
+        get enabled(): never {
+          throw new Error('Unknown gridSnap field must be rejected before reading enabled.');
+        },
+      },
+      'unexpected',
+      { value: true, enumerable: false },
+    ),
+    {
+      get enabled(): never {
+        throw new Error('Unknown gridSnap field must be rejected before reading enabled.');
+      },
+      unexpected: true,
+    },
+    {
+      enabled: false,
+      get step(): never {
+        throw new Error('Disabled gridSnap must be rejected without reading step.');
+      },
+    },
+  ];
+
+  for (const gridSnap of unknownCases) {
+    const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), {
+      interaction: { gridSnap: gridSnap as never },
+    });
+    const host = createPluginHost();
+    const composition = host.install(plugin);
+    try {
+      await expect(composition.whenActive()).rejects.toMatchObject({
+        domain: 'interaction',
+        code: 'INVALID_CONFIG',
+      });
+    } finally {
+      await host.dispose();
+    }
+  }
+});
 
 class PolicyRenderer extends TestCanvasRenderer {
   snapshot?: SessionSnapshot;

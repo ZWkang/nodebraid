@@ -42,3 +42,4 @@ export type {
   NodePlacementService,
 } from './node-placement';
 export { connectionFeedbackService, type ConnectionFeedbackService } from './connection-feedback';
+export { gridSnapService, type GridSnap, type GridSnapService } from './grid-snap';

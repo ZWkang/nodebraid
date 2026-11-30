@@ -30,6 +30,7 @@ import { ConnectionRules, RejectedConnection, StaleConnection } from './connecti
 import { creationFailures, createEdgeCommand, createEdgeHandler } from './create-edge-command';
 import { createDeleteSelectionHandler, deleteSelectionCommand } from './delete-selection-command';
 import { interactionDiagnosticEvents } from './diagnostic-events';
+import { createGridSnap, snapCoordinate, type GridSnap, type GridSnapService } from './grid-snap';
 import { InteractionError } from './interaction-error';
 import { createMoveNodesHandler, moveNodesCommand } from './move-nodes-command';
 import { createReconnectEdgeHandler, reconnectEdgeCommand, reconnectionFailures } from './reconnect-edge-command';
@@ -56,6 +57,9 @@ interface NodeDragGesture {
   readonly pointerId: number;
   readonly startScreenPoint: Point;
   readonly startWorldPoint: Point;
+  readonly anchorNodeId: NodeId;
+  readonly anchorBasePosition: Point;
+  readonly gridSnap: GridSnap;
   readonly nodes: readonly Readonly<{ nodeId: NodeId; basePosition: Point }>[];
   active: boolean;
   moves?: readonly MoveNodeInput[];
@@ -141,6 +145,7 @@ export function activateInteractionRuntime(
   readonly feedback: ConnectionFeedbackService;
   readonly shortcuts: InteractionShortcutService;
   readonly placement: NodePlacementService;
+  readonly gridSnap: GridSnapService;
 } {
   const renderer = context.services.renderer;
   const session = context.services.session;
@@ -153,6 +158,9 @@ export function activateInteractionRuntime(
   let placementRequest: NodePlacementRequest | undefined;
   const feedback = createConnectionFeedback(context.signal, (error) =>
     context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.connectionFeedbackFault }),
+  );
+  const gridSnap = createGridSnap(config.gridSnap, context.signal, (error) =>
+    context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.gridSnapFault }),
   );
   let latestConnection: ConnectionLikeGesture | undefined;
   let spacePressed = false;
@@ -605,7 +613,8 @@ export function activateInteractionRuntime(
           input.code === 'Escape' &&
           (activeGesture?.type === 'connection' ||
             activeGesture?.type === 'edge-reconnection' ||
-            activeGesture?.type === 'box-selection')
+            activeGesture?.type === 'box-selection' ||
+            activeGesture?.type === 'node-drag')
         ) {
           cancelGesture(activeGesture, 'escape', true);
         }
@@ -814,16 +823,23 @@ export function activateInteractionRuntime(
             const selection = session.getSnapshot().selection;
             const nodeIds = selection.nodeIds.includes(hit.nodeId) ? selection.nodeIds : [hit.nodeId];
             const view = kernel.read();
+            let anchorBasePosition: Point | undefined;
+            const nodes = nodeIds.map((nodeId) => {
+              const node = view.query.getNode(nodeId);
+              if (!node) throw new Error('Node Drag candidate must exist in the current Canvas View.');
+              if (nodeId === hit.nodeId) anchorBasePosition = node.position;
+              return { nodeId, basePosition: node.position };
+            });
+            if (!anchorBasePosition) throw new Error('Node Drag anchor must exist in the current Canvas View.');
             activeGesture = {
               type: 'node-drag',
               pointerId: input.pointerId,
               startScreenPoint: input.screenPoint,
               startWorldPoint: input.worldPoint,
-              nodes: nodeIds.map((nodeId) => {
-                const node = view.query.getNode(nodeId);
-                if (!node) throw new Error('Node Drag candidate must exist in the current Canvas View.');
-                return { nodeId, basePosition: node.position };
-              }),
+              anchorNodeId: hit.nodeId,
+              anchorBasePosition,
+              gridSnap: gridSnap.current(),
+              nodes,
               active: false,
             };
           }
@@ -870,14 +886,32 @@ export function activateInteractionRuntime(
           gesture.completeClick = undefined;
           const worldDeltaX = input.worldPoint.x - gesture.startWorldPoint.x;
           const worldDeltaY = input.worldPoint.y - gesture.startWorldPoint.y;
-          gesture.moves = gesture.nodes.map((node) => ({
-            nodeId: node.nodeId,
-            basePosition: node.basePosition,
-            position: {
-              x: node.basePosition.x + worldDeltaX,
-              y: node.basePosition.y + worldDeltaY,
-            },
-          }));
+          if (gesture.gridSnap.enabled) {
+            const snappedAnchorX = snapCoordinate(gesture.anchorBasePosition.x + worldDeltaX, gesture.gridSnap.step);
+            const snappedAnchorY = snapCoordinate(gesture.anchorBasePosition.y + worldDeltaY, gesture.gridSnap.step);
+            const snappedDeltaX = snappedAnchorX - gesture.anchorBasePosition.x;
+            const snappedDeltaY = snappedAnchorY - gesture.anchorBasePosition.y;
+            gesture.moves = gesture.nodes.map((node) => ({
+              nodeId: node.nodeId,
+              basePosition: node.basePosition,
+              position:
+                node.nodeId === gesture.anchorNodeId
+                  ? { x: snappedAnchorX, y: snappedAnchorY }
+                  : {
+                      x: normalizeZero(node.basePosition.x + snappedDeltaX),
+                      y: normalizeZero(node.basePosition.y + snappedDeltaY),
+                    },
+            }));
+          } else {
+            gesture.moves = gesture.nodes.map((node) => ({
+              nodeId: node.nodeId,
+              basePosition: node.basePosition,
+              position: {
+                x: node.basePosition.x + worldDeltaX,
+                y: node.basePosition.y + worldDeltaY,
+              },
+            }));
+          }
           reapplyGestureProjection(gesture);
         } else if (gesture.type === 'viewport-pan') {
           const deltaX = input.screenPoint.x - gesture.startScreenPoint.x;
@@ -1091,7 +1125,7 @@ export function activateInteractionRuntime(
         : undefined;
     },
   );
-  return { feedback: feedback.service, shortcuts: shortcutRuntime.service, placement };
+  return { feedback: feedback.service, shortcuts: shortcutRuntime.service, placement, gridSnap: gridSnap.service };
 }
 
 function hasPreview(gesture: ActiveGesture): boolean {
@@ -1352,6 +1386,10 @@ function executeDeleteSelection(
       attributes: { commandId: deleteSelectionCommand.id },
     });
   });
+}
+
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
 }
 
 function viewportsEqual(left: Viewport, right: Viewport): boolean {

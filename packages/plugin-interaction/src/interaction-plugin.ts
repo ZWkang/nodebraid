@@ -7,6 +7,7 @@ import { sessionService } from '@nodebraid/plugin-session';
 import { definePlugin } from '@nodebraid/runtime-cordis';
 
 import type { InteractionConfig } from './contracts';
+import { gridSnapService } from './grid-snap';
 import { resolveInteractionConfig } from './interaction-config';
 import { activateInteractionRuntime } from './interaction-runtime';
 import { interactionShortcutService } from './shortcut-service';
@@ -33,6 +34,7 @@ export const interactionPlugin = definePlugin({
     feedback: connectionFeedbackService,
     shortcuts: interactionShortcutService,
     placement: nodePlacementService,
+    gridSnap: gridSnapService,
   },
   captureConfig(config: InteractionConfig | undefined): InteractionConfig {
     return new InstallationConfig(config);

@@ -14,6 +14,7 @@ import {
   defineCommand,
   definePlugin,
   edgeId,
+  gridSnapService,
   historyService,
   kernelService,
   nodeId,
@@ -24,6 +25,7 @@ import {
   type ClipboardErrorCode,
   type CommandService,
   type CanvasNode,
+  type GridSnapService,
   type NodePlacementService,
   type Point,
   type HistoryService,
@@ -36,11 +38,14 @@ import { dagreLayoutEngine, type DagreLayoutConfig } from '@nodebraid/layout-dag
 import { createSvgRenderer } from '@nodebraid/renderer-svg';
 
 import { createNavigatorClipboardTransport, exampleCanvasFragmentTextCodec } from './clipboard-adapters';
+import { openExampleDraft, type DraftFailure } from './document-adapters';
 import { createExampleNodeContent } from './node-content';
 import { acceptExampleData } from './example-data-codec';
 import { exampleZoomRange } from './viewport';
 
 export type ExampleNodeType = 'step' | 'note';
+
+export const exampleGridSnapStep = 16;
 
 export const exampleLayoutCommand = defineCommand<LayoutCommandInput<DagreLayoutConfig>, LayoutCommandResult>(
   'nodebraid.examples.layout.dagre',
@@ -54,6 +59,7 @@ export interface ClipboardFailureSnapshot {
 export interface ExampleRuntime {
   readonly renderer: RendererService;
   readonly feedback: ConnectionFeedbackService;
+  readonly gridSnap: GridSnapService;
   readonly commands: CommandService;
   readonly history: HistoryService;
   readonly kernel: KernelService;
@@ -62,12 +68,16 @@ export interface ExampleRuntime {
   materializeNode(type: ExampleNodeType, position: Point, label: string): CanvasNode;
   getClipboardFailure(): ClipboardFailureSnapshot | undefined;
   subscribeClipboardFailure(listener: () => void): () => void;
+  clearLocalDraft(): void;
   disposeClipboardShortcuts(): Promise<void>;
   disposeDuplicateShortcut(): Promise<void>;
   dispose(): Promise<void>;
 }
 
-export async function createExampleRuntime(target: SVGSVGElement): Promise<ExampleRuntime> {
+export async function createExampleRuntime(
+  target: SVGSVGElement,
+  onDraftFailure: (failure?: DraftFailure) => void,
+): Promise<ExampleRuntime> {
   let clipboardFailure: ClipboardFailureSnapshot | undefined;
   const clipboardFailureListeners = new Set<() => void>();
   const host = createPluginHost({
@@ -97,6 +107,7 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
   let nextClipboardEdgeSequence = 1;
   let renderer: RendererService | undefined;
   let feedback: ConnectionFeedbackService | undefined;
+  let gridSnap: GridSnapService | undefined;
   let commands: CommandService | undefined;
   let history: HistoryService | undefined;
   let kernel: KernelService | undefined;
@@ -168,6 +179,7 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
       session: sessionService,
       placement: nodePlacementService,
       feedback: connectionFeedbackService,
+      gridSnap: gridSnapService,
     },
     setup(context) {
       commands = context.services.commands;
@@ -176,6 +188,7 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
       session = context.services.session;
       placement = context.services.placement;
       feedback = context.services.feedback;
+      gridSnap = context.services.gridSnap;
       renderer = context.services.renderer;
     },
   });
@@ -213,7 +226,7 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
       clipboardShortcuts.whenActive(),
       application.whenActive(),
     ]);
-    if (!commands || !history || !kernel || !session || !placement || !feedback || !renderer) {
+    if (!commands || !history || !kernel || !session || !placement || !feedback || !gridSnap || !renderer) {
       throw new Error('Expected all Basic SVG Example Runtime Services.');
     }
 
@@ -252,6 +265,7 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
       });
     });
     if (!commit) throw new Error('Expected the Basic SVG Example initial graph Commit.');
+    const draft = await openExampleDraft({ commands, kernel }, onDraftFailure);
 
     return Object.freeze({
       commands,
@@ -260,6 +274,7 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
       session,
       placement,
       feedback,
+      gridSnap,
       renderer,
       materializeNode(type: ExampleNodeType, position: Point, label: string): CanvasNode {
         return {
@@ -275,9 +290,11 @@ export async function createExampleRuntime(target: SVGSVGElement): Promise<Examp
         clipboardFailureListeners.add(listener);
         return () => clipboardFailureListeners.delete(listener);
       },
+      clearLocalDraft: () => draft.clear(),
       disposeClipboardShortcuts: () => clipboardShortcuts.dispose(),
       disposeDuplicateShortcut: () => duplicateSelectionShortcut.dispose(),
       async dispose() {
+        draft.dispose();
         try {
           await host.dispose();
         } finally {
