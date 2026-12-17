@@ -1,6 +1,6 @@
 ---
 title: '@nodebraid/plugin-interaction'
-description: 把 Renderer Input 解释为 Selection、Box Selection、Delete、Drag、Pan、Wheel Zoom 与 Edge Connection 的 Runtime Plugin。
+description: 把 Renderer Input 解释为 Selection、Box Selection、Delete、Drag/网格吸附、Pan、Wheel Zoom、Edge Connection/Reconnection、Node Placement、Shortcuts 与可扩展 Tool Host 的 Runtime Plugin。
 ---
 
 # `@nodebraid/plugin-interaction`
@@ -11,23 +11,28 @@ description: 把 Renderer Input 解释为 Selection、Box Selection、Delete、D
 
 ## 解决的问题
 
-Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Plugin 在 Renderer、Session、Command 与 Kernel 之上拥有 Active Gesture 状态机，把原始输入解释为后端中立的选择、拖动和视口操作，同时避免第二条 Document 写路径。
+Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Plugin 在 Renderer、Session、Command、Kernel 与 Port 之上拥有单一输入和投影权威、内置 `'select'` 模式状态机与 Activation-scoped Interaction Tool Host，把原始输入解释为后端中立的选择、拖动、视口与连线操作，同时避免第二条 Document 写路径。
 
 ## 提供的能力
 
-- `interactionPlugin`：拥有单一输入 authority，并提供窄 `interactionShortcutService`；
-- `InteractionConfig`：Drag/Zoom 策略与可选同步 Connection materializer；
-- `moveNodesCommand`：ID 为 `interaction.nodes.move`，一次同步 Transaction 更新全部目标 Node；
-- `createEdgeCommand`：ID 为 `interaction.edge.create`，一次同步 Transaction 创建完整 Edge；
-- `reconnectEdgeCommand`：ID 为 `interaction.edge.reconnect`，一次同步 Transaction 改接已有 Edge 的一端并保留 Edge ID、type、opaque data 与另一端；
-- `deleteSelectionCommand`：ID 为 `interaction.selection.delete`，一次同步 Transaction 删除规范目标闭包；
+- `interactionPlugin`：拥有单一输入与投影 authority，并在同一 Activation 内提供 `connectionFeedbackService`、`interactionShortcutService`、`nodePlacementService`、`gridSnapService` 与 `interactionToolService`；
+- `InteractionConfig` / `EffectiveInteractionConfig`：`dragThreshold`（默认 `4`）、`wheelZoomSensitivity`（默认 `0.002`）、`minZoom`（默认 `0.1`）、`maxZoom`（默认 `8`）、可选同步 `connectionRule`（`ConnectionRule`、`ConnectionRuleContext`、`ConnectionRuleReason`、`ConnectionDecision`）、可选 `connection`（`ConnectionConfig`：`materializeEdge: ConnectionMaterializer`，输入 `ConnectionMaterializationInput`）与可选初始 `gridSnap`（`GridSnap`，默认 `{ enabled: false }`）；
+- `moveNodesCommand`：ID 为 `interaction.nodes.move`（`MoveNodeInput`、`MoveNodesInput`、`MoveNodesResult`），一次同步 Transaction 更新全部目标 Node；
+- `createEdgeCommand`：ID 为 `interaction.edge.create`（`CreateEdgeInput`、`CreateEdgeResult`），一次同步 Transaction 创建完整 Edge；
+- `reconnectEdgeCommand`：ID 为 `interaction.edge.reconnect`（`ReconnectEdgeInput`、`ReconnectEdgeResult`），一次同步 Transaction 改接已有 Edge 的一端并保留 Edge ID、type、opaque data 与另一端；
+- `deleteSelectionCommand`：ID 为 `interaction.selection.delete`（`DeleteSelectionInput`、`DeleteSelectionResult`），一次同步 Transaction 删除规范目标闭包；
 - `selectAllCommand`：ID 为 `interaction.selection.select-all`，将当前 Document 中的全部 Node（`edgeIds: []`）写入 Session Selection，不产生 Kernel Commit 或 History Entry；
-- `InteractionError`：`INVALID_CONFIG`、`INVALID_MOVE`、`INVALID_CONNECTION`、`INVALID_DELETE`、`STALE_GESTURE`、`STALE_SELECTION`；
-- `interactionDiagnosticEvents`：Pointer/Input rejection、Gesture cancellation 与 Command fault。
+- `interactionShortcutService` 与 `defineInteractionShortcut`（`InteractionKeyboardShortcut`、`InteractionShortcutBinding`、`InteractionShortcutRegistration`、`InteractionShortcutService`）：统一注册与调度无输入 typed Command 快捷键；
+- `nodePlacementService`（`NodeMaterializationInput`、`NodeMaterializer`、`NodePlacement`、`NodePlacementResult`、`NodePlacementService`）：单次点击空白画布放置 Node；
+- `connectionFeedbackService`（`ConnectionFeedbackService`）：订阅连接/改接预览与拒绝快照；
+- `gridSnapService`（`GridSnap`、`GridSnapService`）：读取、订阅与动态更新拖动网格吸附策略；
+- `interactionToolService`（`InteractionTool`、`InteractionToolCancelReason`、`InteractionToolContext`、`InteractionToolRegistration`、`InteractionToolService`、`InteractionToolSnapshot`）：在单一投影权威下注册与切换互斥自定义工具（ADR-0097）；
+- `InteractionError` / `InteractionErrorCode`（共 23 个结构化错误码，见下表）；
+- `interactionDiagnosticEvents`：`pointerRejected`、`inputRejected`、`gestureCancelled`、`connectionFeedbackFault`、`connectionMaterializerFault`、`gridSnapFault`、`nodePlacementFault`、`toolFault`、`commandFault`。
 
 Shortcut consumer Plugin 可以注册不可变 physical-code + modifier alternatives 与无输入 typed Command。Interaction 统一处理 Binding 冲突、repeat、Active Gesture、capability unavailable、execution abort 与 Input Disposition；consumer 不直接订阅 Renderer。
 
-当前行为还包括 mouse-only Port-aware 与 Node-level Edge Connection：Renderer 为带 Port 定义的 Node 提供 Port Hit，为无 Port Node 提供 source/target Anchor；应用 materializer 拥有 Edge ID/type/data，Interaction 验证 source/target role 与当前 Port 定义，并只在 pointerup 提交一次 typed Command。
+当前行为还包括 mouse-only Port-aware 与 Node-level Edge Connection 及 Edge Reconnection：Renderer 为带 Port 定义的 Node 提供 Port Hit，为无 Port Node 提供 source/target Anchor，并为已选中 Edge 提供 `edge-endpoint` 改接手柄；应用 materializer 拥有新建 Edge 的 ID/type/data，Interaction 验证 source/target role、当前 Port 定义与可选 `connectionRule`，并只在 pointerup 提交一次 typed Command（`createEdgeCommand` 或 `reconnectEdgeCommand`）。
 
 Primary pointer 从空白 Canvas 拖动超过 threshold 后进入 Box Selection；Preview 只包含 World Rect，pointerup 才按当前 Kernel View 的 Node position/size 相交结果更新 Session。Shift、Control 或 Meta 与既有 Additive Modifier 语义一致，合并已有 Selection；中键和 Space Pan 优先。
 
@@ -35,23 +40,48 @@ Renderer 拥有 Focus 且没有 Active Gesture 时，logical `key` 或 physical 
 
 ## 依赖与写入方向
 
-Plugin 静态要求 Renderer、Session、Command、Kernel 与 Port Service，提供 Shortcut contribution Service 与 Node Placement Service，不公开 Active Gesture 状态。
+Plugin 静态要求 Renderer、Session、Command、Kernel 与 Port Service，提供 `connectionFeedbackService`、`interactionShortcutService`、`nodePlacementService`、`gridSnapService` 与 `interactionToolService`，不公开内部 Active Gesture 状态。
 
 ```text
 RendererService ─▶ Input / Hit / Capture / Projection
 SessionService  ◀─ Selection / Viewport
-CommandService  ◀─ Move/Create/Delete Commands ─▶ KernelService
+CommandService  ◀─ Move/Create/Reconnect/Delete Commands ─▶ KernelService
 ```
 
-Pointermove 只替换 Interaction Projection。pointerup 先清 Preview 并回到 idle，再把 Box Selection/Viewport 写入 Session，或执行一次 Move Nodes Command。Command 读取当前完整 Node，只替换 position，并用每个 Node 的 base position 拒绝竞争写。
+Pointermove 只替换 Interaction Projection。pointerup 先清 Preview 并回到 idle，再把 Box Selection/Viewport 写入 Session，或执行一次 Move/Create/Reconnect Command。`moveNodesCommand` 读取当前完整 Node，只替换 position，并用每个 Node 的 base position 拒绝竞争写。
 
 ## 生命周期与错误
 
-同一 Activation 只有一个 Gesture Pointer。额外 Pointer 与 Gesture 中的 Wheel 有稳定诊断；pointercancel、lost capture、stale Node/Viewport、Plugin unload 或依赖丢失都不会提交 Preview。复合 cleanup 停止订阅、清 Binding、释放 Capture、清状态并等待 Command Registration；并列失败以 `AggregateError` 完整暴露。依赖恢复创建全新 idle Activation。
+同一 Activation 只有一个 Gesture Pointer。额外 Pointer 与 Gesture 中的 Wheel 有稳定诊断；pointercancel、lost capture、stale Node/Viewport、Plugin unload 或依赖丢失都不会提交 Preview。复合 cleanup 停止订阅、清 Binding、释放 Capture、撤回活跃自定义工具、清状态并等待 Command Registration；并列失败以 `AggregateError` 完整暴露。依赖恢复创建全新 idle Activation。
 
-## 非目标与验证
+| Code                                                                     | 触发场景                                                              |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `INVALID_CONFIG`                                                         | `InteractionConfig` 字段未知或阈值、缩放、规则、materializer/吸附非法 |
+| `INVALID_MOVE` / `INVALID_CONNECTION` / `INVALID_DELETE`                 | Move、Create/Reconnect Edge 或 Delete Selection Command 输入结构非法  |
+| `CONNECTION_REJECTED` / `INVALID_CONNECTION_DECISION`                    | 同步 `connectionRule` 拒绝连线或返回非法决策对象                      |
+| `CONNECTION_FEEDBACK_DISPOSED`                                           | 在 Activation 结束后读取或订阅旧 `connectionFeedbackService`          |
+| `INVALID_SHORTCUT` / `SHORTCUT_ALREADY_REGISTERED` / `SHORTCUT_DISPOSED` | 快捷键定义非法、组合冲突或在 Activation 结束后注册                    |
+| `INVALID_NODE_PLACEMENT` / `PLACEMENT_BUSY` / `PLACEMENT_DISPOSED`       | 放置 materializer 非法、存在活动手势冲突或 Activation 已结束          |
+| `INVALID_GRID_SNAP` / `GRID_SNAP_DISPOSED`                               | `gridSnapService.set()` 参数非法或在 Activation 结束后访问服务        |
+| `INVALID_TOOL` / `RESERVED_TOOL_ID` / `TOOL_ALREADY_REGISTERED`          | 工具定义非法、尝试注册保留 ID `'select'` 或重复注册同 ID 工具         |
+| `TOOL_NOT_FOUND` / `TOOL_INACTIVE` / `TOOL_DISPOSED`                     | 切换未知工具、非活跃工具调用上下文或工具注册/Activation 已释放        |
+| `STALE_GESTURE` / `STALE_SELECTION`                                      | 提交时 Node/Edge 起点或 Selection 证据已被竞争 Commit 替换            |
 
-当前不包含 self-loop、业务 validation、容量/类型规则、Edge/Port 框选、lasso、Backspace、Clipboard、确认弹窗、soft delete、snapping、pinch/touch tool、HTML overlay、文本编辑、协作 presence、产品 UI 或通用 Tool Registry。成功行为由真实 Chromium 中的完整 Runtime + SVG seam 验证。
+## 网格吸附（`gridSnapService`）
+
+`GridSnap` 为 `{ readonly enabled: false } | { readonly enabled: true; readonly step: number }`（启用时 `step` 必须是有限正数，禁用时不得携带 `step`）。可通过 `InteractionConfig.gridSnap` 提供初始值（默认关闭），或在 Activation 期间通过 `gridSnapService.set(next)`、`getSnapshot()` 与 `subscribe(listener)` 动态切换和订阅。
+
+节点拖动开始时捕获当前 `GridSnap` 快照：启用时将拖动锚点 Node 的候选世界坐标对齐到 `step` 的整数倍，并把同一吸附位移应用到所有随动选中 Node，保持多选相对间距。非法配置抛出 `INVALID_GRID_SNAP`，Activation 结束后访问抛出 `GRID_SNAP_DISPOSED`，订阅回调抛错经 `interactionDiagnosticEvents.gridSnapFault` 上报。
+
+## 可扩展 Interaction Tool Host（`interactionToolService`，ADR-0097）
+
+`interactionPlugin` 仍是每个 Renderer Activation 唯一的 `renderer.bindInteractionProjection()` 写入者与唯一的 `renderer.subscribeInput()` 消费者。内置保留工具 `'select'` 承载全部默认交互（选择、框选、拖拽、网格吸附、平移、缩放、连线、改接、删除、快捷键与单次放置）。
+
+- 外部插件通过 `interactionToolService.register(tool)` 注册自定义工具（ID 不得为空、不得占用 `'select'`、不得重复），获得可显式 `dispose()` 的 `InteractionToolRegistration`；
+- 通过 `setActiveTool(toolId)` 互斥切换当前工具，并通过 `getSnapshot(): InteractionToolSnapshot`（`{ activeToolId, toolIds }`）与 `subscribe(listener)` 观察变化；
+- `InteractionTool` 可实现 `onActivate(context)`、`onDeactivate()`、`onInput(input, context)`、`decideDisposition(input)` 与 `onCancel(reason)`（`reason` 为 `'switch' | 'escape' | 'reset' | 'dispose'`）；
+- `InteractionToolContext` 在活跃周期内提供 `kernel`、`session`、`commands`、`ports`、`diagnostics` 及受中介的 `setProjection(projection | null)`、`capturePointer`、`releasePointer`、`hitTest`、`focus`（支持写入 `TransientPathOverlayProjection` 等语义投影）；
+- 工具切换、`Escape`、Document `reset`（包括 `establishHistoryBaselineCommand`）或释放时，宿主同步撤销旧上下文、清空投影、自动释放该工具捕获的全部指针、调用取消/失活回调并回退到 `'select'`；旧周期或失活上下文的写入抛出 `TOOL_INACTIVE`，已释放注册或 Activation 抛出 `TOOL_DISPOSED`。`onInput`、`decideDisposition` 与订阅回调异常由宿主捕获并经 `interactionDiagnosticEvents.toolFault` 上报，而 `onActivate`、`onCancel`、`onDeactivate` 生命周期钩子的异常会同步向调用方抛出（清理并列失败时聚合为 `AggregateError`）。
 
 ## 单次 Node Placement
 
@@ -66,3 +96,7 @@ Interaction 统一路由放置与普通手势。primary 点击在空白处开始
 直接执行 Create Edge / Reconnect Edge Command 也会按最新状态调用规则，即使没有配置鼠标 materializer。拒绝时 Promise 以 `CONNECTION_REJECTED` 失败，details 包含 `reasonCode` 与 `reasonMessage`。无效结果产生 `INVALID_CONNECTION_DECISION`；回调抛出的异常保留身份。Import、Paste、Duplicate、History 和直接 Transaction 沿用各自契约。
 
 通过 `connectionFeedbackService` 的 `getSnapshot()` 和 `subscribe(listener)` 读取 idle、preview 或 rejected。图或 Port 变化会刷新静止指针的候选。以纯文本展示 invalid 或 rejected 的 reason.message。订阅不立即调用；Activation 结束后重新获取服务。
+
+## 非目标与验证
+
+当前不包含 self-loop（内置结构约束拒绝自环；业务连线规则由应用通过 `connectionRule` 注入）、Edge/Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 组合实现）、对象/辅助线对齐吸附、Backspace 删除、Clipboard、确认弹窗、soft delete、pinch/touch 工具、HTML overlay、内置文本编辑、协作 presence 或产品 UI。成功行为由真实 Chromium 中的完整 Runtime + SVG seam 与 package 单元测试验证。

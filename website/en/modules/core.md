@@ -13,7 +13,7 @@ This name identifies the current source module boundary; it does not mean the pa
 
 ## The problem it solves
 
-An application should not need to memorize the entire package dependency graph before creating a Canvas Runtime. `@nodebraid/core` provides a stable entry point from which an application can access the Basic Canvas Composition, Kernel, Session, Command, History, Interaction, Layout, Renderer contract, Diagnostics, and Plugin Host API in one module.
+An application should not need to memorize the entire package dependency graph before creating a Canvas Runtime. `@nodebraid/core` provides a stable entry point from which an application can access the Basic Canvas Composition, Kernel, Document, Port, Session, Command, Node Editing, History, Interaction, Duplicate Selection, Clipboard, Layout, Renderer contract, Diagnostics, and Plugin Host API in one module.
 
 It is a facade, not another Runtime. The re-exported values, types, errors, and lifecycle implementations remain owned by their respective narrow packages.
 
@@ -33,12 +33,12 @@ If you are building an internal NodeBraid package or need only one narrow low-le
 - the pure graph model, Transactions, Canvas View, Canvas Query, and Change Set from `@nodebraid/kernel`;
 - complete Document text and application Data Codecs from `@nodebraid/document`;
 - pure in-memory selected-Node subgraph values from `@nodebraid/canvas-fragment`;
-- immutable Session values from `@nodebraid/session-api`;
+- immutable Session values and pure geometry/Viewport helpers from `@nodebraid/session-api`;
 - backend-neutral Renderer contracts from `@nodebraid/renderer-api`;
-- backend-neutral Interaction Projection values from `@nodebraid/interaction-api`;
+- backend-neutral Interaction Projection and connection-feedback values from `@nodebraid/interaction-api`;
 - Port definition/Snapshot values from `@nodebraid/port-api` and the `@nodebraid/plugin-port` Runtime;
 - the NodeBraid-owned Plugin Host API from `@nodebraid/runtime-cordis`;
-- the Kernel, Port, Command, Node Editing, Session, Renderer, Interaction, Duplicate Selection, Clipboard, and History Runtime Plugins;
+- the Kernel, Port, Command, Node Editing (Node/Edge data editing), Session, Renderer, Interaction (reconnection, connection rules/feedback, one-shot placement, shortcuts, grid snap, and extensible Tool Host), Duplicate Selection, Clipboard, and History (bounded stack, coalescing, and `historyGroupService`) Runtime Plugins;
 - the backend-neutral Basic Canvas Composition from `@nodebraid/preset-basic`;
 - the generic Layout API and Layout Runtime Plugin.
 
@@ -51,7 +51,7 @@ Application
     │
     ▼
 @nodebraid/core (facade)
-    ├── Diagnostics / Kernel / Session / Interaction / Renderer contracts
+    ├── Diagnostics / Kernel / Document / Fragment / Port / Session / Interaction / Renderer contracts
     ├── Plugin Host
     ├── official Runtime Plugins
     ├── Basic Canvas Composition
@@ -66,19 +66,23 @@ Advanced consumers can bypass the facade and depend directly on `@nodebraid/kern
 
 The package has one public subpath: `@nodebraid/core`. Representative public entry points include:
 
-| Capability  | Representative entry points                                                                                                               |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin Host | `createPluginHost`, `definePlugin`, `defineService`                                                                                       |
-| Kernel      | `createCanvasKernel`, `kernelPlugin`, `kernelService`                                                                                     |
-| Command     | `defineCommand`, `commandPlugin`, `commandService`                                                                                        |
-| Session     | `sessionPlugin`, `sessionService`                                                                                                         |
-| History     | `historyPlugin`, `historyService`, `undoCommand`, `redoCommand`, `establishHistoryBaselineCommand`                                        |
-| Layout      | `createLayoutInput`, `defineLayoutEngine`, `createLayoutPlugin`, `LayoutError`                                                            |
-| Renderer    | `createRendererPlugin`, `rendererService`, `RendererError`                                                                                |
-| Interaction | `interactionPlugin`, `moveNodesCommand`, `createEdgeCommand`, `deleteSelectionCommand`, `selectAllCommand`, `interactionDiagnosticEvents` |
-| Clipboard   | `captureCanvasFragment`, `createClipboardPlugin`, `copySelectionToClipboardCommand`, `pasteClipboardCommand`                              |
-| Composition | `createBasicCanvasPlugin`, `BasicCanvasPluginOptions`                                                                                     |
-| Diagnostics | `NodeBraidError`, `diagnosticEvents`, `describeError`                                                                                     |
+| Capability   | Representative entry points                                                                                                                                                                                                                                                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin Host  | `createPluginHost`, `definePlugin`, `defineService`                                                                                                                                                                                                                                                                                                |
+| Kernel       | `createCanvasKernel`, `kernelPlugin`, `kernelService`, `nodeId`, `edgeId`                                                                                                                                                                                                                                                                          |
+| Document     | `serializeCanvasDocument`, `deserializeCanvasDocument`, `CanvasDocumentError`                                                                                                                                                                                                                                                                      |
+| Port         | `portPlugin`, `portService`, `createPortContributionPlugin`, `getNodePortSnapshot`, `getPortDefinition`, `hasPortDefinitions`, `isConnectionTargetDefined`                                                                                                                                                                                         |
+| Command      | `defineCommand`, `commandPlugin`, `commandService`                                                                                                                                                                                                                                                                                                 |
+| Node Editing | `nodeEditingPlugin`, `createNodeCommand`, `updateNodeDataCommand`, `updateEdgeDataCommand`, `NodeEditingError`                                                                                                                                                                                                                                     |
+| Session      | `sessionPlugin`, `sessionService`, `worldToScreen`, `screenToWorld`, `getVisibleWorldRect`, `getNodesBounds`, `zoomViewportAtPoint`, `zoomViewportAtCenter`, `centerViewportOnPoint`, `fitViewportToRect`, `fitViewport`, `createWorldRect`                                                                                                        |
+| History      | `historyPlugin`, `historyService`, `historyGroupService`, `undoCommand`, `redoCommand`, `establishHistoryBaselineCommand`, `HistoryConfig`                                                                                                                                                                                                         |
+| Layout       | `createLayoutInput`, `defineLayoutEngine`, `createLayoutPlugin`, `LayoutError`                                                                                                                                                                                                                                                                     |
+| Renderer     | `createRendererPlugin`, `rendererService`, `RendererError`                                                                                                                                                                                                                                                                                         |
+| Interaction  | `interactionPlugin`, `moveNodesCommand`, `createEdgeCommand`, `reconnectEdgeCommand`, `deleteSelectionCommand`, `selectAllCommand`, `connectionFeedbackService`, `gridSnapService`, `nodePlacementService`, `interactionShortcutService`, `defineInteractionShortcut`, `interactionToolService`, `InteractionError`, `interactionDiagnosticEvents` |
+| Duplicate    | `createDuplicateSelectionPlugin`, `createDuplicateSelectionShortcutPlugin`, `duplicateSelectionCommand`, `DuplicateSelectionError`                                                                                                                                                                                                                 |
+| Clipboard    | `captureCanvasFragment`, `materializeCanvasFragment`, `createClipboardPlugin`, `createClipboardShortcutPlugin`, `copySelectionToClipboardCommand`, `pasteClipboardCommand`                                                                                                                                                                         |
+| Composition  | `createBasicCanvasPlugin`, `BasicCanvasPluginOptions`                                                                                                                                                                                                                                                                                              |
+| Diagnostics  | `NodeBraidError`, `diagnosticEvents`, `describeError`                                                                                                                                                                                                                                                                                              |
 
 The complete export surface is the facade source's explicit `export *` declarations for public packages. There are no additional hidden subpaths.
 
