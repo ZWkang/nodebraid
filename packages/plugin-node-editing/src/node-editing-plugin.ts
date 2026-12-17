@@ -1,13 +1,21 @@
-import { nodeId } from '@nodebraid/kernel';
+import { edgeId, nodeId } from '@nodebraid/kernel';
 import { commandService, defineCommand } from '@nodebraid/plugin-command';
 import { kernelService } from '@nodebraid/plugin-kernel';
 import { definePlugin } from '@nodebraid/runtime-cordis';
 
-import type { CreateNodeInput, CreateNodeResult, UpdateNodeDataInput, UpdateNodeDataResult } from './contracts';
+import type {
+  CreateNodeInput,
+  CreateNodeResult,
+  UpdateEdgeDataInput,
+  UpdateEdgeDataResult,
+  UpdateNodeDataInput,
+  UpdateNodeDataResult,
+} from './contracts';
 import { NodeEditingError } from './node-editing-error';
 
 export const createNodeCommand = defineCommand<CreateNodeInput, CreateNodeResult>('node.create');
 export const updateNodeDataCommand = defineCommand<UpdateNodeDataInput, UpdateNodeDataResult>('node.data.update');
+export const updateEdgeDataCommand = defineCommand<UpdateEdgeDataInput, UpdateEdgeDataResult>('edge.data.update');
 
 export const nodeEditingPlugin = definePlugin({
   name: '@nodebraid/plugin-node-editing',
@@ -54,6 +62,33 @@ export const nodeEditingPlugin = definePlugin({
       );
     });
     context.own(() => update.dispose());
+    const updateEdge = commands.register(updateEdgeDataCommand, (input, execution) => {
+      execution.signal.throwIfAborted();
+      assertInput(input);
+      const expectedEdge = input.expectedEdge;
+      assertInput(expectedEdge);
+      const id = expectedEdge.id;
+      if (typeof id !== 'string' || id.length === 0) {
+        throw new NodeEditingError('INVALID_INPUT', 'Edge data editing requires a source Edge with an ID.');
+      }
+      const data = input.data;
+      execution.signal.throwIfAborted();
+      return kernel.transact(
+        (transaction) => {
+          const current = transaction.query.getEdge(edgeId(id));
+          if (current !== expectedEdge) {
+            throw new NodeEditingError(
+              'STALE_EDGE',
+              'The Edge changed since editing began. Reload it before applying the draft.',
+              { edgeId: id },
+            );
+          }
+          transaction.edges.replace(current.id, { ...current, data });
+        },
+        { origin: 'node-editing', commandId: execution.commandId },
+      );
+    });
+    context.own(() => updateEdge.dispose());
   },
 });
 

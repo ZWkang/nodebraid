@@ -17,6 +17,7 @@ import {
 } from '@nodebraid/plugin-interaction';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { createLayoutPlugin, type LayoutCommandInput, type LayoutCommandResult } from '@nodebraid/plugin-layout';
+import { nodeEditingPlugin, updateEdgeDataCommand } from '@nodebraid/plugin-node-editing';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
 import { sessionPlugin } from '@nodebraid/plugin-session';
@@ -368,6 +369,40 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
             'reconnect',
           ),
         );
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'updateEdgeDataCommand',
+    async (t) => {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let commands!: CommandService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(commandPlugin),
+        host.install(nodeEditingPlugin),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService },
+            setup({ services }) {
+              kernel = services.kernel;
+              commands = services.commands;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+          tx.edges.add(edge());
+        });
+        const expectedEdge = kernel.read().query.getEdge(ab)!;
+        await commands.execute(updateEdgeDataCommand, t({ expectedEdge, data: { label: 'updated' } }, 'edgeData'));
       } finally {
         await host.dispose();
       }

@@ -16,4 +16,5 @@ const packageName = '@nodebraid/plugin-node-editing';
 const entry = await import(packageName);
 assert.equal(entry.createNodeCommand.id, 'node.create');
 assert.equal(entry.updateNodeDataCommand.id, 'node.data.update');
+assert.equal(entry.updateEdgeDataCommand.id, 'edge.data.update');
 assert.ok(entry.nodeEditingPlugin);
