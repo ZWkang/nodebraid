@@ -142,11 +142,13 @@ export const historyPlugin = definePlugin({
     };
 
     const publishSnapshot = (): void => {
+      if (disposed) return;
       const canUndo = undoEntries.length > 0;
       const canRedo = redoEntries.length > 0;
       if (snapshot.canUndo === canUndo && snapshot.canRedo === canRedo) return;
       snapshot = createSnapshot(canUndo, canRedo);
       for (const listener of Array.from(listeners)) {
+        if (disposed) return;
         try {
           listener();
         } catch (error) {
@@ -261,32 +263,34 @@ export const historyPlugin = definePlugin({
       }
 
       const groupDepthBefore = activeGroupDepth;
-      const nextTimestamp = readTimestamp(changeSet);
-      if (disposed) return;
-      const previousTop = undoEntries.at(-1);
-      const previousCoalesce = previousTop?.coalesce;
+      let nextTimestamp: number | undefined;
+      let previousTop: HistoryEntry | undefined;
       let coalesce = false;
-      if (
-        activeGroupDepth === groupDepthBefore &&
-        config.shouldCoalesce !== undefined &&
-        previousTop !== undefined &&
-        previousCoalesce !== undefined &&
-        nextTimestamp !== undefined
-      ) {
-        const coalesceContext: HistoryCoalesceContext = Object.freeze({
-          previous: previousCoalesce.lastChangeSet,
-          next: changeSet,
-          previousTimestamp: previousCoalesce.lastTimestamp,
-          nextTimestamp,
-          elapsedMs: nextTimestamp - previousCoalesce.lastTimestamp,
-        });
-        evaluatingCoalesce = true;
-        try {
-          coalesce = evaluateShouldCoalesce(config.shouldCoalesce, coalesceContext);
-        } finally {
-          evaluatingCoalesce = false;
-        }
+      evaluatingCoalesce = true;
+      try {
+        nextTimestamp = readTimestamp(changeSet);
         if (disposed) return;
+        previousTop = undoEntries.at(-1);
+        const previousCoalesce = previousTop?.coalesce;
+        if (
+          activeGroupDepth === groupDepthBefore &&
+          config.shouldCoalesce !== undefined &&
+          previousTop !== undefined &&
+          previousCoalesce !== undefined &&
+          nextTimestamp !== undefined
+        ) {
+          const coalesceContext: HistoryCoalesceContext = Object.freeze({
+            previous: previousCoalesce.lastChangeSet,
+            next: changeSet,
+            previousTimestamp: previousCoalesce.lastTimestamp,
+            nextTimestamp,
+            elapsedMs: nextTimestamp - previousCoalesce.lastTimestamp,
+          });
+          coalesce = evaluateShouldCoalesce(config.shouldCoalesce, coalesceContext);
+          if (disposed) return;
+        }
+      } finally {
+        evaluatingCoalesce = false;
       }
 
       const sealedAtRevision = pendingSealRevisions.delete(changeSet.revision);

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSessionSnapshot, useKernelView } from '@nodebraid/adapter-react';
-import type { CanvasEdge } from '@nodebraid/core';
+import { describeError, type CanvasEdge } from '@nodebraid/core';
 import { Button } from './ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { applyEdgeLabel } from '../example-runtime/edge-label';
@@ -14,6 +14,7 @@ export function EdgeLabelEditor({ runtime, lang }: { runtime: ExampleRuntime; la
     selection.edgeIds.length === 1 && !selection.nodeIds.length ? view.query.getEdge(selection.edgeIds[0]!) : undefined;
   const [draft, setDraft] = useState<{ source: CanvasEdge; label: string }>();
   const [failure, setFailure] = useState<string>();
+  const [applying, setApplying] = useState(false);
   const current = draft?.source ?? edge;
   if (!current) return null;
   const original = acceptExampleData(current.data)?.label ?? '';
@@ -22,13 +23,18 @@ export function EdgeLabelEditor({ runtime, lang }: { runtime: ExampleRuntime; la
     setDraft(undefined);
     setFailure(undefined);
   };
-  const apply = () => {
-    if (!draft) return;
+  const apply = async () => {
+    if (!draft || applying) return;
+    setApplying(true);
+    setFailure(undefined);
     try {
-      applyEdgeLabel(runtime.kernel, draft.source, draft.label);
+      await applyEdgeLabel(runtime.commands, draft.source, draft.label);
       reset();
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      const description = describeError(error);
+      setFailure('message' in description ? description.message : JSON.stringify(description));
+    } finally {
+      setApplying(false);
     }
   };
   const switched = !!draft && draft.source.id !== edge?.id;
@@ -43,16 +49,17 @@ export function EdgeLabelEditor({ runtime, lang }: { runtime: ExampleRuntime; la
           <input
             aria-label={lang === 'zh' ? '连线标签' : 'Edge label'}
             value={label}
+            disabled={applying}
             onChange={(e) => {
               if (e.target.value === original) reset();
               else setDraft({ source: current, label: e.target.value });
             }}
           />
         </label>
-        <Button disabled={!draft} onClick={apply}>
+        <Button disabled={!draft || applying} onClick={() => void apply()}>
           {lang === 'zh' ? '应用标签' : 'Apply label'}
         </Button>
-        <Button disabled={!draft} variant="outline" onClick={reset}>
+        <Button disabled={!draft || applying} variant="outline" onClick={reset}>
           {lang === 'zh' ? '取消标签编辑' : 'Cancel label edit'}
         </Button>
         {switched && (

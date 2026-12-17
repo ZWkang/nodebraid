@@ -26,19 +26,20 @@ This module is not suitable for undoing Selection, Viewport, Renderer state, ext
 
 ## What it provides
 
-- `historyPlugin`: observes Kernel Commits and owns independent undo/redo entries for each Activation;
+- `historyPlugin`: observes Kernel Commits, owns independent undo/redo entries for each Activation, and accepts optional `HistoryConfig` (`maxEntries`, `shouldCoalesce`, and injectable clock `now`);
 - `historyService`: provides a stable `HistorySnapshot` and future-change subscription;
+- `historyGroupService`: provides Activation-scoped explicit grouping (`begin(): HistoryGroup`) and coalescing barriers (`seal()`);
 - `undoCommand` / `redoCommand`: take `void` as input and return the actual Replay `CanvasCommit`;
 - A new recordable Commit automatically clears redo;
-- Replay and Baseline Commits do not generate new History Entries;
+- Replay and Baseline Commits never generate new History Entries or participate in coalescing;
 - Single-flight Replay and Kernel catch-up protection;
-- `HistoryError` and subscriber-fault diagnostics.
+- `HistoryError` and subscriber/coalesce fault diagnostics.
 
 A History Entry stores only the source Commit's Change Set. `origin` and `commandId` are diagnostic metadata and do not decide whether a normal Commit is recordable.
 
 ## Dependencies and composition
 
-`historyPlugin` statically requires [`KernelService`](/en/modules/plugin-kernel) and [`CommandService`](/en/modules/plugin-command), and provides one `HistoryService`. A typical Canvas Runtime explicitly installs all three Providers:
+`historyPlugin` statically requires [`KernelService`](/en/modules/plugin-kernel) and [`CommandService`](/en/modules/plugin-command), and provides `HistoryService` and `HistoryGroupService`. A typical Canvas Runtime explicitly installs all three Providers:
 
 ```ts
 import { commandPlugin } from '@nodebraid/plugin-command';
@@ -66,12 +67,17 @@ The History Installation remains pending when either Kernel or Command Service i
 import {
   establishHistoryBaselineCommand,
   historyDiagnosticEvents,
+  historyGroupService,
   historyPlugin,
   historyService,
   redoCommand,
   undoCommand,
   HistoryError,
+  type HistoryCoalesceContext,
+  type HistoryConfig,
   type HistoryErrorCode,
+  type HistoryGroup,
+  type HistoryGroupService,
   type HistoryService,
   type HistorySnapshot,
 } from '@nodebraid/plugin-history';
@@ -87,20 +93,34 @@ Replay starts only when History has caught up with the Kernel and no other Repla
 
 Losing Kernel or Command Service ends the current Activation immediately: the old Service becomes invalid, Commands are unregistered, Kernel observers and subscribers are released, and Entry references are cleared. When the dependencies return, a new Activation establishes a fresh, empty Baseline at the Kernel revision at that moment; it does not inherit the old stacks. `host.dispose()` waits for Command registrations and other Owned Resources to finish cleanup.
 
-| Code                    | Trigger                                                     |
-| ----------------------- | ----------------------------------------------------------- |
-| `UNDO_EMPTY`            | No History Entry is currently available to undo             |
-| `REDO_EMPTY`            | No History Entry is currently available to redo             |
-| `HISTORY_BUSY`          | Another Replay or Baseline has not finished                 |
-| `HISTORY_NOT_CAUGHT_UP` | History has not yet observed the Kernel's current revision  |
-| `SERVICE_DISPOSED`      | The Activation that owned the old History Service has ended |
+| Code                    | Trigger                                                                                |
+| ----------------------- | -------------------------------------------------------------------------------------- |
+| `UNDO_EMPTY`            | No History Entry is currently available to undo                                        |
+| `REDO_EMPTY`            | No History Entry is currently available to redo                                        |
+| `HISTORY_BUSY`          | Another Replay or Baseline has not finished                                            |
+| `HISTORY_NOT_CAUGHT_UP` | History has not yet observed the Kernel's current revision                             |
+| `HISTORY_GROUP_ACTIVE`  | Undo, Redo, or Baseline Rebuild was invoked while an explicit History Group is active  |
+| `INVALID_CONFIG`        | `HistoryConfig` contains unknown fields or invalid `maxEntries`/`shouldCoalesce`/`now` |
+| `SERVICE_DISPOSED`      | The Activation that owned the old History or History Group Service has ended           |
 
-Kernel Replay errors preserve their original identity and are not wrapped as History success. Subscriber errors are reported to Host-scoped diagnostics through `nodebraid.plugin.history.subscriber.fault`; they do not block later subscribers or change the Snapshot.
+Kernel Replay errors preserve their original identity and are not wrapped as History success. Subscriber errors are reported to Host-scoped diagnostics through `nodebraid.plugin.history.subscriber.fault`; they do not block later subscribers or change the Snapshot. Errors or invalid return values from `shouldCoalesce` or `now()` report `nodebraid.plugin.history.coalesce.fault` and fall back to recording a separate History Entry.
+
+## Stack bounds, grouping, and coalescing
+
+`historyPlugin` accepts an optional `HistoryConfig` while preserving zero-argument `host.install(historyPlugin)` compatibility:
+
+- `maxEntries?: number`: positive finite safe integer (`>= 1`); when the undo stack exceeds `maxEntries`, the oldest entries are evicted FIFO;
+- `shouldCoalesce?: (context: HistoryCoalesceContext) => boolean` and optional injectable clock `now?: () => number`: decide whether consecutive recordable Commits outside an explicit group fold into the current top History Entry.
+
+Explicit grouping and coalescing barriers live on the sibling Activation-scoped `historyGroupService`, keeping `HistoryService` read-only and Session-free:
+
+- `begin(): HistoryGroup`: opens a nested, reference-counted group whose recordable Commits fold into a minimal per-entity `GraphChange[]` (using `Object.is` for opaque `data`); empty groups add no entry, net-zero folded entries are removed immediately, and `close()` is idempotent and safe after Activation disposal;
+- `seal(): void`: seals the current top entry so later commits do not automatically coalesce into it without splitting an active explicit group.
 
 ## Limitations and non-goals
 
-- Does not expose History Entries, stack depth, labels, timestamps, or a jump interface;
-- No grouping, merge window, selective undo, or branching timeline;
+- `HistoryService` does not expose internal History Entries, stack depth, labels, timestamps, or a jump interface;
+- No selective undo, branching timeline, or rollback to an old revision;
 - No History persistence, serialization, hydration, or migration across Activations;
 - No collaborative Undo, CRDT support, or remote Commit authority;
 - Does not record net-zero or failed Transactions because they produce no Canvas Commit;

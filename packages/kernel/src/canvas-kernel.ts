@@ -16,7 +16,7 @@ import { collectEntityChanges, createEntityWriter } from './entity-collection';
 import { canvasEdgesEqual, canvasNodesEqual, freezeCanvasEdge, freezeCanvasNode } from './entity-values';
 import { createCanvasQuery, GraphIndex } from './graph-index';
 import { describeGraphIssues, validateGraph } from './graph-validation';
-import type { EdgeId, NodeId } from './identifiers';
+import { edgeId, nodeId, type EdgeId, type NodeId } from './identifiers';
 import { KernelError } from './kernel-error';
 import { incrementRevision } from './revision';
 
@@ -55,6 +55,7 @@ export function createCanvasKernel(): CanvasKernel {
         kind: 'node',
         draft: draftNodes,
         touchedIds: touchedNodeIds,
+        validateId: nodeId,
         freeze: freezeCanvasNode,
         assertOpen: assertTransactionOpen,
         onAdd: (node) => draftIndex.addNode(node),
@@ -65,6 +66,7 @@ export function createCanvasKernel(): CanvasKernel {
         kind: 'edge',
         draft: draftEdges,
         touchedIds: touchedEdgeIds,
+        validateId: edgeId,
         freeze: freezeCanvasEdge,
         assertOpen: assertTransactionOpen,
         onAdd: (edge) => draftIndex.addEdge(edge),

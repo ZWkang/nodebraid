@@ -1,5 +1,5 @@
 import type { EntityWriter, GraphChange } from './contracts';
-import { KernelError } from './kernel-error';
+import { describeValueType, KernelError, throwEntityNotFound } from './kernel-error';
 import { compareIds } from './ordering';
 
 type EntityKind = GraphChange['entity'];
@@ -12,6 +12,7 @@ interface WriterOptions<Id extends string, Entity extends Identified<Id>> {
   readonly kind: EntityKind;
   readonly draft: Map<Id, Entity>;
   readonly touchedIds: Set<Id>;
+  readonly validateId: (value: Id) => Id;
   readonly freeze: (entity: Entity, id: Id) => Entity;
   readonly assertOpen: () => void;
   readonly onAdd: (entity: Entity) => void;
@@ -34,7 +35,7 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
   return Object.freeze({
     add(entity: Entity): void {
       options.assertOpen();
-      const id = entity.id;
+      const id = options.validateId(entity.id);
       if (options.draft.has(id)) {
         throw new KernelError(
           'ENTITY_ALREADY_EXISTS',
@@ -49,14 +50,17 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
       options.assertOpen();
       const before = options.draft.get(id);
       if (before === undefined) {
-        throw new KernelError(
-          'ENTITY_NOT_FOUND',
-          `${label} "${id}" does not exist.`,
-          Object.freeze({ entity: options.kind, id }),
-        );
+        throwEntityNotFound(options.kind, id);
       }
       const actualId = entity.id;
       if (actualId !== id) {
+        if (typeof actualId !== 'string') {
+          throw new KernelError(
+            'ENTITY_ID_MISMATCH',
+            `Replacement ${label} ID does not match "${id}".`,
+            Object.freeze({ entity: options.kind, id, receivedType: describeValueType(actualId) }),
+          );
+        }
         throw new KernelError(
           'ENTITY_ID_MISMATCH',
           `Replacement ${label} ID "${actualId}" does not match "${id}".`,
@@ -70,11 +74,7 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
       options.assertOpen();
       const entity = options.draft.get(id);
       if (entity === undefined) {
-        throw new KernelError(
-          'ENTITY_NOT_FOUND',
-          `${label} "${id}" does not exist.`,
-          Object.freeze({ entity: options.kind, id }),
-        );
+        throwEntityNotFound(options.kind, id);
       }
       options.draft.delete(id);
       options.onRemove(entity);

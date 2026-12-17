@@ -1,6 +1,6 @@
 import { NodeBraidError, type DiagnosticAttributes } from '@nodebraid/diagnostics';
 
-export type NodeEditingErrorCode = 'INVALID_INPUT' | 'STALE_NODE';
+export type NodeEditingErrorCode = 'INVALID_INPUT' | 'STALE_NODE' | 'STALE_EDGE';
 
 export class NodeEditingError extends NodeBraidError<'plugin.node-editing', NodeEditingErrorCode> {
   override readonly name = 'NodeEditingError';

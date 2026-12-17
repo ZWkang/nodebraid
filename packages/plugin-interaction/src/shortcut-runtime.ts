@@ -18,6 +18,7 @@ interface RunningShortcut {
 
 interface ShortcutEntry {
   readonly binding: InteractionShortcutBinding;
+  readonly commandId: string;
   readonly keys: ReadonlySet<string>;
   readonly executions: Set<RunningShortcut>;
   disposePromise?: Promise<void>;
@@ -60,9 +61,10 @@ export function createShortcutRuntime(options: {
     register<Output>(binding: InteractionShortcutBinding<Output>): InteractionShortcutRegistration {
       if (disposed) throw new InteractionError('SHORTCUT_DISPOSED', 'Interaction Shortcut Service is disposed.');
       const accepted = acceptBinding(binding);
-      const keys = new Set(
-        accepted.shortcut.modifierAlternatives.map((modifiers) => bindingKey(accepted.shortcut.code, modifiers)),
-      );
+      const keys = new Set<string>();
+      for (const modifiers of accepted.binding.shortcut.modifierAlternatives) {
+        keys.add(bindingKey(accepted.binding.shortcut.code, modifiers));
+      }
       for (const key of keys) {
         if (entriesByKey.has(key)) {
           throw new InteractionError(
@@ -72,7 +74,8 @@ export function createShortcutRuntime(options: {
         }
       }
       const entry: ShortcutEntry = {
-        binding: accepted as InteractionShortcutBinding,
+        binding: accepted.binding as InteractionShortcutBinding,
+        commandId: accepted.commandId,
         keys,
         executions: new Set(),
       };
@@ -143,7 +146,7 @@ export function createShortcutRuntime(options: {
             } else {
               options.diagnostics.reportFault(rejection, {
                 name: interactionDiagnosticEvents.commandFault,
-                attributes: { commandId: entry.binding.command.id },
+                attributes: { commandId: entry.commandId },
               });
             }
           }
@@ -170,7 +173,10 @@ export function createShortcutRuntime(options: {
   };
 }
 
-function acceptBinding<Output>(binding: InteractionShortcutBinding<Output>): InteractionShortcutBinding<Output> {
+function acceptBinding<Output>(binding: InteractionShortcutBinding<Output>): {
+  readonly binding: InteractionShortcutBinding<Output>;
+  readonly commandId: string;
+} {
   if (typeof binding !== 'object' || binding === null) {
     throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding is malformed.');
   }
@@ -178,8 +184,12 @@ function acceptBinding<Output>(binding: InteractionShortcutBinding<Output>): Int
   if (typeof command !== 'object' || command === null) {
     throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding is malformed.');
   }
+  const commandId: unknown = command.id;
+  if (typeof commandId !== 'string' || commandId.length === 0) {
+    throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding is malformed.');
+  }
   const shortcut = defineInteractionShortcut(binding.shortcut);
-  return Object.freeze({ shortcut, command });
+  return { binding: Object.freeze({ shortcut, command }), commandId };
 }
 
 function bindingKey(code: string, modifiers: KeyboardInput['modifiers']): string {

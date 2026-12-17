@@ -261,3 +261,130 @@ test('edge-scoped rules validate single-read edge targets and reject mismatched 
     await host.dispose();
   }
 });
+
+test('thenable handling reads .then once on Promises and classifies non-native Promise.prototype objects as ASYNC_RULE_UNSUPPORTED', async () => {
+  const { host, validation, faults } = await createHarness();
+  try {
+    let thenReads = 0;
+    let catchReads = 0;
+    const rejected = Promise.reject(new Error('rejected async rule'));
+    const thenKey = 'then';
+    const catchKey = 'catch';
+    Object.defineProperty(rejected, thenKey, {
+      configurable: true,
+      get() {
+        thenReads += 1;
+        if (thenReads > 1) throw new Error('second .then read');
+        return Promise.prototype.then;
+      },
+    });
+    Object.defineProperty(rejected, catchKey, {
+      configurable: true,
+      get() {
+        catchReads += 1;
+        return Promise.prototype.catch;
+      },
+    });
+
+    const promiseReg = validation.register({
+      id: 'async.promise',
+      scope: 'graph',
+      validate: (() => rejected) as unknown as Extract<ValidationRuleContribution, { scope: 'graph' }>['validate'],
+    });
+    expect([thenReads, catchReads]).toEqual([1, 0]);
+    expect(faults).toHaveLength(1);
+    expect(faults[0]?.error).toMatchObject({ domain: 'plugin.validation', code: 'ASYNC_RULE_UNSUPPORTED' });
+    promiseReg.dispose();
+
+    const nonNativePromise = Object.create(Promise.prototype);
+    const nonNativeReg = validation.register({
+      id: 'async.non-native',
+      scope: 'graph',
+      validate: (() => nonNativePromise) as unknown as Extract<
+        ValidationRuleContribution,
+        { scope: 'graph' }
+      >['validate'],
+    });
+    expect(faults).toHaveLength(2);
+    expect(faults[1]?.error).toMatchObject({ domain: 'plugin.validation', code: 'ASYNC_RULE_UNSUPPORTED' });
+    expect(validation.getSnapshot().failedRuleIds).toEqual(['async.non-native']);
+    nonNativeReg.dispose();
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('findings array capture reads .length once, bounds mutating arrays, and rejects bad Proxy lengths cleanly', async () => {
+  const { host, validation, faults } = await createHarness();
+  try {
+    let lengthReads = 0;
+    const backing: unknown[] = [undefined];
+    Object.defineProperty(backing, 0, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        backing.push({ code: 'APPENDED', severity: 'error', message: 'Must not loop forever.' });
+        return { code: 'FIRST', severity: 'warning', message: 'Captured once.' };
+      },
+    });
+    const proxyFindings = new Proxy(backing, {
+      get(target, property, receiver) {
+        if (property === 'length') lengthReads += 1;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+
+    const okReg = validation.register({
+      id: 'findings.single-length',
+      scope: 'graph',
+      validate: () => proxyFindings as unknown as readonly ValidationFinding[],
+    });
+    expect(lengthReads).toBe(1);
+    expect(validation.getSnapshot().issues.map((issue) => issue.code)).toEqual(['FIRST']);
+    expect(faults).toEqual([]);
+    okReg.dispose();
+
+    let valueOfCalls = 0;
+    const badLengths: unknown[] = [
+      1n,
+      Symbol('len'),
+      null,
+      false,
+      '',
+      '0',
+      {
+        valueOf() {
+          valueOfCalls += 1;
+          return 0;
+        },
+      },
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      0x1_0000_0000,
+    ];
+    for (let i = 0; i < badLengths.length; i += 1) {
+      const badLength = badLengths[i];
+      const badProxy = new Proxy([], {
+        get(target, property, receiver) {
+          if (property === 'length') return badLength;
+          return Reflect.get(target, property, receiver);
+        },
+      });
+      const reg = validation.register({
+        id: `findings.bad-length.${i}`,
+        scope: 'graph',
+        validate: () => badProxy as unknown as readonly ValidationFinding[],
+      });
+      expect(faults[faults.length - 1]?.error).toMatchObject({
+        domain: 'plugin.validation',
+        code: 'INVALID_FINDING',
+      });
+      reg.dispose();
+    }
+    expect(valueOfCalls).toBe(0);
+  } finally {
+    await host.dispose();
+  }
+});

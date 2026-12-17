@@ -345,6 +345,14 @@ test('ValidationSnapshot is deeply frozen, canonically sorted, and referentially
     expect(Object.isFrozen(snapshot.graphIssues)).toBeTrue();
     expect(Object.isFrozen(snapshot.nodes)).toBeTrue();
     expect(Object.isFrozen(snapshot.edges)).toBeTrue();
+    for (const nodeEntry of snapshot.nodes) {
+      expect(Object.isFrozen(nodeEntry)).toBeTrue();
+      expect(Object.isFrozen(nodeEntry.issues)).toBeTrue();
+    }
+    for (const edgeEntry of snapshot.edges) {
+      expect(Object.isFrozen(edgeEntry)).toBeTrue();
+      expect(Object.isFrozen(edgeEntry.issues)).toBeTrue();
+    }
     expect(Object.isFrozen(snapshot.failedRuleIds)).toBeTrue();
     for (const issue of snapshot.issues) {
       expect(Object.isFrozen(issue)).toBeTrue();
@@ -1006,6 +1014,77 @@ test('subscriptions handle mid-notify unsubscribe, mid-notify dispose, duplicate
     await host.dispose();
     expect(callsC).toBe(0);
     expect(faults).toEqual([]);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('re-entrant register() behind queued commit or port triggers evaluates the new rule once and reports one fault', async () => {
+  const { host, kernel, ports, validation, faults } = await createValidationHarness();
+  const n1 = nodeId('n1');
+  const n2 = nodeId('n2');
+  try {
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: n1, type: 'task', position: { x: 0, y: 0 }, data: null });
+    });
+
+    const ruleBCalls: string[] = [];
+    let commitTriggered = false;
+    validation.register({
+      id: 'rule.a.commit',
+      scope: 'node',
+      validate: () => {
+        if (!commitTriggered) {
+          commitTriggered = true;
+          kernel.transact((tx) => {
+            tx.nodes.add({ id: n2, type: 'task', position: { x: 100, y: 0 }, data: null });
+          });
+          validation.register({
+            id: 'rule.b.after-commit',
+            scope: 'node',
+            validate: ({ node }) => {
+              ruleBCalls.push(node.id);
+              if (node.id === n1) throw new Error('single fault expected');
+              return [];
+            },
+          });
+        }
+        return [];
+      },
+    });
+
+    expect(ruleBCalls).toEqual([n1, n2]);
+    expect(faults).toHaveLength(1);
+    expect(faults[0]?.event).toMatchObject({
+      name: validationDiagnosticEvents.ruleFault,
+      attributes: { ruleId: 'rule.b.after-commit', scope: 'node', nodeId: n1 },
+    });
+    expect(validation.getSnapshot().failedRuleIds).toEqual(['rule.b.after-commit']);
+
+    const ruleCCalls: string[] = [];
+    let portTriggered = false;
+    validation.register({
+      id: 'rule.a.ports',
+      scope: 'graph',
+      validate: () => {
+        if (!portTriggered) {
+          portTriggered = true;
+          ports.register({ id: 'p.reentrant', definePorts: () => [{ id: 'out', role: 'source' }] });
+          validation.register({
+            id: 'rule.c.after-ports',
+            scope: 'node',
+            validate: ({ node }) => {
+              ruleCCalls.push(node.id);
+              return [];
+            },
+          });
+        }
+        return [];
+      },
+    });
+
+    expect(ruleCCalls).toEqual([n1, n2]);
+    expect(faults).toHaveLength(2);
   } finally {
     await host.dispose();
   }

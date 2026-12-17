@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   NodeBraidError,
+  NodeEditingError,
   KernelError,
   RendererError,
   centerViewportOnPoint,
@@ -13,6 +14,7 @@ import {
   createCanvasKernel,
   createDuplicateSelectionPlugin,
   createDuplicateSelectionShortcutPlugin,
+  createNodeCommand,
   createRendererPlugin,
   createPluginHost,
   createPortContributionPlugin,
@@ -36,8 +38,10 @@ import {
   historyService,
   interactionDiagnosticEvents,
   interactionPlugin,
+  interactionToolService,
   kernelPlugin,
   kernelService,
+  nodeEditingPlugin,
   nodeId,
   moveNodesCommand,
   portPlugin,
@@ -57,13 +61,22 @@ import {
   type CommandService,
   redoCommand,
   undoCommand,
+  updateEdgeDataCommand,
+  updateNodeDataCommand,
   type FitViewportOptions,
   type KernelService,
   type PluginInstallation,
   type InteractionProjection,
+  type InteractionTool,
+  type InteractionToolContext,
+  type InteractionToolRegistration,
+  type InteractionToolSnapshot,
   type ScreenPoint,
   type SessionService,
+  type TransientPathOverlayProjection,
   type PortDefinition,
+  type UpdateEdgeDataInput,
+  type UpdateEdgeDataResult,
   type ValidationSnapshot,
   type WorldRect,
   type ZoomLimits,
@@ -275,9 +288,27 @@ describe('@nodebraid/core', () => {
       baseViewport: { x: 0, y: 0, zoom: 1 },
       viewport: { x: 20, y: 30, zoom: 1 },
     };
+    const overlay: TransientPathOverlayProjection = {
+      type: 'transient-overlay',
+      paths: [{ kind: 'lasso', closed: true, points: [{ x: 0, y: 0 }] }],
+    };
+    const verifyTool = (
+      tool: InteractionTool,
+      ctx: InteractionToolContext,
+      reg: InteractionToolRegistration,
+      snap: InteractionToolSnapshot,
+    ) => {
+      void tool;
+      void ctx;
+      void reg;
+      void snap;
+    };
 
     void projection; // The exported value type is checked by typecheck.
+    void overlay;
+    void verifyTool;
     expect(interactionPlugin).toBeDefined();
+    expect(interactionToolService).toBeDefined();
     expect(moveNodesCommand.id).toBe('interaction.nodes.move');
     expect(interactionDiagnosticEvents.inputRejected).toBe('nodebraid.plugin.interaction.input.rejected');
   });
@@ -331,6 +362,29 @@ describe('@nodebraid/core', () => {
     expect(historyService).toBeDefined();
     expect(undoCommand.id).toBe('history.undo');
     expect(redoCommand.id).toBe('history.redo');
+  });
+
+  test('publishes Node and Edge data editing seams through the public facade', () => {
+    const input: UpdateEdgeDataInput = {
+      expectedEdge: {
+        id: edgeId('edge-1'),
+        type: 'flow',
+        source: { nodeId: nodeId('a') },
+        target: { nodeId: nodeId('b') },
+        data: null,
+      },
+      data: { label: 'next' },
+    };
+    const result: UpdateEdgeDataResult = null;
+    void input;
+    void result; // The exported value types are checked by typecheck.
+    const error = new NodeEditingError('STALE_EDGE', 'Edge is stale.', { edgeId: 'edge-1' });
+    expect(error).toBeInstanceOf(NodeBraidError);
+    expect(error.code).toBe('STALE_EDGE');
+    expect(nodeEditingPlugin).toBeDefined();
+    expect(createNodeCommand.id).toBe('node.create');
+    expect(updateNodeDataCommand.id).toBe('node.data.update');
+    expect(updateEdgeDataCommand.id).toBe('edge.data.update');
   });
 
   test('publishes pure geometry and Viewport helpers without re-export collisions', () => {

@@ -31,10 +31,15 @@ export function materializeCanvasFragment(
   );
   const nodeIds = new Map(nodeMappings.map((mapping) => [mapping.sourceId, mapping.materializedId]));
   const edgeIds = new Map(edgeMappings.map((mapping) => [mapping.sourceId, mapping.materializedId]));
+  const materializedNodeIds = new Set(nodeIds.values());
   const nodes = fragment.nodes
     .map((node): CanvasNode => {
       const id = requireMappedId(nodeIds, node.id, 'Node');
-      const parentId = node.parentId === undefined ? undefined : (nodeIds.get(node.parentId) ?? node.parentId);
+      const mappedParentId = node.parentId === undefined ? undefined : nodeIds.get(node.parentId);
+      if (node.parentId !== undefined && mappedParentId === undefined && materializedNodeIds.has(node.parentId)) {
+        throwInvalid('Canvas Fragment materialized Node ID cannot collide with an external parent ID.');
+      }
+      const parentId = mappedParentId ?? node.parentId;
       return Object.freeze({
         id,
         type: node.type,

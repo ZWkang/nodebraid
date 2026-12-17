@@ -298,6 +298,47 @@ test('Paste rejects occupied materialized Node and Edge IDs atomically', async (
   await edgeConflictHarness.host.dispose();
 });
 
+test('Paste rejects a materialized Node ID that collides with an external parent ID without committing', async () => {
+  const child = nodeId('ext-child');
+  const sibling = nodeId('ext-sibling');
+  const missingExternalParent = nodeId('missing-external-parent');
+  const childCopy = nodeId('ext-child-copy');
+  const fragment = {
+    type: 'nodebraid.canvas-fragment' as const,
+    nodes: [
+      { id: child, type: 'task', position: { x: 0, y: 0 }, parentId: missingExternalParent, data: null },
+      { id: sibling, type: 'task', position: { x: 20, y: 20 }, data: null },
+    ],
+    edges: [],
+    selection: { nodeIds: [child, sibling], edgeIds: [] },
+  };
+  const harness = await createHarness({
+    transport: { readText: async () => 'external-parent-collision', writeText: async () => undefined },
+    codec: { encode: () => '', decode: () => fragment },
+    materializeIds: () => ({
+      nodes: [
+        { sourceId: child, materializedId: childCopy },
+        { sourceId: sibling, materializedId: missingExternalParent },
+      ],
+      edges: [],
+    }),
+  });
+  const revision = harness.kernel.read().snapshot.revision;
+
+  try {
+    await expect(harness.commands.execute(pasteClipboardCommand, undefined)).rejects.toMatchObject({
+      domain: 'plugin.clipboard',
+      code: 'INVALID_MATERIALIZATION',
+      cause: expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_MATERIALIZATION' }),
+    });
+    expect(harness.kernel.read().snapshot.revision).toBe(revision);
+    expect(harness.kernel.read().query.getNode(childCopy)).toBeUndefined();
+    expect(harness.kernel.read().query.getNode(missingExternalParent)).toBeUndefined();
+  } finally {
+    await harness.host.dispose();
+  }
+});
+
 async function createHarness(options: CreateClipboardPluginOptions): Promise<{
   readonly host: ReturnType<typeof createPluginHost>;
   readonly commands: CommandService;

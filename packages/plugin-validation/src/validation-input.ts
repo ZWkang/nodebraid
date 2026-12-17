@@ -53,7 +53,11 @@ export function acceptRuleFindings(
 ): readonly ValidationIssue[] {
   if (isThenable(received)) {
     if (received instanceof Promise) {
-      void received.catch(() => undefined);
+      try {
+        void Promise.prototype.then.call(received, undefined, () => undefined);
+      } catch {
+        // Non-native Promise.prototype objects cannot be assimilated via Promise.prototype.then.
+      }
     }
     throw new ValidationError('ASYNC_RULE_UNSUPPORTED', 'Validation rules must execute synchronously.', {
       ruleId,
@@ -66,8 +70,15 @@ export function acceptRuleFindings(
       scope: targetScope.scope,
     });
   }
+  const length: unknown = received.length;
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
+    throw new ValidationError('INVALID_FINDING', 'Validation rule must return a valid array of findings.', {
+      ruleId,
+      scope: targetScope.scope,
+    });
+  }
   const issues: ValidationIssue[] = [];
-  for (let index = 0; index < received.length; index += 1) {
+  for (let index = 0; index < length; index += 1) {
     issues.push(acceptFinding(received[index], ruleId, targetScope));
   }
   return Object.freeze(issues);

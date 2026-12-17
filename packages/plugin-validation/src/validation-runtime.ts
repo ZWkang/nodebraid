@@ -38,6 +38,7 @@ interface NodeRuleEntry {
   readonly scope: 'node';
   readonly contribution: NodeValidationRuleContribution;
   readonly cache: Map<NodeId, EvaluationResult>;
+  evaluated: boolean;
   disposed: boolean;
 }
 
@@ -45,6 +46,7 @@ interface EdgeRuleEntry {
   readonly scope: 'edge';
   readonly contribution: EdgeValidationRuleContribution;
   readonly cache: Map<EdgeId, EvaluationResult>;
+  evaluated: boolean;
   disposed: boolean;
 }
 
@@ -52,6 +54,7 @@ interface GraphRuleEntry {
   readonly scope: 'graph';
   readonly contribution: GraphValidationRuleContribution;
   result: EvaluationResult | undefined;
+  evaluated: boolean;
   disposed: boolean;
 }
 
@@ -113,6 +116,7 @@ export function createValidationRuntime(
 
   const clearCaches = (): void => {
     for (const entry of entries.values()) {
+      entry.evaluated = false;
       if (entry.scope === 'graph') entry.result = undefined;
       else entry.cache.clear();
     }
@@ -187,6 +191,7 @@ export function createValidationRuntime(
     portsByNode: ReadonlyMap<NodeId, readonly PortDefinition[]>,
   ): void => {
     if (disposed || entry.disposed) return;
+    entry.evaluated = true;
     if (entry.scope === 'node') {
       entry.cache.clear();
       for (const node of view.snapshot.nodes) {
@@ -360,6 +365,8 @@ export function createValidationRuntime(
     evaluatedPorts = nextPorts;
     portResolutionFailed = false;
 
+    if (entries.size === 0) return true;
+
     if (!canIncremental) {
       evaluateAllFull(commit.after, nextPorts);
       return true;
@@ -393,7 +400,7 @@ export function createValidationRuntime(
 
     for (const entry of sortedEntries()) {
       if (disposed) return false;
-      if (entry.disposed) continue;
+      if (entry.disposed || !entry.evaluated) continue;
       if (entry.scope === 'node') {
         for (const id of removedNodeIds) entry.cache.delete(id);
         for (const id of sortedAffectedNodes) {
@@ -442,7 +449,7 @@ export function createValidationRuntime(
 
   const applyRuleAdded = (entry: RuleEntry): boolean => {
     if (entry.disposed) return false;
-    if (portResolutionFailed || evaluatedPorts === undefined) return true;
+    if (portResolutionFailed || evaluatedPorts === undefined || entry.evaluated) return true;
     const portsByNode = createPortLookup(evaluatedPorts);
     evaluateEntryFull(entry, evaluatedView, evaluatedPorts, portsByNode);
     return true;
@@ -503,10 +510,10 @@ export function createValidationRuntime(
       }
       const entry: RuleEntry =
         contribution.scope === 'node'
-          ? { scope: 'node', contribution, cache: new Map(), disposed: false }
+          ? { scope: 'node', contribution, cache: new Map(), evaluated: false, disposed: false }
           : contribution.scope === 'edge'
-            ? { scope: 'edge', contribution, cache: new Map(), disposed: false }
-            : { scope: 'graph', contribution, result: undefined, disposed: false };
+            ? { scope: 'edge', contribution, cache: new Map(), evaluated: false, disposed: false }
+            : { scope: 'graph', contribution, result: undefined, evaluated: false, disposed: false };
       entries.set(contribution.id, entry);
       ruleGeneration += 1;
       enqueue({ kind: 'rule-added', entry });
