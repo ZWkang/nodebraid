@@ -122,8 +122,8 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         name: '@nodebraid/session-api',
         slug: 'session-api',
         summary: {
-          zh: 'Selection、Viewport 与 Session Snapshot 值契约。',
-          en: 'Selection, Viewport, and Session Snapshot value contracts.',
+          zh: 'Selection、Viewport、Session Snapshot 值契约与纯几何/Viewport 辅助函数。',
+          en: 'Selection, Viewport, and Session Snapshot value contracts plus pure geometry/Viewport helpers.',
         },
       },
       {
@@ -145,8 +145,8 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         name: '@nodebraid/plugin-node-editing',
         slug: 'plugin-node-editing',
         summary: {
-          zh: '通用 Node 创建与严格起点 data 编辑。',
-          en: 'Generic Node creation and source-guarded data editing.',
+          zh: '通用 Node 创建与严格起点 Node/Edge data 编辑。',
+          en: 'Generic Node creation and source-guarded Node/Edge data editing.',
         },
       },
       {
@@ -165,7 +165,10 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
       {
         name: '@nodebraid/plugin-history',
         slug: 'plugin-history',
-        summary: { zh: 'Commit-based History Runtime Plugin。', en: 'A Commit-based History Runtime Plugin.' },
+        summary: {
+          zh: 'Commit-based History、栈上限、合并与显式分组 Runtime Plugin。',
+          en: 'Commit-based History Runtime Plugin with bounded entries, coalescing, and explicit grouping.',
+        },
       },
     ],
   },
@@ -220,8 +223,8 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         name: '@nodebraid/interaction-api',
         slug: 'interaction-api',
         summary: {
-          zh: 'Node Drag 与 Viewport Pan Projection 值契约。',
-          en: 'Node Drag and Viewport Pan Projection value contracts.',
+          zh: 'Drag、Pan、框选、连线/改接、瞬态路径覆盖与连接反馈 Projection 值契约。',
+          en: 'Projection and connection-feedback value contracts for drag, pan, box selection, connection/reconnection, and transient overlays.',
         },
       },
       {
@@ -244,8 +247,8 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         name: '@nodebraid/plugin-interaction',
         slug: 'plugin-interaction',
         summary: {
-          zh: 'Selection、Drag、Pan、Zoom 与 Port-aware Connection Runtime。',
-          en: 'The Selection, Drag, Pan, Zoom, and Port-aware Connection Runtime.',
+          zh: 'Selection、Drag/Grid Snap、Pan、Zoom、连线/改接、放置、快捷键与 Tool Host Runtime。',
+          en: 'Interaction Runtime for selection, drag/grid snap, pan, zoom, connection/reconnection, placement, shortcuts, and Tool Host.',
         },
       },
       {
