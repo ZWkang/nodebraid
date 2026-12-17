@@ -58,6 +58,15 @@ const server = Bun.serve({
 
 try {
   await runAgentBrowser(['open', server.url.href]);
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgBoundaryCaptureCases()', [
+    'port-snapshot-indexed-capture',
+    'session-snapshot-single-pass',
+    'hit-test-screen-point-single-read',
+    'document-update-single-pass',
+  ]);
+  console.info(
+    'SVG boundary capture: PortSnapshot, SessionSnapshot, ScreenPoint and DocumentUpdate single-pass passed.',
+  );
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgEdgePresentationCases()', [
     'orthogonal-display-and-hit',
     'bezier-display-and-hit',

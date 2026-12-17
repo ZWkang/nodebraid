@@ -1,3 +1,4 @@
+import { runBoundaryCaptureCases } from './boundary-capture.entry';
 import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
 import {
@@ -13,9 +14,11 @@ import {
 } from './dom-policy-capture.entry';
 
 declare global {
+  var __nodebraidRendererSvgBoundaryCaptureCases: typeof runBoundaryCaptureCases;
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
 }
+globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
 // Public-seam browser scenarios for the complete SVG Renderer contract.
