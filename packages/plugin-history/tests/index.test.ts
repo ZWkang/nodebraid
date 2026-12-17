@@ -20,6 +20,7 @@ describe('@nodebraid/plugin-history', () => {
   test('publishes the stable History diagnostic event catalog', () => {
     expect(historyDiagnosticEvents).toEqual({
       subscriberFault: 'nodebraid.plugin.history.subscriber.fault',
+      coalesceFault: 'nodebraid.plugin.history.coalesce.fault',
     });
   });
 
