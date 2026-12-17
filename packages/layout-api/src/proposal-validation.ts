@@ -1,15 +1,20 @@
 import { describeNonFiniteNumber, type DiagnosticAttributes } from '@nodebraid/diagnostics';
 
 import type { LayoutInput, LayoutPosition, LayoutProposal } from './contracts';
-import { LayoutError } from './layout-error';
+import { describeValueType, LayoutError } from './layout-error';
 import { freezeLayoutProposal } from './owned-values';
 
 export function validateLayoutProposal(input: LayoutInput, proposal: LayoutProposal): LayoutProposal {
+  const expectedRevision = input.revision;
   const sourceRevision = proposal.sourceRevision;
-  if (sourceRevision !== input.revision) {
+  if (sourceRevision !== expectedRevision) {
     throwInvalidProposal('SOURCE_REVISION_MISMATCH', 'Layout Proposal does not match its Layout Input revision.', {
-      expectedRevision: input.revision,
-      sourceRevision,
+      expectedRevision,
+      ...(typeof sourceRevision !== 'number'
+        ? { receivedType: describeValueType(sourceRevision) }
+        : Number.isFinite(sourceRevision)
+          ? { sourceRevision }
+          : { receivedNumber: describeNonFiniteNumber(sourceRevision) }),
     });
   }
   const inputNodes = new Map(input.nodes.map((node) => [node.id, node]));
@@ -17,6 +22,11 @@ export function validateLayoutProposal(input: LayoutInput, proposal: LayoutPropo
   const positions: LayoutPosition[] = [];
   for (const result of proposal.positions) {
     const id = result.id;
+    if (typeof id !== 'string') {
+      throwInvalidProposal('UNKNOWN_NODE', 'Layout Proposal contains an unknown Node.', {
+        receivedType: describeValueType(id),
+      });
+    }
     if (seenNodeIds.has(id)) {
       throwInvalidProposal('DUPLICATE_NODE', `Layout Proposal contains Node "${id}" more than once.`, {
         nodeId: id,
@@ -58,6 +68,13 @@ export function validateLayoutProposal(input: LayoutInput, proposal: LayoutPropo
 }
 
 function acceptCoordinate(value: number, coordinate: 'x' | 'y', nodeId: LayoutPosition['id']): number {
+  if (typeof value !== 'number') {
+    throwInvalidProposal('INVALID_POSITION', `Layout Proposal contains an invalid ${coordinate} coordinate.`, {
+      nodeId,
+      coordinate,
+      receivedType: describeValueType(value),
+    });
+  }
   if (!Number.isFinite(value)) {
     throwInvalidProposal('INVALID_POSITION', `Layout Proposal contains an invalid ${coordinate} coordinate.`, {
       nodeId,

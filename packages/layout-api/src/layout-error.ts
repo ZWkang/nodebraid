@@ -15,3 +15,7 @@ export class LayoutError extends NodeBraidError<'layout', LayoutErrorCode> {
     super('layout', code, message, { details, cause: options?.cause });
   }
 }
+
+export function describeValueType(value: unknown): string {
+  return value === null ? 'null' : typeof value;
+}
