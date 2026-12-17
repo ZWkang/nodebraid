@@ -22,6 +22,17 @@ import { sessionPlugin } from '@nodebraid/plugin-session';
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
 import type { CanvasRenderer } from '@nodebraid/renderer-api';
 import { createPluginHost, definePlugin, type Plugin } from '@nodebraid/runtime-cordis';
+import {
+  centerViewportOnPoint,
+  fitViewport,
+  fitViewportToRect,
+  getNodesBounds,
+  getVisibleWorldRect,
+  screenToWorld,
+  worldToScreen,
+  zoomViewportAtCenter,
+  zoomViewportAtPoint,
+} from '@nodebraid/session-api';
 import { trackReads } from './fixtures/read-tracker';
 
 const a = nodeId('a');
@@ -116,6 +127,66 @@ async function activateInteraction(
 // Each boundary receives tracked caller input; the tracker reports any own property path read twice.
 const boundaries: [string, (track: <T extends object>(value: T, root: string) => T) => unknown][] = [
   ['createWorldRect', (t) => createWorldRect(t({ x: 1, y: 2 }, 'start'), t({ x: 5, y: 9 }, 'end'))],
+  ['worldToScreen', (t) => worldToScreen(t({ x: 10, y: 20 }, 'point'), t({ x: 5, y: -5, zoom: 2 }, 'viewport'))],
+  ['screenToWorld', (t) => screenToWorld(t({ x: 25, y: 35 }, 'point'), t({ x: 5, y: -5, zoom: 2 }, 'viewport'))],
+  [
+    'getVisibleWorldRect',
+    (t) => getVisibleWorldRect(t({ x: 10, y: -20, zoom: 2 }, 'viewport'), t({ width: 400, height: 300 }, 'targetSize')),
+  ],
+  [
+    'getNodesBounds',
+    (t) =>
+      getNodesBounds(
+        t([{ position: { x: 10, y: 20 }, size: { width: 80, height: 40 } }, { position: { x: 120, y: 60 } }], 'nodes'),
+      ),
+  ],
+  [
+    'zoomViewportAtPoint',
+    (t) =>
+      zoomViewportAtPoint(
+        t({ x: 10, y: 20, zoom: 1 }, 'viewport'),
+        t({ x: 100, y: 50 }, 'anchor'),
+        1.5,
+        t({ minZoom: 0.25, maxZoom: 4 }, 'limits'),
+      ),
+  ],
+  [
+    'zoomViewportAtCenter',
+    (t) =>
+      zoomViewportAtCenter(
+        t({ x: 10, y: 20, zoom: 1 }, 'viewport'),
+        t({ width: 400, height: 300 }, 'targetSize'),
+        1.5,
+        t({ minZoom: 0.25, maxZoom: 4 }, 'limits'),
+      ),
+  ],
+  [
+    'centerViewportOnPoint',
+    (t) =>
+      centerViewportOnPoint(
+        t({ x: 10, y: 20, zoom: 1.5 }, 'viewport'),
+        t({ x: 50, y: 80 }, 'point'),
+        t({ width: 400, height: 300 }, 'targetSize'),
+      ),
+  ],
+  [
+    'fitViewportToRect',
+    (t) =>
+      fitViewportToRect(
+        t({ x: 10, y: 20, width: 200, height: 100 }, 'rect'),
+        t({ width: 400, height: 300 }, 'targetSize'),
+        t({ minZoom: 0.25, maxZoom: 4, padding: 24 }, 'options'),
+      ),
+  ],
+  [
+    'fitViewport',
+    (t) =>
+      fitViewport(
+        t([{ position: { x: 10, y: 20 }, size: { width: 80, height: 40 } }, { position: { x: 120, y: 60 } }], 'nodes'),
+        t({ width: 400, height: 300 }, 'targetSize'),
+        t({ minZoom: 0.25, maxZoom: 4, padding: 24 }, 'options'),
+      ),
+  ],
   ['Transaction nodes.add', (t) => createCanvasKernel().transact((tx) => tx.nodes.add(t(node(), 'node')))],
   [
     'Transaction edges.add',

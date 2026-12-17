@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 
 import type { InteractionProjection } from '@nodebraid/interaction-api';
-import type { SessionSnapshot } from '@nodebraid/session-api';
+import type { ScreenPoint as SessionScreenPoint, SessionSnapshot } from '@nodebraid/session-api';
 
 import type {
   CanvasRenderer,
@@ -10,6 +10,7 @@ import type {
   RendererDocumentUpdate,
   RendererFactory,
   RendererInput,
+  ScreenPoint,
 } from '../src';
 
 test('keeps Renderer construction and updates strongly typed', () => {
@@ -25,7 +26,9 @@ test('keeps Renderer construction and updates strongly typed', () => {
     const interaction: InteractionProjection = { type: 'node-drag', nodes: [] };
     renderer.updateInteraction(interaction);
     renderer.updateInteraction(null);
-    const hit: HitResult | null = renderer.hitTest({ x: 0, y: 0 });
+    const screenPoint: ScreenPoint = { x: 0, y: 0 };
+    const sessionScreenPoint: SessionScreenPoint = screenPoint;
+    const hit: HitResult | null = renderer.hitTest(sessionScreenPoint);
     if (hit?.type === 'edge-endpoint') {
       const endpoint: 'source' | 'target' = hit.endpoint;
       void endpoint;
