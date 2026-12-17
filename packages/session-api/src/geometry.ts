@@ -1,0 +1,311 @@
+import type { CanvasNode, Point, Size } from '@nodebraid/kernel';
+
+import type { FitViewportOptions, ScreenPoint, Viewport, WorldRect, ZoomLimits } from './contracts';
+
+interface CapturedZoomLimits {
+  readonly minZoom: number | undefined;
+  readonly maxZoom: number | undefined;
+}
+
+interface CapturedFitOptions extends CapturedZoomLimits {
+  readonly availableWidth: number;
+  readonly availableHeight: number;
+}
+
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
+function assertObject(value: unknown, label: string): asserts value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TypeError(`${label} must be an object.`);
+  }
+}
+
+function assertFinite(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new RangeError(`${label} must be a finite number.`);
+  }
+  return normalizeZero(value);
+}
+
+function assertPositive(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${label} must be a finite number greater than 0.`);
+  }
+  return value;
+}
+
+function assertNonNegative(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${label} must be a finite number greater than or equal to 0.`);
+  }
+  return normalizeZero(value);
+}
+
+function capturePoint(point: unknown, label: string): Point {
+  assertObject(point, label);
+  const { x, y } = point;
+  return {
+    x: assertFinite(x, `${label}.x`),
+    y: assertFinite(y, `${label}.y`),
+  };
+}
+
+function captureViewport(viewport: Viewport): Viewport {
+  assertObject(viewport, 'viewport');
+  const { x, y, zoom } = viewport;
+  return {
+    x: assertFinite(x, 'viewport.x'),
+    y: assertFinite(y, 'viewport.y'),
+    zoom: assertPositive(zoom, 'viewport.zoom'),
+  };
+}
+
+function captureTargetSize(targetSize: Size): Size {
+  assertObject(targetSize, 'targetSize');
+  const { width, height } = targetSize;
+  return {
+    width: assertPositive(width, 'targetSize.width'),
+    height: assertPositive(height, 'targetSize.height'),
+  };
+}
+
+function captureWorldRect(rect: WorldRect): WorldRect {
+  assertObject(rect, 'rect');
+  const { x: rawX, y: rawY, width: rawWidth, height: rawHeight } = rect;
+  const x = assertFinite(rawX, 'rect.x');
+  const y = assertFinite(rawY, 'rect.y');
+  const width = assertNonNegative(rawWidth, 'rect.width');
+  const height = assertNonNegative(rawHeight, 'rect.height');
+  assertFinite(x + width, 'rect right bound');
+  assertFinite(y + height, 'rect bottom bound');
+  return { x, y, width, height };
+}
+
+function validateZoomBounds(rawMinZoom: unknown, rawMaxZoom: unknown, label: string): CapturedZoomLimits {
+  const minZoom = rawMinZoom === undefined ? undefined : assertPositive(rawMinZoom, `${label}.minZoom`);
+  const maxZoom = rawMaxZoom === undefined ? undefined : assertPositive(rawMaxZoom, `${label}.maxZoom`);
+  if (minZoom !== undefined && maxZoom !== undefined && minZoom > maxZoom) {
+    throw new RangeError(`${label}.minZoom must be less than or equal to ${label}.maxZoom.`);
+  }
+  return { minZoom, maxZoom };
+}
+
+function captureZoomLimits(limits: ZoomLimits | undefined, label = 'limits'): CapturedZoomLimits {
+  if (limits === undefined) {
+    return { minZoom: undefined, maxZoom: undefined };
+  }
+  assertObject(limits, label);
+  const { minZoom, maxZoom } = limits;
+  return validateZoomBounds(minZoom, maxZoom, label);
+}
+
+function captureFitOptions(options: FitViewportOptions | undefined, target: Size): CapturedFitOptions {
+  if (options === undefined) {
+    return {
+      minZoom: undefined,
+      maxZoom: undefined,
+      availableWidth: target.width,
+      availableHeight: target.height,
+    };
+  }
+  assertObject(options, 'options');
+  const { minZoom, maxZoom, padding: rawPadding } = options;
+  const limits = validateZoomBounds(minZoom, maxZoom, 'options');
+  const padding = rawPadding === undefined ? 0 : assertNonNegative(rawPadding, 'options.padding');
+  const availableWidth = target.width - padding * 2;
+  const availableHeight = target.height - padding * 2;
+  if (
+    !Number.isFinite(availableWidth) ||
+    !Number.isFinite(availableHeight) ||
+    availableWidth <= 0 ||
+    availableHeight <= 0
+  ) {
+    throw new RangeError('Fit viewport padding must leave positive width and height within targetSize.');
+  }
+  return { ...limits, availableWidth, availableHeight };
+}
+
+function clampZoom(zoom: number, limits: CapturedZoomLimits): number {
+  let clamped = zoom;
+  if (limits.minZoom !== undefined && clamped < limits.minZoom) clamped = limits.minZoom;
+  if (limits.maxZoom !== undefined && clamped > limits.maxZoom) clamped = limits.maxZoom;
+  return assertPositive(clamped, 'Viewport.zoom');
+}
+
+function computeZoomViewportAtPoint(
+  current: Viewport,
+  anchor: Point,
+  factor: number,
+  limits: CapturedZoomLimits,
+): Viewport {
+  const nextZoom = clampZoom(current.zoom * factor, limits);
+  if (nextZoom === current.zoom) {
+    return Object.freeze({ x: current.x, y: current.y, zoom: current.zoom });
+  }
+  const worldX = assertFinite((anchor.x - current.x) / current.zoom, 'Zoom anchor world.x');
+  const worldY = assertFinite((anchor.y - current.y) / current.zoom, 'Zoom anchor world.y');
+  const x = assertFinite(anchor.x - worldX * nextZoom, 'Viewport.x');
+  const y = assertFinite(anchor.y - worldY * nextZoom, 'Viewport.y');
+  return Object.freeze({ x, y, zoom: nextZoom });
+}
+
+function computeFitViewport(rect: WorldRect, target: Size, options: CapturedFitOptions): Viewport {
+  const rawZoom =
+    rect.width === 0 && rect.height === 0
+      ? (options.maxZoom ?? 1)
+      : rect.width === 0
+        ? options.availableHeight / rect.height
+        : rect.height === 0
+          ? options.availableWidth / rect.width
+          : Math.min(options.availableWidth / rect.width, options.availableHeight / rect.height);
+  const zoom = clampZoom(rawZoom, options);
+  const centerX = assertFinite(rect.x + rect.width / 2, 'WorldRect center.x');
+  const centerY = assertFinite(rect.y + rect.height / 2, 'WorldRect center.y');
+  const x = assertFinite(target.width / 2 - centerX * zoom, 'Viewport.x');
+  const y = assertFinite(target.height / 2 - centerY * zoom, 'Viewport.y');
+  return Object.freeze({ x, y, zoom });
+}
+
+export function createWorldRect(start: Point, end: Point): WorldRect {
+  const startPoint = capturePoint(start, 'start');
+  const endPoint = capturePoint(end, 'end');
+  const width = assertFinite(Math.abs(endPoint.x - startPoint.x), 'WorldRect width');
+  const height = assertFinite(Math.abs(endPoint.y - startPoint.y), 'WorldRect height');
+  return Object.freeze({
+    x: normalizeZero(Math.min(startPoint.x, endPoint.x)),
+    y: normalizeZero(Math.min(startPoint.y, endPoint.y)),
+    width,
+    height,
+  });
+}
+
+export function worldToScreen(point: Point, viewport: Viewport): ScreenPoint {
+  const worldPoint = capturePoint(point, 'point');
+  const current = captureViewport(viewport);
+  const x = assertFinite(worldPoint.x * current.zoom + current.x, 'ScreenPoint.x');
+  const y = assertFinite(worldPoint.y * current.zoom + current.y, 'ScreenPoint.y');
+  return Object.freeze({ x, y });
+}
+
+export function screenToWorld(point: ScreenPoint, viewport: Viewport): Point {
+  const screenPoint = capturePoint(point, 'point');
+  const current = captureViewport(viewport);
+  const x = assertFinite((screenPoint.x - current.x) / current.zoom, 'Point.x');
+  const y = assertFinite((screenPoint.y - current.y) / current.zoom, 'Point.y');
+  return Object.freeze({ x, y });
+}
+
+export function getVisibleWorldRect(viewport: Viewport, targetSize: Size): WorldRect {
+  const current = captureViewport(viewport);
+  const target = captureTargetSize(targetSize);
+  const x = assertFinite(-current.x / current.zoom, 'Visible WorldRect.x');
+  const y = assertFinite(-current.y / current.zoom, 'Visible WorldRect.y');
+  const width = assertPositive(target.width / current.zoom, 'Visible WorldRect.width');
+  const height = assertPositive(target.height / current.zoom, 'Visible WorldRect.height');
+  assertFinite(x + width, 'Visible WorldRect right bound');
+  assertFinite(y + height, 'Visible WorldRect bottom bound');
+  return Object.freeze({ x, y, width, height });
+}
+
+export function getNodesBounds(nodes: readonly Pick<CanvasNode, 'position' | 'size'>[]): WorldRect | null {
+  if (!Array.isArray(nodes)) {
+    throw new TypeError('nodes must be an array.');
+  }
+  if (nodes.length === 0) return null;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index];
+    assertObject(node, `nodes[${index}]`);
+    const { position, size } = node;
+    const { x, y } = capturePoint(position, `nodes[${index}].position`);
+    let width = 0;
+    let height = 0;
+    if (size !== undefined) {
+      assertObject(size, `nodes[${index}].size`);
+      const { width: rawWidth, height: rawHeight } = size;
+      width = assertNonNegative(rawWidth, `nodes[${index}].size.width`);
+      height = assertNonNegative(rawHeight, `nodes[${index}].size.height`);
+    }
+    const right = assertFinite(x + width, `nodes[${index}] right bound`);
+    const bottom = assertFinite(y + height, `nodes[${index}] bottom bound`);
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (right > maxX) maxX = right;
+    if (bottom > maxY) maxY = bottom;
+  }
+
+  const width = assertFinite(maxX - minX, 'Nodes bounds width');
+  const height = assertFinite(maxY - minY, 'Nodes bounds height');
+  return Object.freeze({
+    x: normalizeZero(minX),
+    y: normalizeZero(minY),
+    width,
+    height,
+  });
+}
+
+export function zoomViewportAtPoint(
+  viewport: Viewport,
+  anchor: ScreenPoint,
+  factor: number,
+  limits?: ZoomLimits,
+): Viewport {
+  const current = captureViewport(viewport);
+  const capturedAnchor = capturePoint(anchor, 'anchor');
+  const capturedFactor = assertPositive(factor, 'factor');
+  const capturedLimits = captureZoomLimits(limits);
+  return computeZoomViewportAtPoint(current, capturedAnchor, capturedFactor, capturedLimits);
+}
+
+export function zoomViewportAtCenter(
+  viewport: Viewport,
+  targetSize: Size,
+  factor: number,
+  limits?: ZoomLimits,
+): Viewport {
+  const current = captureViewport(viewport);
+  const target = captureTargetSize(targetSize);
+  const capturedFactor = assertPositive(factor, 'factor');
+  const capturedLimits = captureZoomLimits(limits);
+  return computeZoomViewportAtPoint(
+    current,
+    { x: target.width / 2, y: target.height / 2 },
+    capturedFactor,
+    capturedLimits,
+  );
+}
+
+export function centerViewportOnPoint(viewport: Viewport, point: Point, targetSize: Size): Viewport {
+  const current = captureViewport(viewport);
+  const worldPoint = capturePoint(point, 'point');
+  const target = captureTargetSize(targetSize);
+  const x = assertFinite(target.width / 2 - worldPoint.x * current.zoom, 'Viewport.x');
+  const y = assertFinite(target.height / 2 - worldPoint.y * current.zoom, 'Viewport.y');
+  return Object.freeze({ x, y, zoom: current.zoom });
+}
+
+export function fitViewportToRect(rect: WorldRect, targetSize: Size, options?: FitViewportOptions): Viewport {
+  const capturedRect = captureWorldRect(rect);
+  const target = captureTargetSize(targetSize);
+  const capturedOptions = captureFitOptions(options, target);
+  return computeFitViewport(capturedRect, target, capturedOptions);
+}
+
+export function fitViewport(
+  nodes: readonly Pick<CanvasNode, 'position' | 'size'>[],
+  targetSize: Size,
+  options?: FitViewportOptions,
+): Viewport | null {
+  const target = captureTargetSize(targetSize);
+  const capturedOptions = captureFitOptions(options, target);
+  const bounds = getNodesBounds(nodes);
+  if (!bounds) return null;
+  return computeFitViewport(bounds, target, capturedOptions);
+}

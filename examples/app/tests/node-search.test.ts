@@ -12,7 +12,6 @@ import {
   kernelService,
   nodeEditingPlugin,
   nodeId,
-  SessionError,
   sessionPlugin,
   sessionService,
   updateNodeDataCommand,
@@ -274,26 +273,24 @@ test('locateNode leaves Session Selection and Viewport unchanged when Viewport v
     runtime.session.setViewport({ x: 24, y: -12, zoom: 2 });
     const beforeInvalidSize = runtime.session.getSnapshot();
 
-    // Non-finite target size rejects with INVALID_VIEWPORT and does not partially mutate Selection.
+    // Non-finite target size rejects with RangeError and does not partially mutate Selection.
     let invalidSizeError: unknown;
     try {
       locateNode(runtime, { width: Number.NaN, height: 640 }, targetId);
     } catch (error) {
       invalidSizeError = error;
     }
-    expect(invalidSizeError).toBeInstanceOf(SessionError);
-    expect(invalidSizeError).toMatchObject({ code: 'INVALID_VIEWPORT' });
+    expect(invalidSizeError).toBeInstanceOf(RangeError);
     expect(runtime.session.getSnapshot()).toBe(beforeInvalidSize);
 
-    // Overflowing center * zoom rejects with INVALID_VIEWPORT and preserves both Selection and Viewport.
+    // Overflowing center * zoom rejects with RangeError and preserves both Selection and Viewport.
     let overflowError: unknown;
     try {
       locateNode(runtime, { width: 960, height: 640 }, overflowId);
     } catch (error) {
       overflowError = error;
     }
-    expect(overflowError).toBeInstanceOf(SessionError);
-    expect(overflowError).toMatchObject({ code: 'INVALID_VIEWPORT' });
+    expect(overflowError).toBeInstanceOf(RangeError);
     expect(runtime.session.getSnapshot()).toBe(beforeInvalidSize);
   } finally {
     await runtime.host.dispose();

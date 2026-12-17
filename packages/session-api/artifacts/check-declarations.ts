@@ -10,12 +10,37 @@ const forbiddenImport =
 const forbiddenPlatformType = /\b(?:HTMLElement|SVGElement|CanvasRenderingContext2D|PointerEvent|KeyboardEvent)\b/;
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const indexDeclaration = await readFile(join(dist, 'index.d.ts'), 'utf8');
-assert.match(indexDeclaration, /export type \{ SelectionSnapshot, SessionSnapshot, Viewport \}/);
+for (const expectedType of [
+  'FitViewportOptions',
+  'ScreenPoint',
+  'SelectionSnapshot',
+  'SessionSnapshot',
+  'Viewport',
+  'WorldRect',
+  'ZoomLimits',
+]) {
+  assert.match(indexDeclaration, new RegExp(`\\b${expectedType}\\b`));
+}
 for (const declaration of await collectDeclarations(dist)) {
   assert.doesNotMatch(declaration.contents, forbiddenImport, declaration.path);
   assert.doesNotMatch(declaration.contents, forbiddenPlatformType, declaration.path);
 }
 
+const expectedExports = [
+  'centerViewportOnPoint',
+  'createWorldRect',
+  'fitViewport',
+  'fitViewportToRect',
+  'getNodesBounds',
+  'getVisibleWorldRect',
+  'screenToWorld',
+  'worldToScreen',
+  'zoomViewportAtCenter',
+  'zoomViewportAtPoint',
+];
 const packageName = '@nodebraid/session-api';
 const packageExports = await import(packageName);
-assert.deepEqual(Object.keys(packageExports), []);
+assert.deepEqual(Object.keys(packageExports).sort(), expectedExports);
+for (const exportName of expectedExports) {
+  assert.equal(typeof packageExports[exportName], 'function', exportName);
+}

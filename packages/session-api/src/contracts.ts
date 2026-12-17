@@ -18,3 +18,25 @@ export interface SessionSnapshot {
   readonly selection: SelectionSnapshot;
   readonly viewport: Viewport;
 }
+
+export interface ScreenPoint {
+  /** Logical screen coordinates, not device or backing-store pixels. */
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface WorldRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ZoomLimits {
+  readonly minZoom?: number;
+  readonly maxZoom?: number;
+}
+
+export interface FitViewportOptions extends ZoomLimits {
+  readonly padding?: number;
+}

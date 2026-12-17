@@ -4,6 +4,7 @@ import {
   NodeBraidError,
   KernelError,
   RendererError,
+  centerViewportOnPoint,
   commandPlugin,
   commandService,
   copySelectionToClipboardCommand,
@@ -15,6 +16,7 @@ import {
   createRendererPlugin,
   createPluginHost,
   createPortContributionPlugin,
+  createWorldRect,
   defineCommand,
   definePlugin,
   defineService,
@@ -22,6 +24,10 @@ import {
   diagnosticEvents,
   duplicateSelectionCommand,
   edgeId,
+  fitViewport,
+  fitViewportToRect,
+  getNodesBounds,
+  getVisibleWorldRect,
   historyPlugin,
   historyService,
   interactionDiagnosticEvents,
@@ -33,17 +39,25 @@ import {
   portPlugin,
   portService,
   pasteClipboardCommand,
+  screenToWorld,
   sessionPlugin,
   sessionService,
   rendererService,
+  worldToScreen,
+  zoomViewportAtCenter,
+  zoomViewportAtPoint,
   type CommandService,
   redoCommand,
   undoCommand,
+  type FitViewportOptions,
   type KernelService,
   type PluginInstallation,
   type InteractionProjection,
+  type ScreenPoint,
   type SessionService,
   type PortDefinition,
+  type WorldRect,
+  type ZoomLimits,
 } from '../src';
 
 describe('@nodebraid/core', () => {
@@ -283,5 +297,38 @@ describe('@nodebraid/core', () => {
     expect(historyService).toBeDefined();
     expect(undoCommand.id).toBe('history.undo');
     expect(redoCommand.id).toBe('history.redo');
+  });
+
+  test('publishes pure geometry and Viewport helpers without re-export collisions', () => {
+    const rect: WorldRect = createWorldRect({ x: 0, y: 0 }, { x: 100, y: 50 });
+    const screen: ScreenPoint = worldToScreen({ x: 10, y: 20 }, { x: 5, y: -5, zoom: 2 });
+    const limits: ZoomLimits = { minZoom: 0.25, maxZoom: 4 };
+    const options: FitViewportOptions = { ...limits, padding: 10 };
+
+    expect(screenToWorld(screen, { x: 5, y: -5, zoom: 2 })).toEqual({ x: 10, y: 20 });
+    expect(getVisibleWorldRect({ x: 0, y: 0, zoom: 2 }, { width: 200, height: 100 })).toEqual({
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 50,
+    });
+    expect(getNodesBounds([{ position: { x: 0, y: 0 }, size: { width: 100, height: 50 } }])).toEqual(rect);
+    expect(zoomViewportAtPoint({ x: 0, y: 0, zoom: 1 }, { x: 50, y: 25 }, 2, limits)).toEqual({
+      x: -50,
+      y: -25,
+      zoom: 2,
+    });
+    expect(zoomViewportAtCenter({ x: 0, y: 0, zoom: 1 }, { width: 100, height: 50 }, 2, limits)).toEqual({
+      x: -50,
+      y: -25,
+      zoom: 2,
+    });
+    expect(centerViewportOnPoint({ x: 0, y: 0, zoom: 2 }, { x: 50, y: 25 }, { width: 200, height: 100 })).toEqual({
+      x: 0,
+      y: 0,
+      zoom: 2,
+    });
+    expect(fitViewportToRect(rect, { width: 220, height: 120 }, options)).toEqual({ x: 10, y: 10, zoom: 2 });
+    expect(fitViewport([], { width: 220, height: 120 }, options)).toBeNull();
   });
 });
