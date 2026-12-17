@@ -36,6 +36,7 @@ Graph State 能力族用两个所有权边界解决这个问题：
 | ------------------------------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------- |
 | [`@nodebraid/document`](/modules/document)                   | 完整图文本                | 显式应用 Data Codec、版本与完整图验证、文件往返                                       |
 | [`@nodebraid/kernel`](/modules/kernel)                       | 纯图内核                  | Document、同步 Transaction、revision-bound Canvas View、Canvas Query、可逆 Change Set |
+| [`@nodebraid/canvas-fragment`](/modules/canvas-fragment)     | 纯内存子图片段            | selected-Node induced subgraph 的捕获、校验与 fresh-ID 物化值契约                     |
 | [`@nodebraid/plugin-kernel`](/modules/plugin-kernel)         | Kernel Runtime adapter    | 每次 Activation 一份新 Kernel、窄 `KernelService`、有序 Canvas Commit 观察            |
 | [`@nodebraid/session-api`](/modules/session-api)             | Session 值契约            | Renderer-independent 的 `SelectionSnapshot`、`Viewport`、`SessionSnapshot`            |
 | [`@nodebraid/plugin-session`](/modules/plugin-session)       | Session Runtime Plugin    | Selection/Viewport mutation、订阅、Selection 与 Kernel View 协调                      |

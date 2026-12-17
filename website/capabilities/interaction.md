@@ -12,6 +12,7 @@ Interaction 能力回答“用户输入怎样变成画布语义行为”。它�
 | 层次         | Package                                                                        | 职责                                                                                                                             |
 | ------------ | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | 值契约       | [`@nodebraid/interaction-api`](/modules/interaction-api)                       | Node Drag、Viewport Pan、Box Selection、Connection Preview、Edge Reconnection、`TransientPathOverlayProjection` 与连接反馈值契约 |
+| Port 值契约  | [`@nodebraid/port-api`](/modules/port-api)                                     | 规范 Port 定义、`PortSnapshot` 与端点有效性纯查询辅助函数                                                                        |
 | Port 能力    | [`@nodebraid/plugin-port`](/modules/plugin-port)                               | Node/领域 Contribution 到 revision-bound Port Snapshot                                                                           |
 | Runtime 行为 | [`@nodebraid/plugin-interaction`](/modules/plugin-interaction)                 | Selection、Box Selection、Delete、Drag/网格吸附（`gridSnapService`）、Pan、Zoom、连线/改接、规则反馈、放置、快捷键与 Tool Host   |
 | 复制行为     | [`@nodebraid/plugin-duplicate-selection`](/modules/plugin-duplicate-selection) | 独立 Duplicate Command、ID materialization、子图复制与 Ctrl/Cmd+D Binding                                                        |

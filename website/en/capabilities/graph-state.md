@@ -36,6 +36,7 @@ The pure [Document](/en/modules/document) module provides versioned complete gra
 | --------------------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------- |
 | [`@nodebraid/document`](/en/modules/document)                   | Complete graph text       | Explicit application Data Codec, version and complete-graph validation, file round trip            |
 | [`@nodebraid/kernel`](/en/modules/kernel)                       | Pure graph Kernel         | Document, synchronous Transaction, revision-bound Canvas View, Canvas Query, reversible Change Set |
+| [`@nodebraid/canvas-fragment`](/en/modules/canvas-fragment)     | Pure in-memory fragment   | Capture, validation, and fresh-ID materialization value contracts for selected-Node subgraphs      |
 | [`@nodebraid/plugin-kernel`](/en/modules/plugin-kernel)         | Kernel Runtime adapter    | A fresh Kernel per Activation, narrow `KernelService`, ordered Canvas Commit observation           |
 | [`@nodebraid/session-api`](/en/modules/session-api)             | Session value contract    | Renderer-independent `SelectionSnapshot`, `Viewport`, and `SessionSnapshot`                        |
 | [`@nodebraid/plugin-session`](/en/modules/plugin-session)       | Session Runtime Plugin    | Selection/Viewport mutation, subscriptions, and coordination between Selection and the Kernel View |
