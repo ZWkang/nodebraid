@@ -67,6 +67,17 @@ try {
   console.info(
     'SVG boundary capture: PortSnapshot, SessionSnapshot, ScreenPoint and DocumentUpdate single-pass passed.',
   );
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgLifecycleHardeningCases()', [
+    'emit-input-disposition-errors-and-dispose',
+    'constructor-atomic-rollback',
+    'shadow-dom-focus-and-unfocused-keyboard-policy',
+    'commit-preflight-and-reentrancy',
+    'straight-line-edge-port-only-commit',
+    'collision-free-nul-handle-keys',
+  ]);
+  console.info(
+    'SVG lifecycle hardening: input dispatch, constructor rollback, Shadow DOM focus, commit preflight/reentrancy, and port/handle sync passed.',
+  );
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgEdgePresentationCases()', [
     'orthogonal-display-and-hit',
     'bezier-display-and-hit',

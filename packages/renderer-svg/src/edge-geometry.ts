@@ -23,22 +23,32 @@ export interface EdgeGeometry {
   readonly labelPoint: Point;
 }
 
-export function resolveEdgePresentations(snapshot: CanvasSnapshot, config: SvgEdgeConfig): EdgePresentations {
+export function resolveEdgePresentations(
+  snapshot: CanvasSnapshot,
+  config: SvgEdgeConfig,
+  assertActive?: () => void,
+): EdgePresentations {
   return new Map(
     snapshot.edges.map((edge) => {
+      assertActive?.();
       const input = Object.freeze({
         ...edge,
         source: Object.freeze({ ...edge.source }),
         target: Object.freeze({ ...edge.target }),
       });
       const value: unknown = config.resolve(input);
+      assertActive?.();
       if (typeof value !== 'object' || value === null || Array.isArray(value)) invalidPresentation(edge.id);
       const path: unknown = Reflect.get(value, 'path');
+      assertActive?.();
       const label: unknown = Reflect.get(value, 'label');
+      assertActive?.();
+      const keys = Reflect.ownKeys(value);
+      assertActive?.();
       if (
         (path !== 'orthogonal' && path !== 'bezier') ||
         (label !== undefined && typeof label !== 'string') ||
-        Reflect.ownKeys(value).some((key) => key !== 'path' && key !== 'label')
+        keys.some((key) => key !== 'path' && key !== 'label')
       )
         invalidPresentation(edge.id);
       return [edge.id, Object.freeze({ path, ...(label === undefined ? {} : { label }) })] as const;

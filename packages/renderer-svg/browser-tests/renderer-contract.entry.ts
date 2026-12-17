@@ -1,4 +1,5 @@
 import { runBoundaryCaptureCases } from './boundary-capture.entry';
+import { runLifecycleHardeningCases } from './lifecycle-hardening.entry';
 import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
 import { runTransientOverlayCases } from './transient-overlay.entry';
@@ -16,11 +17,13 @@ import {
 
 declare global {
   var __nodebraidRendererSvgBoundaryCaptureCases: typeof runBoundaryCaptureCases;
+  var __nodebraidRendererSvgLifecycleHardeningCases: typeof runLifecycleHardeningCases;
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
 }
 globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
+globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardeningCases;
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
