@@ -26,6 +26,7 @@ import {
   historyService,
   interactionDiagnosticEvents,
   interactionPlugin,
+  interactionToolService,
   kernelPlugin,
   kernelService,
   nodeId,
@@ -42,7 +43,12 @@ import {
   type KernelService,
   type PluginInstallation,
   type InteractionProjection,
+  type InteractionTool,
+  type InteractionToolContext,
+  type InteractionToolRegistration,
+  type InteractionToolSnapshot,
   type SessionService,
+  type TransientPathOverlayProjection,
   type PortDefinition,
 } from '../src';
 
@@ -227,9 +233,27 @@ describe('@nodebraid/core', () => {
       baseViewport: { x: 0, y: 0, zoom: 1 },
       viewport: { x: 20, y: 30, zoom: 1 },
     };
+    const overlay: TransientPathOverlayProjection = {
+      type: 'transient-overlay',
+      paths: [{ kind: 'lasso', closed: true, points: [{ x: 0, y: 0 }] }],
+    };
+    const verifyTool = (
+      tool: InteractionTool,
+      ctx: InteractionToolContext,
+      reg: InteractionToolRegistration,
+      snap: InteractionToolSnapshot,
+    ) => {
+      void tool;
+      void ctx;
+      void reg;
+      void snap;
+    };
 
     void projection; // The exported value type is checked by typecheck.
+    void overlay;
+    void verifyTool;
     expect(interactionPlugin).toBeDefined();
+    expect(interactionToolService).toBeDefined();
     expect(moveNodesCommand.id).toBe('interaction.nodes.move');
     expect(interactionDiagnosticEvents.inputRejected).toBe('nodebraid.plugin.interaction.input.rejected');
   });

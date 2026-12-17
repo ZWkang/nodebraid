@@ -12,6 +12,7 @@ import { resolveInteractionConfig } from './interaction-config';
 import { activateInteractionRuntime } from './interaction-runtime';
 import { interactionShortcutService } from './shortcut-service';
 import { nodePlacementService } from './node-placement';
+import { interactionToolService } from './tool-service';
 
 // Existing fields are validated on every Activation. Only the rule has Installation lifetime.
 class InstallationConfig implements InteractionConfig {
@@ -35,6 +36,7 @@ export const interactionPlugin = definePlugin({
     shortcuts: interactionShortcutService,
     placement: nodePlacementService,
     gridSnap: gridSnapService,
+    tools: interactionToolService,
   },
   captureConfig(config: InteractionConfig | undefined): InteractionConfig {
     return new InstallationConfig(config);

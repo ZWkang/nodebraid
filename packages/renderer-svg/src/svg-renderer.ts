@@ -37,8 +37,10 @@ import {
   applyConnectionPreview,
   applyEdgeReconnectionPreview,
   applyNodeDragProjection,
+  applyTransientOverlay,
   clearConnectionPreview,
   clearBoxSelection,
+  clearTransientOverlay,
   createSvgElement,
   DomMutationJournal,
   ProjectionRollbackError,
@@ -208,6 +210,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     if (previous?.type === 'box-selection' && next?.type !== 'box-selection') {
       clearBoxSelection(interactionLayer);
     }
+    if (previous?.type === 'transient-overlay' && next?.type !== 'transient-overlay') {
+      clearTransientOverlay(interactionLayer);
+    }
     if (presentations && (worldChanged || preparedGeometries)) {
       syncConnectionTargets(effective.nodes, document, interactionLayer, ports, journal);
     }
@@ -234,6 +239,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         break;
       case 'box-selection':
         applyBoxSelection(next, interactionLayer, journal);
+        break;
+      case 'transient-overlay':
+        applyTransientOverlay(next, interactionLayer, journal);
         break;
     }
     if (edgeElements) applyRoutedEdgeElements(edgeElements, edgesLayer, journal);

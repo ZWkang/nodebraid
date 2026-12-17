@@ -87,6 +87,13 @@ try {
     'runtime-port-reset',
   ]);
   console.info('SVG custom Node content: public projection, update, rollback, ownership and legacy cases passed.');
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgTransientOverlayCases()', [
+    'render-update-and-clear',
+    'non-hittable',
+    'validation-immutability-and-rollback',
+    'disposal-cleanup',
+  ]);
+  console.info('SVG transient overlay: public projection, update, non-hittable, rollback and cleanup cases passed.');
   const declaredGeometry = await evaluateBrowserScenario('globalThis.__nodebraidRendererSvgDeclaredGeometryTracer()');
   assert.deepEqual(declaredGeometry, { x: '80', y: '90', baselineUnchanged: true });
 

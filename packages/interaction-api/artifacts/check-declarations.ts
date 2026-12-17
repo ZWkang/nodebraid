@@ -15,6 +15,8 @@ assert.match(indexDeclaration, /NodeDragInteractionProjection/);
 assert.match(indexDeclaration, /ViewportPanInteractionProjection/);
 assert.match(indexDeclaration, /ConnectionPreviewInteractionProjection/);
 assert.match(indexDeclaration, /EdgeReconnectionInteractionProjection/);
+assert.match(indexDeclaration, /TransientOverlayPath/);
+assert.match(indexDeclaration, /TransientPathOverlayProjection/);
 assert.match(indexDeclaration, /ConnectionAnchorIdentity/);
 assert.match(indexDeclaration, /createWorldRect/);
 for (const declaration of await collectDeclarations(dist)) {

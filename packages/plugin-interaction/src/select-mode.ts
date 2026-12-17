@@ -1,0 +1,1121 @@
+import type { PluginDiagnostics } from '@nodebraid/diagnostics';
+import {
+  createWorldRect,
+  type ConnectionAnchorIdentity,
+  type ConnectionAnchorRole,
+  type ConnectionFeedbackSnapshot,
+  type WorldRect,
+} from '@nodebraid/interaction-api';
+import type { CanvasCommit, CanvasNode, NodeId, Point } from '@nodebraid/kernel';
+import { isConnectionTargetDefined } from '@nodebraid/port-api';
+import type { CommandService } from '@nodebraid/plugin-command';
+import type { KernelService } from '@nodebraid/plugin-kernel';
+import { createNodeCommand } from '@nodebraid/plugin-node-editing';
+import type { PortService } from '@nodebraid/plugin-port';
+import type { InteractionProjectionBinding, RendererService } from '@nodebraid/plugin-renderer';
+import type { SessionService, Viewport } from '@nodebraid/plugin-session';
+import type { HitResult, InputDisposition, KeyboardInput, RendererInput } from '@nodebraid/renderer-api';
+
+import { computeBoxSelection } from './box-selection';
+import { ConnectionRules } from './connection-rule';
+import type { EffectiveInteractionConfig, MoveNodeInput } from './contracts';
+import { interactionDiagnosticEvents } from './diagnostic-events';
+import { snapCoordinate, type GridSnap } from './grid-snap';
+import { InteractionError } from './interaction-error';
+import type { NodeMaterializer, NodePlacementResult, NodePlacementService } from './node-placement';
+import {
+  connectionAnchorAvailable,
+  emitGestureCancellation,
+  endpointsEqual,
+  endpointToAnchor,
+  executeCreateEdge,
+  executeDeleteSelection,
+  executeMoveNodes,
+  executeReconnectEdge,
+  invalidSelfLoop,
+  isEdgeEndpointHit,
+  reconnectionEndpoints,
+  sameAnchor,
+  toConnectionAnchor,
+  updateConnectionGesture,
+  updateReconnectionGesture,
+  type ConnectionGesture,
+  type ConnectionLikeGesture,
+  type EdgeReconnectionGesture,
+  type SelectGestureCancellationReason,
+} from './select-connection-helpers';
+import { computeClickSelection } from './selection-transition';
+
+interface SelectionGesture {
+  readonly type: 'selection';
+  readonly pointerId: number;
+  completeClick?: () => void;
+}
+
+interface NodeDragGesture {
+  readonly type: 'node-drag';
+  readonly pointerId: number;
+  readonly startScreenPoint: Point;
+  readonly startWorldPoint: Point;
+  readonly anchorNodeId: NodeId;
+  readonly anchorBasePosition: Point;
+  readonly gridSnap: GridSnap;
+  readonly nodes: readonly Readonly<{ nodeId: NodeId; basePosition: Point }>[];
+  active: boolean;
+  moves?: readonly MoveNodeInput[];
+  completeClick?: () => void;
+}
+
+interface ViewportPanGesture {
+  readonly type: 'viewport-pan';
+  readonly pointerId: number;
+  readonly startScreenPoint: Point;
+  readonly baseViewport: Viewport;
+  active: boolean;
+  viewport?: Viewport;
+}
+
+interface BoxSelectionGesture {
+  readonly type: 'box-selection';
+  readonly pointerId: number;
+  readonly startScreenPoint: Point;
+  readonly startWorldPoint: Point;
+  readonly baseViewport: Viewport;
+  readonly additive: boolean;
+  active: boolean;
+  rect?: WorldRect;
+  completeClick: () => void;
+}
+
+interface NodePlacementRequest {
+  readonly materializeNode: NodeMaterializer;
+  readonly resolve: (result: NodePlacementResult) => void;
+  readonly reject: (error: unknown) => void;
+  phase: 'armed' | 'materializing' | 'committing' | 'settled';
+}
+
+interface NodePlacementGesture {
+  readonly type: 'node-placement';
+  readonly pointerId: number;
+  readonly request: NodePlacementRequest;
+  readonly startScreenPoint: Point;
+  readonly baseViewport: Viewport;
+  eligible: boolean;
+}
+
+type ActiveGesture =
+  | SelectionGesture
+  | NodeDragGesture
+  | ViewportPanGesture
+  | BoxSelectionGesture
+  | ConnectionGesture
+  | EdgeReconnectionGesture
+  | NodePlacementGesture;
+
+export interface SelectModeOptions {
+  readonly renderer: RendererService;
+  readonly session: SessionService;
+  readonly kernel: KernelService;
+  readonly commands: CommandService;
+  readonly ports: PortService;
+  readonly projection: InteractionProjectionBinding;
+  readonly diagnostics: PluginDiagnostics;
+  readonly config: EffectiveInteractionConfig;
+  readonly rules: ConnectionRules | undefined;
+  readonly publishFeedback: (next: ConnectionFeedbackSnapshot) => void;
+  readonly getGridSnap: () => GridSnap;
+  readonly handleShortcutInput: (input: KeyboardInput) => InputDisposition | undefined;
+  readonly isClosing: () => boolean;
+  readonly beforePlacementBegin: () => void;
+}
+
+export interface SelectModeHandler {
+  readonly placement: NodePlacementService;
+  getActiveGestureType(): string | undefined;
+  handleInput(input: RendererInput): void | InputDisposition;
+  decideDisposition(input: RendererInput): InputDisposition | undefined;
+  onKernelCommit(commit: CanvasCommit): void;
+  onPortsChanged(): void;
+  onSessionChanged(): void;
+  cancelForToolSwitch(): void;
+  dispose(cleanupErrors: unknown[]): void;
+}
+
+/** @internal */
+export function createSelectModeHandler(options: SelectModeOptions): SelectModeHandler {
+  const {
+    renderer,
+    session,
+    kernel,
+    commands,
+    ports,
+    projection,
+    diagnostics,
+    config,
+    rules,
+    publishFeedback,
+    getGridSnap,
+    handleShortcutInput,
+    isClosing,
+    beforePlacementBegin,
+  } = options;
+
+  let activeGesture: ActiveGesture | undefined;
+  let placementRequest: NodePlacementRequest | undefined;
+  let latestConnection: ConnectionLikeGesture | undefined;
+  let spacePressed = false;
+  const rejectedPointerIds = new Set<number>();
+  let pendingRefresh: ConnectionLikeGesture | undefined;
+
+  const reapplyGestureProjection = (gesture: ActiveGesture): void => {
+    if (gesture.type === 'node-drag' && gesture.active && gesture.moves) {
+      projection.update({ type: 'node-drag', nodes: gesture.moves });
+    } else if (gesture.type === 'viewport-pan' && gesture.active && gesture.viewport) {
+      projection.update({
+        type: 'viewport-pan',
+        baseViewport: gesture.baseViewport,
+        viewport: gesture.viewport,
+      });
+    } else if (gesture.type === 'connection') {
+      projection.update({
+        type: 'connection-preview',
+        source: gesture.source,
+        pointerWorldPoint: gesture.pointerWorldPoint,
+        target: gesture.target,
+      });
+      if (activeGesture === gesture) {
+        publishFeedback({ type: 'preview', source: gesture.source, target: gesture.target });
+      }
+    } else if (gesture.type === 'edge-reconnection') {
+      projection.update({
+        type: 'edge-reconnection',
+        edgeId: gesture.edgeId,
+        endpoint: gesture.endpoint,
+        fixedAnchor: gesture.fixedAnchor,
+        pointerWorldPoint: gesture.pointerWorldPoint,
+        target: gesture.target,
+      });
+      if (activeGesture === gesture) {
+        if (gesture.target.type === 'none') {
+          publishFeedback({
+            type: 'preview',
+            edgeId: gesture.edgeId,
+            endpoint: gesture.endpoint,
+            source: gesture.endpoint === 'target' ? gesture.fixedAnchor : gesture.originalMovingAnchor,
+            target: { type: 'none' },
+          });
+        } else {
+          const directed = reconnectionEndpoints(gesture, gesture.target.anchor);
+          publishFeedback({
+            type: 'preview',
+            edgeId: gesture.edgeId,
+            endpoint: gesture.endpoint,
+            source: directed.source,
+            target:
+              gesture.target.type === 'valid'
+                ? { type: 'valid', anchor: directed.target }
+                : { type: 'invalid', anchor: directed.target, reason: gesture.target.reason },
+          });
+        }
+      }
+    } else if (gesture.type === 'box-selection' && gesture.active && gesture.rect) {
+      projection.update({ type: 'box-selection', rect: gesture.rect });
+    }
+  };
+
+  const cancelGesture = (
+    gesture: ActiveGesture,
+    reason: SelectGestureCancellationReason,
+    releasePointer: boolean,
+  ): void => {
+    if (activeGesture !== gesture) return;
+    activeGesture = undefined;
+    const errors: unknown[] = [];
+    const attempt = (operation: () => void): void => {
+      try {
+        operation();
+      } catch (error) {
+        errors.push(error);
+      }
+    };
+    if (hasPreview(gesture)) attempt(() => projection.update(null));
+    if (releasePointer) attempt(() => renderer.releasePointer(gesture.pointerId));
+    if ((gesture.type === 'connection' || gesture.type === 'edge-reconnection') && latestConnection === gesture) {
+      publishFeedback({ type: 'idle' });
+    }
+    attempt(() => emitGestureCancellation(diagnostics, gesture.type, reason));
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, 'Interaction Gesture cancellation failed.');
+  };
+
+  const failPlacement = (request: NodePlacementRequest, error: unknown): void => {
+    if (placementRequest === request) placementRequest = undefined;
+    if (request.phase === 'settled') {
+      diagnostics.reportFault(error, { name: interactionDiagnosticEvents.nodePlacementFault });
+      return;
+    }
+    request.phase = 'settled';
+    request.reject(error);
+  };
+
+  const finishPlacementCancellation = (
+    request: NodePlacementRequest,
+    reason: SelectGestureCancellationReason,
+  ): void => {
+    try {
+      if (activeGesture?.type === 'node-placement' && activeGesture.request === request) {
+        cancelGesture(activeGesture, reason, true);
+      }
+    } catch (error) {
+      request.phase = 'settled';
+      request.reject(error);
+      throw error;
+    }
+    request.phase = 'settled';
+    request.resolve({ type: 'cancelled' });
+  };
+
+  const cancelPlacement = (request: NodePlacementRequest, reason: SelectGestureCancellationReason): void => {
+    if (placementRequest !== request || request.phase === 'committing') return;
+    placementRequest = undefined;
+    finishPlacementCancellation(request, reason);
+  };
+
+  const placement: NodePlacementService = Object.freeze({
+    begin(materializeNode: NodeMaterializer) {
+      if (isClosing()) throw new InteractionError('PLACEMENT_DISPOSED', 'Node Placement Service is disposed.');
+      if (typeof materializeNode !== 'function') {
+        throw new InteractionError('INVALID_NODE_PLACEMENT', 'Node materializer must be a function.');
+      }
+      if (activeGesture && activeGesture.type !== 'node-placement') {
+        throw new InteractionError('PLACEMENT_BUSY', 'An active Pointer Gesture must finish before Node placement.');
+      }
+      beforePlacementBegin();
+      if (isClosing()) throw new InteractionError('PLACEMENT_DISPOSED', 'Node Placement Service is disposed.');
+      if (activeGesture && activeGesture.type !== 'node-placement') {
+        throw new InteractionError('PLACEMENT_BUSY', 'An active Pointer Gesture must finish before Node placement.');
+      }
+      const previous = placementRequest;
+      let resolve!: NodePlacementRequest['resolve'];
+      let reject!: NodePlacementRequest['reject'];
+      const result = new Promise<NodePlacementResult>((onResolve, onReject) => {
+        resolve = onResolve;
+        reject = onReject;
+      });
+      const request: NodePlacementRequest = { materializeNode, resolve, reject, phase: 'armed' };
+      placementRequest = request;
+      try {
+        if (previous && previous.phase !== 'committing') finishPlacementCancellation(previous, 'replaced');
+        if (placementRequest === request) renderer.focus();
+      } catch (error) {
+        failPlacement(request, error);
+      }
+      return Object.freeze({ result, cancel: () => cancelPlacement(request, 'cancelled') });
+    },
+  });
+
+  const commitPlacement = (request: NodePlacementRequest, worldPoint: Point): void => {
+    if (placementRequest !== request || isClosing()) return;
+    const selection = session.getSnapshot().selection;
+    request.phase = 'materializing';
+    let node: CanvasNode;
+    try {
+      node = request.materializeNode(
+        Object.freeze({ worldPoint: Object.freeze({ x: worldPoint.x, y: worldPoint.y }) }),
+      );
+    } catch (error) {
+      failPlacement(request, error);
+      return;
+    }
+    if (placementRequest !== request || isClosing()) return;
+    request.phase = 'committing';
+    void commands.execute(createNodeCommand, { node }).then(
+      (commit) => {
+        try {
+          const created = commit.changeSet.changes.find((change) => change.entity === 'node' && change.before === null);
+          if (!created || created.entity !== 'node' || !created.after) {
+            throw new Error('Create Node Command must return its created Node.');
+          }
+          if (
+            !isClosing() &&
+            placementRequest === request &&
+            session.getSnapshot().selection === selection &&
+            kernel.read().query.getNode(created.id) === created.after
+          ) {
+            session.setSelection({ nodeIds: [created.id], edgeIds: [] });
+          }
+          if (placementRequest === request) placementRequest = undefined;
+          request.phase = 'settled';
+          request.resolve({ type: 'created', nodeId: created.id, commit });
+        } catch (error) {
+          failPlacement(request, error);
+        }
+      },
+      (error: unknown) => failPlacement(request, error),
+    );
+  };
+
+  function refreshConnection(gesture: ConnectionLikeGesture): boolean {
+    const target = gesture.target;
+    const candidate = target.type === 'none' ? undefined : target.anchor;
+    if (rules) {
+      return rules.evaluate((evidence) => {
+        const exists = (anchor: ConnectionAnchorIdentity) =>
+          !!evidence.view.query.getNode(anchor.nodeId) && isConnectionTargetDefined(evidence.ports, anchor);
+        if (gesture.type === 'edge-reconnection') {
+          const edge = evidence.view.query.getEdge(gesture.edgeId);
+          if (
+            !edge ||
+            !endpointsEqual(edge.source, gesture.baseSource) ||
+            !endpointsEqual(edge.target, gesture.baseTarget) ||
+            !exists(gesture.fixedAnchor)
+          ) {
+            return false;
+          }
+          if (!candidate || !exists(candidate)) gesture.target = { type: 'none' };
+          else if (candidate.nodeId === gesture.fixedAnchor.nodeId) gesture.target = invalidSelfLoop(candidate);
+          else if (sameAnchor(candidate, gesture.originalMovingAnchor)) {
+            gesture.target = { type: 'valid', anchor: candidate };
+          } else {
+            const { source, target: nextTarget } = reconnectionEndpoints(gesture, candidate);
+            const decision = evidence.decide(source, nextTarget, gesture.edgeId);
+            gesture.target =
+              decision.type === 'allow'
+                ? { type: 'valid', anchor: candidate }
+                : { type: 'invalid', anchor: candidate, reason: Object.freeze({ origin: 'rule', ...decision.reason }) };
+          }
+          return true;
+        }
+        if (!exists(gesture.source)) return false;
+        if (!candidate || !exists(candidate)) gesture.target = { type: 'none' };
+        else if (candidate.nodeId === gesture.source.nodeId) gesture.target = invalidSelfLoop(candidate);
+        else {
+          const decision = evidence.decide(gesture.source, candidate);
+          gesture.target =
+            decision.type === 'allow'
+              ? { type: 'valid', anchor: candidate }
+              : { type: 'invalid', anchor: candidate, reason: Object.freeze({ origin: 'rule', ...decision.reason }) };
+        }
+        return true;
+      });
+    }
+    const view = kernel.read();
+    if (gesture.type === 'edge-reconnection') {
+      const edge = view.query.getEdge(gesture.edgeId);
+      if (
+        !edge ||
+        !endpointsEqual(edge.source, gesture.baseSource) ||
+        !endpointsEqual(edge.target, gesture.baseTarget) ||
+        !connectionAnchorAvailable(ports, gesture.fixedAnchor, view.query.getNode(gesture.fixedAnchor.nodeId))
+      ) {
+        return false;
+      }
+      if (candidate && !connectionAnchorAvailable(ports, candidate, view.query.getNode(candidate.nodeId))) {
+        gesture.target = { type: 'none' };
+      }
+      return true;
+    }
+    if (!connectionAnchorAvailable(ports, gesture.source, view.query.getNode(gesture.source.nodeId))) return false;
+    if (candidate && !connectionAnchorAvailable(ports, candidate, view.query.getNode(candidate.nodeId))) {
+      gesture.target = { type: 'none' };
+    }
+    return true;
+  }
+
+  function refreshActiveConnection(gesture: ConnectionLikeGesture): void {
+    try {
+      if (!refreshConnection(gesture)) cancelGesture(gesture, 'stale', true);
+      else if (activeGesture === gesture) reapplyGestureProjection(gesture);
+    } catch (error) {
+      try {
+        cancelGesture(gesture, 'stale', true);
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], 'Connection refresh and cleanup failed.');
+      }
+      throw error;
+    }
+  }
+
+  function graphChangedDuringEvaluation(gesture: ActiveGesture): boolean {
+    if ((gesture.type !== 'connection' && gesture.type !== 'edge-reconnection') || !rules?.evaluating) return false;
+    // A failed command may have invalidated a different, held gesture.
+    if (rules.evaluating === 'command' && pendingRefresh !== gesture) {
+      pendingRefresh = gesture;
+      queueMicrotask(() => {
+        if (pendingRefresh !== gesture) return;
+        pendingRefresh = undefined;
+        if (isClosing() || activeGesture !== gesture) return;
+        try {
+          refreshActiveConnection(gesture);
+        } catch (error) {
+          diagnostics.reportFault(error, { name: interactionDiagnosticEvents.connectionFeedbackFault });
+        }
+      });
+    }
+    return true;
+  }
+
+  return {
+    placement,
+    getActiveGestureType(): string | undefined {
+      return activeGesture?.type;
+    },
+    onKernelCommit(commit: CanvasCommit): void {
+      if (isClosing() || !activeGesture || graphChangedDuringEvaluation(activeGesture)) return;
+      const gesture = activeGesture;
+      if (gesture.type === 'node-drag') {
+        const stale = gesture.nodes.some((evidence) => {
+          const node = commit.after.query.getNode(evidence.nodeId);
+          return !node || node.position.x !== evidence.basePosition.x || node.position.y !== evidence.basePosition.y;
+        });
+        if (stale) cancelGesture(gesture, 'stale', true);
+        else reapplyGestureProjection(gesture);
+      } else if (gesture.type === 'viewport-pan') {
+        reapplyGestureProjection(gesture);
+      } else if (gesture.type === 'connection' || gesture.type === 'edge-reconnection') {
+        refreshActiveConnection(gesture);
+      } else if (gesture.type === 'box-selection') {
+        reapplyGestureProjection(gesture);
+      }
+    },
+    onPortsChanged(): void {
+      rules?.portsChanged();
+      if (isClosing() || !activeGesture || graphChangedDuringEvaluation(activeGesture)) return;
+      const gesture = activeGesture;
+      if (gesture.type === 'connection' || gesture.type === 'edge-reconnection') refreshActiveConnection(gesture);
+      else reapplyGestureProjection(gesture);
+    },
+    onSessionChanged(): void {
+      if (
+        isClosing() ||
+        !activeGesture ||
+        ((activeGesture.type === 'connection' || activeGesture.type === 'edge-reconnection') && rules?.evaluating)
+      ) {
+        return;
+      }
+      const gesture = activeGesture;
+      if (gesture.type === 'viewport-pan' || gesture.type === 'box-selection' || gesture.type === 'node-placement') {
+        if (!viewportsEqual(session.getSnapshot().viewport, gesture.baseViewport)) {
+          try {
+            cancelGesture(gesture, 'stale', true);
+          } catch (error) {
+            if (gesture.type === 'node-placement') failPlacement(gesture.request, error);
+            throw error;
+          }
+        } else {
+          reapplyGestureProjection(gesture);
+        }
+      } else if (
+        gesture.type === 'node-drag' ||
+        gesture.type === 'connection' ||
+        gesture.type === 'edge-reconnection'
+      ) {
+        reapplyGestureProjection(gesture);
+      }
+    },
+    decideDisposition(input: RendererInput): InputDisposition | undefined {
+      if (
+        input.type === 'key.down' &&
+        input.code === 'Escape' &&
+        placementRequest &&
+        placementRequest.phase !== 'committing'
+      ) {
+        return { defaultAction: 'prevent' };
+      }
+      return undefined;
+    },
+    handleInput(input: RendererInput): void | InputDisposition {
+      if (input.type === 'key.down' || input.type === 'key.up') {
+        if (input.type === 'key.down' && input.code === 'Escape' && placementRequest?.phase !== 'committing') {
+          if (placementRequest) {
+            cancelPlacement(placementRequest, 'escape');
+            return;
+          }
+        }
+        const shortcutDisposition = handleShortcutInput(input);
+        if (shortcutDisposition) return shortcutDisposition;
+        if (input.type === 'key.down' && (input.key === 'Delete' || input.code === 'Delete')) {
+          if (activeGesture) {
+            diagnostics.emit({
+              name: interactionDiagnosticEvents.inputRejected,
+              level: 'info',
+              attributes: {
+                inputType: 'key.down',
+                gestureType: activeGesture.type,
+                reason: 'active-gesture',
+              },
+            });
+            return;
+          }
+          const selection = session.getSnapshot().selection;
+          if (selection.nodeIds.length === 0 && selection.edgeIds.length === 0) return;
+          executeDeleteSelection(commands, diagnostics, { selection, evidence: kernel.read().snapshot }, isClosing);
+          return;
+        }
+        if (input.code === 'Space') spacePressed = input.type === 'key.down';
+        if (
+          input.type === 'key.down' &&
+          input.code === 'Escape' &&
+          (activeGesture?.type === 'connection' ||
+            activeGesture?.type === 'edge-reconnection' ||
+            activeGesture?.type === 'box-selection' ||
+            activeGesture?.type === 'node-drag')
+        ) {
+          cancelGesture(activeGesture, 'escape', true);
+        }
+        return;
+      }
+      if (input.type === 'focus.lost') {
+        spacePressed = false;
+        return;
+      }
+      if (input.type === 'focus.gained') return;
+      if (input.type === 'wheel') {
+        if (activeGesture) {
+          diagnostics.emit({
+            name: interactionDiagnosticEvents.inputRejected,
+            level: 'info',
+            attributes: {
+              inputType: 'wheel',
+              gestureType: activeGesture.type,
+              reason: 'active-gesture',
+            },
+          });
+          return;
+        }
+        const current = session.getSnapshot().viewport;
+        const zoom = Math.max(
+          config.minZoom,
+          Math.min(config.maxZoom, current.zoom * Math.exp(-input.deltaY * config.wheelZoomSensitivity)),
+        );
+        if (zoom === current.zoom) return;
+        session.setViewport({
+          x: input.screenPoint.x - input.worldPoint.x * zoom,
+          y: input.screenPoint.y - input.worldPoint.y * zoom,
+          zoom,
+        });
+        return;
+      }
+      if (input.type === 'pointer.move' && rejectedPointerIds.has(input.pointerId)) return;
+      if (
+        (input.type === 'pointer.up' || input.type === 'pointer.cancel') &&
+        rejectedPointerIds.delete(input.pointerId)
+      ) {
+        return;
+      }
+      if (input.type === 'pointer.down') {
+        if (activeGesture) {
+          if (input.pointerId !== activeGesture.pointerId && !rejectedPointerIds.has(input.pointerId)) {
+            rejectedPointerIds.add(input.pointerId);
+            diagnostics.emit({
+              name: interactionDiagnosticEvents.pointerRejected,
+              level: 'info',
+              attributes: {
+                inputType: 'pointer.down',
+                gestureType: activeGesture.type,
+                reason: 'additional-pointer',
+              },
+            });
+          }
+          return;
+        }
+        if (input.button !== 'primary' && input.button !== 'auxiliary') return;
+        let hit: HitResult | null;
+        try {
+          hit = renderer.hitTest(input.screenPoint);
+        } catch (error) {
+          if (placementRequest?.phase === 'armed' && input.button === 'primary' && !spacePressed) {
+            failPlacement(placementRequest, error);
+            return;
+          }
+          throw error;
+        }
+        if (hit === null) return;
+        if (placementRequest?.phase === 'armed' && input.button === 'primary' && !spacePressed) {
+          const request = placementRequest;
+          try {
+            renderer.focus();
+            if (isClosing() || placementRequest !== request) return;
+            renderer.capturePointer(input.pointerId);
+            if (isClosing() || placementRequest !== request) {
+              renderer.releasePointer(input.pointerId);
+              return;
+            }
+            activeGesture = {
+              type: 'node-placement',
+              pointerId: input.pointerId,
+              request,
+              startScreenPoint: input.screenPoint,
+              baseViewport: session.getSnapshot().viewport,
+              eligible: hit.type === 'canvas',
+            };
+          } catch (error) {
+            try {
+              renderer.releasePointer(input.pointerId);
+            } catch (cleanupError) {
+              failPlacement(
+                request,
+                new AggregateError([error, cleanupError], 'Node placement and capture cleanup failed.'),
+              );
+              return;
+            }
+            failPlacement(request, error);
+          }
+          return;
+        }
+        const additive = input.modifiers.shift || input.modifiers.meta || input.modifiers.control;
+        const connectionHit = toConnectionAnchor(hit);
+        const edgeEndpointHit = isEdgeEndpointHit(hit) ? hit : undefined;
+        if (connectionHit?.role === 'source' && config.connection && !additive && input.pointerType !== 'mouse') {
+          diagnostics.emit({
+            name: interactionDiagnosticEvents.inputRejected,
+            level: 'info',
+            attributes: { inputType: 'pointer.down', gestureType: 'connection', reason: 'unsupported-pointer' },
+          });
+          return;
+        }
+        if (
+          edgeEndpointHit &&
+          !additive &&
+          input.button === 'primary' &&
+          !spacePressed &&
+          input.pointerType !== 'mouse'
+        ) {
+          diagnostics.emit({
+            name: interactionDiagnosticEvents.inputRejected,
+            level: 'info',
+            attributes: { inputType: 'pointer.down', gestureType: 'edge-reconnection', reason: 'unsupported-pointer' },
+          });
+          return;
+        }
+        renderer.focus();
+        renderer.capturePointer(input.pointerId);
+        const selectionGesture: SelectionGesture = { type: 'selection', pointerId: input.pointerId };
+        activeGesture = selectionGesture;
+        try {
+          if (input.button === 'auxiliary' || spacePressed) {
+            activeGesture = {
+              type: 'viewport-pan',
+              pointerId: input.pointerId,
+              startScreenPoint: input.screenPoint,
+              baseViewport: session.getSnapshot().viewport,
+              active: false,
+            };
+            return;
+          }
+          if (connectionHit?.role === 'source' && config.connection && !additive && input.button === 'primary') {
+            const gesture: ConnectionGesture = {
+              type: 'connection',
+              pointerId: input.pointerId,
+              source: connectionHit,
+              pointerWorldPoint: input.worldPoint,
+              target: { type: 'none' },
+            };
+            latestConnection = gesture;
+            activeGesture = gesture;
+            reapplyGestureProjection(gesture);
+            return;
+          }
+          if (edgeEndpointHit && !additive && input.button === 'primary') {
+            const view = kernel.read();
+            const edge = view.query.getEdge(edgeEndpointHit.edgeId);
+            if (edge) {
+              const fixedRole: ConnectionAnchorRole = edgeEndpointHit.endpoint === 'source' ? 'target' : 'source';
+              const fixedEndpoint = fixedRole === 'source' ? edge.source : edge.target;
+              const movingEndpoint = edgeEndpointHit.endpoint === 'source' ? edge.source : edge.target;
+              const fixedAnchor = endpointToAnchor(fixedEndpoint, fixedRole);
+              const originalMovingAnchor = endpointToAnchor(movingEndpoint, edgeEndpointHit.endpoint);
+              if (connectionAnchorAvailable(ports, fixedAnchor, view.query.getNode(fixedAnchor.nodeId))) {
+                const gesture: EdgeReconnectionGesture = {
+                  type: 'edge-reconnection',
+                  pointerId: input.pointerId,
+                  edgeId: edge.id,
+                  endpoint: edgeEndpointHit.endpoint,
+                  baseSource: edge.source,
+                  baseTarget: edge.target,
+                  fixedAnchor,
+                  originalMovingAnchor,
+                  pointerWorldPoint: input.worldPoint,
+                  target: { type: 'none' },
+                };
+                latestConnection = gesture;
+                activeGesture = gesture;
+                reapplyGestureProjection(gesture);
+                return;
+              }
+            }
+          }
+          if (hit.type === 'canvas') {
+            activeGesture = {
+              type: 'box-selection',
+              pointerId: input.pointerId,
+              startScreenPoint: input.screenPoint,
+              startWorldPoint: input.worldPoint,
+              baseViewport: session.getSnapshot().viewport,
+              additive,
+              active: false,
+              completeClick: () =>
+                session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, additive)),
+            };
+            return;
+          }
+          if (additive) {
+            selectionGesture.completeClick = () =>
+              session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, true));
+            return;
+          }
+          if (hit.type === 'node') {
+            const selection = session.getSnapshot().selection;
+            const nodeIds = selection.nodeIds.includes(hit.nodeId) ? selection.nodeIds : [hit.nodeId];
+            const view = kernel.read();
+            let anchorBasePosition: Point | undefined;
+            const nodes = nodeIds.map((nodeId) => {
+              const node = view.query.getNode(nodeId);
+              if (!node) throw new Error('Node Drag candidate must exist in the current Canvas View.');
+              if (nodeId === hit.nodeId) anchorBasePosition = node.position;
+              return { nodeId, basePosition: node.position };
+            });
+            if (!anchorBasePosition) throw new Error('Node Drag anchor must exist in the current Canvas View.');
+            activeGesture = {
+              type: 'node-drag',
+              pointerId: input.pointerId,
+              startScreenPoint: input.screenPoint,
+              startWorldPoint: input.worldPoint,
+              anchorNodeId: hit.nodeId,
+              anchorBasePosition,
+              gridSnap: getGridSnap(),
+              nodes,
+              active: false,
+            };
+          }
+          if (hit.type === 'node' || hit.type === 'port') {
+            const selection = session.getSnapshot().selection;
+            if (
+              selection.nodeIds.includes(hit.nodeId) &&
+              (selection.nodeIds.length > 1 || selection.edgeIds.length > 0)
+            ) {
+              const completeClick = () =>
+                session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, false));
+              if (activeGesture.type === 'node-drag' || activeGesture.type === 'selection') {
+                activeGesture.completeClick = completeClick;
+              }
+              return;
+            }
+          }
+          session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, false));
+        } catch (error) {
+          activeGesture = undefined;
+          try {
+            renderer.releasePointer(input.pointerId);
+          } catch (cleanupError) {
+            throw new AggregateError([error, cleanupError], 'Interaction Input handling and cleanup both failed.');
+          }
+          throw error;
+        }
+        return;
+      }
+      const gesture = activeGesture;
+      if (input.type === 'pointer.move' && gesture && input.pointerId === gesture.pointerId) {
+        if (gesture.type === 'node-placement') {
+          if (!isPlacementClick(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)) {
+            gesture.eligible = false;
+          }
+        } else if (gesture.type === 'node-drag') {
+          if (
+            !gesture.active &&
+            isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
+          ) {
+            return;
+          }
+          gesture.active = true;
+          gesture.completeClick = undefined;
+          const worldDeltaX = input.worldPoint.x - gesture.startWorldPoint.x;
+          const worldDeltaY = input.worldPoint.y - gesture.startWorldPoint.y;
+          if (gesture.gridSnap.enabled) {
+            const snappedAnchorX = snapCoordinate(gesture.anchorBasePosition.x + worldDeltaX, gesture.gridSnap.step);
+            const snappedAnchorY = snapCoordinate(gesture.anchorBasePosition.y + worldDeltaY, gesture.gridSnap.step);
+            const snappedDeltaX = snappedAnchorX - gesture.anchorBasePosition.x;
+            const snappedDeltaY = snappedAnchorY - gesture.anchorBasePosition.y;
+            gesture.moves = gesture.nodes.map((node) => ({
+              nodeId: node.nodeId,
+              basePosition: node.basePosition,
+              position:
+                node.nodeId === gesture.anchorNodeId
+                  ? { x: snappedAnchorX, y: snappedAnchorY }
+                  : {
+                      x: normalizeZero(node.basePosition.x + snappedDeltaX),
+                      y: normalizeZero(node.basePosition.y + snappedDeltaY),
+                    },
+            }));
+          } else {
+            gesture.moves = gesture.nodes.map((node) => ({
+              nodeId: node.nodeId,
+              basePosition: node.basePosition,
+              position: {
+                x: node.basePosition.x + worldDeltaX,
+                y: node.basePosition.y + worldDeltaY,
+              },
+            }));
+          }
+          reapplyGestureProjection(gesture);
+        } else if (gesture.type === 'viewport-pan') {
+          const deltaX = input.screenPoint.x - gesture.startScreenPoint.x;
+          const deltaY = input.screenPoint.y - gesture.startScreenPoint.y;
+          if (
+            !gesture.active &&
+            isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
+          ) {
+            return;
+          }
+          gesture.active = true;
+          gesture.viewport = {
+            x: gesture.baseViewport.x + deltaX,
+            y: gesture.baseViewport.y + deltaY,
+            zoom: gesture.baseViewport.zoom,
+          };
+          reapplyGestureProjection(gesture);
+        } else if (gesture.type === 'connection') {
+          updateConnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
+          if (rules) refreshActiveConnection(gesture);
+          else reapplyGestureProjection(gesture);
+        } else if (gesture.type === 'edge-reconnection') {
+          updateReconnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
+          if (rules) refreshActiveConnection(gesture);
+          else reapplyGestureProjection(gesture);
+        } else if (gesture.type === 'box-selection') {
+          if (
+            !gesture.active &&
+            isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
+          ) {
+            return;
+          }
+          const rect = createWorldRect(gesture.startWorldPoint, input.worldPoint);
+          gesture.active = true;
+          gesture.rect = rect;
+          reapplyGestureProjection(gesture);
+        }
+        return;
+      }
+      if (input.type === 'pointer.up' && gesture && input.pointerId === gesture.pointerId) {
+        if (gesture.type === 'node-placement') {
+          activeGesture = undefined;
+          try {
+            renderer.releasePointer(gesture.pointerId);
+            if (
+              gesture.eligible &&
+              input.button === 'primary' &&
+              isPlacementClick(gesture.startScreenPoint, input.screenPoint, config.dragThreshold) &&
+              viewportsEqual(session.getSnapshot().viewport, gesture.baseViewport) &&
+              renderer.hitTest(input.screenPoint)?.type === 'canvas'
+            ) {
+              commitPlacement(gesture.request, input.worldPoint);
+            }
+          } catch (error) {
+            failPlacement(gesture.request, error);
+          }
+          return;
+        }
+        if (gesture.type === 'connection') {
+          activeGesture = undefined;
+          const terminalErrors: unknown[] = [];
+          try {
+            updateConnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
+            if (rules && !refreshConnection(gesture)) gesture.target = { type: 'none' };
+          } catch (error) {
+            terminalErrors.push(error);
+          }
+          for (const cleanup of [() => projection.update(null), () => renderer.releasePointer(gesture.pointerId)]) {
+            try {
+              cleanup();
+            } catch (error) {
+              terminalErrors.push(error);
+            }
+          }
+          if (latestConnection === gesture) {
+            const target = gesture.target;
+            publishFeedback(
+              !terminalErrors.length && target.type === 'invalid'
+                ? { type: 'rejected', source: gesture.source, target: target.anchor, reason: target.reason }
+                : { type: 'idle' },
+            );
+          }
+          if (terminalErrors.length === 1) throw terminalErrors[0];
+          if (terminalErrors.length > 1) {
+            throw new AggregateError(terminalErrors, 'Connection Gesture terminal failed.');
+          }
+          if (gesture.target.type === 'valid' && config.connection) {
+            executeCreateEdge(
+              commands,
+              diagnostics,
+              config.connection.materializeEdge,
+              gesture,
+              isClosing,
+              (target, error) => {
+                if (latestConnection === gesture) {
+                  publishFeedback({
+                    type: 'rejected',
+                    source: gesture.source,
+                    target,
+                    reason: Object.freeze({ origin: 'rule', ...error.reason }),
+                  });
+                }
+              },
+            );
+          } else {
+            emitGestureCancellation(diagnostics, 'connection', 'invalid-target');
+          }
+          return;
+        }
+        if (gesture.type === 'edge-reconnection') {
+          activeGesture = undefined;
+          const terminalErrors: unknown[] = [];
+          try {
+            updateReconnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
+            if (rules && !refreshConnection(gesture)) gesture.target = { type: 'none' };
+          } catch (error) {
+            terminalErrors.push(error);
+          }
+          for (const cleanup of [() => projection.update(null), () => renderer.releasePointer(gesture.pointerId)]) {
+            try {
+              cleanup();
+            } catch (error) {
+              terminalErrors.push(error);
+            }
+          }
+          if (latestConnection === gesture) {
+            const target = gesture.target;
+            if (!terminalErrors.length && target.type === 'invalid') {
+              const directed = reconnectionEndpoints(gesture, target.anchor);
+              publishFeedback({
+                type: 'rejected',
+                edgeId: gesture.edgeId,
+                endpoint: gesture.endpoint,
+                source: directed.source,
+                target: directed.target,
+                reason: target.reason,
+              });
+            } else {
+              publishFeedback({ type: 'idle' });
+            }
+          }
+          if (terminalErrors.length === 1) throw terminalErrors[0];
+          if (terminalErrors.length > 1) {
+            throw new AggregateError(terminalErrors, 'Edge Reconnection Gesture terminal failed.');
+          }
+          if (gesture.target.type === 'valid') {
+            if (sameAnchor(gesture.target.anchor, gesture.originalMovingAnchor)) {
+              emitGestureCancellation(diagnostics, 'edge-reconnection', 'cancelled');
+            } else {
+              const directed = reconnectionEndpoints(gesture, gesture.target.anchor);
+              executeReconnectEdge(
+                commands,
+                diagnostics,
+                gesture,
+                directed.source,
+                directed.target,
+                isClosing,
+                (error) => {
+                  if (latestConnection === gesture) {
+                    publishFeedback({
+                      type: 'rejected',
+                      edgeId: gesture.edgeId,
+                      endpoint: gesture.endpoint,
+                      source: directed.source,
+                      target: directed.target,
+                      reason: Object.freeze({ origin: 'rule', ...error.reason }),
+                    });
+                  }
+                },
+              );
+            }
+          } else {
+            emitGestureCancellation(diagnostics, 'edge-reconnection', 'invalid-target');
+          }
+          return;
+        }
+        activeGesture = undefined;
+        if (gesture.type === 'node-drag' && gesture.active) {
+          projection.update(null);
+          if (gesture.moves) executeMoveNodes(commands, diagnostics, gesture.moves, isClosing);
+        } else if (gesture.type === 'viewport-pan' && gesture.active) {
+          projection.update(null);
+          if (gesture.viewport) session.setViewport(gesture.viewport);
+        } else if (gesture.type === 'box-selection' && gesture.active) {
+          projection.update(null);
+          const rect = createWorldRect(gesture.startWorldPoint, input.worldPoint);
+          session.setSelection(
+            computeBoxSelection(session.getSnapshot().selection, kernel.read().snapshot.nodes, rect, gesture.additive),
+          );
+        } else if (gesture.type !== 'viewport-pan') {
+          gesture.completeClick?.();
+        }
+      } else if (input.type === 'pointer.cancel' && gesture && input.pointerId === gesture.pointerId) {
+        try {
+          cancelGesture(gesture, 'pointer-cancel', true);
+        } catch (error) {
+          if (gesture.type === 'node-placement') failPlacement(gesture.request, error);
+          throw error;
+        }
+      }
+    },
+    cancelForToolSwitch(): void {
+      spacePressed = false;
+      rejectedPointerIds.clear();
+      if (placementRequest && placementRequest.phase !== 'committing') {
+        cancelPlacement(placementRequest, 'cancelled');
+      }
+      if (activeGesture) {
+        cancelGesture(activeGesture, 'cancelled', true);
+      }
+    },
+    dispose(cleanupErrors: unknown[]): void {
+      const attempt = (cleanup: () => void): void => {
+        try {
+          cleanup();
+        } catch (error) {
+          cleanupErrors.push(error);
+        }
+      };
+      const waitingPlacement = placementRequest;
+      placementRequest = undefined;
+      if (waitingPlacement && waitingPlacement.phase !== 'committing') {
+        waitingPlacement.phase = 'settled';
+        waitingPlacement.resolve({ type: 'cancelled' });
+      }
+      const gesture = activeGesture;
+      activeGesture = undefined;
+      spacePressed = false;
+      rejectedPointerIds.clear();
+      if (gesture) {
+        attempt(() => renderer.releasePointer(gesture.pointerId));
+        attempt(() => emitGestureCancellation(diagnostics, gesture.type, 'lifecycle'));
+      }
+    },
+  };
+}
+
+function hasPreview(gesture: ActiveGesture): boolean {
+  return (
+    gesture.type === 'connection' ||
+    gesture.type === 'edge-reconnection' ||
+    ((gesture.type === 'node-drag' || gesture.type === 'viewport-pan' || gesture.type === 'box-selection') &&
+      gesture.active)
+  );
+}
+
+function isBelowDragThreshold(start: Point, current: Point, threshold: number): boolean {
+  return Math.hypot(current.x - start.x, current.y - start.y) < threshold;
+}
+
+function isPlacementClick(start: Point, current: Point, threshold: number): boolean {
+  const distance = Math.hypot(current.x - start.x, current.y - start.y);
+  return distance === 0 || distance < threshold;
+}
+
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
+function viewportsEqual(left: Viewport, right: Viewport): boolean {
+  return left.x === right.x && left.y === right.y && left.zoom === right.zoom;
+}

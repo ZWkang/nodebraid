@@ -11,6 +11,8 @@ export type {
   InteractionProjection,
   NodeDragInteractionProjection,
   NodeDragProjectionNode,
+  TransientOverlayPath,
+  TransientPathOverlayProjection,
   ViewportPanInteractionProjection,
   WorldRect,
 } from './contracts';

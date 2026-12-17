@@ -85,9 +85,21 @@ export interface ViewportPanInteractionProjection {
   readonly viewport: Viewport;
 }
 
+export interface TransientOverlayPath {
+  readonly points: readonly Point[];
+  readonly closed?: boolean;
+  readonly kind: string;
+}
+
+export interface TransientPathOverlayProjection {
+  readonly type: 'transient-overlay';
+  readonly paths: readonly TransientOverlayPath[];
+}
+
 export type InteractionProjection =
   | NodeDragInteractionProjection
   | ViewportPanInteractionProjection
   | ConnectionPreviewInteractionProjection
   | EdgeReconnectionInteractionProjection
-  | BoxSelectionInteractionProjection;
+  | BoxSelectionInteractionProjection
+  | TransientPathOverlayProjection;
