@@ -510,7 +510,7 @@ _Avoid_: Global Command Registry, Command Bus, Action Store
 _Avoid_: Command Log, Document Backup, Persistent Timeline
 
 **History Entry**:
-由一个 Recordable Commit 的 Change Set 形成的可逆 Document 变化单元；其中的领域 `data` 继承 Kernel 的不可变值约定。
+由一个或多个连续合并的 Recordable Commit 的 Change Set 折叠而成的最小可逆 Document 变化单元；其中的领域 `data` 继承 Kernel 的不可变值与 `Object.is` 相等约定，净零折叠会被移除。
 _Avoid_: Command Entry, Snapshot Copy, Undo Action
 
 **Recordable Commit**:
@@ -536,3 +536,11 @@ _Avoid_: Initial Snapshot, Restored History, Revision Zero
 **Baseline Commit**:
 一次显式建立新 History Baseline 的成功 Transaction 所产生的 Canvas Commit；它替换历史起点，自身不成为可撤销 Entry，revision 继续单调递增。
 _Avoid_: Replay Commit, Ignored Commit, Restored Revision
+
+**History Group**:
+一次 History Activation 内由显式 `begin()`/`close()` 引用计数界定的连续 Recordable Commit 分组，将分组内的净变化折叠为单个 History Entry；打开期间拒绝撤销、重做与重建 Baseline。
+_Avoid_: Transaction Batch, Macro Command, Nested Undo Stack
+
+**History Group Service**:
+一次 Activation 内独立于只读 History Service 的分组与封口 Runtime Service，提供显式 History Group 与打断自动合并链的 `seal()` 能力，不暴露栈内容或 Session 依赖。
+_Avoid_: Undo Manager, History Controller, Session Grouping Service

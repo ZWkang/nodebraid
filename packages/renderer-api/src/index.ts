@@ -13,7 +13,7 @@ export type {
   RendererInput,
   RendererInputDispositionListener,
   RendererInputListener,
-  ScreenPoint,
   WheelInput,
 } from './contracts';
+export type { ScreenPoint } from '@nodebraid/session-api';
 export { RendererError, type RendererErrorCode } from './renderer-error';

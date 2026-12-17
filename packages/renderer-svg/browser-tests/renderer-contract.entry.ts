@@ -6052,3 +6052,235 @@ declare global {
   var __nodebraidRendererSvgGeometryMetadataCases: typeof runInteractionGeometryMetadataCases;
 }
 globalThis.__nodebraidRendererSvgGeometryMetadataCases = runInteractionGeometryMetadataCases;
+
+declare global {
+  var __nodebraidRendererSvgNodeDragConnectionTargets: () => Promise<{
+    anchorsDuringDrag: {
+      sourceCx: string | null;
+      sourceCy: string | null;
+      targetCx: string | null;
+      targetCy: string | null;
+      hitDraggedSourceType: string | null;
+    };
+    anchorsAfterCompatibleCommit: {
+      nodeAX: string | null;
+      sourceCx: string | null;
+      sourceCy: string | null;
+    };
+    anchorsAfterClear: {
+      sourceCx: string | null;
+      sourceCy: string | null;
+      targetCx: string | null;
+      targetCy: string | null;
+    };
+    portsDuringDrag: {
+      edgeX1: string | null;
+      edgeY1: string | null;
+      portCx: string | null;
+      portCy: string | null;
+      hitDraggedPortId: string | null;
+    };
+    portsAfterClear: {
+      portCx: string | null;
+      portCy: string | null;
+    };
+    rollbackRestoredAnchor: {
+      threwInjectedError: boolean;
+      anchorCxBeforeThrow: string | null;
+      sourceCx: string | null;
+      sourceCy: string | null;
+      nodeAX: string | null;
+    };
+  }>;
+}
+globalThis.__nodebraidRendererSvgNodeDragConnectionTargets = async () => {
+  const createTarget = () => {
+    const target = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    target.setAttribute('width', '400');
+    target.setAttribute('height', '300');
+    document.body.append(target);
+    return target;
+  };
+
+  // 1. Connection anchors without config.edges: drag, compatible commit during drag, clear, and DOM rollback.
+  const anchorTarget = createTarget();
+  const anchorRenderer = createSvgRenderer({ target: anchorTarget });
+  const anchorKernel = createCanvasKernel();
+  const a = nodeId('drag-target-a');
+  const b = nodeId('drag-target-b');
+  const ab = edgeId('drag-target-ab');
+  anchorKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 20, y: 30 }, size: { width: 80, height: 40 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 220, y: 30 }, size: { width: 80, height: 40 }, data: null });
+    tx.edges.add({ id: ab, type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+  });
+  let anchorsDuringDrag: {
+    sourceCx: string | null;
+    sourceCy: string | null;
+    targetCx: string | null;
+    targetCy: string | null;
+    hitDraggedSourceType: string | null;
+  };
+  let anchorsAfterCompatibleCommit: { nodeAX: string | null; sourceCx: string | null; sourceCy: string | null };
+  let anchorsAfterClear: {
+    sourceCx: string | null;
+    sourceCy: string | null;
+    targetCx: string | null;
+    targetCy: string | null;
+  };
+  let rollbackRestoredAnchor: {
+    threwInjectedError: boolean;
+    anchorCxBeforeThrow: string | null;
+    sourceCx: string | null;
+    sourceCy: string | null;
+    nodeAX: string | null;
+  };
+  try {
+    anchorRenderer.updateDocument({ type: 'reset', view: anchorKernel.read() });
+    anchorRenderer.updateSession({ selection: { nodeIds: [a], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+    anchorRenderer.updateInteraction({
+      type: 'node-drag',
+      nodes: [{ nodeId: a, basePosition: { x: 20, y: 30 }, position: { x: 70, y: 80 } }],
+    });
+    const sourceAnchor = anchorTarget.querySelector(
+      '[data-nodebraid-connection-anchor-node-id="drag-target-a"][data-nodebraid-connection-anchor-role="source"]',
+    );
+    const targetAnchor = anchorTarget.querySelector(
+      '[data-nodebraid-connection-anchor-node-id="drag-target-a"][data-nodebraid-connection-anchor-role="target"]',
+    );
+    const hitDraggedSource = anchorRenderer.hitTest({ x: 150, y: 100 });
+    anchorsDuringDrag = {
+      sourceCx: sourceAnchor?.getAttribute('cx') ?? null,
+      sourceCy: sourceAnchor?.getAttribute('cy') ?? null,
+      targetCx: targetAnchor?.getAttribute('cx') ?? null,
+      targetCy: targetAnchor?.getAttribute('cy') ?? null,
+      hitDraggedSourceType: hitDraggedSource?.type ?? null,
+    };
+
+    const compatibleCommit = anchorKernel.transact((tx) => {
+      const nodeB = tx.query.getNode(b);
+      if (!nodeB) throw new Error('Expected node b.');
+      tx.nodes.replace(b, { ...nodeB, position: { x: 240, y: 40 } });
+    });
+    if (!compatibleCommit) throw new Error('Expected compatible commit.');
+    anchorRenderer.updateDocument({ type: 'commit', commit: compatibleCommit });
+    anchorsAfterCompatibleCommit = {
+      nodeAX: anchorTarget.querySelector('[data-nodebraid-node-id="drag-target-a"]')?.getAttribute('x') ?? null,
+      sourceCx: sourceAnchor?.getAttribute('cx') ?? null,
+      sourceCy: sourceAnchor?.getAttribute('cy') ?? null,
+    };
+
+    anchorRenderer.updateInteraction(null);
+    anchorsAfterClear = {
+      sourceCx: sourceAnchor?.getAttribute('cx') ?? null,
+      sourceCy: sourceAnchor?.getAttribute('cy') ?? null,
+      targetCx: targetAnchor?.getAttribute('cx') ?? null,
+      targetCy: targetAnchor?.getAttribute('cy') ?? null,
+    };
+
+    // Inject DOM failure on node element during node-drag after syncConnectionTargets mutates anchor cx/cy.
+    const nodeAEl = anchorTarget.querySelector<SVGElement>('[data-nodebraid-node-id="drag-target-a"]');
+    if (!nodeAEl) throw new Error('Expected node a element.');
+    const originalSetAttribute = nodeAEl.setAttribute.bind(nodeAEl);
+    const injectedError = new Error('injected drag DOM failure');
+    let threwInjectedError = false;
+    let anchorCxBeforeThrow: string | null = null;
+    nodeAEl.setAttribute = ((name: string, value: string) => {
+      if (name === 'x' && value === '90') {
+        anchorCxBeforeThrow = sourceAnchor?.getAttribute('cx') ?? null;
+        throw injectedError;
+      }
+      originalSetAttribute(name, value);
+    }) as typeof nodeAEl.setAttribute;
+    try {
+      anchorRenderer.updateInteraction({
+        type: 'node-drag',
+        nodes: [{ nodeId: a, basePosition: { x: 20, y: 30 }, position: { x: 90, y: 100 } }],
+      });
+    } catch (error) {
+      threwInjectedError = error === injectedError;
+    } finally {
+      nodeAEl.setAttribute = originalSetAttribute;
+    }
+    rollbackRestoredAnchor = {
+      threwInjectedError,
+      anchorCxBeforeThrow,
+      sourceCx: sourceAnchor?.getAttribute('cx') ?? null,
+      sourceCy: sourceAnchor?.getAttribute('cy') ?? null,
+      nodeAX: nodeAEl.getAttribute('x'),
+    };
+  } finally {
+    await anchorRenderer.dispose();
+    anchorTarget.remove();
+  }
+
+  // 2. Explicit Ports without config.edges: drag and clear.
+  const portTarget = createTarget();
+  const portRenderer = createSvgRenderer({ target: portTarget });
+  const portKernel = createCanvasKernel();
+  portKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 20, y: 30 }, size: { width: 80, height: 40 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 220, y: 30 }, size: { width: 80, height: 40 }, data: null });
+    tx.edges.add({
+      id: ab,
+      type: 'flow',
+      source: { nodeId: a, portId: 'out' },
+      target: { nodeId: b, portId: 'in' },
+      data: null,
+    });
+  });
+  let portsDuringDrag: {
+    edgeX1: string | null;
+    edgeY1: string | null;
+    portCx: string | null;
+    portCy: string | null;
+    hitDraggedPortId: string | null;
+  };
+  let portsAfterClear: { portCx: string | null; portCy: string | null };
+  try {
+    const view = portKernel.read();
+    const ports = {
+      documentRevision: view.snapshot.revision,
+      generation: 1,
+      nodes: [
+        { nodeId: a, ports: [{ id: 'out', role: 'source' as const }] },
+        { nodeId: b, ports: [{ id: 'in', role: 'target' as const }] },
+      ],
+    };
+    portRenderer.updateDocument({ type: 'reset', view, ports });
+    portRenderer.updateSession({ selection: { nodeIds: [a], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+    portRenderer.updateInteraction({
+      type: 'node-drag',
+      nodes: [{ nodeId: a, basePosition: { x: 20, y: 30 }, position: { x: 70, y: 80 } }],
+    });
+    const portEl = portTarget.querySelector(
+      '[data-nodebraid-port-node-id="drag-target-a"][data-nodebraid-port-id="out"]',
+    );
+    const edgeEl = portTarget.querySelector('[data-nodebraid-edge-id="drag-target-ab"]');
+    const hitDraggedPort = portRenderer.hitTest({ x: 150, y: 100 });
+    portsDuringDrag = {
+      edgeX1: edgeEl?.getAttribute('x1') ?? null,
+      edgeY1: edgeEl?.getAttribute('y1') ?? null,
+      portCx: portEl?.getAttribute('cx') ?? null,
+      portCy: portEl?.getAttribute('cy') ?? null,
+      hitDraggedPortId: hitDraggedPort?.type === 'port' ? hitDraggedPort.portId : null,
+    };
+    portRenderer.updateInteraction(null);
+    portsAfterClear = {
+      portCx: portEl?.getAttribute('cx') ?? null,
+      portCy: portEl?.getAttribute('cy') ?? null,
+    };
+  } finally {
+    await portRenderer.dispose();
+    portTarget.remove();
+  }
+
+  return {
+    anchorsDuringDrag,
+    anchorsAfterCompatibleCommit,
+    anchorsAfterClear,
+    portsDuringDrag,
+    portsAfterClear,
+    rollbackRestoredAnchor,
+  };
+};

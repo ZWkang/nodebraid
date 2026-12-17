@@ -251,3 +251,110 @@ test('preserves a capability-source getter failure without converting it to a La
   expectThrownValue(() => defineLayoutEngine(definition), original);
   expect(reads).toBe(1);
 });
+
+test('retains definition id and compute once while preserving receiver binding', async () => {
+  let idReads = 0;
+  let computeReads = 0;
+  let originalCalls = 0;
+  let replacementCalls = 0;
+  let currentId = 'original-engine';
+  const originalCompute: LayoutEngineDefinition<void>['compute'] = function (this: unknown, input) {
+    expect(this).toBe(definition);
+    originalCalls += 1;
+    return {
+      sourceRevision: input.revision,
+      positions: input.nodes.map((node) => ({ id: node.id, position: { x: 12, y: 34 } })),
+    };
+  };
+  let currentCompute = originalCompute;
+  const definition: LayoutEngineDefinition<void> = {
+    get id() {
+      expect(this).toBe(definition);
+      idReads += 1;
+      return currentId;
+    },
+    capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+    get compute() {
+      expect(this).toBe(definition);
+      computeReads += 1;
+      return currentCompute;
+    },
+  };
+
+  const engine = defineLayoutEngine(definition);
+  currentId = 'mutated-engine';
+  currentCompute = (input) => {
+    replacementCalls += 1;
+    return {
+      sourceRevision: input.revision,
+      positions: input.nodes.map((node) => ({ id: node.id, position: { x: 99, y: 99 } })),
+    };
+  };
+
+  const kernel = createCanvasKernel();
+  const id = nodeId('task');
+  kernel.transact((transaction) => {
+    transaction.nodes.add({
+      id,
+      type: 'task',
+      position: { x: 0, y: 0 },
+      size: { width: 80, height: 40 },
+      data: null,
+    });
+  });
+  const fullInput = createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [] });
+  const incrementalInput = createLayoutInput(kernel.read(), { mode: 'incremental', fixedNodeIds: [] });
+
+  expect(engine.id).toBe('original-engine');
+  await expect(engine.compute(fullInput, undefined, { signal: new AbortController().signal })).resolves.toEqual({
+    sourceRevision: fullInput.revision,
+    positions: [{ id, position: { x: 12, y: 34 } }],
+  });
+  await expect(
+    engine.compute(incrementalInput, undefined, { signal: new AbortController().signal }),
+  ).rejects.toMatchObject({
+    code: 'UNSUPPORTED_FEATURE',
+    details: { feature: 'incremental', providerId: 'original-engine' },
+  });
+  expect({ idReads, computeReads, originalCalls, replacementCalls }).toEqual({
+    idReads: 1,
+    computeReads: 1,
+    originalCalls: 1,
+    replacementCalls: 0,
+  });
+});
+
+test('preserves definition id and compute getter failures at creation time in read order', () => {
+  const idFailure = { source: 'definition.id' };
+  const computeFailure = { source: 'definition.compute' };
+  let computeReads = 0;
+  expectThrownValue(
+    () =>
+      defineLayoutEngine({
+        capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+        get id(): string {
+          throw idFailure;
+        },
+        get compute(): LayoutEngineDefinition<void>['compute'] {
+          computeReads += 1;
+          throw computeFailure;
+        },
+      }),
+    idFailure,
+  );
+  expect(computeReads).toBe(0);
+
+  expectThrownValue(
+    () =>
+      defineLayoutEngine({
+        capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+        id: 'failing-compute',
+        get compute(): LayoutEngineDefinition<void>['compute'] {
+          computeReads += 1;
+          throw computeFailure;
+        },
+      }),
+    computeFailure,
+  );
+  expect(computeReads).toBe(1);
+});

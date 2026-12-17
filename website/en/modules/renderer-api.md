@@ -31,7 +31,7 @@ Ordinary applications interact with this seam directly only when selecting or im
 - `RendererDocumentUpdate`: `reset` establishes a complete Baseline, while `commit` delivers one complete Canvas Commit;
 - `RendererInput`: a discriminated union of Pointer, Wheel, Keyboard, and Focus input;
 - `InputDisposition`: lets a dedicated control listener synchronously prevent the current backend default action before behavior is queued, without receiving a native Event;
-- `ScreenPoint`, `InputModifiers`, `PointerButton`, and `PointerType`;
+- `ScreenPoint` (re-exported in place from `@nodebraid/session-api`), `InputModifiers`, `PointerButton`, and `PointerType`;
 - `HitResult`: a semantic Canvas, Node, Edge, Port, or Node-level Connection Anchor target plus a World Point;
 - `RendererError`: stable error identity for Provider contract failures.
 
