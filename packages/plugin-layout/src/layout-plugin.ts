@@ -12,19 +12,21 @@ import type { CreateLayoutPluginOptions, LayoutCommandInput, LayoutCommandResult
 
 export function createLayoutPlugin<Config>(options: CreateLayoutPluginOptions<Config>) {
   const engine = options.engine;
+  const engineId = engine.id;
+  const command = options.command;
   return definePlugin({
-    name: `@nodebraid/plugin-layout:${engine.id}`,
+    name: `@nodebraid/plugin-layout:${engineId}`,
     requires: { kernel: kernelService, commands: commandService },
     setup(context) {
       const registration = context.services.commands.register(
-        options.command,
+        command,
         async (input: LayoutCommandInput<Config>, execution): Promise<LayoutCommandResult> => {
           execution.signal.throwIfAborted();
           const layoutInput = createLayoutInput(context.services.kernel.read(), {
             mode: input.mode,
             fixedNodeIds: input.fixedNodeIds,
           });
-          assertLayoutCapabilities(engine.id, engine.capabilities, layoutInput);
+          assertLayoutCapabilities(engineId, engine.capabilities, layoutInput);
           const computed = await engine.compute(layoutInput, input.config, { signal: execution.signal });
           execution.signal.throwIfAborted();
           const proposal = validateLayoutProposal(layoutInput, computed);

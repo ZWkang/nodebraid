@@ -1,4 +1,12 @@
-import type { CanvasNode, KernelService, NodeId, SessionService, Size, Viewport } from '@nodebraid/core';
+import {
+  centerViewportOnPoint,
+  type CanvasNode,
+  type KernelService,
+  type NodeId,
+  type SessionService,
+  type Size,
+  type Viewport,
+} from '@nodebraid/core';
 
 import { acceptExampleData } from './example-data-codec';
 
@@ -32,11 +40,7 @@ export function centerViewportOnNode(
 ): Viewport {
   const centerX = node.position.x + (node.size?.width ?? 0) / 2;
   const centerY = node.position.y + (node.size?.height ?? 0) / 2;
-  return {
-    x: targetSize.width / 2 - centerX * currentViewport.zoom,
-    y: targetSize.height / 2 - centerY * currentViewport.zoom,
-    zoom: currentViewport.zoom,
-  };
+  return centerViewportOnPoint(currentViewport, { x: centerX, y: centerY }, targetSize);
 }
 
 export function locateNode(

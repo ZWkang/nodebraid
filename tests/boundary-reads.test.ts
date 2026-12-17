@@ -14,6 +14,7 @@ import {
   reparentNodesCommand,
   ungroupNodeCommand,
 } from '@nodebraid/plugin-grouping';
+import { historyPlugin } from '@nodebraid/plugin-history';
 import {
   defineInteractionShortcut,
   gridSnapService,
@@ -22,13 +23,24 @@ import {
   type GridSnapService,
 } from '@nodebraid/plugin-interaction';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
-import { createLayoutPlugin } from '@nodebraid/plugin-layout';
+import { createLayoutPlugin, type LayoutCommandInput, type LayoutCommandResult } from '@nodebraid/plugin-layout';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
 import { sessionPlugin } from '@nodebraid/plugin-session';
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
 import type { CanvasRenderer } from '@nodebraid/renderer-api';
 import { createPluginHost, definePlugin, type Plugin } from '@nodebraid/runtime-cordis';
+import {
+  centerViewportOnPoint,
+  fitViewport,
+  fitViewportToRect,
+  getNodesBounds,
+  getVisibleWorldRect,
+  screenToWorld,
+  worldToScreen,
+  zoomViewportAtCenter,
+  zoomViewportAtPoint,
+} from '@nodebraid/session-api';
 import { trackReads } from './fixtures/read-tracker';
 
 const a = nodeId('a');
@@ -149,6 +161,66 @@ async function activateGrouping(use: (kernel: KernelService, commands: CommandSe
 // Each boundary receives tracked caller input; the tracker reports any own property path read twice.
 const boundaries: [string, (track: <T extends object>(value: T, root: string) => T) => unknown][] = [
   ['createWorldRect', (t) => createWorldRect(t({ x: 1, y: 2 }, 'start'), t({ x: 5, y: 9 }, 'end'))],
+  ['worldToScreen', (t) => worldToScreen(t({ x: 10, y: 20 }, 'point'), t({ x: 5, y: -5, zoom: 2 }, 'viewport'))],
+  ['screenToWorld', (t) => screenToWorld(t({ x: 25, y: 35 }, 'point'), t({ x: 5, y: -5, zoom: 2 }, 'viewport'))],
+  [
+    'getVisibleWorldRect',
+    (t) => getVisibleWorldRect(t({ x: 10, y: -20, zoom: 2 }, 'viewport'), t({ width: 400, height: 300 }, 'targetSize')),
+  ],
+  [
+    'getNodesBounds',
+    (t) =>
+      getNodesBounds(
+        t([{ position: { x: 10, y: 20 }, size: { width: 80, height: 40 } }, { position: { x: 120, y: 60 } }], 'nodes'),
+      ),
+  ],
+  [
+    'zoomViewportAtPoint',
+    (t) =>
+      zoomViewportAtPoint(
+        t({ x: 10, y: 20, zoom: 1 }, 'viewport'),
+        t({ x: 100, y: 50 }, 'anchor'),
+        1.5,
+        t({ minZoom: 0.25, maxZoom: 4 }, 'limits'),
+      ),
+  ],
+  [
+    'zoomViewportAtCenter',
+    (t) =>
+      zoomViewportAtCenter(
+        t({ x: 10, y: 20, zoom: 1 }, 'viewport'),
+        t({ width: 400, height: 300 }, 'targetSize'),
+        1.5,
+        t({ minZoom: 0.25, maxZoom: 4 }, 'limits'),
+      ),
+  ],
+  [
+    'centerViewportOnPoint',
+    (t) =>
+      centerViewportOnPoint(
+        t({ x: 10, y: 20, zoom: 1.5 }, 'viewport'),
+        t({ x: 50, y: 80 }, 'point'),
+        t({ width: 400, height: 300 }, 'targetSize'),
+      ),
+  ],
+  [
+    'fitViewportToRect',
+    (t) =>
+      fitViewportToRect(
+        t({ x: 10, y: 20, width: 200, height: 100 }, 'rect'),
+        t({ width: 400, height: 300 }, 'targetSize'),
+        t({ minZoom: 0.25, maxZoom: 4, padding: 24 }, 'options'),
+      ),
+  ],
+  [
+    'fitViewport',
+    (t) =>
+      fitViewport(
+        t([{ position: { x: 10, y: 20 }, size: { width: 80, height: 40 } }, { position: { x: 120, y: 60 } }], 'nodes'),
+        t({ width: 400, height: 300 }, 'targetSize'),
+        t({ minZoom: 0.25, maxZoom: 4, padding: 24 }, 'options'),
+      ),
+  ],
   ['Transaction nodes.add', (t) => createCanvasKernel().transact((tx) => tx.nodes.add(t(node(), 'node')))],
   [
     'Transaction edges.add',
@@ -179,7 +251,15 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       );
     },
   ],
-  ['defineLayoutEngine', (t) => defineLayoutEngine(t(engine(), 'engine'))],
+  [
+    'defineLayoutEngine',
+    async (t) => {
+      const defined = defineLayoutEngine(t(engine(), 'engine'));
+      const input = createLayoutInput(createCanvasKernel().read(), { mode: 'full', fixedNodeIds: [] });
+      await defined.compute(input, {}, { signal: new AbortController().signal });
+      await defined.compute(input, {}, { signal: new AbortController().signal });
+    },
+  ],
   ['acceptCanvasFragment', (t) => acceptCanvasFragment(t(fragment(), 'fragment'))],
   ['captureCanvasFragment', (t) => captureCanvasFragment(view(), t({ nodeIds: [a, b], edgeIds: [ab] }, 'selection'))],
   [
@@ -218,12 +298,40 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
   ],
   [
     'createLayoutPlugin',
-    (t) =>
-      activate(
-        createLayoutPlugin(
-          t({ engine: defineLayoutEngine(engine()), command: defineCommand('scan.layout') }, 'config') as never,
-        ),
-      ),
+    async (t) => {
+      const command = defineCommand<LayoutCommandInput<Record<string, never>>, LayoutCommandResult>('scan.layout');
+      const plugin = createLayoutPlugin(
+        t({ engine: defineLayoutEngine<Record<string, never>>(engine()), command }, 'config'),
+      );
+      const host = createPluginHost();
+      let commands!: CommandService;
+      const kernelInstallation = host.install(kernelPlugin);
+      const commandInstallation = host.install(commandPlugin);
+      const layoutInstallation = host.install(plugin);
+      const consumerInstallation = host.install(
+        definePlugin({
+          requires: { commands: commandService },
+          setup({ services }) {
+            commands = services.commands;
+          },
+        }),
+      );
+      try {
+        await Promise.all(
+          [kernelInstallation, commandInstallation, layoutInstallation, consumerInstallation].map((installation) =>
+            installation.whenActive(),
+          ),
+        );
+        await commands.execute(command, { mode: 'full', fixedNodeIds: [], config: {} });
+        await kernelInstallation.dispose();
+        const nextConsumerActivation = consumerInstallation.whenActive();
+        const replacement = host.install(kernelPlugin);
+        await Promise.all([replacement.whenActive(), layoutInstallation.whenActive(), nextConsumerActivation]);
+        await commands.execute(command, { mode: 'full', fixedNodeIds: [], config: {} });
+      } finally {
+        await host.dispose();
+      }
+    },
   ],
   [
     'createDuplicateSelectionPlugin',
@@ -318,6 +426,37 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         const plugin = createBasicCanvasPlugin(
           () => scanRenderer(),
           t({ interaction: { gridSnap: { enabled: true as const, step: 16 } } }, 'options'),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'historyPlugin config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const installations = [
+          host.install(kernelPlugin),
+          host.install(commandPlugin),
+          host.install(historyPlugin, t({ maxEntries: 10, shouldCoalesce: () => false, now: () => 0 }, 'config')),
+        ];
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin history config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t({ history: { maxEntries: 10, shouldCoalesce: () => false, now: () => 0 } }, 'options'),
         );
         await host.install(plugin).whenActive();
       } finally {

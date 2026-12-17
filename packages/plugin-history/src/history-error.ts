@@ -1,7 +1,13 @@
 import { NodeBraidError, type DiagnosticAttributes } from '@nodebraid/diagnostics';
 
 export type HistoryErrorCode =
-  'UNDO_EMPTY' | 'REDO_EMPTY' | 'HISTORY_BUSY' | 'HISTORY_NOT_CAUGHT_UP' | 'SERVICE_DISPOSED';
+  | 'UNDO_EMPTY'
+  | 'REDO_EMPTY'
+  | 'HISTORY_BUSY'
+  | 'HISTORY_NOT_CAUGHT_UP'
+  | 'HISTORY_GROUP_ACTIVE'
+  | 'INVALID_CONFIG'
+  | 'SERVICE_DISPOSED';
 
 export class HistoryError extends NodeBraidError<'plugin.history', HistoryErrorCode> {
   override readonly name = 'HistoryError';
