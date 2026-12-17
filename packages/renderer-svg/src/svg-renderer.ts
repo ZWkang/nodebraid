@@ -173,12 +173,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     preparedGeometries?: EdgeGeometries,
     afterCommit = false,
   ): EdgeGeometries | undefined => {
+    const geometryErrorCode = afterCommit ? 'INVALID_DOCUMENT_UPDATE' : 'INVALID_INTERACTION_PROJECTION';
     const worldChanged = previous !== next && (previous?.type === 'node-drag' || next?.type === 'node-drag');
     const recompute = presentations !== undefined && preparedGeometries === undefined && worldChanged;
     const effective = createEffectiveSnapshot(baseline, next);
     const geometries =
       preparedGeometries ??
-      (recompute ? createEdgeGeometries(effective, ports, presentations!) : acceptedEdgeGeometries);
+      (recompute ? createEdgeGeometries(effective, ports, presentations!, geometryErrorCode) : acceptedEdgeGeometries);
     const edgeElements = recompute ? prepareRoutedEdgeElements(document, geometries!) : undefined;
     applySession(session, journal, targetMatrix);
     if (previous?.type === 'node-drag') {
@@ -225,7 +226,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         applySession({ selection: session.selection, viewport: next.viewport }, journal, targetMatrix);
         break;
       case 'connection-preview':
-        applyConnectionPreview(next, baseline, ports, interactionLayer, journal, edges?.previewPath);
+        applyConnectionPreview(next, baseline, ports, interactionLayer, journal, edges?.previewPath, geometryErrorCode);
         break;
       case 'edge-reconnection':
         applyEdgeReconnectionPreview(
@@ -235,6 +236,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           interactionLayer,
           journal,
           presentations?.get(next.edgeId)?.path ?? edges?.previewPath,
+          geometryErrorCode,
         );
         break;
       case 'box-selection':

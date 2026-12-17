@@ -14,7 +14,12 @@ import type { SessionSnapshot } from '@nodebraid/session-api';
 import { validateSessionSnapshot, type CapturedCanvasCommit } from './renderer-state';
 import { getNodePortGeometries, resolveConnectionAnchorPoint, resolveEdgeEndpointPoint } from './port-geometry';
 import type { NodeContentBuilder } from './node-content';
-import { createEdgeGeometry, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
+import {
+  createEdgeGeometry,
+  resolveEdgeEndpointHandles,
+  type EdgeGeometries,
+  type EdgeGeometryErrorCode,
+} from './edge-geometry';
 import { appendEdgeVisuals, createRoutedEdgeElement } from './edge-projection';
 import type { SvgEdgePath } from './contracts';
 
@@ -294,6 +299,7 @@ export function applyConnectionPreview(
   interactionLayer: SVGGElement,
   journal: DomMutationJournal,
   path?: SvgEdgePath,
+  errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
 ): void {
   const source = resolveConnectionAnchorPoint(snapshot, ports, preview.source);
   const previewTarget = preview.target;
@@ -314,6 +320,7 @@ export function applyConnectionPreview(
     interactionLayer,
     journal,
     path,
+    errorCode,
   );
 }
 
@@ -325,6 +332,7 @@ export function applyEdgeReconnectionPreview(
   interactionLayer: SVGGElement,
   journal: DomMutationJournal,
   path?: SvgEdgePath,
+  errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
 ): void {
   const fixedPoint = resolveConnectionAnchorPoint(snapshot, ports, preview.fixedAnchor);
   const previewTarget = preview.target;
@@ -347,6 +355,7 @@ export function applyEdgeReconnectionPreview(
     interactionLayer,
     journal,
     path,
+    errorCode,
   );
 }
 
@@ -358,9 +367,10 @@ function renderConnectionPreviewElement(
   interactionLayer: SVGGElement,
   journal: DomMutationJournal,
   path?: SvgEdgePath,
+  errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
 ): void {
   if (path) {
-    const geometry = createEdgeGeometry(source, endpoint, { path }, 0, 1, top);
+    const geometry = createEdgeGeometry(source, endpoint, { path }, 0, 1, top, errorCode);
     const candidate = createSvgElement(interactionLayer.ownerDocument, 'g');
     appendEdgeVisuals(candidate, geometry);
     let element = interactionLayer.querySelector<SVGGElement>('[data-nodebraid-connection-preview]');
