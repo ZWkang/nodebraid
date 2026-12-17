@@ -69,4 +69,4 @@ Failed Composition Installation 不会自重试；恢复需要新 Installation�
 - 真实 SVG + Chromium tracer 覆盖投影、Selection、Box Selection、Move、Undo/Redo、Wheel 与 dispose；
 - declaration isolation、package-name import、pack preview 与根仓库门禁验证发布边界。
 
-Basic Composition 同时安装 `nodeEditingPlugin`，为放置和应用编辑提供 headless Create Node / Update Node Data Command。
+Basic Composition 同时安装 `nodeEditingPlugin`，为放置和应用编辑提供 headless Create Node / Update Node Data / Update Edge Data Command。
