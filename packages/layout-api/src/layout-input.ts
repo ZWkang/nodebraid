@@ -1,7 +1,7 @@
 import type { CanvasView } from '@nodebraid/kernel';
 
 import type { LayoutInput, LayoutInputOptions } from './contracts';
-import { LayoutError } from './layout-error';
+import { describeValueType, LayoutError } from './layout-error';
 
 export function createLayoutInput(view: CanvasView, options: LayoutInputOptions): LayoutInput {
   const mode = options.mode;
@@ -11,7 +11,7 @@ export function createLayoutInput(view: CanvasView, options: LayoutInputOptions)
       'Layout mode must be full or incremental.',
       Object.freeze({
         issue: 'INVALID_MODE',
-        receivedType: mode === null ? 'null' : typeof mode,
+        receivedType: describeValueType(mode),
       }),
     );
   }
@@ -24,6 +24,13 @@ export function createLayoutInput(view: CanvasView, options: LayoutInputOptions)
   }
   const fixedNodeIds = new Set<LayoutInputOptions['fixedNodeIds'][number]>();
   for (const nodeId of options.fixedNodeIds) {
+    if (typeof nodeId !== 'string') {
+      throw new LayoutError(
+        'INVALID_REQUEST',
+        'Fixed Node does not exist in the Canvas View.',
+        Object.freeze({ issue: 'UNKNOWN_FIXED_NODE', receivedType: describeValueType(nodeId) }),
+      );
+    }
     if (fixedNodeIds.has(nodeId)) {
       throw new LayoutError(
         'INVALID_REQUEST',

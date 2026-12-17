@@ -9,9 +9,9 @@ The package binds one existing `SVGSVGElement` to a synchronous
 interpret product Node types or data. NodeBraid does not select it as a default
 Renderer.
 
-The Provider applies Node Drag, Viewport Pan, Box Selection, and Connection Preview projections over the same keyed
+The Provider applies Node Drag, Viewport Pan, Box Selection, Connection Preview, Edge Reconnection, and Transient Path Overlay (`transient-overlay`) projections over the same keyed
 geometry used by Hit Test, Input coordinate conversion, `getProjectionSnapshot()`, `subscribeProjection()`, and
-`resolveOverlayGeometry()` (`node`, `edge-label`, and `port` anchors in world and Target-local CSS screen coordinates). It
+`resolveOverlayGeometry()` (`node`, `edge-label`, and `port` anchors in world and Target-local CSS screen coordinates). Transient path overlays render inside `interactionLayer` as non-hittable `g[data-nodebraid-transient-overlay]` / `path[data-nodebraid-transient-overlay-path]` elements with `pointer-events="none"`, participating in the same atomic DOM rollback journal and clearing on `null` or Document `reset`. It
 derives source/target Port Geometry for Nodes with Port definitions, and Node-level Connection Anchors for Nodes without
 them, using a CSS-pixel hit tolerance. Reset or incompatible Document/Session updates clear stale projections; compatible
 commits reapply Preview atomically; `ResizeObserver` updates Target dimensions and notifies projection subscribers.

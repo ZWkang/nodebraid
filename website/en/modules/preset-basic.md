@@ -18,7 +18,7 @@ Applications no longer repeat the installation, waiting, and disposal code for e
 ## Public entry points
 
 - `createBasicCanvasPlugin(rendererFactory, options?)` returns an ordinary Plugin while preserving the exact Renderer Factory config type.
-- `BasicCanvasPluginOptions` currently contains only an optional readonly `interaction` policy.
+- `BasicCanvasPluginOptions` contains an optional readonly `interaction` policy and an optional readonly `history` (`HistoryConfig`) configuration.
 
 The package has no default export, Runtime Service, Host factory, Renderer Registry, or internal Child Installation access point.
 

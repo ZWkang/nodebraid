@@ -26,10 +26,9 @@ import {
   releaseNativePointerCapture,
 } from './input-normalization';
 import {
-  cloneCanvasSnapshot,
-  cloneSessionSnapshot,
   acceptPortSnapshot,
-  validateRendererDocumentUpdate,
+  acceptRendererDocumentUpdate,
+  acceptSessionSnapshot,
   validateSessionSnapshot,
 } from './renderer-state';
 import { normalizeInputPolicies, validateConfig } from './svg-config';
@@ -39,8 +38,10 @@ import {
   applyConnectionPreview,
   applyEdgeReconnectionPreview,
   applyNodeDragProjection,
+  applyTransientOverlay,
   clearConnectionPreview,
   clearBoxSelection,
+  clearTransientOverlay,
   createSvgElement,
   DomMutationJournal,
   ProjectionRollbackError,
@@ -257,6 +258,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     if (previous?.type === 'box-selection' && next?.type !== 'box-selection') {
       clearBoxSelection(interactionLayer);
     }
+    if (previous?.type === 'transient-overlay' && next?.type !== 'transient-overlay') {
+      clearTransientOverlay(interactionLayer);
+    }
     if (worldChanged || (afterCommit && next?.type === 'node-drag')) {
       syncConnectionTargets(effective.nodes, document, interactionLayer, ports, journal);
     }
@@ -283,6 +287,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         break;
       case 'box-selection':
         applyBoxSelection(next, interactionLayer, journal);
+        break;
+      case 'transient-overlay':
+        applyTransientOverlay(next, interactionLayer, journal);
         break;
     }
     if (edgeElements) applyRoutedEdgeElements(edgeElements, edgesLayer, journal);
@@ -546,13 +553,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   const renderer: CanvasRenderer = Object.freeze({
     updateDocument(update: RendererDocumentUpdate): void {
       assertActive();
-      const acceptedUpdate = validateRendererDocumentUpdate(update);
+      const acceptedUpdate = acceptRendererDocumentUpdate(update);
       assertNoObservedResizeError();
       if (acceptedUpdate.type === 'reset') {
-        if (acceptedSession) validateSessionSnapshot(acceptedSession, acceptedUpdate.view.snapshot);
+        const nextBaseline = acceptedUpdate.snapshot;
+        if (acceptedSession) validateSessionSnapshot(acceptedSession, nextBaseline);
         const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
-        const nextBaseline = cloneCanvasSnapshot(acceptedUpdate.view.snapshot);
-        const nextPorts = acceptPortSnapshot(acceptedUpdate.ports, acceptedUpdate.view.snapshot);
+        const nextPorts = acceptPortSnapshot(update.ports, nextBaseline);
         const nextPresentations = edges ? resolveEdgePresentations(nextBaseline, edges) : undefined;
         const nextGeometries = nextPresentations
           ? createEdgeGeometries(nextBaseline, nextPorts, nextPresentations)
@@ -563,7 +570,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         const journal = new DomMutationJournal(edgesLayer, nodesLayer, interactionLayer);
         try {
           renderReset(
-            acceptedUpdate.view,
+            nextBaseline,
             document,
             edgesLayer,
             nodesLayer,
@@ -605,17 +612,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           notifyProjectionListeners();
         }
       } else {
-        if (projectionOutOfSync) throwProjectionOutOfSync(acceptedUpdate.commit.before.snapshot.revision);
+        const capturedCommit = acceptedUpdate.commit;
+        if (projectionOutOfSync) throwProjectionOutOfSync(capturedCommit.before.revision);
         const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
         const session = acceptedSession;
-        const nextPorts = acceptPortSnapshot(acceptedUpdate.ports, acceptedUpdate.commit.after.snapshot);
-        const nextBaseline = cloneCanvasSnapshot(acceptedUpdate.commit.after.snapshot);
+        const nextBaseline = capturedCommit.after;
+        const nextPorts = acceptPortSnapshot(update.ports, nextBaseline);
         const nextPresentations = edges ? resolveEdgePresentations(nextBaseline, edges) : undefined;
-        const nextInteraction = isInteractionCompatibleWithDocument(
-          acceptedInteraction,
-          acceptedUpdate.commit.after.snapshot,
-          nextPorts,
-        )
+        const nextInteraction = isInteractionCompatibleWithDocument(acceptedInteraction, nextBaseline, nextPorts)
           ? acceptedInteraction
           : null;
         const nextGeometries = nextPresentations
@@ -626,7 +630,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           : undefined;
         try {
           applyCommit(
-            acceptedUpdate.commit,
+            capturedCommit,
             baselineSnapshot,
             session,
             document,
@@ -641,7 +645,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 applyInteractionProjection(
                   acceptedInteraction,
                   nextInteraction,
-                  acceptedUpdate.commit.after.snapshot,
+                  nextBaseline,
                   nextPorts,
                   session,
                   journal,
@@ -677,9 +681,8 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           issue: 'DOCUMENT_BASELINE_MISSING',
         });
       }
-      validateSessionSnapshot(snapshot, baselineSnapshot);
+      const accepted = acceptSessionSnapshot(snapshot, baselineSnapshot);
       const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
-      const accepted = cloneSessionSnapshot(snapshot);
       const nextInteraction =
         acceptedInteraction?.type === 'viewport-pan' &&
         (accepted.viewport.x !== acceptedInteraction.baseViewport.x ||

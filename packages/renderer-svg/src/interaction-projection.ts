@@ -7,6 +7,8 @@ import type {
   EdgeReconnectionInteractionProjection,
   InteractionProjection,
   NodeDragInteractionProjection,
+  TransientOverlayPath,
+  TransientPathOverlayProjection,
   ViewportPanInteractionProjection,
 } from '@nodebraid/interaction-api';
 import { edgeId as createEdgeId, type CanvasSnapshot, type NodeId, type Point } from '@nodebraid/kernel';
@@ -32,6 +34,8 @@ export function acceptInteractionProjection(
       return acceptEdgeReconnection(value, document, ports);
     case 'box-selection':
       return acceptBoxSelection(value);
+    case 'transient-overlay':
+      return acceptTransientPathOverlay(value);
     default:
       throwInvalidProjectionType();
   }
@@ -280,6 +284,41 @@ function acceptBoxSelection(value: Record<string, unknown>): BoxSelectionInterac
   };
   const values = { x: read('x'), y: read('y'), width: read('width'), height: read('height') };
   return Object.freeze({ type: 'box-selection', rect: ownGeometry(rect, values) });
+}
+
+function acceptTransientPathOverlay(value: Record<string, unknown>): TransientPathOverlayProjection {
+  const rawPaths = value.paths;
+  if (!Array.isArray(rawPaths)) throwInvalidProjectionStructure('paths');
+  const pathCount = rawPaths.length;
+  const paths: TransientOverlayPath[] = [];
+  for (let index = 0; index < pathCount; index += 1) {
+    const candidate = rawPaths[index];
+    if (!isRecord(candidate) || Array.isArray(candidate)) throwInvalidProjectionStructure(`paths[${index}]`);
+    const kind = candidate.kind;
+    if (typeof kind !== 'string' || kind.length === 0) throwInvalidProjectionStructure(`paths[${index}].kind`);
+    const closed = candidate.closed;
+    if (closed !== undefined && typeof closed !== 'boolean') throwInvalidProjectionStructure(`paths[${index}].closed`);
+    const rawPoints = candidate.points;
+    if (!Array.isArray(rawPoints)) throwInvalidProjectionStructure(`paths[${index}].points`);
+    const pointCount = rawPoints.length;
+    const points: Point[] = [];
+    for (let pointIndex = 0; pointIndex < pointCount; pointIndex += 1) {
+      const rawPoint = rawPoints[pointIndex];
+      if (!isRecord(rawPoint) || Array.isArray(rawPoint)) {
+        throwInvalidProjectionStructure(`paths[${index}].points[${pointIndex}]`);
+      }
+      const captured = capturePoint(`paths[${index}].points[${pointIndex}]`, rawPoint as unknown as Point);
+      points.push(Object.freeze(captured));
+    }
+    paths.push(
+      Object.freeze({
+        points: Object.freeze(points),
+        ...(closed === undefined ? {} : { closed }),
+        kind,
+      }),
+    );
+  }
+  return Object.freeze({ type: 'transient-overlay', paths: Object.freeze(paths) });
 }
 
 function assertConnectionAnchorBaseline(

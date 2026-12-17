@@ -10,22 +10,28 @@ export function defineInteractionShortcut(shortcut: InteractionKeyboardShortcut)
     throw new InteractionError('INVALID_SHORTCUT', 'Interaction Keyboard Shortcut is malformed.');
   }
   const modifierAlternatives = shortcut.modifierAlternatives;
-  if (!Array.isArray(modifierAlternatives) || modifierAlternatives.length === 0) {
+  if (!Array.isArray(modifierAlternatives)) {
     throw new InteractionError('INVALID_SHORTCUT', 'Interaction Keyboard Shortcut is malformed.');
   }
-  const alternatives = modifierAlternatives.map((value) => {
+  const length = +modifierAlternatives.length;
+  const alternatives: InteractionKeyboardShortcut['modifierAlternatives'][number][] = [];
+  for (const index of Array.prototype.keys.call({ length })) {
+    const value: unknown = modifierAlternatives[index];
     if (typeof value !== 'object' || value === null) {
       throw new InteractionError('INVALID_SHORTCUT', 'Shortcut modifiers are malformed.');
     }
     const accepted = { alt: false, control: false, meta: false, shift: false };
     for (const field of ['alt', 'control', 'meta', 'shift'] as const) {
-      const flag = value[field];
+      const flag = (value as Record<string, unknown>)[field];
       if (typeof flag !== 'boolean') {
         throw new InteractionError('INVALID_SHORTCUT', 'Shortcut modifiers are malformed.');
       }
       accepted[field] = flag;
     }
-    return Object.freeze(accepted);
-  });
+    alternatives.push(Object.freeze(accepted));
+  }
+  if (alternatives.length === 0) {
+    throw new InteractionError('INVALID_SHORTCUT', 'Interaction Keyboard Shortcut is malformed.');
+  }
   return Object.freeze({ code, modifierAlternatives: Object.freeze(alternatives) });
 }

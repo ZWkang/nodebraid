@@ -26,19 +26,20 @@ History 不复制 Document，也不恢复旧 revision。Undo 和 Redo 都是新�
 
 ## 提供的能力
 
-- `historyPlugin`：观察 Kernel Commit，并为每次 Activation 拥有独立 undo/redo entries；
+- `historyPlugin`：观察 Kernel Commit，为每次 Activation 拥有独立 undo/redo entries，并支持可选 `HistoryConfig`（`maxEntries`、`shouldCoalesce` 与可注入时钟 `now`）；
 - `historyService`：提供稳定 `HistorySnapshot` 与 future-change subscription；
+- `historyGroupService`：提供与当前 Activation 绑定的显式分组（`begin(): HistoryGroup`）与自动合并封口（`seal()`）；
 - `undoCommand` / `redoCommand`：输入为 `void`、输出为实际 Replay `CanvasCommit`；
 - 新 Recordable Commit 自动清空 redo；
-- Replay Commit 不增生新的 History Entry；
+- Replay 与 Baseline Commit 不增生新的 History Entry，也不参与合并；
 - 单飞 Replay 与 Kernel catch-up 防护；
-- `HistoryError` 与 subscriber fault diagnostics。
+- `HistoryError` 与 subscriber / coalesce fault diagnostics。
 
 History Entry 只保存源 Commit 的 Change Set。`origin` 和 `commandId` 是诊断 metadata，不决定一个普通 Commit 是否可记录。
 
 ## 依赖与组合
 
-`historyPlugin` 静态要求 [`KernelService`](/modules/plugin-kernel) 与 [`CommandService`](/modules/plugin-command)，并提供一份 `HistoryService`。典型 Canvas Runtime 显式安装三个 Provider：
+`historyPlugin` 静态要求 [`KernelService`](/modules/plugin-kernel) 与 [`CommandService`](/modules/plugin-command)，并提供 `HistoryService` 与 `HistoryGroupService`。典型 Canvas Runtime 显式安装三个 Provider：
 
 ```ts
 import { commandPlugin } from '@nodebraid/plugin-command';
@@ -66,12 +67,17 @@ History Installation 在 Kernel 或 Command Service 缺失时保持 pending。�
 import {
   establishHistoryBaselineCommand,
   historyDiagnosticEvents,
+  historyGroupService,
   historyPlugin,
   historyService,
   redoCommand,
   undoCommand,
   HistoryError,
+  type HistoryCoalesceContext,
+  type HistoryConfig,
   type HistoryErrorCode,
+  type HistoryGroup,
+  type HistoryGroupService,
   type HistoryService,
   type HistorySnapshot,
 } from '@nodebraid/plugin-history';
@@ -87,20 +93,34 @@ Replay 只在 History 已追平 Kernel 且没有其他 Replay 或 Baseline 操�
 
 失去 Kernel 或 Command Service 会立即结束当前 Activation：旧 Service 失效、Command 被注销、Kernel observer 与 subscriber 被释放、Entry 引用被清空。依赖恢复后，新 Activation 从当时 Kernel revision 建立全新空 Baseline，不继承旧栈。`host.dispose()` 会等待 Command registration 与其他 Owned Resource 清理完成。
 
-| Code                    | 触发条件                                  |
-| ----------------------- | ----------------------------------------- |
-| `UNDO_EMPTY`            | 当前没有可撤销 History Entry              |
-| `REDO_EMPTY`            | 当前没有可重做 History Entry              |
-| `HISTORY_BUSY`          | 另一个 Replay 或 Baseline 尚未完成        |
-| `HISTORY_NOT_CAUGHT_UP` | History 尚未观察到 Kernel 当前 revision   |
-| `SERVICE_DISPOSED`      | 旧 History Service 所属 Activation 已结束 |
+| Code                    | 触发条件                                                                   |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `UNDO_EMPTY`            | 当前没有可撤销 History Entry                                               |
+| `REDO_EMPTY`            | 当前没有可重做 History Entry                                               |
+| `HISTORY_BUSY`          | 另一个 Replay 或 Baseline 尚未完成                                         |
+| `HISTORY_NOT_CAUGHT_UP` | History 尚未观察到 Kernel 当前 revision                                    |
+| `HISTORY_GROUP_ACTIVE`  | 显式 History Group 仍处于打开状态时调用 Undo、Redo 或 Rebuild Baseline     |
+| `INVALID_CONFIG`        | `HistoryConfig` 包含未知字段或非法 `maxEntries` / `shouldCoalesce` / `now` |
+| `SERVICE_DISPOSED`      | 旧 History Service 或 History Group Service 所属 Activation 已结束         |
 
-Kernel replay error 保持原始身份，不会被包装为 History 成功。subscriber 抛错通过 `nodebraid.plugin.history.subscriber.fault` 进入 Host-scoped diagnostics，不阻断后续 subscriber，也不改变 Snapshot。
+Kernel replay error 保持原始身份，不会被包装为 History 成功。subscriber 抛错通过 `nodebraid.plugin.history.subscriber.fault` 进入 Host-scoped diagnostics，不阻断后续 subscriber，也不改变 Snapshot；`shouldCoalesce` 或 `now()` 抛错或返回非法值时通过 `nodebraid.plugin.history.coalesce.fault` 上报，并安全降级为记录独立 Entry。
+
+## 栈深度上限、显式分组与提交合并
+
+`historyPlugin` 接受可选的 `HistoryConfig`（无参 `host.install(historyPlugin)` 保持兼容）：
+
+- `maxEntries?: number`：有限正安全整数（`>= 1`），撤销栈超出上限时按 FIFO 从栈底淘汰最早 Entry；
+- `shouldCoalesce?: (context: HistoryCoalesceContext) => boolean` 与可注入时钟 `now?: () => number`：决定显式分组之外的连续 Recordable Commit 是否折叠到栈顶 Entry。
+
+显式分组与封口通过同 Activation 生命周期的独立 `historyGroupService` 提供，以保持 `HistoryService` 只读且不依赖 Session：
+
+- `begin(): HistoryGroup`：开启可嵌套的引用计数分组，按实体级精确语义（不透明 `data` 使用 `Object.is`）折叠最小净 `GraphChange[]`；空分组不入栈，净变化为空的折叠条目立即弹出；`close()` 幂等且在 Activation 释放后安全无操作；
+- `seal(): void`：显式封口当前栈顶条目，打断后续 `shouldCoalesce` 自动合并链，不拆分已打开的显式分组。
 
 ## 限制与非目标
 
-- 不公开 History Entry、栈深度、标签、时间戳或跳转接口；
-- 不支持 grouping、merge window、选择性撤销或 branching timeline；
+- `HistoryService` 不公开内部 History Entry 列表、栈深度、标签、时间戳或跳转接口；
+- 不支持选择性撤销、分支时间线（branching timeline）或旧 revision 回退；
 - 不持久化、序列化、水合或跨 Activation 迁移 History；
 - 不处理协作式 Undo、CRDT 或远端 Commit authority；
 - 不记录 net-zero 或失败 Transaction，因为它们没有 Canvas Commit；

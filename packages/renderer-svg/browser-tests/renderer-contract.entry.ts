@@ -1,6 +1,8 @@
+import { runBoundaryCaptureCases } from './boundary-capture.entry';
 import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
 import { runOverlayProjectionCases } from './overlay-projection.entry';
+import { runTransientOverlayCases } from './transient-overlay.entry';
 import {
   runInteractionGeometryValueCases,
   runInteractionGeometryArrayCases,
@@ -14,13 +16,17 @@ import {
 } from './dom-policy-capture.entry';
 
 declare global {
+  var __nodebraidRendererSvgBoundaryCaptureCases: typeof runBoundaryCaptureCases;
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
   var __nodebraidRendererSvgOverlayProjectionCases: typeof runOverlayProjectionCases;
+  var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
 }
+globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
 globalThis.__nodebraidRendererSvgOverlayProjectionCases = runOverlayProjectionCases;
+globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
 // Public-seam browser scenarios for the complete SVG Renderer contract.
 import { createCanvasKernel, edgeId, nodeId, type EdgeEndpoint } from '@nodebraid/kernel';
 import type { DiagnosticEvent, DiagnosticFault } from '@nodebraid/diagnostics';
