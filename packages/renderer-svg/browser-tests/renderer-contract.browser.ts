@@ -97,6 +97,46 @@ try {
   const declaredGeometry = await evaluateBrowserScenario('globalThis.__nodebraidRendererSvgDeclaredGeometryTracer()');
   assert.deepEqual(declaredGeometry, { x: '80', y: '90', baselineUnchanged: true });
 
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgNodeDragConnectionTargets()', {
+    anchorsDuringDrag: {
+      sourceCx: '150',
+      sourceCy: '100',
+      targetCx: '70',
+      targetCy: '100',
+      hitDraggedSourceType: 'connection-anchor',
+    },
+    anchorsAfterCompatibleCommit: {
+      nodeAX: '70',
+      sourceCx: '150',
+      sourceCy: '100',
+    },
+    anchorsAfterClear: {
+      sourceCx: '100',
+      sourceCy: '50',
+      targetCx: '20',
+      targetCy: '50',
+    },
+    portsDuringDrag: {
+      edgeX1: '150',
+      edgeY1: '100',
+      portCx: '150',
+      portCy: '100',
+      hitDraggedPortId: 'out',
+    },
+    portsAfterClear: {
+      portCx: '100',
+      portCy: '50',
+    },
+    rollbackRestoredAnchor: {
+      threwInjectedError: true,
+      anchorCxBeforeThrow: '170',
+      sourceCx: '100',
+      sourceCy: '50',
+      nodeAX: '20',
+    },
+  });
+  console.info('SVG node-drag connection targets without edges config: anchors, ports, commit and rollback passed.');
+
   const geometryValues = await evaluateBrowserScenario<{
     controls: number;
     passed: number;

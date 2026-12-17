@@ -1,0 +1,78 @@
+import type { HistoryConfig } from './contracts';
+import { HistoryError } from './history-error';
+
+export interface EffectiveHistoryConfig {
+  readonly maxEntries: number | undefined;
+  readonly shouldCoalesce: HistoryConfig['shouldCoalesce'];
+  readonly now: () => number;
+}
+
+const configFields: ReadonlySet<PropertyKey> = new Set(['maxEntries', 'shouldCoalesce', 'now']);
+const defaultNow = (): number => Date.now();
+
+class CapturedHistoryConfig implements HistoryConfig {
+  readonly maxEntries: HistoryConfig['maxEntries'];
+  readonly shouldCoalesce: HistoryConfig['shouldCoalesce'];
+  readonly now: HistoryConfig['now'];
+
+  constructor(
+    readonly invalidMessage: string | undefined,
+    maxEntries: unknown,
+    shouldCoalesce: unknown,
+    now: unknown,
+  ) {
+    this.maxEntries = maxEntries as HistoryConfig['maxEntries'];
+    this.shouldCoalesce = shouldCoalesce as HistoryConfig['shouldCoalesce'];
+    this.now = now as HistoryConfig['now'];
+  }
+}
+
+export function captureHistoryConfig(config: HistoryConfig | undefined): HistoryConfig | undefined {
+  if (config === undefined) return undefined;
+  const input: unknown = config;
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return new CapturedHistoryConfig('History config must be an object.', undefined, undefined, undefined);
+  }
+  for (const key of Reflect.ownKeys(input)) {
+    if (!configFields.has(key)) {
+      const message =
+        typeof key === 'string' ? `Unknown History config field: ${key}.` : 'History config contains an unknown field.';
+      return new CapturedHistoryConfig(message, undefined, undefined, undefined);
+    }
+  }
+  const maxEntries: unknown = Reflect.get(input, 'maxEntries');
+  const shouldCoalesce: unknown = Reflect.get(input, 'shouldCoalesce');
+  const now: unknown = Reflect.get(input, 'now');
+  return new CapturedHistoryConfig(undefined, maxEntries, shouldCoalesce, now);
+}
+
+export function resolveHistoryConfig(config: HistoryConfig | undefined): EffectiveHistoryConfig {
+  if (config === undefined) {
+    return Object.freeze({ maxEntries: undefined, shouldCoalesce: undefined, now: defaultNow });
+  }
+  const captured =
+    config instanceof CapturedHistoryConfig ? config : (captureHistoryConfig(config) as CapturedHistoryConfig);
+  if (captured.invalidMessage !== undefined) {
+    throw new HistoryError('INVALID_CONFIG', captured.invalidMessage);
+  }
+  const maxEntries: unknown = captured.maxEntries;
+  if (
+    maxEntries !== undefined &&
+    (typeof maxEntries !== 'number' || !Number.isSafeInteger(maxEntries) || maxEntries < 1)
+  ) {
+    throw new HistoryError('INVALID_CONFIG', 'History maxEntries must be a positive safe integer.');
+  }
+  const shouldCoalesce: unknown = captured.shouldCoalesce;
+  if (shouldCoalesce !== undefined && typeof shouldCoalesce !== 'function') {
+    throw new HistoryError('INVALID_CONFIG', 'History shouldCoalesce must be a function.');
+  }
+  const now: unknown = captured.now;
+  if (now !== undefined && typeof now !== 'function') {
+    throw new HistoryError('INVALID_CONFIG', 'History now must be a function.');
+  }
+  return Object.freeze({
+    maxEntries,
+    shouldCoalesce: shouldCoalesce as HistoryConfig['shouldCoalesce'],
+    now: (now as (() => number) | undefined) ?? defaultNow,
+  });
+}

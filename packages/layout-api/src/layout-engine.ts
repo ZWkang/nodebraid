@@ -12,13 +12,15 @@ export function defineLayoutEngine<Config>(definition: LayoutEngineDefinition<Co
     }
   }
   const capabilities = Object.freeze(capabilityValues);
+  const id = definition.id;
+  const compute = definition.compute;
   const engine: LayoutEngine<Config> = {
-    id: definition.id,
+    id,
     capabilities,
     async compute(input, config, context) {
       context.signal.throwIfAborted();
-      assertLayoutCapabilities(definition.id, capabilities, input);
-      const proposal = await definition.compute(input, config, context);
+      assertLayoutCapabilities(id, capabilities, input);
+      const proposal = await compute.call(definition, input, config, context);
       context.signal.throwIfAborted();
       return validateLayoutProposal(input, proposal);
     },

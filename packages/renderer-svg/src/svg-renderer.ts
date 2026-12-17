@@ -874,6 +874,15 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       try {
         applyViewportTransform(createEffectiveSession(acceptedSession, accepted).viewport, journal);
         if (worldChanged && dirtyNodeIds.size > 0) {
+          updateDirtyDragConnectionTargets(
+            dirtyNodeIds,
+            nextEffectiveNode,
+            document,
+            acceptedPorts,
+            projectionIndex.portsByNode,
+            projectionIndex.connectionTargetElements,
+            journal,
+          );
           applyDirtyNodeDragProjection(
             dirtyNodeIds,
             dirtyEdgeIds,
@@ -889,17 +898,6 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           );
           if (dirtyEdgeElements) {
             applyRoutedEdgeElements(dirtyEdgeElements, projectionIndex.edgeElements, journal);
-          }
-          if (acceptedEdgePresentations) {
-            updateDirtyDragConnectionTargets(
-              dirtyNodeIds,
-              nextEffectiveNode,
-              document,
-              acceptedPorts,
-              projectionIndex.portsByNode,
-              projectionIndex.connectionTargetElements,
-              journal,
-            );
           }
         }
 
