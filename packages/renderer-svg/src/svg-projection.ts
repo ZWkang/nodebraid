@@ -4,6 +4,7 @@ import type {
   EdgeReconnectionInteractionProjection,
   InteractionProjection,
   NodeDragInteractionProjection,
+  TransientPathOverlayProjection,
 } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import { RendererError } from '@nodebraid/renderer-api';
@@ -164,7 +165,7 @@ export function syncConnectionTargets(
   interactionLayer.append(
     ...ordered,
     ...interactionLayer.querySelectorAll(
-      '[data-nodebraid-edge-endpoint-edge-id], [data-nodebraid-connection-preview], [data-nodebraid-box-selection]',
+      '[data-nodebraid-edge-endpoint-edge-id], [data-nodebraid-connection-preview], [data-nodebraid-box-selection], [data-nodebraid-transient-overlay]',
     ),
   );
 }
@@ -223,7 +224,9 @@ export function syncEdgeEndpoints(
   for (const element of existingByKey.values()) element.remove();
   interactionLayer.append(
     ...ordered,
-    ...interactionLayer.querySelectorAll('[data-nodebraid-connection-preview], [data-nodebraid-box-selection]'),
+    ...interactionLayer.querySelectorAll(
+      '[data-nodebraid-connection-preview], [data-nodebraid-box-selection], [data-nodebraid-transient-overlay]',
+    ),
   );
 }
 
@@ -413,6 +416,49 @@ export function applyBoxSelection(
 /** @internal */
 export function clearBoxSelection(interactionLayer: SVGGElement): void {
   interactionLayer.querySelector('[data-nodebraid-box-selection]')?.remove();
+}
+
+/** @internal */
+export function applyTransientOverlay(
+  projection: TransientPathOverlayProjection,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+): void {
+  const document = interactionLayer.ownerDocument;
+  const pathElements = projection.paths.map((path) => {
+    const element = createSvgElement(document, 'path');
+    element.setAttribute('class', 'nodebraid-renderer-svg__transient-overlay-path');
+    element.setAttribute('data-nodebraid-transient-overlay-path', '');
+    element.setAttribute('data-nodebraid-transient-overlay-kind', path.kind);
+    element.setAttribute('data-nodebraid-transient-overlay-closed', path.closed === true ? 'true' : 'false');
+    element.setAttribute('d', formatTransientOverlayPath(path.points, path.closed === true));
+    return element;
+  });
+  let container = interactionLayer.querySelector<SVGGElement>('[data-nodebraid-transient-overlay]');
+  if (!container) {
+    container = createSvgElement(document, 'g');
+    container.setAttribute('class', 'nodebraid-renderer-svg__transient-overlay');
+    container.setAttribute('data-nodebraid-transient-overlay', '');
+    container.setAttribute('pointer-events', 'none');
+    container.replaceChildren(...pathElements);
+    interactionLayer.append(container);
+    return;
+  }
+  journal.replaceChildren(container, pathElements);
+}
+
+/** @internal */
+export function clearTransientOverlay(interactionLayer: SVGGElement): void {
+  interactionLayer.querySelector('[data-nodebraid-transient-overlay]')?.remove();
+}
+
+function formatTransientOverlayPath(points: readonly Point[], closed: boolean): string {
+  if (points.length === 0) return '';
+  const [first, ...rest] = points;
+  const segments = [`M ${first!.x} ${first!.y}`];
+  for (const point of rest) segments.push(`L ${point.x} ${point.y}`);
+  if (closed) segments.push('Z');
+  return segments.join(' ');
 }
 
 /** @internal */

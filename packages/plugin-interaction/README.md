@@ -63,7 +63,7 @@ create or run selection/drag behavior, and leave the request armed. Pan and Whee
 Zoom remain available before a candidate click. A Viewport change during that
 click invalidates the candidate. Escape, explicit cancellation, replacement and
 Activation disposal end the appropriate waiting request; old handles cannot
-cancel later requests. There is no following Node preview or Tool Registry.
+cancel later requests. There is no following Node preview.
 
 The application materializer runs synchronously once for an accepted click and
 receives a captured world point. Its Node values and schema remain application
@@ -97,3 +97,7 @@ bun run --filter '@nodebraid/plugin-interaction' build
 Optional `connectionRule` validates both candidate previews and public Create/Reconnect Edge commands. Dragging an `edge-endpoint` Hit Result starts an `edge-reconnection` preview without requiring `materializeEdge`, passes `reconnectingEdgeId` to `connectionRule`, and commits `reconnectEdgeCommand` (`interaction.edge.reconnect`) in one Kernel Transaction preserving Edge ID, type, opaque data, and the untouched endpoint. Read live and rejected candidate snapshots from the bound `connectionFeedbackService`. See the Interaction module guide for decision, lifecycle and failure contracts.
 
 Optional `gridSnap` config and the live `gridSnapService` snap Node Drag candidates in world coordinates using the dragged Node as the anchor, preserving relative positions across multi-selection; `Escape` or `pointer.cancel` cancels an active Node Drag without committing.
+
+## Extensible Interaction Tools
+
+`interactionPlugin` also provides `interactionToolService` for mutually exclusive interaction modes under the single `renderer.bindInteractionProjection()` and `renderer.subscribeInput()` authority (ADR-0097). `'select'` is reserved as the built-in default tool. Custom tools register with a unique ID, receive a per-activation mediated `InteractionToolContext` (`setProjection`, `capturePointer`, `releasePointer`, `hitTest`, `focus`, `kernel`, `session`, `commands`, `ports`, `diagnostics`), and are synchronously cancelled—clearing projection, releasing all captured pointers, and falling back to `'select'`—on tool switch, `Escape`, Document reset (`history.establish-baseline` or explicit `reset` transaction origin), registration `dispose()`, or Activation disposal. Stale, inactive, or disposed tool context calls fail explicitly with `InteractionError`.

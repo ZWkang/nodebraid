@@ -4,7 +4,12 @@ import { edgeId, nodeId } from '@nodebraid/kernel';
 
 import { createWorldRect as createSessionWorldRect } from '@nodebraid/session-api';
 
-import { createWorldRect, type InteractionProjection, type WorldRect } from '../src';
+import {
+  createWorldRect,
+  type InteractionProjection,
+  type TransientPathOverlayProjection,
+  type WorldRect,
+} from '../src';
 
 test('describes backend-neutral Interaction Projection values', () => {
   const projection: InteractionProjection = {
@@ -53,6 +58,30 @@ test('describes backend-neutral Interaction Projection values', () => {
     type: 'box-selection',
     rect: { x: 10, y: 20, width: 30, height: 40 },
   });
+
+  const transientOverlay: TransientPathOverlayProjection = {
+    type: 'transient-overlay',
+    paths: [
+      {
+        kind: 'lasso',
+        closed: true,
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+        ],
+      },
+      {
+        kind: 'guide',
+        points: [
+          { x: 10, y: 10 },
+          { x: 50, y: 50 },
+        ],
+      },
+    ],
+  };
+  const projectionUnion: InteractionProjection = transientOverlay;
+  expect(projectionUnion).toEqual(transientOverlay);
 });
 
 test('creates immutable direction-independent World Rect values including zero area', () => {
