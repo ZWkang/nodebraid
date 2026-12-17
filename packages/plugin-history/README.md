@@ -73,6 +73,34 @@ dependency ends the current Activation, closes old Service handles, removes the
 Commands and discards all entries. A later Activation establishes a fresh empty
 History Baseline.
 
+## Stack bounds, grouping, and coalescing
+
+`historyPlugin` accepts an optional `HistoryConfig` while preserving zero-argument
+`host.install(historyPlugin)` compatibility:
+
+- `maxEntries?: number`: positive finite safe integer (`>= 1`). When the undo
+  stack exceeds `maxEntries`, the oldest entries are evicted FIFO. Invalid
+  configuration fails activation with `HistoryError('INVALID_CONFIG')`.
+- `shouldCoalesce?: (context: HistoryCoalesceContext) => boolean` and optional
+  injectable clock `now?: () => number`: decides whether consecutive Recordable
+  Commits outside an explicit group fold into the current top History Entry.
+  Thrown errors or invalid return values report `nodebraid.plugin.history.coalesce.fault`
+  and fall back to recording a separate History Entry without dropping steps.
+
+Explicit grouping and coalescing barriers live on the sibling `historyGroupService`
+so `HistoryService` remains strictly read-only and Session-free:
+
+- `begin(): HistoryGroup`: opens a nested, reference-counted group whose
+  Recordable Commits fold into a single minimal per-entity `GraphChange[]` using
+  Kernel equality (`Object.is` for opaque `data`). Empty groups add no entry;
+  net-zero folded entries are removed immediately so `canUndo` stays accurate.
+  Handle `close()` is idempotent and safe after Activation disposal.
+- `seal(): void`: seals the current top entry so later commits do not
+  automatically coalesce into it.
+- While a group is open, `undoCommand`, `redoCommand`, and
+  `establishHistoryBaselineCommand` reject with `HistoryError('HISTORY_GROUP_ACTIVE')`.
+- Replay and Baseline Commits never participate in coalescing.
+
 ## Establish a new baseline
 
 `establishHistoryBaselineCommand` runs a synchronous Transaction callback and

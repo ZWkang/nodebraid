@@ -1,5 +1,5 @@
 import { commandPlugin } from '@nodebraid/plugin-command';
-import { historyPlugin } from '@nodebraid/plugin-history';
+import { historyPlugin, type HistoryConfig } from '@nodebraid/plugin-history';
 import { interactionPlugin, type InteractionConfig } from '@nodebraid/plugin-interaction';
 import { kernelPlugin } from '@nodebraid/plugin-kernel';
 import { nodeEditingPlugin } from '@nodebraid/plugin-node-editing';
@@ -11,6 +11,7 @@ import { definePlugin } from '@nodebraid/runtime-cordis';
 
 export interface BasicCanvasPluginOptions {
   readonly interaction?: InteractionConfig;
+  readonly history?: HistoryConfig;
 }
 
 export function createBasicCanvasPlugin<RendererConfig>(
@@ -18,7 +19,7 @@ export function createBasicCanvasPlugin<RendererConfig>(
   options?: BasicCanvasPluginOptions,
 ) {
   const rendererPlugin = createRendererPlugin(factory);
-  const interactionConfig = resolveInteractionOptions(options);
+  const { interaction: interactionConfig, history: historyConfig } = resolveBasicCanvasOptions(options);
   return definePlugin<RendererConfig>({
     name: '@nodebraid/preset-basic',
     async setup(context, config) {
@@ -30,24 +31,48 @@ export function createBasicCanvasPlugin<RendererConfig>(
         context.install(sessionPlugin),
         context.install(rendererPlugin, config),
         context.install(interactionPlugin, interactionConfig),
-        context.install(historyPlugin),
+        context.install(historyPlugin, historyConfig),
       ];
       await Promise.all(installations.map((installation) => installation.whenActive()));
     },
   });
 }
 
-function resolveInteractionOptions(options: BasicCanvasPluginOptions | undefined): InteractionConfig | undefined {
-  if (options === undefined) return undefined;
+function resolveBasicCanvasOptions(options: BasicCanvasPluginOptions | undefined): {
+  readonly interaction: InteractionConfig | undefined;
+  readonly history: HistoryConfig | undefined;
+} {
+  if (options === undefined) return { interaction: undefined, history: undefined };
   if (options === null || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('Basic Canvas Plugin options must be an object.');
   }
   for (const key of Reflect.ownKeys(options)) {
-    if (key !== 'interaction') {
+    if (key !== 'interaction' && key !== 'history') {
       throw new TypeError('Basic Canvas Plugin options contain an unknown field.');
     }
   }
-  return snapshotInteractionConfig(options.interaction);
+  return {
+    interaction: snapshotInteractionConfig(options.interaction),
+    history: snapshotHistoryConfig(options.history),
+  };
+}
+
+function snapshotHistoryConfig(config: HistoryConfig | undefined): HistoryConfig | undefined {
+  const input: unknown = config;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return config;
+  for (const key of Reflect.ownKeys(input)) {
+    if (key !== 'maxEntries' && key !== 'shouldCoalesce' && key !== 'now') {
+      return Object.freeze({ [key]: undefined }) as unknown as HistoryConfig;
+    }
+  }
+  const maxEntries: unknown = Reflect.get(input, 'maxEntries');
+  const shouldCoalesce: unknown = Reflect.get(input, 'shouldCoalesce');
+  const now: unknown = Reflect.get(input, 'now');
+  return Object.freeze({
+    maxEntries: maxEntries as HistoryConfig['maxEntries'],
+    shouldCoalesce: shouldCoalesce as HistoryConfig['shouldCoalesce'],
+    now: now as HistoryConfig['now'],
+  });
 }
 
 function snapshotInteractionConfig(config: InteractionConfig | undefined): InteractionConfig | undefined {

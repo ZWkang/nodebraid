@@ -7,6 +7,7 @@ import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@
 import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
+import { historyPlugin } from '@nodebraid/plugin-history';
 import {
   defineInteractionShortcut,
   gridSnapService,
@@ -285,6 +286,37 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         const plugin = createBasicCanvasPlugin(
           () => scanRenderer(),
           t({ interaction: { gridSnap: { enabled: true as const, step: 16 } } }, 'options'),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'historyPlugin config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const installations = [
+          host.install(kernelPlugin),
+          host.install(commandPlugin),
+          host.install(historyPlugin, t({ maxEntries: 10, shouldCoalesce: () => false, now: () => 0 }, 'config')),
+        ];
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin history config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t({ history: { maxEntries: 10, shouldCoalesce: () => false, now: () => 0 } }, 'options'),
         );
         await host.install(plugin).whenActive();
       } finally {
