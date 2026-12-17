@@ -3,7 +3,8 @@ import type { ServiceBindings } from './service-token';
 
 export type ChildInstaller = <Config, Requires extends ServiceBindings, Provides extends ServiceBindings>(
   plugin: Plugin<Config, Requires, Provides>,
-  ...args: InstallArguments<Config>
+  args: InstallArguments<Config>,
+  assertParentActive: () => void,
 ) => PluginInstallation;
 
 export type ServicePublisher = (name: string, value: unknown) => OwnedResourceDisposer;
