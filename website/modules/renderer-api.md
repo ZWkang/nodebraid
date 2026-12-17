@@ -31,7 +31,7 @@ description: NodeBraid-owned、backend-neutral 的 Renderer Provider contract。
 - `RendererDocumentUpdate`：`reset` 完整建立 Baseline，`commit` 交付一个完整 Canvas Commit；
 - `RendererInput`：Pointer、Wheel、Keyboard 与 Focus discriminated union；
 - `InputDisposition`：独立控制 listener 可在行为入队前同步请求阻止当前输入的后端默认动作，而不接触 native Event；
-- `ScreenPoint`、`InputModifiers`、`PointerButton` 与 `PointerType`；
+- `ScreenPoint`（从 `@nodebraid/session-api` 原位重导出）、`InputModifiers`、`PointerButton` 与 `PointerType`；
 - `HitResult`：Canvas、Node、Edge、Port 或 node-level Connection Anchor 语义目标与 World Point；
 - `RendererError`：Provider contract failure 的稳定错误身份。
 

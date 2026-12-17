@@ -170,6 +170,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     targetMatrix?: AffineMatrix,
     presentations = acceptedEdgePresentations,
     preparedGeometries?: EdgeGeometries,
+    afterCommit = false,
   ): EdgeGeometries | undefined => {
     const worldChanged = previous !== next && (previous?.type === 'node-drag' || next?.type === 'node-drag');
     const recompute = presentations !== undefined && preparedGeometries === undefined && worldChanged;
@@ -208,7 +209,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     if (previous?.type === 'box-selection' && next?.type !== 'box-selection') {
       clearBoxSelection(interactionLayer);
     }
-    if (presentations && (worldChanged || preparedGeometries)) {
+    if (worldChanged || (afterCommit && next?.type === 'node-drag')) {
       syncConnectionTargets(effective.nodes, document, interactionLayer, ports, journal);
     }
     syncEdgeEndpoints(effective, ports, session, next, document, interactionLayer, journal, geometries);
@@ -572,6 +573,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                   targetMatrix,
                   nextPresentations,
                   nextGeometries,
+                  true,
                 );
               }
             },

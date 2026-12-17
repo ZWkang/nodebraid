@@ -12,6 +12,5 @@ export type {
   NodeDragInteractionProjection,
   NodeDragProjectionNode,
   ViewportPanInteractionProjection,
-  WorldRect,
 } from './contracts';
-export { createWorldRect } from './world-rect';
+export { createWorldRect, type WorldRect } from '@nodebraid/session-api';
