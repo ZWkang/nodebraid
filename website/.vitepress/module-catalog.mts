@@ -150,6 +150,14 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         },
       },
       {
+        name: '@nodebraid/plugin-grouping',
+        slug: 'plugin-grouping',
+        summary: {
+          zh: '原子节点成组、解组、重设父级与世界包围盒计算。',
+          en: 'Atomic Node grouping, ungrouping, reparenting, and world bounds calculation.',
+        },
+      },
+      {
         name: '@nodebraid/plugin-command',
         slug: 'plugin-command',
         summary: { zh: 'Activation-scoped typed Command Service。', en: 'An Activation-scoped typed Command Service.' },
