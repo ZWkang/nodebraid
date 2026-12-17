@@ -180,6 +180,36 @@ try {
     target.style.height = '';
   })()`);
 
+  // Extreme node coordinates ([-1e308, 1e308]) keep CanvasMinimap alive and surface RangeError without uncaught throws.
+  const extremePath = resolve(evidence, 'extreme-coords.json');
+  await Bun.write(
+    extremePath,
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: 'nodebraid.examples/data-v1',
+      nodes: [
+        node('far-neg', 'step', -1.5e308, 0, { label: 'Far negative', tags: [] }),
+        node('far-pos', 'step', 1.5e308, 0, { label: 'Far positive', tags: [] }),
+      ],
+      edges: [],
+    }),
+  );
+  await browser(['upload', '[aria-label="Document file"]', extremePath]);
+  await waitForMetrics({ nodes: '2', edges: '0' });
+  await browser(['click', '[aria-label="Reset view"]']);
+  await waitForMetrics({ zoom: '1.00×' });
+  await browser(['click', '[aria-label="Zoom in"]']);
+  await waitForMetrics({ zoom: '1.20×' });
+  await browser(['click', '[aria-label="Fit view"]']);
+  await browser(['fill', searchInput, 'Far positive']);
+  await wait(`document.querySelector('[data-search-result-node-id="far-pos"]') !== null`);
+  await browser(['click', '[data-search-result-node-id="far-pos"]']);
+  await wait(`document.querySelector('.error-card') !== null`);
+  assert.deepEqual(await evaluate<string[]>(`window.__viewportErrors`), []);
+  await browser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
+
   // Verify Chinese UI copy, canonical fallback matches, and empty state.
   await browser(['open', `${server.url.origin}/basic-svg?lang=zh`]);
   await waitForReady('基础 SVG 画布');

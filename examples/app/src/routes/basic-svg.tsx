@@ -101,6 +101,13 @@ function BasicSvgExample() {
       throw error;
     });
   };
+  const reportViewportError = (error: unknown) => {
+    if (error instanceof RangeError) {
+      setErrorMessage(describeExampleError(error));
+      return;
+    }
+    reportFailure(error);
+  };
   const reportMountFailure = useCallback<RuntimeMountFailureReporter>(({ error }) => {
     queueMicrotask(() => {
       throw error;
@@ -148,6 +155,7 @@ function BasicSvgExample() {
                   setGeneration((value) => value + 1);
                 }}
                 onError={reportFailure}
+                onViewportError={reportViewportError}
                 onFileError={(error) => setErrorMessage(error === undefined ? undefined : describeExampleError(error))}
               />
             </Fragment>
@@ -166,7 +174,7 @@ function BasicSvgExample() {
               runtime={ready.runtime}
               target={ready.target}
               lang={lang}
-              onError={reportFailure}
+              onError={reportViewportError}
             />
           ) : null}
           {ready && <EdgeLabelEditor runtime={ready.runtime} lang={lang} />}
@@ -211,10 +219,20 @@ interface CanvasToolbarProps {
   readonly target: SVGSVGElement;
   readonly onResetExample: () => void;
   readonly onError: (error: unknown) => void;
+  readonly onViewportError: (error: unknown) => void;
   readonly onFileError: (error: unknown) => void;
 }
 
-function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, onFileError }: CanvasToolbarProps) {
+function CanvasToolbar({
+  copy,
+  lang,
+  runtime,
+  target,
+  onResetExample,
+  onError,
+  onViewportError,
+  onFileError,
+}: CanvasToolbarProps) {
   const [layoutDirection, setLayoutDirection] = useState<ExampleLayoutDirection>(defaultExampleLayoutDirection);
   const [clipboardShortcutsEnabled, setClipboardShortcutsEnabled] = useState(true);
   const [duplicateShortcutEnabled, setDuplicateShortcutEnabled] = useState(true);
@@ -273,17 +291,21 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
       <Separator orientation="vertical" className="toolbar-separator" />
       <SelectionArrange runtime={runtime} lang={lang} onError={onError} />
       <Separator orientation="vertical" className="toolbar-separator" />
-      <ToolbarButton label={copy.zoomIn} icon={<Plus />} onClick={() => zoomAtCenter(runtime, target, 1.2, onError)} />
+      <ToolbarButton
+        label={copy.zoomIn}
+        icon={<Plus />}
+        onClick={() => zoomAtCenter(runtime, target, 1.2, onViewportError)}
+      />
       <ToolbarButton
         label={copy.zoomOut}
         icon={<Minus />}
-        onClick={() => zoomAtCenter(runtime, target, 1 / 1.2, onError)}
+        onClick={() => zoomAtCenter(runtime, target, 1 / 1.2, onViewportError)}
       />
       <ToolbarButton
         label={copy.fitView}
         icon={<Maximize2 />}
         disabled={!hasNodes}
-        onClick={() => fitView(runtime, target, onError)}
+        onClick={() => fitView(runtime, target, onViewportError)}
       />
       <ToolbarButton
         label={copy.resetView}

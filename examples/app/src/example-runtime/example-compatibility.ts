@@ -1,4 +1,4 @@
-import type { CanvasEdge, CanvasNode, PortDefinition } from '@nodebraid/core';
+import type { CanvasEdge, CanvasNode, EdgeEndpoint, PortDefinition } from '@nodebraid/core';
 
 export function defineExampleNodePorts(node: Pick<CanvasNode, 'type'>): readonly PortDefinition[] {
   return node.type === 'step'
@@ -17,10 +17,30 @@ export function assertExampleGraphCompatible(
     if (!node.size) {
       throw new Error(`Node "${node.id}" must declare an explicit size for the SVG Renderer.`);
     }
+    if (
+      !Number.isFinite(node.size.width) ||
+      !Number.isFinite(node.size.height) ||
+      node.size.width <= 0 ||
+      node.size.height <= 0
+    ) {
+      throw new Error(`Node "${node.id}" must declare a positive finite size for the SVG Renderer.`);
+    }
     if (!Number.isFinite(node.position.x + node.size.width) || !Number.isFinite(node.position.y + node.size.height)) {
       throw new Error(`Node "${node.id}" bounds must remain finite for the SVG Renderer.`);
     }
     nodesById.set(node.id, node);
+  }
+
+  const groups = new Map<string, CanvasEdge['id'][]>();
+  for (const edge of graph.edges) {
+    const key = endpointPairKey(edge.source, edge.target);
+    const group = groups.get(key);
+    if (group) group.push(edge.id);
+    else groups.set(key, [edge.id]);
+  }
+  const lanes = new Map<CanvasEdge['id'], Readonly<{ index: number; count: number }>>();
+  for (const group of groups.values()) {
+    group.forEach((id, index) => lanes.set(id, { index, count: group.length }));
   }
 
   for (const edge of graph.edges) {
@@ -35,14 +55,49 @@ export function assertExampleGraphCompatible(
 
     const sourcePoint = resolveCompatibleEndpoint(edge.id, sourceNode, edge.source.portId, 'source');
     const targetPoint = resolveCompatibleEndpoint(edge.id, targetNode, edge.target.portId, 'target');
-    if (
-      !Number.isFinite(targetPoint.x - sourcePoint.x) ||
-      !Number.isFinite(targetPoint.y - sourcePoint.y) ||
-      !Number.isFinite((sourcePoint.x + targetPoint.x) / 2) ||
-      !Number.isFinite((sourcePoint.y + targetPoint.y) / 2)
-    ) {
-      throw new Error(`Edge "${edge.id}" endpoint geometry must remain finite for the SVG Renderer.`);
-    }
+    const lane = lanes.get(edge.id)!;
+    assertFiniteEdgeGeometry(edge, sourceNode, targetNode, sourcePoint, targetPoint, lane.index, lane.count);
+  }
+}
+
+function endpointPairKey(source: EdgeEndpoint, target: EdgeEndpoint): string {
+  const identity = (endpoint: EdgeEndpoint) => JSON.stringify([endpoint.nodeId, endpoint.portId ?? null]);
+  const a = identity(source);
+  const b = identity(target);
+  return JSON.stringify(a < b ? [a, b] : [b, a]);
+}
+
+function assertFiniteEdgeGeometry(
+  edge: CanvasEdge,
+  sourceNode: CanvasNode,
+  targetNode: CanvasNode,
+  source: Readonly<{ x: number; y: number }>,
+  target: Readonly<{ x: number; y: number }>,
+  laneIndex: number,
+  laneCount: number,
+): void {
+  const stub = 24;
+  const path = edge.type === 'sequence' ? 'orthogonal' : 'bezier';
+  const deltaX = target.x - source.x;
+  const midpointX = source.x / 2 + target.x / 2;
+  const top = Math.min(sourceNode.position.y, targetNode.position.y);
+  const separateTurns = path === 'orthogonal' && laneCount > 1 && deltaX <= stub * 2;
+  const laneY =
+    deltaX >= stub * 2 && !separateTurns
+      ? source.y / 2 + target.y / 2 + (laneIndex - (laneCount - 1) / 2) * 24
+      : top - 32 - laneIndex * 24;
+
+  const coordinates: number[] = [midpointX, laneY, target.x - 10, target.y - 5, target.y + 5];
+  if (path === 'orthogonal') {
+    const turn = separateTurns ? stub * (laneIndex + 1) : stub;
+    coordinates.push(source.x + turn, target.x - turn);
+  } else {
+    const bend = Math.max(stub, Math.abs(target.x / 2 - source.x / 2));
+    coordinates.push(bend, source.x + bend, target.x - bend, midpointX - bend / 2, midpointX + bend / 2);
+  }
+
+  if (!coordinates.every((value) => Number.isFinite(value))) {
+    throw new Error(`Edge "${edge.id}" endpoint geometry must remain finite for the SVG Renderer.`);
   }
 }
 
@@ -64,11 +119,6 @@ function resolveCompatibleEndpoint(
   if (!matchingPort) {
     throw new Error(
       `Edge "${edgeId}" references unsupported ${role} port "${portId}" on "${node.type}" node "${node.id}".`,
-    );
-  }
-  if (size.width <= 0 || size.height <= 0) {
-    throw new Error(
-      `Edge "${edgeId}" references ${role} port "${portId}" on node "${node.id}", which requires a positive size.`,
     );
   }
   const rolePorts = ports.filter((port) => port.role === role);

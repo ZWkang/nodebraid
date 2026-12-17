@@ -236,6 +236,33 @@ test('corrupted draft preserves graph, History, and raw draft while pausing auto
       type: 'nodebraid/document',
       version: 1,
       dataFormat: exampleDataCodec.format,
+      nodes: [
+        { id: 'zero-size', type: 'step', position: { x: 0, y: 0 }, size: { width: 0, height: 88 }, data: 'null' },
+      ],
+      edges: [],
+    }),
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: exampleDataCodec.format,
+      nodes: [
+        { id: 'far-a', type: 'step', position: { x: 1.5e308, y: 0 }, size: { width: 160, height: 88 }, data: 'null' },
+        { id: 'far-b', type: 'step', position: { x: -0.2e308, y: 0 }, size: { width: 160, height: 88 }, data: 'null' },
+      ],
+      edges: [
+        {
+          id: 'overflow-bezier',
+          type: 'flow',
+          source: { nodeId: 'far-a', portId: 'output' },
+          target: { nodeId: 'far-b', portId: 'input' },
+          data: 'null',
+        },
+      ],
+    }),
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: exampleDataCodec.format,
       nodes: [{ id: 'loop', type: 'step', position: { x: 0, y: 0 }, size: { width: 160, height: 88 }, data: 'null' }],
       edges: [
         {

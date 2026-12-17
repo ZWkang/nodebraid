@@ -21,9 +21,7 @@ export function fitViewport(nodes: readonly CanvasNode[], targetSize: Size): Vie
   if (nodes.length === 0 || !hasPositiveTargetSize(targetSize)) return null;
   const minDimension = Math.min(targetSize.width, targetSize.height);
   const padding =
-    exampleFitPadding * 2 < minDimension
-      ? exampleFitPadding
-      : Math.max(0, Math.min(exampleFitPadding, Math.floor((minDimension - 1) / 2)));
+    exampleFitPadding * 2 < minDimension ? exampleFitPadding : Math.max(0, Math.floor((minDimension - 1) / 2));
   try {
     return fitCoreViewport(nodes, targetSize, { ...exampleZoomRange, padding });
   } catch (error) {

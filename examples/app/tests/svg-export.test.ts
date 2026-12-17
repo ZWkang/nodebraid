@@ -222,6 +222,18 @@ test('rejects overflowing viewBox dimensions, formats huge finite coordinates wi
     { id: nodeId('b'), type: 'step', position: { x: 1e308, y: 0 }, size: { width: 10, height: 10 }, data: null },
   ];
   expect(computeSvgExportViewBox(overflowNodes)).toBeNull();
+  expect(
+    computeSvgExportViewBox([
+      { id: nodeId('ok'), type: 'step', position: { x: 0, y: 0 }, size: { width: 100, height: 60 }, data: null },
+      {
+        id: nodeId('bad'),
+        type: 'step',
+        position: { x: 1.7e308, y: 0 },
+        size: { width: 1e308, height: 60 },
+        data: null,
+      },
+    ]),
+  ).toBeNull();
 
   installFakeXmlSerializer();
   const { target, discoverNode } = createFakeSvgTarget();
@@ -242,6 +254,15 @@ test('rejects overflowing viewBox dimensions, formats huge finite coordinates wi
   const labelEl = discoverNode.querySelectorAll('text')[0];
   expect(labelEl).toBeDefined();
   labelEl!.textContent = 'Hello\u0000\u0007\u000B\u001F\t\n\r世界🚀\uD800End';
+  const sanitizedStandalone = buildStandaloneSvg(target, [
+    { id: nodeId('discover'), type: 'step', position: { x: 80, y: 100 }, size: { width: 160, height: 88 }, data: null },
+  ]);
+  expect(sanitizedStandalone).not.toBeNull();
+  const clonedLabel = Array.from(sanitizedStandalone!.querySelectorAll('text')).find((el) =>
+    el.textContent?.startsWith('Hello'),
+  );
+  expect(clonedLabel?.textContent).toBe('Hello\t\n\r世界🚀End');
+
   const serialized = serializeExampleSvg(target, [
     { id: nodeId('discover'), type: 'step', position: { x: 80, y: 100 }, size: { width: 160, height: 88 }, data: null },
   ]);

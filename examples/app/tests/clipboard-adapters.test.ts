@@ -147,7 +147,53 @@ test('exampleCanvasFragmentTextCodec.decode rejects SVG/port-incompatible fragme
         selection: { nodeIds: ['n1', 'n2'], edgeIds: [] },
       }),
     ),
-  ).toThrow('positive size');
+  ).toThrow('positive finite size');
+
+  // Standalone zero-size step and note nodes without edges are also incompatible with @nodebraid/renderer-svg
+  for (const node of [
+    { id: 'zero-step', type: 'step', position: { x: 0, y: 0 }, size: { width: 0, height: 88 }, data: null },
+    { id: 'zero-note', type: 'note', position: { x: 0, y: 0 }, size: { width: 160, height: 0 }, data: null },
+  ]) {
+    expect(() =>
+      exampleCanvasFragmentTextCodec.decode(
+        wrap({
+          type: 'nodebraid.canvas-fragment',
+          nodes: [node],
+          edges: [],
+          selection: { nodeIds: [node.id], edgeIds: [] },
+        }),
+      ),
+    ).toThrow('positive finite size');
+  }
+
+  // Bezier ('flow') edges whose control points overflow float64 are rejected before commit
+  for (const [sourceX, targetX] of [
+    [1.2e308, 0],
+    [0, -1.2e308],
+    [1.5e308, -0.2e308],
+  ] as const) {
+    expect(() =>
+      exampleCanvasFragmentTextCodec.decode(
+        wrap({
+          type: 'nodebraid.canvas-fragment',
+          nodes: [
+            { id: 'n1', type: 'step', position: { x: sourceX, y: 0 }, size: { width: 160, height: 88 }, data: null },
+            { id: 'n2', type: 'step', position: { x: targetX, y: 0 }, size: { width: 160, height: 88 }, data: null },
+          ],
+          edges: [
+            {
+              id: 'e-overflow',
+              type: 'flow',
+              source: { nodeId: 'n1', portId: 'output' },
+              target: { nodeId: 'n2', portId: 'input' },
+              data: null,
+            },
+          ],
+          selection: { nodeIds: ['n1', 'n2'], edgeIds: [] },
+        }),
+      ),
+    ).toThrow('endpoint geometry must remain finite');
+  }
 
   // Valid fragment (step with ports + note without portId)
   const valid = acceptCanvasFragment(
