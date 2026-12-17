@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, openSync, closeSync, renameSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   artifactDigest,
+  patchDigest,
   prepareRun,
   validateVerification,
   evaluateVerifiedRun,
@@ -27,9 +28,7 @@ const snapshot = (base: string) => {
   return {
     head: git('rev-parse', 'HEAD'),
     tree: git('rev-parse', 'HEAD^{tree}'),
-    patch: createHash('sha256')
-      .update(execFileSync('git', ['diff', '--binary', base, 'HEAD']))
-      .digest('hex'),
+    patch: patchDigest(base, 'HEAD'),
     changedFiles: execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD'], { encoding: 'utf8' })
       .split('\0')
       .filter(Boolean),
