@@ -124,8 +124,8 @@ export function readInlineTitleHitNode(
     return runtime.kernel.read().query.getNode(hit.nodeId);
   } catch (error) {
     if (
-      ((error instanceof RendererPluginError || error instanceof KernelPluginError) &&
-        error.code === 'SERVICE_DISPOSED') ||
+      (error instanceof RendererPluginError && (error.code === 'SERVICE_DISPOSED' || error.code === 'SYNC_FAILED')) ||
+      (error instanceof KernelPluginError && error.code === 'SERVICE_DISPOSED') ||
       (error instanceof RendererError && error.code === 'RENDERER_DISPOSED')
     ) {
       return undefined;

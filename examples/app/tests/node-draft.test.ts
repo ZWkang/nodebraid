@@ -85,7 +85,7 @@ test('inline title drafts reconcile clean node updates and removals while preser
   expect(reconcileTitleDraft(dirty, undefined)).toBe(dirty);
 });
 
-test('inline title hit testing ignores only disposal errors and rethrows real renderer or kernel failures', () => {
+test('inline title hit testing ignores disposal and terminal sync-failed states while rethrowing unexpected errors', () => {
   const kernel = createCanvasKernel();
   kernel.transact((transaction) => transaction.nodes.add(source));
   const node = kernel.read().query.getNode(source.id)!;
@@ -110,8 +110,9 @@ test('inline title hit testing ignores only disposal errors and rethrows real re
     ),
   ).toBeUndefined();
 
-  for (const disposedError of [
+  for (const inactiveRendererError of [
     new RendererPluginError('SERVICE_DISPOSED', 'disposed'),
+    new RendererPluginError('SYNC_FAILED', 'sync broke'),
     new RendererError('RENDERER_DISPOSED', 'disposed'),
   ]) {
     expect(
@@ -119,7 +120,7 @@ test('inline title hit testing ignores only disposal errors and rethrows real re
         {
           renderer: {
             hitTest: () => {
-              throw disposedError;
+              throw inactiveRendererError;
             },
           },
           kernel: { read: () => kernel.read() },
@@ -142,10 +143,10 @@ test('inline title hit testing ignores only disposal errors and rethrows real re
     ),
   ).toBeUndefined();
 
-  const syncFailed = new RendererPluginError('SYNC_FAILED', 'sync broke');
   const invalidPoint = new RendererError('INVALID_SCREEN_POINT', 'bad point');
+  const alreadyBound = new RendererPluginError('INTERACTION_ALREADY_BOUND', 'already bound');
   const unexpected = new Error('unexpected hit-test failure');
-  for (const fatalError of [syncFailed, invalidPoint, unexpected]) {
+  for (const fatalError of [invalidPoint, alreadyBound, unexpected]) {
     expect(() =>
       readInlineTitleHitNode(
         {
