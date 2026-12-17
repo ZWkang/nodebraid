@@ -42,7 +42,7 @@ export class PluginActivation<Config, Requires extends ServiceBindings, Provides
             this.#assertActive();
             // A Child uses the Host installer, so it joins the same Plugin
             // Graph, while this resource entry binds it to the parent lifetime.
-            const child = this.installChild(plugin, ...args);
+            const child = this.installChild(plugin, args, () => this.#assertActive());
             this.resources.push(() => child.dispose());
             return child;
           },
@@ -60,6 +60,10 @@ export class PluginActivation<Config, Requires extends ServiceBindings, Provides
       }
       throw error;
     }
+  }
+
+  end(): void {
+    this.#ended = true;
   }
 
   dispose(reason: ActivationEndReason = 'installation-disposed'): Promise<void> {

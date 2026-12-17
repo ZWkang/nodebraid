@@ -83,6 +83,7 @@ class CordisPluginHost implements PluginHost {
     plugin: Plugin<Config, Requires, Provides>,
     args: InstallArguments<Config>,
     isRoot: boolean,
+    assertParentActive?: () => void,
   ): PluginInstallation {
     if (this.#closed) {
       throw new PluginHostError('HOST_DISPOSED', 'Plugin Host is disposing or has been disposed.');
@@ -102,6 +103,7 @@ class CordisPluginHost implements PluginHost {
         Object.values(requires).filter((token) => this.#context.get(getServiceName(token)) === undefined);
       const config = definition.captureConfig ? definition.captureConfig(args[0]) : args[0];
       if (this.#closed) throw new PluginHostError('HOST_DISPOSED', 'Host disposed while capturing configuration.');
+      assertParentActive?.();
       let installation: CordisPluginInstallation;
       installation = new CordisPluginInstallation(
         definition,
@@ -109,7 +111,8 @@ class CordisPluginHost implements PluginHost {
         this.#diagnostics.createInstallation(plugin.name),
         getMissing(),
         getMissing,
-        (childPlugin, ...childArgs) => this.#install(childPlugin, childArgs, false),
+        (childPlugin, childArgs, assertChildParentActive) =>
+          this.#install(childPlugin, childArgs, false, assertChildParentActive),
         this.#publishService,
         this.#reportDependencyCleanupError,
         () => {
@@ -117,6 +120,8 @@ class CordisPluginHost implements PluginHost {
           this.#graph.remove(node);
         },
       );
+      if (this.#closed) throw new PluginHostError('HOST_DISPOSED', 'Host disposed while installing Plugin.');
+      assertParentActive?.();
       const fiber = this.#context.plugin(getCordisPlugin(internal), installation);
       installation.attachFiber(fiber);
       if (isRoot) this.#rootInstallations.add(installation);

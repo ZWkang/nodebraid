@@ -113,6 +113,8 @@ export class CordisPluginInstallation implements PluginInstallation {
     context.on('internal/service', (name) => {
       if (requiredServiceNames.has(name) && context.get(name) === undefined) {
         disappearingServiceName ??= name;
+        // Only end already-active Activations; an in-progress setup() still needs context.own() for rollback.
+        if (this.#currentActivation === activation && this.#currentDeactivation) activation.end();
         activation.controller.abort();
       }
     });
@@ -184,6 +186,7 @@ export class CordisPluginInstallation implements PluginInstallation {
     let deactivation: Promise<void> | undefined;
     const deactivate = () => {
       deactivation ??= (async () => {
+        activation.end();
         activation.controller.abort();
         const dependencyDriven =
           !this.#disposeRequested && (disappearingServiceName !== undefined || this.getMissing().length > 0);
@@ -245,6 +248,8 @@ export class CordisPluginInstallation implements PluginInstallation {
       });
       this.#disposeRequested = true;
       this.#rejectWaiters(this.#disposedError());
+      // Only end already-active Activations; an in-progress setup() still needs context.own() for rollback.
+      if (this.#currentDeactivation) this.#currentActivation?.end();
       this.#currentActivation?.controller.abort();
       const deactivation = this.#currentDeactivation?.();
       if (deactivation) {
