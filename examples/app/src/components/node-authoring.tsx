@@ -36,7 +36,10 @@ export function NodeCreation({
       const current = active.current;
       active.current = undefined;
       current?.cancel();
-      if (current) onPlacementChange(false);
+      if (current) {
+        setPlacing(false);
+        onPlacementChange(false);
+      }
     },
     [runtime],
   );
@@ -225,10 +228,7 @@ export function NodeDataEditor({ runtime, lang }: { readonly runtime: ExampleRun
                 variant="outline"
                 disabled={applying}
                 aria-label={copy.reload}
-                onClick={() => {
-                  setDraft(reconcileNodeDraft(createNodeDraft(current), selected));
-                  setFailure(undefined);
-                }}
+                onClick={loadSelected}
               >
                 {copy.reload}
               </Button>

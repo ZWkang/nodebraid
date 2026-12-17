@@ -311,9 +311,17 @@ try {
   await waitForMetrics({ nodes: '5' });
   await browser(['press', 'Escape']);
 
-  // InlineNodeTitle: tracks moved node coordinates and dismisses clean draft when node is deleted
+  // InlineNodeTitle: reconciles clean draft across Undo and node movement, and dismisses when node is deleted
   await browser(['dblclick', nodeSelector(noteId)]);
   await wait(`document.activeElement?.matches('${inline}') === true`);
+  await browser(['fill', inline, 'Title before undo']);
+  await browser(['press', 'Enter']);
+  assert.equal(await label(noteId), 'Title before undo');
+  await browser(['dblclick', nodeSelector(noteId)]);
+  await wait(`document.activeElement?.matches('${inline}') === true`);
+  assert.equal(await evaluate(`document.querySelector('${inline}')?.value`), 'Title before undo');
+  await browser(['click', '[aria-label="Undo"]']);
+  await wait(`document.querySelector('${inline}')?.value === 'Newer edit'`);
   await waitForMetrics({ selection: noteId });
   const beforeInlinePos = await evaluate<{ left: number; top: number }>(
     `(() => { const el = document.querySelector('.inline-node-title'); return { left: parseFloat(el.style.left), top: parseFloat(el.style.top) }; })()`,

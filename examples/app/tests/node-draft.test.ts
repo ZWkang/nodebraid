@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { createCanvasKernel, edgeId, nodeId, type CanvasNode } from '@nodebraid/core';
+import {
+  createCanvasKernel,
+  edgeId,
+  KernelPluginError,
+  nodeId,
+  RendererError,
+  RendererPluginError,
+  type CanvasNode,
+} from '@nodebraid/core';
 
 import {
   createNodeDraft,
@@ -8,6 +16,7 @@ import {
   isTitleDraftDirty,
   materializeNodeDraft,
   projectNodeEditor,
+  readInlineTitleHitNode,
   reconcileNodeDraft,
   reconcileTitleDraft,
 } from '../src/example-runtime/node-draft';
@@ -74,6 +83,83 @@ test('inline title drafts reconcile clean node updates and removals while preser
   expect(isTitleDraftDirty(dirty)).toBe(true);
   expect(reconcileTitleDraft(dirty, movedAndRenamed)).toBe(dirty);
   expect(reconcileTitleDraft(dirty, undefined)).toBe(dirty);
+});
+
+test('inline title hit testing ignores only disposal errors and rethrows real renderer or kernel failures', () => {
+  const kernel = createCanvasKernel();
+  kernel.transact((transaction) => transaction.nodes.add(source));
+  const node = kernel.read().query.getNode(source.id)!;
+  const hitPoint = { x: 20, y: 30 };
+
+  expect(
+    readInlineTitleHitNode(
+      {
+        renderer: { hitTest: () => ({ type: 'node', nodeId: source.id, worldPoint: hitPoint }) },
+        kernel: { read: () => kernel.read() },
+      },
+      hitPoint,
+    ),
+  ).toBe(node);
+  expect(
+    readInlineTitleHitNode(
+      {
+        renderer: { hitTest: () => ({ type: 'canvas', worldPoint: hitPoint }) },
+        kernel: { read: () => kernel.read() },
+      },
+      hitPoint,
+    ),
+  ).toBeUndefined();
+
+  for (const disposedError of [
+    new RendererPluginError('SERVICE_DISPOSED', 'disposed'),
+    new RendererError('RENDERER_DISPOSED', 'disposed'),
+  ]) {
+    expect(
+      readInlineTitleHitNode(
+        {
+          renderer: {
+            hitTest: () => {
+              throw disposedError;
+            },
+          },
+          kernel: { read: () => kernel.read() },
+        },
+        hitPoint,
+      ),
+    ).toBeUndefined();
+  }
+  expect(
+    readInlineTitleHitNode(
+      {
+        renderer: { hitTest: () => ({ type: 'node', nodeId: source.id, worldPoint: hitPoint }) },
+        kernel: {
+          read: () => {
+            throw new KernelPluginError('SERVICE_DISPOSED', 'disposed');
+          },
+        },
+      },
+      hitPoint,
+    ),
+  ).toBeUndefined();
+
+  const syncFailed = new RendererPluginError('SYNC_FAILED', 'sync broke');
+  const invalidPoint = new RendererError('INVALID_SCREEN_POINT', 'bad point');
+  const unexpected = new Error('unexpected hit-test failure');
+  for (const fatalError of [syncFailed, invalidPoint, unexpected]) {
+    expect(() =>
+      readInlineTitleHitNode(
+        {
+          renderer: {
+            hitTest: () => {
+              throw fatalError;
+            },
+          },
+          kernel: { read: () => kernel.read() },
+        },
+        hitPoint,
+      ),
+    ).toThrow(fatalError);
+  }
 });
 
 test('clean drafts follow selection while unsaved input remains bound to its source', () => {

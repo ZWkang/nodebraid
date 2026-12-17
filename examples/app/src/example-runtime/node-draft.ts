@@ -1,10 +1,15 @@
 import {
+  KernelPluginError,
+  RendererError,
+  RendererPluginError,
   updateNodeDataCommand,
   type CanvasNode,
   type CanvasView,
   type CommandService,
   type KernelService,
   type NodeId,
+  type Point,
+  type RendererService,
   type SelectionSnapshot,
 } from '@nodebraid/core';
 
@@ -107,6 +112,26 @@ export function reconcileTitleDraft(
   if (!currentNode) return undefined;
   if (currentNode === draft.expectedNode) return draft;
   return createTitleDraft(currentNode, draft.openCount);
+}
+
+export function readInlineTitleHitNode(
+  runtime: Readonly<{ renderer: Pick<RendererService, 'hitTest'>; kernel: Pick<KernelService, 'read'> }>,
+  point: Point,
+): CanvasNode | undefined {
+  try {
+    const hit = runtime.renderer.hitTest(point);
+    if (hit?.type !== 'node') return undefined;
+    return runtime.kernel.read().query.getNode(hit.nodeId);
+  } catch (error) {
+    if (
+      ((error instanceof RendererPluginError || error instanceof KernelPluginError) &&
+        error.code === 'SERVICE_DISPOSED') ||
+      (error instanceof RendererError && error.code === 'RENDERER_DISPOSED')
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 export async function applyNodeDraft(

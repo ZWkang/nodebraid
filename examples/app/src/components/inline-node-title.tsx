@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useKernelView, useSessionSnapshot } from '@nodebraid/adapter-react';
-import { describeError, updateNodeDataCommand, type CanvasNode } from '@nodebraid/core';
+import { describeError, updateNodeDataCommand } from '@nodebraid/core';
 import type { ExampleRuntime } from '../example-runtime/create-example-runtime';
 import { acceptExampleData } from '../example-runtime/example-data-codec';
 import {
   createTitleDraft,
   isTitleDraftDirty,
+  readInlineTitleHitNode,
   reconcileTitleDraft,
   type TitleDraft,
 } from '../example-runtime/node-draft';
@@ -47,15 +48,8 @@ export function InlineNodeTitle({
         input.current?.focus();
         return;
       }
-      let node: CanvasNode | undefined;
-      try {
-        const bounds = target.getBoundingClientRect();
-        const hit = runtime.renderer.hitTest({ x: event.clientX - bounds.left, y: event.clientY - bounds.top });
-        if (hit?.type !== 'node') return;
-        node = runtime.kernel.read().query.getNode(hit.nodeId);
-      } catch {
-        return;
-      }
+      const bounds = target.getBoundingClientRect();
+      const node = readInlineTitleHitNode(runtime, { x: event.clientX - bounds.left, y: event.clientY - bounds.top });
       if (!node) return;
       setFailure(undefined);
       setDraft((current) => createTitleDraft(node, (current?.openCount ?? 0) + 1));
