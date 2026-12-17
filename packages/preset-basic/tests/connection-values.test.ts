@@ -325,6 +325,59 @@ test('Composition preserves unknown own Connection fields for Interaction valida
   }
 });
 
+test('Composition preserves non-enumerable string and symbol unknown Connection keys without invoking getters', async () => {
+  const validMaterializeEdge = (input: ConnectionMaterializationInput): CanvasEdge => ({
+    id: edgeId('unexpected'),
+    type: 'link',
+    ...input,
+    data: null,
+  });
+  const unknownCases: unknown[] = [
+    Object.defineProperty({ materializeEdge: validMaterializeEdge }, 'hiddenUnknown', {
+      value: true,
+      enumerable: false,
+    }),
+    Object.defineProperty({ materializeEdge: validMaterializeEdge }, Symbol('hiddenSym'), {
+      value: true,
+      enumerable: false,
+    }),
+    {
+      get unexpected(): never {
+        throw new Error('Unknown Connection field getter must not be invoked.');
+      },
+      get materializeEdge(): never {
+        throw new Error('Unknown Connection field must be rejected before reading materializeEdge.');
+      },
+    },
+    Object.defineProperty(
+      {
+        get materializeEdge(): never {
+          throw new Error('Non-enumerable unknown Connection field must be rejected before reading materializeEdge.');
+        },
+      },
+      'hiddenUnknown',
+      { value: true, enumerable: false },
+    ),
+  ];
+
+  for (const connection of unknownCases) {
+    const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), {
+      interaction: { connection: connection as ConnectionConfig },
+    });
+    const host = createPluginHost();
+    const composition = host.install(plugin);
+    try {
+      await expect(composition.whenActive()).rejects.toMatchObject({
+        domain: 'interaction',
+        code: 'INVALID_CONFIG',
+        message: 'Interaction connection config contains an unknown field.',
+      });
+    } finally {
+      await host.dispose();
+    }
+  }
+});
+
 test('Basic Canvas Composition supports edge reconnection with ConnectionRule and 1-step Undo', async () => {
   const renderer = new ConnectionRenderer();
   const host = createPluginHost();

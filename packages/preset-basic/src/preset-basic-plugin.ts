@@ -75,28 +75,55 @@ function snapshotHistoryConfig(config: HistoryConfig | undefined): HistoryConfig
   });
 }
 
+const interactionConfigFieldMap = {
+  dragThreshold: true,
+  wheelZoomSensitivity: true,
+  minZoom: true,
+  maxZoom: true,
+  connection: true,
+  connectionRule: true,
+  gridSnap: true,
+} as const satisfies Record<keyof InteractionConfig, true>;
+
+const interactionConfigFields = new Set<string>(Object.keys(interactionConfigFieldMap));
+
 function snapshotInteractionConfig(config: InteractionConfig | undefined): InteractionConfig | undefined {
   const input: unknown = config;
   if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return config;
-  const { connection, connectionRule, dragThreshold, gridSnap, wheelZoomSensitivity, minZoom, maxZoom, ...snapshot } =
-    config as InteractionConfig;
-  let ownedConnection = connection;
-  if (connection !== undefined && connection !== null && typeof connection === 'object' && !Array.isArray(connection)) {
-    const connectionValues = { ...connection };
-    if (!Object.hasOwn(connectionValues, 'materializeEdge')) {
-      connectionValues.materializeEdge = connection.materializeEdge;
+  for (const key of Object.keys(input)) {
+    if (!interactionConfigFields.has(key)) {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig;
     }
-    ownedConnection = Object.freeze(connectionValues);
   }
+  const connection = Reflect.get(input, 'connection') as InteractionConfig['connection'];
+  const connectionRule = Reflect.get(input, 'connectionRule') as InteractionConfig['connectionRule'];
+  const dragThreshold = Reflect.get(input, 'dragThreshold') as InteractionConfig['dragThreshold'];
+  const gridSnap = Reflect.get(input, 'gridSnap') as InteractionConfig['gridSnap'];
+  const wheelZoomSensitivity = Reflect.get(input, 'wheelZoomSensitivity') as InteractionConfig['wheelZoomSensitivity'];
+  const minZoom = Reflect.get(input, 'minZoom') as InteractionConfig['minZoom'];
+  const maxZoom = Reflect.get(input, 'maxZoom') as InteractionConfig['maxZoom'];
   return Object.freeze({
-    ...snapshot,
     connectionRule,
     dragThreshold,
     wheelZoomSensitivity,
     minZoom,
     maxZoom,
-    connection: ownedConnection,
+    connection: snapshotConnectionConfig(connection),
     gridSnap: snapshotGridSnap(gridSnap),
+  });
+}
+
+function snapshotConnectionConfig(connection: InteractionConfig['connection']): InteractionConfig['connection'] {
+  const input: unknown = connection;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return connection;
+  for (const key of Reflect.ownKeys(input)) {
+    if (key !== 'materializeEdge') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['connection'];
+    }
+  }
+  const materializeEdge: unknown = Reflect.get(input, 'materializeEdge');
+  return Object.freeze({
+    materializeEdge: materializeEdge as NonNullable<InteractionConfig['connection']>['materializeEdge'],
   });
 }
 
