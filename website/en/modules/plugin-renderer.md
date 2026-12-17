@@ -96,7 +96,7 @@ Subsequent updates pass through one coordinated drain:
 
 `RendererService.subscribeInput()` isolates Consumer listener errors and reports them through `nodebraid.plugin.renderer.input-listener.fault`; one listener failure does not block later listeners. The Service does not expose `updateDocument`, `updateSession`, or `dispose`; only the Binding has transient `updateInteraction` authority.
 
-When Activation ends, the Runtime first marks the Service as disposed, clears pending updates, and stops Session, Kernel, and Input subscriptions, then awaits Renderer `dispose()` asynchronously. Calls through the old Service fail with `RendererPluginError` code `SERVICE_DISPOSED`. Original Factory and disposal errors preserve their identity and participate in the Plugin Host's explicit cleanup-failure aggregation.
+When Activation ends, the Runtime first marks the Service as disposed, clears pending updates, and stops Session, Kernel, and Input subscriptions, then awaits Renderer `dispose()` asynchronously. Calls through the old Service fail with `RendererPluginError` code `SERVICE_DISPOSED`; a second concurrent Interaction Projection binding fails with `INTERACTION_ALREADY_BOUND`, and updates through a disposed Binding fail with `INTERACTION_BINDING_DISPOSED`. Original Factory and disposal errors preserve their identity and participate in the Plugin Host's explicit cleanup-failure aggregation.
 
 ## Limitations and non-goals
 
@@ -105,8 +105,8 @@ When Activation ends, the Runtime first marks the Service as disposed, clears pe
 - Does not let Consumers update Document/Session Renderer state or dispose the instance; only the single Interaction Binding can update transient Projection;
 - Does not interpret input, modify Selection, or execute Commands; those responsibilities belong to Interaction;
 - No framework component, mount lifecycle, animation, or business-specific visuals;
-- No silent retry or backend switching for Provider faults other than drift recovery.
+- No retry loop after the single authoritative reset-plus-Session recovery fails, and no silent backend switching.
 
 ## Verification evidence
 
-Package tests use a contract-compliant recording Renderer with the real Plugin Host, Kernel Plugin, and Session Plugin to verify one instance per Activation, initial reset/session ordering, Session resolvability during deletion and reentrancy, Input/Hit Test/Pointer/Focus delegation, listener-fault isolation, drift reset, queued Commit absorption, the narrow Service surface, Host disposal, and stale Service invalidation. Type tests prove that Runtime Consumers cannot obtain the `CanvasRenderer` update or disposal authority.
+Package tests use a contract-compliant recording Renderer with the real Plugin Host, Kernel Plugin, Port Plugin, and Session Plugin to verify one instance per Activation, initial reset/session ordering, Session resolvability during deletion and reentrancy, Input/Hit Test/Pointer/Focus delegation, listener-fault isolation, drift reset, queued Commit absorption, the narrow Service surface, Host disposal, and stale Service invalidation. Type tests prove that Runtime Consumers cannot obtain the `CanvasRenderer` update or disposal authority.

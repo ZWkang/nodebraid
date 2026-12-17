@@ -29,7 +29,7 @@ description: 将 NodeBraid Canvas 语义投影到现有 SVG Target 的参考级 
 - 同步 `createSvgRenderer(config)` Factory，一次绑定一个现有 `SVGSVGElement`；
 - 通用矩形 Node、默认直线或显式正交/贝塞尔 Edge、方向箭头、应用文本标签、Selection 标记与 Viewport projection；
 - Pointer、Wheel、Keyboard、Focus 与 Pointer Capture 的真实 DOM bridge；
-- Node Drag、Viewport Pan、Box Selection marquee 与 Connection Preview Projection，以及 Port 或 node-level source/target Anchor Hit Result；
+- Node Drag、Viewport Pan、Box Selection marquee、Connection/Edge Reconnection Preview 与 `TransientPathOverlayProjection`，以及 Port、node-level source/target Anchor 与 selected-Edge endpoint Hit Result；
 - source/target Port 的规范边界 Geometry、稳定 DOM seam 与 port-qualified Edge 端点；
 - 从 CSS screen pixel 到 SVG user space 的坐标转换与语义 Hit Test；
 - 稳定 class、`data-nodebraid-*` 属性、canonical layer order 与 keyed DOM identity；
@@ -40,7 +40,7 @@ Provider 只管理自己在 Target 下创建的 projection subtree。调用方�
 
 ## 依赖与组合
 
-该 package 依赖 [`@nodebraid/renderer-api`](/modules/renderer-api) 的 backend-neutral contract、[`@nodebraid/spatial-index`](/modules/spatial-index)（用于内部 Node/Edge 空间命中粗筛），以及其使用的 Kernel、Session、Interaction Projection 与 Diagnostics 值契约。它不依赖 Plugin Host、framework adapter、Interaction 状态机或 `@nodebraid/core`。
+该 package 依赖 [`@nodebraid/renderer-api`](/modules/renderer-api) 的 backend-neutral contract、[`@nodebraid/spatial-index`](/modules/spatial-index)（用于内部 Node/Edge 空间命中粗筛），以及其使用的 Kernel、Session、Port、Interaction Projection 与 Diagnostics 值契约。它不依赖 Plugin Host、framework adapter、Interaction 状态机或 `@nodebraid/core`。
 
 应用可以直接创建 Renderer；需要 Runtime 生命周期与 Kernel/Session 同步时，把 `createSvgRenderer` 交给 [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)。NodeBraid 不会默认选择该 Provider，`@nodebraid/core` 也不会重导出它。
 

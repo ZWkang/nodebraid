@@ -29,7 +29,7 @@ If the product needs HTML/React component Nodes, arbitrary Port shapes/positions
 - A synchronous `createSvgRenderer(config)` Factory bound to one existing `SVGSVGElement`;
 - Generic rectangular Nodes, default straight or opt-in orthogonal/Bezier Edges, direction arrows, application text labels, Selection markers, and Viewport projection;
 - A real-DOM bridge for Pointer, Wheel, Keyboard, Focus, and Pointer Capture;
-- Node Drag, Viewport Pan, Box Selection marquee, and Connection Preview Projections plus Port or Node-level source/target Anchor Hit Results;
+- Node Drag, Viewport Pan, Box Selection marquee, Connection/Edge Reconnection Preview, and `TransientPathOverlayProjection` plus Port, Node-level source/target Anchor, and selected-Edge endpoint Hit Results;
 - canonical boundary Geometry, stable DOM seams, and port-qualified Edge endpoints for source/target Ports;
 - CSS-screen-pixel to SVG-user-space conversion and semantic Hit Testing;
 - Stable classes, `data-nodebraid-*` attributes, canonical layer order, and keyed DOM identity;
@@ -40,7 +40,7 @@ The Provider manages only the projection subtree it creates under the Target. Th
 
 ## Dependencies and composition
 
-This package depends on the backend-neutral contract from [`@nodebraid/renderer-api`](/en/modules/renderer-api), [`@nodebraid/spatial-index`](/en/modules/spatial-index) for internal Node/Edge spatial hit-test broad-phase filtering, and the Kernel, Session, Interaction Projection, and Diagnostics value contracts used by it. It does not depend on the Plugin Host, a framework adapter, the Interaction state machine, or `@nodebraid/core`.
+This package depends on the backend-neutral contract from [`@nodebraid/renderer-api`](/en/modules/renderer-api), [`@nodebraid/spatial-index`](/en/modules/spatial-index) for internal Node/Edge spatial hit-test broad-phase filtering, and the Kernel, Session, Port, Interaction Projection, and Diagnostics value contracts used by it. It does not depend on the Plugin Host, a framework adapter, the Interaction state machine, or `@nodebraid/core`.
 
 Applications can create the Renderer directly. To get Runtime lifecycle and Kernel/Session synchronization, pass `createSvgRenderer` to [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer). NodeBraid does not select this Provider by default, and `@nodebraid/core` does not re-export it.
 
@@ -67,6 +67,7 @@ if (!target) throw new Error('Missing SVG target.');
 const renderer = createSvgRenderer({
   target,
   edgeHitTolerance: 4,
+  connectionAnchorHitTolerance: 8,
   input: {
     wheel: { preventDefault: true },
   },
@@ -79,7 +80,7 @@ try {
 }
 ```
 
-Factory config is an immutable Provider-specific value. `target` is required; `edgeHitTolerance` is a non-negative CSS-pixel value; and `input` controls `preventDefault` / `stopPropagation` policies separately for Pointer, Wheel, Keyboard, and Context Menu events.
+Factory config is an immutable Provider-specific value. `target` is required; `edgeHitTolerance` and `connectionAnchorHitTolerance` are non-negative CSS-pixel values; and `input` controls `preventDefault` / `stopPropagation` policies separately for Pointer, Wheel, Keyboard, and Context Menu events.
 
 ## DOM and styling seam
 
@@ -109,6 +110,10 @@ The Provider writes geometry, stable classes, and `data-nodebraid-*` attributes,
 .nodebraid-renderer-svg__port {
   r: 4px;
   fill: currentColor;
+}
+
+.nodebraid-renderer-svg__connection-preview {
+  stroke: currentColor;
 }
 
 [data-nodebraid-selected='true'] {

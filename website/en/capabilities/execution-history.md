@@ -31,7 +31,7 @@ If a change remains local to one piece of code and does not need its own action 
 | Role             | Package                                                             | What it delivers                                                                                                                     |
 | ---------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Action execution | [`@nodebraid/plugin-command`](/en/modules/plugin-command)           | Command definition, Activation-scoped registration and execution, cooperative cancellation, and in-flight cleanup                    |
-| Node Editing     | [`@nodebraid/plugin-node-editing`](/en/modules/plugin-node-editing) | Atomic Node creation and source-guarded data updates                                                                                 |
+| Node Editing     | [`@nodebraid/plugin-node-editing`](/en/modules/plugin-node-editing) | Atomic Node creation and source-guarded Node/Edge data updates                                                                       |
 | Document History | [`@nodebraid/plugin-history`](/en/modules/plugin-history)           | Commit recording, Undo/Redo Commands, stable History Snapshots, stack bounds, explicit grouping/coalescing, and single-flight Replay |
 
 A typical flow looks like this:
@@ -60,6 +60,7 @@ An application's Feature Plugin obtains the Runtime Services it needs through `r
 
 ## Public entry points
 
+- [`@nodebraid/plugin-node-editing`](/en/modules/plugin-node-editing): atomic Node creation and source-guarded Node/Edge data updates;
 - [`@nodebraid/plugin-command`](/en/modules/plugin-command): define and host any strongly typed action;
 - [`@nodebraid/plugin-history`](/en/modules/plugin-history): provide Document Undo/Redo for Kernel Commits;
 - `@nodebraid/core`: re-exports the public seams of these packages, while internal packages still depend directly on the capability they own.

@@ -94,7 +94,7 @@ Supply a synchronous function as `interaction.connectionRule` in Basic Compositi
 
 Create Edge and Reconnect Edge Commands also check the latest state when called without a mouse materializer. A denial rejects with `CONNECTION_REJECTED` and details containing `reasonCode` and `reasonMessage`. Invalid results raise `INVALID_CONNECTION_DECISION`. Callback errors retain their identity. Import, Paste, Duplicate, History and direct Transactions retain their respective contracts.
 
-Read idle, preview or rejected snapshots through `connectionFeedbackService.getSnapshot()` on the bound service and subscribe with `subscribe(listener)`. Graph and Port changes refresh a stationary candidate. Render the invalid or rejected reason message as plain text. Subscription does not immediately call the listener. Obtain a new service after Activation ends.
+Read idle, preview or rejected snapshots through `getSnapshot()` on the bound `connectionFeedbackService` and subscribe with `subscribe(listener)`. Graph and Port changes refresh a stationary candidate. Render the invalid or rejected reason message as plain text. Subscription does not immediately call the listener. Obtain a new service after Activation ends.
 
 ## Non-goals and verification
 
