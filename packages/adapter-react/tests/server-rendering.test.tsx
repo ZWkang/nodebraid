@@ -6,7 +6,7 @@ import type { HistoryService } from '@nodebraid/plugin-history';
 import { useHistorySnapshot } from '../src';
 
 const history: HistoryService = {
-  getSnapshot: () => Object.freeze({ canUndo: false, canRedo: false }),
+  getSnapshot: () => Object.freeze({ canUndo: false, canRedo: false, undoCount: 0, redoCount: 0, isDirty: false }),
   subscribe: () => () => {},
 };
 

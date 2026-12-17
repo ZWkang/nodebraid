@@ -33,31 +33,31 @@ export function freezeCanvasEdge(edge: CanvasEdge, id: EdgeId): CanvasEdge {
 export function canvasNodesEqual(left: CanvasNode | null, right: CanvasNode | null): boolean {
   if (left === right) return true;
   if (left === null || right === null) return false;
-  return (
-    left.id === right.id &&
-    left.type === right.type &&
-    left.position.x === right.position.x &&
-    left.position.y === right.position.y &&
-    left.size?.width === right.size?.width &&
-    left.size?.height === right.size?.height &&
-    left.parentId === right.parentId &&
-    // The Kernel cannot safely deep-compare arbitrary domain values.
-    Object.is(left.data, right.data)
-  );
+  if (left.id !== right.id || left.type !== right.type) return false;
+  const leftPosition = left.position;
+  const rightPosition = right.position;
+  if (leftPosition.x !== rightPosition.x || leftPosition.y !== rightPosition.y) return false;
+  const leftSize = left.size;
+  const rightSize = right.size;
+  if (leftSize !== rightSize) {
+    if (leftSize === undefined || rightSize === undefined) return false;
+    if (leftSize.width !== rightSize.width || leftSize.height !== rightSize.height) return false;
+  }
+  // The Kernel cannot safely deep-compare arbitrary domain values.
+  return left.parentId === right.parentId && Object.is(left.data, right.data);
 }
 
 export function canvasEdgesEqual(left: CanvasEdge | null, right: CanvasEdge | null): boolean {
   if (left === right) return true;
   if (left === null || right === null) return false;
-  return (
-    left.id === right.id &&
-    left.type === right.type &&
-    left.source.nodeId === right.source.nodeId &&
-    left.source.portId === right.source.portId &&
-    left.target.nodeId === right.target.nodeId &&
-    left.target.portId === right.target.portId &&
-    Object.is(left.data, right.data)
-  );
+  if (left.id !== right.id || left.type !== right.type) return false;
+  const leftSource = left.source;
+  const rightSource = right.source;
+  if (leftSource.nodeId !== rightSource.nodeId || leftSource.portId !== rightSource.portId) return false;
+  const leftTarget = left.target;
+  const rightTarget = right.target;
+  if (leftTarget.nodeId !== rightTarget.nodeId || leftTarget.portId !== rightTarget.portId) return false;
+  return Object.is(left.data, right.data);
 }
 
 export function captureCanvasNodeValue(value: unknown): CanvasNode | undefined {

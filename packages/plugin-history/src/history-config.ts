@@ -4,25 +4,36 @@ import { HistoryError } from './history-error';
 export interface EffectiveHistoryConfig {
   readonly maxEntries: number | undefined;
   readonly shouldCoalesce: HistoryConfig['shouldCoalesce'];
+  readonly shouldRecord: HistoryConfig['shouldRecord'];
   readonly now: () => number;
 }
 
-const configFields: ReadonlySet<PropertyKey> = new Set(['maxEntries', 'shouldCoalesce', 'now']);
+const configFieldMap = {
+  maxEntries: true,
+  shouldCoalesce: true,
+  shouldRecord: true,
+  now: true,
+} as const satisfies Record<keyof HistoryConfig, true>;
+
+const configFields: ReadonlySet<PropertyKey> = new Set(Object.keys(configFieldMap));
 const defaultNow = (): number => Date.now();
 
 class CapturedHistoryConfig implements HistoryConfig {
   readonly maxEntries: HistoryConfig['maxEntries'];
   readonly shouldCoalesce: HistoryConfig['shouldCoalesce'];
+  readonly shouldRecord: HistoryConfig['shouldRecord'];
   readonly now: HistoryConfig['now'];
 
   constructor(
     readonly invalidMessage: string | undefined,
     maxEntries: unknown,
     shouldCoalesce: unknown,
+    shouldRecord: unknown,
     now: unknown,
   ) {
     this.maxEntries = maxEntries as HistoryConfig['maxEntries'];
     this.shouldCoalesce = shouldCoalesce as HistoryConfig['shouldCoalesce'];
+    this.shouldRecord = shouldRecord as HistoryConfig['shouldRecord'];
     this.now = now as HistoryConfig['now'];
   }
 }
@@ -31,24 +42,30 @@ export function captureHistoryConfig(config: HistoryConfig | undefined): History
   if (config === undefined) return undefined;
   const input: unknown = config;
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
-    return new CapturedHistoryConfig('History config must be an object.', undefined, undefined, undefined);
+    return new CapturedHistoryConfig('History config must be an object.', undefined, undefined, undefined, undefined);
   }
   for (const key of Reflect.ownKeys(input)) {
     if (!configFields.has(key)) {
       const message =
         typeof key === 'string' ? `Unknown History config field: ${key}.` : 'History config contains an unknown field.';
-      return new CapturedHistoryConfig(message, undefined, undefined, undefined);
+      return new CapturedHistoryConfig(message, undefined, undefined, undefined, undefined);
     }
   }
   const maxEntries: unknown = Reflect.get(input, 'maxEntries');
   const shouldCoalesce: unknown = Reflect.get(input, 'shouldCoalesce');
+  const shouldRecord: unknown = Reflect.get(input, 'shouldRecord');
   const now: unknown = Reflect.get(input, 'now');
-  return new CapturedHistoryConfig(undefined, maxEntries, shouldCoalesce, now);
+  return new CapturedHistoryConfig(undefined, maxEntries, shouldCoalesce, shouldRecord, now);
 }
 
 export function resolveHistoryConfig(config: HistoryConfig | undefined): EffectiveHistoryConfig {
   if (config === undefined) {
-    return Object.freeze({ maxEntries: undefined, shouldCoalesce: undefined, now: defaultNow });
+    return Object.freeze({
+      maxEntries: undefined,
+      shouldCoalesce: undefined,
+      shouldRecord: undefined,
+      now: defaultNow,
+    });
   }
   const captured =
     config instanceof CapturedHistoryConfig ? config : (captureHistoryConfig(config) as CapturedHistoryConfig);
@@ -66,6 +83,10 @@ export function resolveHistoryConfig(config: HistoryConfig | undefined): Effecti
   if (shouldCoalesce !== undefined && typeof shouldCoalesce !== 'function') {
     throw new HistoryError('INVALID_CONFIG', 'History shouldCoalesce must be a function.');
   }
+  const shouldRecord: unknown = captured.shouldRecord;
+  if (shouldRecord !== undefined && typeof shouldRecord !== 'function') {
+    throw new HistoryError('INVALID_CONFIG', 'History shouldRecord must be a function.');
+  }
   const now: unknown = captured.now;
   if (now !== undefined && typeof now !== 'function') {
     throw new HistoryError('INVALID_CONFIG', 'History now must be a function.');
@@ -73,6 +94,7 @@ export function resolveHistoryConfig(config: HistoryConfig | undefined): Effecti
   return Object.freeze({
     maxEntries,
     shouldCoalesce: shouldCoalesce as HistoryConfig['shouldCoalesce'],
+    shouldRecord: shouldRecord as HistoryConfig['shouldRecord'],
     now: (now as (() => number) | undefined) ?? defaultNow,
   });
 }

@@ -201,11 +201,23 @@ test('physical Delete accepts modifiers and repeat while empty Selection and Bac
 
   expect(kernel.read().snapshot).toMatchObject({ revision: 2, nodes: [] });
   expect(session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
-  expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+  expect(history.getSnapshot()).toEqual({
+    canUndo: true,
+    canRedo: false,
+    undoCount: 2,
+    redoCount: 0,
+    isDirty: true,
+  });
   renderer.emit(keyInput('Delete', 'Delete', true));
   await nextTask();
   expect(kernel.read().snapshot.revision).toBe(2);
-  expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+  expect(history.getSnapshot()).toEqual({
+    canUndo: true,
+    canRedo: false,
+    undoCount: 2,
+    redoCount: 0,
+    isDirty: true,
+  });
   await host.dispose();
 });
 
