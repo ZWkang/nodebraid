@@ -353,6 +353,18 @@ _Avoid_: Renderer Snapshot, DOM Overlay, Mutable Gesture State
 一份 Renderer Activation 内排他替换或清除 Interaction Projection 的有界写权；同一 Renderer 同时最多只有一份。
 _Avoid_: Projection Registry, Renderer Handle, Shared Preview Channel
 
+**Transient Path Overlay Projection**:
+`InteractionProjection` 中的受控语义瞬态路径变体（`type: 'transient-overlay'`），由若干携带 `kind`、可选 `closed` 与世界坐标 `points` 的路径构成；用于套索选择等自定义工具的瞬态反馈，不引入通用绘图指令，也不参与 Hit Test。
+_Avoid_: Drawing Command, Canvas Layer, Freehand Entity
+
+**Interaction Tool**:
+在单一 Interaction authority 下通过 Activation-scoped Registration 接入、以互斥模式解释 Renderer Input 的可扩展交互模式；`'select'` 为内置默认工具，外部工具通过按激活周期隔离的 `InteractionToolContext` 中介更新投影、控制 Pointer Capture 并执行 Command 或 Session 更新，不得绕过单一投影绑定或直接订阅 Renderer Input。
+_Avoid_: Competing Input Listener, Global Tool Registry, Renderer Tool
+
+**Interaction Tool Service**:
+`plugin-interaction` 提供的 Activation-scoped Runtime Service，负责注册/释放 Interaction Tool、切换当前活动工具并提供稳定可订阅的 `InteractionToolSnapshot`；在工具切换、`Escape`、Document `reset` 或注册释放时同步取消活动工具、清空投影、释放该工具捕获的全部指针并回退到 `'select'`。
+_Avoid_: Global Mode Store, Tool Broadcast Bus, Second Projection Writer
+
 **Projection Baseline**:
 Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport，Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。
 _Avoid_: Source Revision, Renderer Baseline, Full Session Snapshot
@@ -408,6 +420,10 @@ _Avoid_: Node Factory, Direct UI Write
 **Update Node Data Command**:
 仅在目标仍与编辑起点的精确 Node 值相同时，原子替换其不透明 data 的强类型 Command。
 _Avoid_: Node Patch, Field Merge, Global Revision Lock
+
+**Update Edge Data Command**:
+仅在目标仍与编辑起点的精确 Edge 值相同时，原子替换其不透明 data 并保留其余字段的强类型 Command；`Object.is` 净零返回 `null`，不改变 Selection。
+_Avoid_: Edge Patch, Field Merge, Global Revision Lock
 
 **Node Placement**:
 一次由应用开始、在有效画布落点创建并选中 Node，或显式取消、失败结束的交互请求。

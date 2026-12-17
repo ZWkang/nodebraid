@@ -149,15 +149,21 @@ export class HostDiagnostics {
     if (this.#sink) {
       try {
         const result = this.#sink(event) as unknown;
-        if (isPromiseLike(result)) {
+        const then = readThenMethod(result);
+        if (then) {
           this.#reportSinkFault(
             scope,
             name,
             new DiagnosticsError('ASYNC_SINK', 'Diagnostic Sink must return synchronously.', { eventName: name }),
           );
-          void Promise.resolve(result).catch((sinkError: unknown) => {
-            this.#reportSinkFault(scope, name, sinkError);
-          });
+          observeThenable(
+            result as object,
+            then,
+            () => {},
+            (sinkError: unknown) => {
+              this.#reportSinkFault(scope, name, sinkError);
+            },
+          );
         }
       } catch (sinkError) {
         this.#reportSinkFault(scope, name, sinkError);
@@ -187,14 +193,17 @@ export class HostDiagnostics {
   #reportFault(fault: DiagnosticFault): void {
     try {
       const result = this.#faultReporter(fault) as unknown;
-      if (isPromiseLike(result)) {
+      const then = readThenMethod(result);
+      if (then) {
         const contractError = new DiagnosticsError(
           'ASYNC_FAULT_REPORTER',
           'Fault Reporter must return synchronously.',
           { eventName: fault.event.name },
           { cause: fault.error },
         );
-        void Promise.resolve(result).then(
+        observeThenable(
+          result as object,
+          then,
           () => this.#scheduleFinalError(contractError),
           (reporterError: unknown) =>
             this.#scheduleFinalError(
@@ -270,8 +279,36 @@ function reportFaultToPlatform(fault: DiagnosticFault): void {
   });
 }
 
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return isReference(value) && typeof Reflect.get(value, 'then') === 'function';
+type ThenMethod = (onFulfilled: (value: unknown) => void, onRejected: (reason: unknown) => void) => unknown;
+
+function readThenMethod(value: unknown): ThenMethod | undefined {
+  if (!isReference(value)) return undefined;
+  const then = Reflect.get(value, 'then');
+  return typeof then === 'function' ? (then as ThenMethod) : undefined;
+}
+
+function observeThenable(
+  thenable: object,
+  then: ThenMethod,
+  onFulfilled: () => void,
+  onRejected: (reason: unknown) => void,
+): void {
+  if (then === Promise.prototype.then) {
+    try {
+      // Fast-path genuine native Promises directly to preserve single-microtask settlement
+      // without re-reading `.then` via Promise.resolve() or .catch().
+      void then.call(thenable, onFulfilled, onRejected);
+      return;
+    } catch (error) {
+      void Promise.reject(error).then(onFulfilled, onRejected);
+      return;
+    }
+  }
+  void Promise.resolve().then(() => {
+    void new Promise<unknown>((resolve, reject) => {
+      then.call(thenable, resolve, reject);
+    }).then(onFulfilled, onRejected);
+  });
 }
 
 function isReference(value: unknown): value is object {

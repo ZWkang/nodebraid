@@ -28,11 +28,11 @@ If a change remains local to one piece of code and does not need its own action 
 
 ## What it provides
 
-| Role             | Package                                                             | What it delivers                                                                                                  |
-| ---------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Action execution | [`@nodebraid/plugin-command`](/en/modules/plugin-command)           | Command definition, Activation-scoped registration and execution, cooperative cancellation, and in-flight cleanup |
-| Node Editing     | [`@nodebraid/plugin-node-editing`](/en/modules/plugin-node-editing) | Atomic Node creation and source-guarded data updates                                                              |
-| Document History | [`@nodebraid/plugin-history`](/en/modules/plugin-history)           | Commit recording, Undo/Redo Commands, stable History Snapshots, and single-flight Replay                          |
+| Role             | Package                                                             | What it delivers                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Action execution | [`@nodebraid/plugin-command`](/en/modules/plugin-command)           | Command definition, Activation-scoped registration and execution, cooperative cancellation, and in-flight cleanup                    |
+| Node Editing     | [`@nodebraid/plugin-node-editing`](/en/modules/plugin-node-editing) | Atomic Node creation and source-guarded data updates                                                                                 |
+| Document History | [`@nodebraid/plugin-history`](/en/modules/plugin-history)           | Commit recording, Undo/Redo Commands, stable History Snapshots, stack bounds, explicit grouping/coalescing, and single-flight Replay |
 
 A typical flow looks like this:
 
@@ -54,7 +54,7 @@ History records Change Sets, not Commands. A Commit without Command metadata can
 
 The Runtime composition of `commandPlugin` depends only on the NodeBraid Plugin Host seam and uses Diagnostics for structured errors. It provides `CommandService` and does not depend on Kernel, Session, History, or `@nodebraid/core`.
 
-`historyPlugin` statically requires `KernelService` and `CommandService`, and provides `HistoryService`. If either Required Service is missing, its Plugin Installation remains pending. `whenActive()` finishes waiting only after the dependencies are available and the Commands have been registered.
+`historyPlugin` statically requires `KernelService` and `CommandService`, and provides `HistoryService` and `HistoryGroupService`. If either Required Service is missing, its Plugin Installation remains pending. `whenActive()` finishes waiting only after the dependencies are available and the Commands have been registered.
 
 An application's Feature Plugin obtains the Runtime Services it needs through `requires` and uses them inside the Command handler closure. The Command Service does not look up dependencies dynamically.
 
@@ -78,7 +78,7 @@ The NodeBraid packages have not been publicly released. Follow the source-based 
 ## Limitations and non-goals
 
 - No middleware, permissions, Command queue, retries, deduplication, or global Command Registry;
-- No History grouping, time-based merging, selective undo, branching tree, or rollback to an old revision;
+- No selective undo, branching tree, or rollback to an old revision;
 - No History persistence or synchronization, CRDT support, or collaborative Undo;
 - No undo for Session, Selection, Viewport, Renderer state, or external side effects;
 - No complete editor, default Canvas Composition, or UI adapter.

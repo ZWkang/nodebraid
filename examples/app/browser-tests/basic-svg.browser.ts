@@ -24,6 +24,52 @@ const runAgentBrowser = createAgentBrowserRunner(agentBrowser, repositoryRoot, s
 const server = await createProductionAppServer(applicationRoot);
 
 try {
+  await runAgentBrowser(['open', `${server.url.origin}/?lang=en`]);
+  await runAgentBrowser(['set', 'viewport', '1280', '960']);
+  await runAgentBrowser(['wait', '.primary-link']);
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('.language-switch')?.getAttribute('href')`),
+    '/?lang=zh',
+  );
+  await runAgentBrowser(['click', '.primary-link']);
+  await runAgentBrowser(['wait', '[data-example-status="ready"]']);
+  assert.equal(await evaluateBrowserScenario(`location.pathname`), '/basic-svg');
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('.language-switch')?.getAttribute('href')`),
+    '/basic-svg?lang=zh',
+  );
+  await runAgentBrowser(['click', '[aria-label="切换到中文"]']);
+  assert.deepEqual(await waitForPageCopy({ heading: '基础 SVG 画布', firstControl: '撤销', lang: 'zh' }), {
+    heading: '基础 SVG 画布',
+    firstControl: '撤销',
+    lang: 'zh',
+  });
+  assert.equal(await evaluateBrowserScenario(`location.pathname`), '/basic-svg');
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('.language-switch')?.getAttribute('href')`),
+    '/basic-svg?lang=en',
+  );
+  await runAgentBrowser(['open', `${server.url.origin}/?lang=zh`]);
+  await runAgentBrowser(['wait', '.primary-link']);
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('.language-switch')?.getAttribute('href')`),
+    '/?lang=en',
+  );
+  await runAgentBrowser(['click', '.primary-link']);
+  await runAgentBrowser(['wait', '[data-example-status="ready"]']);
+  assert.equal(await evaluateBrowserScenario(`location.pathname`), '/basic-svg');
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('.language-switch')?.getAttribute('href')`),
+    '/basic-svg?lang=en',
+  );
+  await runAgentBrowser(['click', '[aria-label="Switch to English"]']);
+  assert.deepEqual(await waitForPageCopy({ heading: 'Basic SVG Canvas', firstControl: 'Undo', lang: 'en' }), {
+    heading: 'Basic SVG Canvas',
+    firstControl: 'Undo',
+    lang: 'en',
+  });
+  assert.equal(await evaluateBrowserScenario(`location.pathname`), '/basic-svg');
+
   await runAgentBrowser(['open', `${server.url.origin}/basic-svg?lang=en`]);
   await runAgentBrowser(['set', 'viewport', '1280', '960']);
   const result = await evaluateBrowserScenario(`

@@ -3,9 +3,9 @@ import type { CanvasEdge, CanvasNode, CanvasView, EdgeId, NodeId } from '@nodebr
 import type { CanvasFragment, CanvasFragmentSelection } from './contracts';
 
 export function captureCanvasFragment(view: CanvasView, selection: CanvasFragmentSelection): CanvasFragment | null {
-  const nodeIds = [...selection.nodeIds].sort(compareIds);
-  if (nodeIds.length === 0) return null;
-  const nodeIdSet = new Set(nodeIds);
+  const nodeIdSet = new Set(selection.nodeIds);
+  if (nodeIdSet.size === 0) return null;
+  const nodeIds = [...nodeIdSet].sort(compareIds);
   const nodes = nodeIds.map((id) => requireNode(view, id));
   const edgesById = new Map<EdgeId, CanvasEdge>();
   for (const nodeId of nodeIds) {
@@ -15,7 +15,7 @@ export function captureCanvasFragment(view: CanvasView, selection: CanvasFragmen
   }
   const edges = [...edgesById.values()].sort((left, right) => compareIds(left.id, right.id));
   const internalEdgeIds = new Set(edges.map((edge) => edge.id));
-  const selectedEdgeIds = [...selection.edgeIds].filter((id) => internalEdgeIds.has(id)).sort(compareIds);
+  const selectedEdgeIds = [...new Set(selection.edgeIds)].filter((id) => internalEdgeIds.has(id)).sort(compareIds);
   return Object.freeze({
     type: 'nodebraid.canvas-fragment',
     nodes: Object.freeze(nodes),

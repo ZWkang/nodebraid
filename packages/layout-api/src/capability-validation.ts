@@ -1,5 +1,5 @@
 import type { LayoutCapabilities, LayoutInput } from './contracts';
-import { LayoutError } from './layout-error';
+import { describeValueType, LayoutError } from './layout-error';
 
 export function assertLayoutCapabilities(
   providerId: string,
@@ -18,6 +18,13 @@ export function assertLayoutCapabilities(
 }
 
 function throwUnsupportedFeature(providerId: string, feature: string): never {
+  if (typeof providerId !== 'string') {
+    throw new LayoutError(
+      'UNSUPPORTED_FEATURE',
+      `Layout Provider does not support ${feature}.`,
+      Object.freeze({ feature, receivedType: describeValueType(providerId) }),
+    );
+  }
   throw new LayoutError(
     'UNSUPPORTED_FEATURE',
     `Layout Provider "${providerId}" does not support ${feature}.`,

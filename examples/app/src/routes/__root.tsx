@@ -1,4 +1,4 @@
-import { createRootRoute, Outlet } from '@tanstack/react-router';
+import { createRootRoute, Outlet, useLocation } from '@tanstack/react-router';
 import { Languages } from 'lucide-react';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -9,9 +9,10 @@ export const Route = createRootRoute({
 });
 
 function RootLayout() {
-  const locale: SiteLocale = new URLSearchParams(window.location.search).get('lang') === 'zh' ? 'zh' : 'en';
+  const location = useLocation();
+  const locale: SiteLocale = new URLSearchParams(location.searchStr).get('lang') === 'zh' ? 'zh' : 'en';
   const nextLocale: SiteLocale = locale === 'en' ? 'zh' : 'en';
-  const languageHref = `${window.location.pathname}?lang=${nextLocale}`;
+  const languageHref = `${location.pathname}?lang=${nextLocale}`;
 
   return (
     <TooltipProvider>

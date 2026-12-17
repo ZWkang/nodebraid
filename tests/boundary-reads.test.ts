@@ -12,16 +12,24 @@ import {
   defineInteractionShortcut,
   gridSnapService,
   interactionPlugin,
+  interactionToolService,
   reconnectEdgeCommand,
   type GridSnapService,
+  type InteractionToolService,
 } from '@nodebraid/plugin-interaction';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { createLayoutPlugin, type LayoutCommandInput, type LayoutCommandResult } from '@nodebraid/plugin-layout';
+import { nodeEditingPlugin, updateEdgeDataCommand } from '@nodebraid/plugin-node-editing';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
 import { sessionPlugin } from '@nodebraid/plugin-session';
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
-import type { CanvasRenderer } from '@nodebraid/renderer-api';
+import type {
+  CanvasRenderer,
+  RendererInput,
+  RendererInputDispositionListener,
+  RendererInputListener,
+} from '@nodebraid/renderer-api';
 import { createPluginHost, definePlugin, type Plugin } from '@nodebraid/runtime-cordis';
 import {
   centerViewportOnPoint,
@@ -77,13 +85,20 @@ async function activate(plugin: Plugin) {
   await Promise.all(installations.map((installation) => installation.dispose()));
 }
 
-function scanRenderer(): CanvasRenderer {
+function scanRenderer(): CanvasRenderer & { readonly emit: (input: RendererInput) => void } {
+  let currentListener: RendererInputListener | undefined;
+  let currentDecideDisposition: RendererInputDispositionListener | undefined;
   return {
     updateDocument() {},
     updateSession() {},
     updateInteraction() {},
-    subscribeInput() {
-      return () => undefined;
+    subscribeInput(listener, decideDisposition) {
+      currentListener = listener;
+      currentDecideDisposition = decideDisposition;
+      return () => {
+        if (currentListener === listener) currentListener = undefined;
+        if (currentDecideDisposition === decideDisposition) currentDecideDisposition = undefined;
+      };
     },
     hitTest() {
       return null;
@@ -92,35 +107,51 @@ function scanRenderer(): CanvasRenderer {
     releasePointer() {},
     focus() {},
     async dispose() {},
+    emit(input) {
+      currentDecideDisposition?.(input);
+      currentListener?.(input);
+    },
   };
 }
 
 async function activateInteraction(
   config: Parameters<ReturnType<typeof createPluginHost>['install']>[1],
-  use?: (gridSnap: GridSnapService) => void,
+  use?: (services: {
+    readonly gridSnap: GridSnapService;
+    readonly tools: InteractionToolService;
+    readonly emit: (input: RendererInput) => void;
+  }) => void,
 ) {
-  const host = createPluginHost();
+  const host = createPluginHost({
+    diagnostics: {
+      sink: () => undefined,
+      faultReporter: () => undefined,
+    },
+  });
+  const renderer = scanRenderer();
   let gridSnap: GridSnapService | undefined;
+  let tools: InteractionToolService | undefined;
   const installations = [
     host.install(kernelPlugin),
     host.install(portPlugin),
     host.install(commandPlugin),
     host.install(sessionPlugin),
-    host.install(createRendererPlugin(() => scanRenderer())),
+    host.install(createRendererPlugin(() => renderer)),
     host.install(interactionPlugin, config as never),
     host.install(
       definePlugin({
-        requires: { gridSnap: gridSnapService },
+        requires: { gridSnap: gridSnapService, tools: interactionToolService },
         setup(context) {
           gridSnap = context.services.gridSnap;
+          tools = context.services.tools;
         },
       }),
     ),
   ];
   try {
     await Promise.all(installations.map((installation) => installation.whenActive()));
-    if (!gridSnap) throw new Error('Expected gridSnap service.');
-    use?.(gridSnap);
+    if (!gridSnap || !tools) throw new Error('Expected gridSnap and tools services.');
+    use?.({ gridSnap, tools, emit: renderer.emit });
   } finally {
     await host.dispose();
   }
@@ -135,10 +166,15 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       const index = createSpatialIndex<string>();
       index.insert(t({ id: 'a', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } }, 'insertEntry'));
       index.update(t({ id: 'a', bounds: { minX: 5, minY: 5, maxX: 15, maxY: 15 } }, 'updateEntry'));
-      index.bulkLoad([
-        t({ id: 'b', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } }, 'bulkEntry0'),
-        t({ id: 'c', bounds: { minX: -10, minY: -10, maxX: 0, maxY: 0 } }, 'bulkEntry1'),
-      ]);
+      index.bulkLoad(
+        t(
+          [
+            { id: 'b', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } },
+            { id: 'c', bounds: { minX: -10, minY: -10, maxX: 0, maxY: 0 } },
+          ],
+          'bulkBatch',
+        ),
+      );
       index.queryRect(t({ minX: -5, minY: -5, maxX: 25, maxY: 25 }, 'queryRect'));
       index.queryPoint(t({ x: 5, y: 5 }, 'queryPoint'), 2);
     },
@@ -397,11 +433,181 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
     },
   ],
   [
+    'updateEdgeDataCommand',
+    async (t) => {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let commands!: CommandService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(commandPlugin),
+        host.install(nodeEditingPlugin),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService },
+            setup({ services }) {
+              kernel = services.kernel;
+              commands = services.commands;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+          tx.edges.add(edge());
+        });
+        const expectedEdge = kernel.read().query.getEdge(ab)!;
+        await commands.execute(updateEdgeDataCommand, t({ expectedEdge, data: { label: 'updated' } }, 'edgeData'));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
     'gridSnapService.set',
     (t) =>
-      activateInteraction(undefined, (gridSnap) => {
+      activateInteraction(undefined, ({ gridSnap }) => {
         gridSnap.set(t({ enabled: true as const, step: 16 }, 'enabled'));
         gridSnap.set(t({ enabled: false as const }, 'disabled'));
+      }),
+  ],
+  [
+    'interactionToolService.register',
+    (t) =>
+      activateInteraction(undefined, ({ tools, emit }) => {
+        const registration = tools.register(
+          t(
+            {
+              id: 'scan-tool',
+              onActivate(context) {
+                context.setProjection(
+                  t(
+                    {
+                      type: 'transient-overlay' as const,
+                      paths: [
+                        {
+                          kind: 'lasso',
+                          closed: true,
+                          points: [{ x: 10, y: 20 }],
+                        },
+                      ],
+                    },
+                    'projection.transientOverlay',
+                  ),
+                );
+                context.setProjection(
+                  t(
+                    {
+                      type: 'box-selection' as const,
+                      rect: { x: 1, y: 2, width: 30, height: 40 },
+                    },
+                    'projection.boxSelection',
+                  ),
+                );
+                context.setProjection(
+                  t(
+                    {
+                      type: 'viewport-pan' as const,
+                      baseViewport: { x: 0, y: 0, zoom: 1 },
+                      viewport: { x: 10, y: 15, zoom: 1 },
+                    },
+                    'projection.viewportPan',
+                  ),
+                );
+                context.setProjection(
+                  t(
+                    {
+                      type: 'node-drag' as const,
+                      nodes: [
+                        {
+                          nodeId: a,
+                          basePosition: { x: 10, y: 20 },
+                          position: { x: 30, y: 40 },
+                        },
+                      ],
+                    },
+                    'projection.nodeDrag',
+                  ),
+                );
+                context.setProjection(
+                  t(
+                    {
+                      type: 'connection-preview' as const,
+                      source: { nodeId: a, role: 'source' as const },
+                      pointerWorldPoint: { x: 50, y: 60 },
+                      target: {
+                        type: 'invalid' as const,
+                        anchor: { nodeId: b, role: 'target' as const },
+                        reason: { origin: 'rule' as const, code: 'NOPE', message: 'blocked' },
+                      },
+                    },
+                    'projection.connectionPreview',
+                  ),
+                );
+                context.setProjection(
+                  t(
+                    {
+                      type: 'edge-reconnection' as const,
+                      edgeId: ab,
+                      endpoint: 'target' as const,
+                      fixedAnchor: { nodeId: a, role: 'source' as const },
+                      pointerWorldPoint: { x: 70, y: 80 },
+                      target: {
+                        type: 'valid' as const,
+                        anchor: { nodeId: b, role: 'target' as const },
+                      },
+                    },
+                    'projection.edgeReconnection',
+                  ),
+                );
+                context.diagnostics.emit(
+                  t(
+                    {
+                      name: 'test.tool.scan',
+                      level: 'info' as const,
+                      attributes: { step: 1 },
+                    },
+                    'diagnostic',
+                  ),
+                );
+                context.diagnostics.reportFault(
+                  new Error('scan fault'),
+                  t(
+                    {
+                      name: 'test.tool.scan-fault',
+                      attributes: { step: 2 },
+                    },
+                    'fault',
+                  ),
+                );
+                context.setProjection(null);
+              },
+              onDeactivate() {},
+              onInput() {
+                return t({ defaultAction: 'prevent' as const }, 'onInputDisposition');
+              },
+              decideDisposition() {
+                return t({ defaultAction: 'prevent' as const }, 'decideDisposition');
+              },
+              onCancel() {},
+            },
+            'tool',
+          ),
+        );
+        tools.setActiveTool('scan-tool');
+        emit({
+          type: 'wheel',
+          screenPoint: { x: 10, y: 10 },
+          worldPoint: { x: 10, y: 10 },
+          deltaX: 0,
+          deltaY: 5,
+          modifiers: { alt: false, control: false, meta: false, shift: false },
+        });
+        tools.setActiveTool('select');
+        registration.dispose();
       }),
   ],
   [

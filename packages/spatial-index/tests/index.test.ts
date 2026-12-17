@@ -300,4 +300,91 @@ describe('@nodebraid/spatial-index', () => {
     expect(index.queryPoint({ x: 0, y: 0 })).toEqual(['huge', 'neg-zero']);
     expect(index.queryPoint({ x: 1e308, y: 0 }, 1e308)).toEqual(['huge', 'neg-zero']);
   });
+
+  test('bulkLoad captures length once, rejects invalid/coercible Proxy lengths and sparse arrays without mutation', () => {
+    const index = createSpatialIndex<string>();
+    index.insert({ id: 'seed', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } });
+
+    const nonNumberLengths: unknown[] = ['1', '0', '', null, undefined, false, 1n, Symbol('length')];
+    for (const badLength of nonNumberLengths) {
+      const proxy = new Proxy([{ id: 'x', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } }], {
+        get(target, prop, receiver) {
+          if (prop === 'length') return badLength;
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      expect(() => index.bulkLoad(proxy)).toThrow(TypeError);
+    }
+
+    let valueOfCalls = 0;
+    const coercibleLength = {
+      valueOf() {
+        valueOfCalls += 1;
+        return 1;
+      },
+    };
+    const coercibleProxy = new Proxy([{ id: 'x', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } }], {
+      get(target, prop, receiver) {
+        if (prop === 'length') return coercibleLength;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    expect(() => index.bulkLoad(coercibleProxy)).toThrow(TypeError);
+    expect(valueOfCalls).toBe(0);
+
+    const badNumericLengths = [-1, -0.5, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 0x1_0000_0000];
+    for (const badLength of badNumericLengths) {
+      const proxy = new Proxy([{ id: 'x', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } }], {
+        get(target, prop, receiver) {
+          if (prop === 'length') return badLength;
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      expect(() => index.bulkLoad(proxy)).toThrow(RangeError);
+    }
+
+    const sparse: SpatialEntry<string>[] = [];
+    sparse.length = 1;
+    const inheritedEntry: SpatialEntry<string> = { id: 'proto', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } };
+    const hadOwnZero = Object.hasOwn(Array.prototype, 0);
+    const previousZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 0);
+    Object.defineProperty(Array.prototype, 0, {
+      value: inheritedEntry,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      expect(() => index.bulkLoad(sparse)).toThrow(TypeError);
+    } finally {
+      if (hadOwnZero && previousZeroDescriptor) {
+        Object.defineProperty(Array.prototype, 0, previousZeroDescriptor);
+      } else {
+        delete (Array.prototype as unknown as Record<number, unknown>)[0];
+      }
+    }
+
+    // Prior state stays completely unchanged after all rejected bulkLoad calls.
+    expect(index.queryRect({ minX: -100, minY: -100, maxX: 100, maxY: 100 })).toEqual(['seed']);
+
+    // Proxy returning changing length must only have length read once.
+    let lengthReads = 0;
+    const singleReadProxy = new Proxy(
+      [
+        { id: 'first', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } },
+        { id: 'second', bounds: { minX: 40, minY: 40, maxX: 50, maxY: 50 } },
+      ],
+      {
+        get(target, prop, receiver) {
+          if (prop === 'length') {
+            lengthReads += 1;
+            return lengthReads === 1 ? 1 : 2;
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      },
+    );
+    index.bulkLoad(singleReadProxy);
+    expect(lengthReads).toBe(1);
+    expect(index.queryRect({ minX: -100, minY: -100, maxX: 100, maxY: 100 })).toEqual(['first', 'seed']);
+  });
 });

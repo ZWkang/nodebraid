@@ -3,7 +3,7 @@ import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBou
 
 import type { CanvasEdge, CanvasNode, CanvasQuery, QueryNodesInRectOptions } from './contracts';
 import type { EdgeId, NodeId } from './identifiers';
-import { KernelError } from './kernel-error';
+import { KernelError, throwEntityNotFound } from './kernel-error';
 import { compareIds } from './ordering';
 
 /** Mutable relation indexes for one committed graph or one private Transaction Draft. */
@@ -82,7 +82,7 @@ export function createCanvasQuery(
 
   const requireNode = (id: NodeId): void => {
     if (!nodes.has(id)) {
-      throw new KernelError('ENTITY_NOT_FOUND', `Node "${id}" does not exist.`, Object.freeze({ entity: 'node', id }));
+      throwEntityNotFound('node', id);
     }
   };
   return Object.freeze({
@@ -268,7 +268,7 @@ function captureQueryRect(value: unknown): WorldBounds {
     throw new KernelError(
       'INVALID_QUERY_RECT',
       'Query rect must be a plain bounds object.',
-      Object.freeze({ issue: 'INVALID_RECT', receivedType: describeValueType(value) }),
+      Object.freeze({ issue: 'INVALID_RECT', receivedType: describeQueryValueType(value) }),
     );
   }
   const record = value as Record<string, unknown>;
@@ -298,7 +298,7 @@ function captureFiniteCoordinate(value: unknown, field: 'minX' | 'minY' | 'maxX'
     throw new KernelError(
       'INVALID_QUERY_RECT',
       `Query rect ${field} must be a finite number.`,
-      Object.freeze({ issue: 'INVALID_COORDINATE', field, receivedType: describeValueType(value) }),
+      Object.freeze({ issue: 'INVALID_COORDINATE', field, receivedType: describeQueryValueType(value) }),
     );
   }
   if (!Number.isFinite(value)) {
@@ -317,7 +317,7 @@ function captureIncludeUnsized(options: unknown): boolean {
     throw new KernelError(
       'INVALID_QUERY_RECT',
       'Query options must be an object when provided.',
-      Object.freeze({ issue: 'INVALID_OPTIONS', receivedType: describeValueType(options) }),
+      Object.freeze({ issue: 'INVALID_OPTIONS', receivedType: describeQueryValueType(options) }),
     );
   }
   const includeUnsized = (options as Record<string, unknown>).includeUnsized;
@@ -329,14 +329,14 @@ function captureIncludeUnsized(options: unknown): boolean {
       Object.freeze({
         issue: 'INVALID_OPTION_VALUE',
         field: 'includeUnsized',
-        receivedType: describeValueType(includeUnsized),
+        receivedType: describeQueryValueType(includeUnsized),
       }),
     );
   }
   return includeUnsized;
 }
 
-function describeValueType(value: unknown): string {
+function describeQueryValueType(value: unknown): string {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   return typeof value;

@@ -31,10 +31,11 @@ export interface HitTestScene {
 
 /** @internal */
 export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, scene: HitTestScene): HitResult | null {
-  validateScreenPoint(point);
+  const capturedPoint = captureScreenPoint(point);
   readTargetMatrix(target, 'TARGET_UNAVAILABLE');
   const bounds = target.getBoundingClientRect();
-  if (point.x < 0 || point.y < 0 || point.x >= bounds.width || point.y >= bounds.height) return null;
+  if (capturedPoint.x < 0 || capturedPoint.y < 0 || capturedPoint.x >= bounds.width || capturedPoint.y >= bounds.height)
+    return null;
   const {
     getNode,
     getEdge,
@@ -50,8 +51,8 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
   } = scene;
   const viewport = sessionSnapshot.viewport;
   const worldPoint = {
-    x: (point.x - viewport.x) / viewport.zoom,
-    y: (point.y - viewport.y) / viewport.zoom,
+    x: (capturedPoint.x - viewport.x) / viewport.zoom,
+    y: (capturedPoint.y - viewport.y) / viewport.zoom,
   };
 
   let bestHandleHit: HitResult | undefined;
@@ -69,7 +70,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
         x: geometry.worldPoint.x * viewport.zoom + viewport.x,
         y: geometry.worldPoint.y * viewport.zoom + viewport.y,
       };
-      const distance = Math.hypot(point.x - portScreenPoint.x, point.y - portScreenPoint.y);
+      const distance = Math.hypot(capturedPoint.x - portScreenPoint.x, capturedPoint.y - portScreenPoint.y);
       if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
         bestHandleHit = {
           type: 'port',
@@ -91,7 +92,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
         x: anchorWorldPoint.x * viewport.zoom + viewport.x,
         y: anchorWorldPoint.y * viewport.zoom + viewport.y,
       };
-      const distance = Math.hypot(point.x - anchorScreenPoint.x, point.y - anchorScreenPoint.y);
+      const distance = Math.hypot(capturedPoint.x - anchorScreenPoint.x, capturedPoint.y - anchorScreenPoint.y);
       if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
         bestHandleHit = { type: 'connection-anchor', nodeId: node.id, role, worldPoint };
         bestHandleDistance = distance;
@@ -120,7 +121,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
           x: handlePoint.x * viewport.zoom + viewport.x,
           y: handlePoint.y * viewport.zoom + viewport.y,
         };
-        const distance = Math.hypot(point.x - handleScreenPoint.x, point.y - handleScreenPoint.y);
+        const distance = Math.hypot(capturedPoint.x - handleScreenPoint.x, capturedPoint.y - handleScreenPoint.y);
         if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
           bestHandleHit = { type: 'edge-endpoint', edgeId: edge.id, endpoint, worldPoint };
           bestHandleDistance = distance;
@@ -183,7 +184,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
       x: destination.x * viewport.zoom + viewport.x,
       y: destination.y * viewport.zoom + viewport.y,
     };
-    if (distanceToSegment(point, sourceScreen, destinationScreen) <= edgeHitTolerance) {
+    if (distanceToSegment(capturedPoint, sourceScreen, destinationScreen) <= edgeHitTolerance) {
       return { type: 'edge', edgeId: edge.id, worldPoint };
     }
   }
@@ -207,13 +208,19 @@ function broadPhaseWorldTolerance(screenTolerance: number, zoom: number, worldPo
   return base + scale * 1e-9;
 }
 
-function validateScreenPoint(point: ScreenPoint): void {
-  if (!isRecord(point) || typeof point.x !== 'number' || !Number.isFinite(point.x)) {
+function captureScreenPoint(point: ScreenPoint): Readonly<{ x: number; y: number }> {
+  if (!isRecord(point)) {
     throw new RendererError('INVALID_SCREEN_POINT', 'SVG Renderer Screen Point x must be finite.', { field: 'x' });
   }
-  if (typeof point.y !== 'number' || !Number.isFinite(point.y)) {
+  const x = point.x;
+  if (typeof x !== 'number' || !Number.isFinite(x)) {
+    throw new RendererError('INVALID_SCREEN_POINT', 'SVG Renderer Screen Point x must be finite.', { field: 'x' });
+  }
+  const y = point.y;
+  if (typeof y !== 'number' || !Number.isFinite(y)) {
     throw new RendererError('INVALID_SCREEN_POINT', 'SVG Renderer Screen Point y must be finite.', { field: 'y' });
   }
+  return { x, y };
 }
 
 function distanceToSegment(

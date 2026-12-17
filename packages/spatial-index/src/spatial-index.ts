@@ -204,8 +204,18 @@ export function createSpatialIndex<Id extends string = string>(): SpatialIndex<I
     },
     bulkLoad(batch: readonly SpatialEntry<Id>[]): void {
       if (!Array.isArray(batch)) throw new TypeError('SpatialIndex bulkLoad entries must be an array.');
+      const length: unknown = batch.length;
+      if (typeof length !== 'number') {
+        throw new TypeError('SpatialIndex bulkLoad entries length must be a number.');
+      }
+      if (!Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
+        throw new RangeError('SpatialIndex bulkLoad entries length must be a valid array length.');
+      }
       const validated: Array<{ readonly id: Id; readonly bounds: WorldBounds }> = [];
-      for (let index = 0; index < batch.length; index += 1) {
+      for (let index = 0; index < length; index += 1) {
+        if (!Object.hasOwn(batch, index)) {
+          throw new TypeError(`SpatialIndex bulkLoad entry at index ${index} must be an own entry.`);
+        }
         validated.push(captureEntry<Id>(batch[index]));
       }
       if (validated.length === 0) return;

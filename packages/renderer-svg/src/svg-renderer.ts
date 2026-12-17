@@ -44,9 +44,8 @@ import {
 } from './projection-index';
 import {
   acceptPortSnapshot,
-  cloneCanvasSnapshot,
-  cloneSessionSnapshot,
-  validateRendererDocumentUpdate,
+  acceptRendererDocumentUpdate,
+  acceptSessionSnapshot,
   validateSessionSnapshot,
 } from './renderer-state';
 import { normalizeInputPolicies, validateConfig } from './svg-config';
@@ -56,8 +55,10 @@ import {
   applyConnectionPreview,
   applyDirtyNodeDragProjection,
   applyEdgeReconnectionPreview,
+  applyTransientOverlay,
   clearBoxSelection,
   clearConnectionPreview,
+  clearTransientOverlay,
   createSvgElement,
   DomMutationJournal,
   ProjectionRollbackError,
@@ -443,13 +444,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   const renderer: CanvasRenderer = Object.freeze({
     updateDocument(update: RendererDocumentUpdate): void {
       assertActive();
-      const acceptedUpdate = validateRendererDocumentUpdate(update);
+      const acceptedUpdate = acceptRendererDocumentUpdate(update);
       assertNoObservedResizeError();
       if (acceptedUpdate.type === 'reset') {
-        if (acceptedSession) validateSessionSnapshot(acceptedSession, acceptedUpdate.view.snapshot);
+        const nextBaseline = acceptedUpdate.snapshot;
+        if (acceptedSession) validateSessionSnapshot(acceptedSession, nextBaseline);
         const targetMatrix = readTargetMatrix(target, 'TARGET_UNAVAILABLE');
-        const nextBaseline = cloneCanvasSnapshot(acceptedUpdate.view.snapshot);
-        const nextPorts = acceptPortSnapshot(acceptedUpdate.ports, acceptedUpdate.view.snapshot);
+        const nextPorts = acceptPortSnapshot(update.ports, nextBaseline);
         const nextPortsByNode = buildPortsByNode(nextPorts);
         const nextPresentations = edges ? resolveEdgePresentations(nextBaseline, edges) : undefined;
         const nextGeometries = nextPresentations
@@ -460,7 +461,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         let nextEdgeEndpoints = new Map<string, SVGCircleElement>();
         try {
           dom = renderReset(
-            acceptedUpdate.view,
+            nextBaseline,
             document,
             edgesLayer,
             nodesLayer,
@@ -526,15 +527,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         projectionOutOfSync = false;
         observedResizeError = undefined;
       } else {
-        if (projectionOutOfSync) throwProjectionOutOfSync(acceptedUpdate.commit.before.snapshot.revision);
+        const capturedCommit = acceptedUpdate.commit;
+        if (projectionOutOfSync) throwProjectionOutOfSync(capturedCommit.before.revision);
         const targetMatrix = readTargetMatrix(target, 'TARGET_UNAVAILABLE');
         const session = acceptedSession;
-        const nextPorts = acceptPortSnapshot(acceptedUpdate.ports, acceptedUpdate.commit.after.snapshot);
-        const nextPortsByNode = buildPortsByNode(nextPorts);
-        const nextBaseline = cloneCanvasSnapshot(acceptedUpdate.commit.after.snapshot);
+        const nextBaseline = capturedCommit.after;
         const afterNodesById = new Map(nextBaseline.nodes.map((node) => [node.id, node]));
         const afterEdgesById = new Map(nextBaseline.edges.map((edge) => [edge.id, edge]));
-        validateCommitAgainstBaseline(acceptedUpdate.commit, baselineSnapshot, session, afterNodesById, afterEdgesById);
+        const nextPorts = acceptPortSnapshot(update.ports, nextBaseline, afterNodesById);
+        const nextPortsByNode = buildPortsByNode(nextPorts);
+        validateCommitAgainstBaseline(capturedCommit, baselineSnapshot, session, afterNodesById, afterEdgesById);
         const nextInteraction = isInteractionCompatibleWithDocument(acceptedInteraction, nextBaseline, nextPorts, {
           nodesById: afterNodesById,
           edgesById: afterEdgesById,
@@ -618,9 +620,10 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
         let nextPreviewEl = projectionIndex.connectionPreviewElement;
         let nextBoxEl = projectionIndex.boxSelectionElement;
+        let nextTransientOverlayEl = projectionIndex.transientOverlayElement;
         try {
           domDelta = applyCommit({
-            commit: acceptedUpdate.commit,
+            commit: capturedCommit,
             document,
             edgesLayer,
             nodesLayer,
@@ -671,6 +674,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               if (acceptedInteraction?.type === 'box-selection' && nextInteraction?.type !== 'box-selection') {
                 nextBoxEl = clearBoxSelection(nextBoxEl, interactionLayer, journal);
               }
+              if (acceptedInteraction?.type === 'transient-overlay' && nextInteraction?.type !== 'transient-overlay') {
+                nextTransientOverlayEl = clearTransientOverlay(nextTransientOverlayEl, interactionLayer, journal);
+              }
               nextEdgeEndpoints = syncEdgeEndpoints(
                 effectiveAfterNode,
                 (id) => afterEdgesById.get(id),
@@ -681,7 +687,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 document,
                 interactionLayer,
                 nextEdgeEndpoints,
-                firstLiveElement(interactionLayer, nextPreviewEl, nextBoxEl),
+                firstLiveElement(interactionLayer, nextPreviewEl, nextBoxEl, nextTransientOverlayEl),
                 journal,
                 geometriesOverlay,
               );
@@ -715,6 +721,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 case 'box-selection':
                   nextBoxEl = applyBoxSelection(nextInteraction, interactionLayer, nextBoxEl, journal);
                   break;
+                case 'transient-overlay':
+                  nextTransientOverlayEl = applyTransientOverlay(
+                    nextInteraction,
+                    interactionLayer,
+                    nextTransientOverlayEl,
+                    journal,
+                  );
+                  break;
               }
             },
           });
@@ -735,6 +749,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         projectionIndex.edgeEndpointElements = nextEdgeEndpoints;
         projectionIndex.connectionPreviewElement = nextPreviewEl;
         projectionIndex.boxSelectionElement = nextBoxEl;
+        projectionIndex.transientOverlayElement = nextTransientOverlayEl;
         projectionIndex.reconnectingEdgeId =
           nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
         projectionIndex.applyCommitDelta(
@@ -759,8 +774,12 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           issue: 'DOCUMENT_BASELINE_MISSING',
         });
       }
-      validateSessionSnapshot(snapshot, baselineSnapshot, projectionIndex.baselineNodes, projectionIndex.baselineEdges);
-      const accepted = cloneSessionSnapshot(snapshot);
+      const accepted = acceptSessionSnapshot(
+        snapshot,
+        baselineSnapshot,
+        projectionIndex.baselineNodes,
+        projectionIndex.baselineEdges,
+      );
       const nextInteraction =
         acceptedInteraction?.type === 'viewport-pan' &&
         (accepted.viewport.x !== acceptedInteraction.baseViewport.x ||
@@ -791,7 +810,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           document,
           interactionLayer,
           projectionIndex.edgeEndpointElements,
-          projectionIndex.firstPreviewOrBoxElement(interactionLayer),
+          projectionIndex.firstOverlayElement(interactionLayer),
           journal,
           acceptedEdgeGeometries,
         );
@@ -871,6 +890,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
       let nextPreviewEl = projectionIndex.connectionPreviewElement;
       let nextBoxEl = projectionIndex.boxSelectionElement;
+      let nextTransientOverlayEl = projectionIndex.transientOverlayElement;
       try {
         applyViewportTransform(createEffectiveSession(acceptedSession, accepted).viewport, journal);
         if (worldChanged && dirtyNodeIds.size > 0) {
@@ -917,6 +937,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         if (previous?.type === 'box-selection' && accepted?.type !== 'box-selection') {
           nextBoxEl = clearBoxSelection(nextBoxEl, interactionLayer, journal);
         }
+        if (previous?.type === 'transient-overlay' && accepted?.type !== 'transient-overlay') {
+          nextTransientOverlayEl = clearTransientOverlay(nextTransientOverlayEl, interactionLayer, journal);
+        }
 
         const endpointsAffected =
           acceptedSession.selection.edgeIds.length > 0 &&
@@ -933,7 +956,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             document,
             interactionLayer,
             nextEdgeEndpoints,
-            firstLiveElement(interactionLayer, nextPreviewEl, nextBoxEl),
+            firstLiveElement(interactionLayer, nextPreviewEl, nextBoxEl, nextTransientOverlayEl),
             journal,
             geometriesOverlay,
           );
@@ -969,6 +992,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           case 'box-selection':
             nextBoxEl = applyBoxSelection(accepted, interactionLayer, nextBoxEl, journal);
             break;
+          case 'transient-overlay':
+            nextTransientOverlayEl = applyTransientOverlay(accepted, interactionLayer, nextTransientOverlayEl, journal);
+            break;
         }
       } catch (error) {
         const rollbackErrors = journal.rollback();
@@ -983,6 +1009,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       projectionIndex.edgeEndpointElements = nextEdgeEndpoints;
       projectionIndex.connectionPreviewElement = nextPreviewEl;
       projectionIndex.boxSelectionElement = nextBoxEl;
+      projectionIndex.transientOverlayElement = nextTransientOverlayEl;
       projectionIndex.reconnectingEdgeId = accepted?.type === 'edge-reconnection' ? accepted.edgeId : null;
       if (worldChanged) {
         if (acceptedEdgeGeometries && dirtyEdgeGeometries) {

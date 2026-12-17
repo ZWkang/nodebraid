@@ -18,7 +18,7 @@ description: 显式 Renderer、完整 readiness 与统一生命周期的 Basic C
 ## 公共入口
 
 - `createBasicCanvasPlugin(rendererFactory, options?)`：返回普通 Plugin，保留 Renderer Factory config 的精确类型；
-- `BasicCanvasPluginOptions`：当前只包含可选的 readonly `interaction` policy。
+- `BasicCanvasPluginOptions`：包含可选的 readonly `interaction` policy 与可选的 readonly `history`（`HistoryConfig`）配置。
 
 Package 没有默认导出、Runtime Service、Host factory、Renderer Registry 或内部 Child Installation 访问入口。
 

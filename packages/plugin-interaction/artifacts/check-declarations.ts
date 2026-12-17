@@ -26,6 +26,12 @@ assert.match(indexDeclaration, /NodePlacementResult/);
 assert.match(indexDeclaration, /gridSnapService/);
 assert.match(indexDeclaration, /GridSnapService/);
 assert.match(indexDeclaration, /GridSnap/);
+assert.match(indexDeclaration, /interactionToolService/);
+assert.match(indexDeclaration, /InteractionToolService/);
+assert.match(indexDeclaration, /InteractionTool/);
+assert.match(indexDeclaration, /InteractionToolContext/);
+assert.match(indexDeclaration, /InteractionToolRegistration/);
+assert.match(indexDeclaration, /InteractionToolSnapshot/);
 for (const declaration of await collectDeclarations(dist)) {
   assert.doesNotMatch(declaration.contents, forbiddenImport, declaration.path);
   assert.doesNotMatch(declaration.contents, forbiddenPlatformType, declaration.path);
@@ -41,3 +47,4 @@ assert.equal(typeof packageExports.createEdgeCommand, 'object');
 assert.equal(typeof packageExports.reconnectEdgeCommand, 'object');
 assert.equal(typeof packageExports.nodePlacementService, 'object');
 assert.equal(typeof packageExports.gridSnapService, 'object');
+assert.equal(typeof packageExports.interactionToolService, 'object');
