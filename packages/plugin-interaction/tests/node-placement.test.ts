@@ -406,6 +406,21 @@ class PlacementRenderer implements CanvasRenderer {
     this.viewport = snapshot.viewport;
   }
   updateInteraction(): void {}
+  getProjectionSnapshot() {
+    return {
+      viewport: { x: 0, y: 0, zoom: 1 },
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+  resolveOverlayGeometry() {
+    return null;
+  }
   subscribeInput(listener: RendererInputListener): () => void {
     this.listeners.add(listener);
     return () => {

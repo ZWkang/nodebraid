@@ -28,7 +28,7 @@ Document/Session 投影方法和 dispose authority 保持私有。Interaction �
 
 - `createRendererPlugin(factory)`：把一个显式选择的 Factory 绑定为 Runtime Plugin；
 - `rendererService`：Interaction Plugin 的强类型 Required Service token；
-- `RendererService`：暴露一份排他的 Interaction Projection Binding，以及 Input、Hit Test、Pointer Capture 与 Focus；
+- `RendererService`：暴露一份排他的 Interaction Projection Binding，只读 `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`，以及 Input、Hit Test、Pointer Capture 与 Focus；
 - 初始 Document reset 后再交付当前 Session Snapshot；
 - Kernel Commit 与 Session update 的串行、可解析协调；
 - 任意内部同步失败的一次当前权威状态 reset+Session recovery；恢复再失败进入 terminal `SYNC_FAILED`；
@@ -76,8 +76,12 @@ import {
   rendererService,
   RendererPluginError,
   type InteractionProjectionBinding,
+  type OverlayAnchorTarget,
+  type OverlayGeometry,
   type RendererPluginErrorCode,
+  type RendererProjectionSnapshot,
   type RendererService,
+  type ScreenRect,
 } from '@nodebraid/plugin-renderer';
 ```
 
@@ -94,9 +98,9 @@ Renderer Installation 在 Kernel、Port 或 Session Service 缺失时保持 pend
 - 任意同步 fault 通过 `nodebraid.plugin.renderer.sync.fault` 报告，并且只尝试一次当前 Kernel View reset 加 Session recovery；
 - recovery 也失败时保留两条原始错误并进入 `SYNC_FAILED`，停止 Input forwarding，Hit/Focus/Capture/Projection update 都显式拒绝，不循环重试。
 
-`RendererService.subscribeInput()` 隔离 Consumer listener error，并通过 `nodebraid.plugin.renderer.input-listener.fault` 报告；一个 listener 失败不会阻断后续 listener。Service 不公开 `updateDocument`、`updateSession` 或 `dispose`，只有 Binding 拥有瞬态 `updateInteraction` 权限。
+`RendererService.subscribeInput()` 隔离 Consumer listener error，并通过 `nodebraid.plugin.renderer.input-listener.fault` 报告；`RendererService.subscribeProjection()` 同样隔离 listener error 并通过 `nodebraid.plugin.renderer.projection-listener.fault` 报告；一个 listener 失败不会阻断后续 listener。Service 不公开 `updateDocument`、`updateSession` 或 `dispose`，只有 Binding 拥有瞬态 `updateInteraction` 权限。
 
-Activation 结束时，Runtime 先标记 Service disposed、清空待交付更新，停止 Session、Kernel 与 Input subscriptions，再异步等待 Renderer `dispose()`。旧 Service 调用以 `RendererPluginError` 的 `SERVICE_DISPOSED` 失败。Factory 与 dispose 原始错误保留身份，并参与 Plugin Host 的显式 cleanup failure 聚合。
+Activation 结束时，Runtime 先标记 Service disposed、清空待交付更新，停止 Session、Kernel、Input 与 Projection subscriptions，再异步等待 Renderer `dispose()`。旧 Service 调用以 `RendererPluginError` 的 `SERVICE_DISPOSED` 失败。Factory 与 dispose 原始错误保留身份，并参与 Plugin Host 的显式 cleanup failure 聚合。
 
 ## 限制与非目标
 

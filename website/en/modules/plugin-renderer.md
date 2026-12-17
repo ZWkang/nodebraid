@@ -28,7 +28,7 @@ The current official concrete Provider is [`@nodebraid/renderer-svg`](/en/module
 
 - `createRendererPlugin(factory)`: binds an explicitly selected Factory as a Runtime Plugin;
 - `rendererService`: the strongly typed Required Service token for Interaction Plugins;
-- `RendererService`: exposes one exclusive Interaction Projection Binding plus Input, Hit Testing, Pointer Capture, and Focus;
+- `RendererService`: exposes one exclusive Interaction Projection Binding, read-only `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`, plus Input, Hit Testing, Pointer Capture, and Focus;
 - Delivery of the current Session Snapshot after the initial Document reset;
 - Serial, resolvable coordination of Kernel Commits and Session updates;
 - One current-state reset-plus-Session recovery after any internal synchronization failure; terminal `SYNC_FAILED` if recovery also fails;
@@ -76,8 +76,12 @@ import {
   rendererService,
   RendererPluginError,
   type InteractionProjectionBinding,
+  type OverlayAnchorTarget,
+  type OverlayGeometry,
   type RendererPluginErrorCode,
+  type RendererProjectionSnapshot,
   type RendererService,
+  type ScreenRect,
 } from '@nodebraid/plugin-renderer';
 ```
 
@@ -94,9 +98,9 @@ Subsequent updates pass through one coordinated drain:
 - Any synchronization fault is reported through `nodebraid.plugin.renderer.sync.fault`, followed by exactly one current Kernel View reset plus Session recovery;
 - If recovery also fails, both original errors are preserved in terminal `SYNC_FAILED`. Input forwarding stops and Hit/Focus/Capture/Projection updates reject explicitly without a retry loop.
 
-`RendererService.subscribeInput()` isolates Consumer listener errors and reports them through `nodebraid.plugin.renderer.input-listener.fault`; one listener failure does not block later listeners. The Service does not expose `updateDocument`, `updateSession`, or `dispose`; only the Binding has transient `updateInteraction` authority.
+`RendererService.subscribeInput()` isolates Consumer listener errors and reports them through `nodebraid.plugin.renderer.input-listener.fault`, and `RendererService.subscribeProjection()` similarly isolates listener errors via `nodebraid.plugin.renderer.projection-listener.fault`; one listener failure does not block later listeners. The Service does not expose `updateDocument`, `updateSession`, or `dispose`; only the Binding has transient `updateInteraction` authority.
 
-When Activation ends, the Runtime first marks the Service as disposed, clears pending updates, and stops Session, Kernel, and Input subscriptions, then awaits Renderer `dispose()` asynchronously. Calls through the old Service fail with `RendererPluginError` code `SERVICE_DISPOSED`. Original Factory and disposal errors preserve their identity and participate in the Plugin Host's explicit cleanup-failure aggregation.
+When Activation ends, the Runtime first marks the Service as disposed, clears pending updates, and stops Session, Kernel, Input, and Projection subscriptions, then awaits Renderer `dispose()` asynchronously. Calls through the old Service fail with `RendererPluginError` code `SERVICE_DISPOSED`. Original Factory and disposal errors preserve their identity and participate in the Plugin Host's explicit cleanup-failure aggregation.
 
 ## Limitations and non-goals
 

@@ -26,7 +26,8 @@ Ordinary applications interact with this seam directly only when selecting or im
 
 ## What it provides
 
-- `CanvasRenderer`: Document/Session/Interaction projection, Input subscription, Hit Testing, Pointer Capture, Focus, and terminal disposal;
+- `CanvasRenderer`: Document/Session/Interaction projection, read-only `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`, Input subscription, Hit Testing, Pointer Capture, Focus, and terminal disposal;
+- `RendererProjectionSnapshot`, `ScreenRect`, `OverlayAnchorTarget`, and `OverlayGeometry`: referentially stable viewport/target-size projection snapshots and `node` / `edge-label` / `port` overlay geometry values derived from Effective Renderer State;
 - `RendererFactory<Config>`: creates one Renderer Instance from immutable Provider-specific config;
 - `RendererDocumentUpdate`: `reset` establishes a complete Baseline, while `commit` delivers one complete Canvas Commit;
 - `RendererInput`: a discriminated union of Pointer, Wheel, Keyboard, and Focus input;
@@ -54,6 +55,8 @@ import {
   type InputDisposition,
   type InputModifiers,
   type KeyboardInput,
+  type OverlayAnchorTarget,
+  type OverlayGeometry,
   type PointerButton,
   type PointerInput,
   type PointerType,
@@ -63,7 +66,9 @@ import {
   type RendererInput,
   type RendererInputDispositionListener,
   type RendererInputListener,
+  type RendererProjectionSnapshot,
   type ScreenPoint,
+  type ScreenRect,
   type WheelInput,
 } from '@nodebraid/renderer-api';
 ```
@@ -84,6 +89,8 @@ Renderer Input Subscription first runs synchronous Disposition control listeners
 | `DOCUMENT_OUT_OF_SYNC`           | A Commit is not continuous with the current Renderer Baseline            |
 | `INVALID_SESSION_SNAPSHOT`       | Session values are invalid or cannot be resolved by the current Document |
 | `INVALID_SCREEN_POINT`           | Invalid Hit Test input coordinates                                       |
+| `INVALID_OVERLAY_TARGET`         | Invalid Overlay Anchor Target structure or identifier                    |
+| `INVALID_PROJECTION_SUBSCRIBER`  | Invalid Projection listener                                              |
 | `INVALID_INPUT_SUBSCRIBER`       | Invalid Input listener                                                   |
 | `INVALID_INPUT_DISPOSITION`      | Invalid Input Disposition returned by a listener                         |
 | `INVALID_POINTER`                | Invalid Pointer capture/release request                                  |

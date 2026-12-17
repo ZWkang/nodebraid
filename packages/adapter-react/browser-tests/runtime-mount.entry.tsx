@@ -1,14 +1,23 @@
 import { StrictMode, Suspense, startTransition, useCallback, useState, type RefCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import type { CanvasView } from '@nodebraid/kernel';
+import { edgeId, nodeId, type CanvasView } from '@nodebraid/kernel';
 import type { HistoryService, HistorySnapshot } from '@nodebraid/plugin-history';
 import type { KernelService } from '@nodebraid/plugin-kernel';
+import type {
+  OverlayAnchorTarget,
+  OverlayGeometry,
+  RendererProjectionSnapshot,
+  RendererService,
+} from '@nodebraid/plugin-renderer';
 import type { SessionService, SessionSnapshot } from '@nodebraid/plugin-session';
 
 import {
+  formatViewportCssTransform,
   useHistorySnapshot,
   useKernelView,
+  useOverlayGeometry,
+  useRendererProjection,
   useRuntimeMount,
   useSessionSnapshot,
   type RuntimeMountFailure,
@@ -476,6 +485,232 @@ async function runSnapshotScenario() {
   };
 }
 
+function createProjectionGeometry(x: number, y: number, visible = true): OverlayGeometry {
+  return Object.freeze({
+    worldRect: Object.freeze({ x, y, width: 100, height: 60 }),
+    screenRect: Object.freeze({ x: x + 10, y: y + 20, width: 100, height: 60 }),
+    worldPoint: Object.freeze({ x: x + 50, y: y + 30 }),
+    screenPoint: Object.freeze({ x: x + 60, y: y + 50 }),
+    visible,
+  });
+}
+
+function createRendererProjectionSource() {
+  const listeners = new Set<() => void>();
+  let subscribeCalls = 0;
+  let projection: RendererProjectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 10, y: 20, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: -10, y: -20, width: 800, height: 600 }),
+    documentRevision: 1,
+    interactive: false,
+  });
+  const geometries = new Map<string, OverlayGeometry | null>([
+    ['node:n1', createProjectionGeometry(40, 60)],
+    ['edge-label:e1', createProjectionGeometry(150, 120)],
+    ['port:n1:out', createProjectionGeometry(140, 90)],
+  ]);
+
+  const targetKey = (target: OverlayAnchorTarget): string =>
+    target.type === 'node'
+      ? `node:${target.nodeId}`
+      : target.type === 'edge-label'
+        ? `edge-label:${target.edgeId}`
+        : `port:${target.nodeId}:${target.portId}`;
+
+  const renderer: RendererService = {
+    bindInteractionProjection: () => ({ update() {}, dispose() {} }),
+    getProjectionSnapshot: () => projection,
+    subscribeProjection(listener) {
+      subscribeCalls += 1;
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    resolveOverlayGeometry: (target) => geometries.get(targetKey(target)) ?? null,
+    subscribeInput: () => () => {},
+    hitTest: () => null,
+    capturePointer() {},
+    releasePointer() {},
+    focus() {},
+  };
+
+  const notify = () => {
+    for (const listener of Array.from(listeners)) listener();
+  };
+
+  return {
+    renderer,
+    listeners,
+    getSubscribeCalls: () => subscribeCalls,
+    updatePan(x: number, y: number, zoom: number, interactive: boolean) {
+      projection = Object.freeze({
+        viewport: Object.freeze({ x, y, zoom }),
+        targetSize: projection.targetSize,
+        visibleWorldRect: Object.freeze({
+          x: -x / zoom,
+          y: -y / zoom,
+          width: projection.targetSize.width / zoom,
+          height: projection.targetSize.height / zoom,
+        }),
+        documentRevision: projection.documentRevision,
+        interactive,
+      });
+      notify();
+    },
+    updateNodeDrag(x: number, y: number) {
+      geometries.set('node:n1', createProjectionGeometry(x, y));
+      notify();
+    },
+    emitNoop() {
+      notify();
+    },
+  };
+}
+
+function ProjectionOverlayHarness({
+  renderer,
+  mode,
+  onOverlayRender,
+}: Readonly<{
+  renderer: RendererService;
+  mode: 'node' | 'port' | 'edge-label' | 'none';
+  onOverlayRender: () => void;
+}>) {
+  const projection = useRendererProjection(renderer);
+  const transform = formatViewportCssTransform(projection.viewport);
+  return (
+    <div>
+      <output data-projection-value>
+        {projection.documentRevision}|{String(projection.interactive)}|{transform}
+      </output>
+      <OverlayOnlyConsumer renderer={renderer} mode={mode} onRender={onOverlayRender} />
+    </div>
+  );
+}
+
+function OverlayOnlyConsumer({
+  renderer,
+  mode,
+  onRender,
+}: Readonly<{
+  renderer: RendererService;
+  mode: 'node' | 'port' | 'edge-label' | 'none';
+  onRender: () => void;
+}>) {
+  onRender();
+  // Intentionally pass fresh inline object literals every render to verify stable subscription and caching.
+  const target: OverlayAnchorTarget | null =
+    mode === 'none'
+      ? null
+      : mode === 'node'
+        ? { type: 'node', nodeId: nodeId('n1') }
+        : mode === 'edge-label'
+          ? { type: 'edge-label', edgeId: edgeId('e1') }
+          : { type: 'port', nodeId: nodeId('n1'), portId: 'out' };
+  const geometry = useOverlayGeometry(renderer, target);
+  return (
+    <output data-overlay-value>
+      {geometry ? `${geometry.worldRect.x},${geometry.worldRect.y}|${String(geometry.visible)}` : 'null'}
+    </output>
+  );
+}
+
+async function runRendererProjectionScenario() {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const source = createRendererProjectionSource();
+  let overlayRenders = 0;
+  let setMode!: (mode: 'node' | 'port' | 'edge-label' | 'none') => void;
+  let forceParentRender!: () => void;
+
+  function Controller() {
+    const [mode, updateMode] = useState<'node' | 'port' | 'edge-label' | 'none'>('node');
+    const [, setTick] = useState(0);
+    setMode = updateMode;
+    forceParentRender = () => setTick((value) => value + 1);
+    return (
+      <StrictMode>
+        <ProjectionOverlayHarness
+          renderer={source.renderer}
+          mode={mode}
+          onOverlayRender={() => {
+            overlayRenders += 1;
+          }}
+        />
+      </StrictMode>
+    );
+  }
+
+  root.render(<Controller />);
+  await waitFor(
+    () =>
+      container.querySelector('[data-projection-value]')?.textContent === '1|false|translate(10px, 20px) scale(1)' &&
+      container.querySelector('[data-overlay-value]')?.textContent === '40,60|true',
+  );
+  const initialProjection = container.querySelector('[data-projection-value]')?.textContent ?? null;
+  const initialOverlay = container.querySelector('[data-overlay-value]')?.textContent ?? null;
+  const activeListenersInStrictMode = source.listeners.size;
+  const subscribeCallsBeforeRerender = source.getSubscribeCalls();
+
+  // Re-rendering with inline target literal must NOT re-subscribe!
+  forceParentRender();
+  await delay(30);
+  const subscribeCallsAfterInlineRerender = source.getSubscribeCalls();
+
+  // No-op notification must NOT re-render overlay consumer.
+  const rendersBeforeNoop = overlayRenders;
+  source.emitNoop();
+  await delay(30);
+  const rendersAfterNoop = overlayRenders;
+
+  // Live node-drag notification updates overlay geometry immediately even when projection snapshot reference is unchanged.
+  source.updateNodeDrag(120, 140);
+  await waitFor(() => container.querySelector('[data-overlay-value]')?.textContent === '120,140|true');
+  const afterDragOverlay = container.querySelector('[data-overlay-value]')?.textContent ?? null;
+
+  // Live viewport-pan updates projection snapshot and CSS transform immediately.
+  source.updatePan(-30, 45, 2, true);
+  await waitFor(
+    () => container.querySelector('[data-projection-value]')?.textContent === '1|true|translate(-30px, 45px) scale(2)',
+  );
+  const afterPanProjection = container.querySelector('[data-projection-value]')?.textContent ?? null;
+
+  // Switching to null unsubscribes overlay listener (leaving only useRendererProjection's 1 listener).
+  setMode('none');
+  await waitFor(() => container.querySelector('[data-overlay-value]')?.textContent === 'null');
+  const listenersWhenTargetNull = source.listeners.size;
+
+  // Switching to port and edge-label resolves both target variants cleanly.
+  setMode('port');
+  await waitFor(() => container.querySelector('[data-overlay-value]')?.textContent === '140,90|true');
+  const portOverlay = container.querySelector('[data-overlay-value]')?.textContent ?? null;
+
+  setMode('edge-label');
+  await waitFor(() => container.querySelector('[data-overlay-value]')?.textContent === '150,120|true');
+  const edgeLabelOverlay = container.querySelector('[data-overlay-value]')?.textContent ?? null;
+
+  root.unmount();
+  const listenersAfterUnmount = source.listeners.size;
+  container.remove();
+
+  return {
+    initialProjection,
+    initialOverlay,
+    activeListenersInStrictMode,
+    resubscribedOnInlineTarget: subscribeCallsAfterInlineRerender !== subscribeCallsBeforeRerender,
+    rerenderedOnNoop: rendersAfterNoop !== rendersBeforeNoop,
+    afterDragOverlay,
+    afterPanProjection,
+    listenersWhenTargetNull,
+    portOverlay,
+    edgeLabelOverlay,
+    listenersAfterUnmount,
+  };
+}
+
 function readStatus(container: HTMLElement) {
   const state = container.querySelector<HTMLElement>('[data-runtime-status]');
   return {
@@ -514,6 +749,7 @@ declare global {
   var __nodebraidReactAdapterLifecycle: typeof runLifecycleScenario;
   var __nodebraidReactAdapterFailures: typeof runFailureScenario;
   var __nodebraidReactAdapterSnapshots: typeof runSnapshotScenario;
+  var __nodebraidReactAdapterRendererProjection: typeof runRendererProjectionScenario;
   var __nodebraidReactAdapterReporterRace: typeof runReporterRaceScenario;
   var __nodebraidReactAdapterMultipleTarget: typeof runMultipleTargetScenario;
 }
@@ -521,5 +757,6 @@ declare global {
 globalThis.__nodebraidReactAdapterLifecycle = runLifecycleScenario;
 globalThis.__nodebraidReactAdapterFailures = runFailureScenario;
 globalThis.__nodebraidReactAdapterSnapshots = runSnapshotScenario;
+globalThis.__nodebraidReactAdapterRendererProjection = runRendererProjectionScenario;
 globalThis.__nodebraidReactAdapterReporterRace = runReporterRaceScenario;
 globalThis.__nodebraidReactAdapterMultipleTarget = runMultipleTargetScenario;

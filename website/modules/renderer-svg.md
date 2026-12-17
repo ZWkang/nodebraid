@@ -31,7 +31,7 @@ description: 将 NodeBraid Canvas 语义投影到现有 SVG Target 的参考级 
 - Pointer、Wheel、Keyboard、Focus 与 Pointer Capture 的真实 DOM bridge；
 - Node Drag、Viewport Pan、Box Selection marquee 与 Connection Preview Projection，以及 Port 或 node-level source/target Anchor Hit Result；
 - source/target Port 的规范边界 Geometry、稳定 DOM seam 与 port-qualified Edge 端点；
-- 从 CSS screen pixel 到 SVG user space 的坐标转换与语义 Hit Test；
+- 从 CSS screen pixel 到 SVG user space 的坐标转换、语义 Hit Test，以及基于 Effective Renderer State 的 `getProjectionSnapshot()`、`subscribeProjection()` 与 `resolveOverlayGeometry()`（支持 `node`、`edge-label`、`port` 及 `ResizeObserver` 尺寸变化通知）；
 - 稳定 class、`data-nodebraid-*` 属性、canonical layer order 与 keyed DOM identity；
 - 原子 Document/Session 更新、连续 revision 校验、失败回滚与 reset 恢复；
 - Provider-specific 的 `SvgRendererError`，以及完整 Renderer contract 的结构化错误。
@@ -149,7 +149,7 @@ Document revision、Session、Input subscriber、Pointer 与 disposed-state 失�
 
 ## 验证依据
 
-类型测试锁定具名同步 Factory、Config 与错误入口；Bun 测试覆盖 config 和值语义；真实 Chromium 测试覆盖 SVG/Interaction projection、DOM identity、连续 Commit、Session、Hit Test、screen-to-SVG 坐标转换、ResizeObserver、原生输入 policy、Pointer Capture、lost capture、Focus、Runtime Plugin 组合、Target reservation、回滚与释放。声明产物检查同时保证公共入口不泄漏内部实现。
+类型测试锁定具名同步 Factory、Config 与错误入口；Bun 测试覆盖 config 和值语义；真实 Chromium 测试覆盖 SVG/Interaction projection、实时 Projection Snapshot 与 Overlay Geometry、DOM identity、连续 Commit、Session、Hit Test、screen-to-SVG 坐标转换、ResizeObserver、原生输入 policy、Pointer Capture、lost capture、Focus、Runtime Plugin 组合、Target reservation、回滚与释放。声明产物检查同时保证公共入口不泄漏内部实现。
 
 ## 可读连线
 

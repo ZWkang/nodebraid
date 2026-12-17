@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSessionSnapshot } from '@nodebraid/adapter-react';
+import { useOverlayGeometry } from '@nodebraid/adapter-react';
 import { describeError, updateNodeDataCommand, type CanvasNode } from '@nodebraid/core';
 import type { ExampleRuntime } from '../example-runtime/create-example-runtime';
 import { acceptExampleData } from '../example-runtime/example-data-codec';
@@ -22,7 +22,7 @@ export function InlineNodeTitle({
   const [draft, setDraft] = useState<TitleDraft>();
   const [failure, setFailure] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
-  const { viewport } = useSessionSnapshot(runtime.session);
+  const geometry = useOverlayGeometry(runtime.renderer, draft ? { type: 'node', nodeId: draft.expectedNode.id } : null);
 
   useEffect(() => {
     function open(event: MouseEvent) {
@@ -46,8 +46,14 @@ export function InlineNodeTitle({
   useEffect(() => {
     if (draft) input.current?.select();
   }, [draft?.expectedNode]);
-  if (!draft) return null;
-  const { position, size } = draft.expectedNode;
+
+  useEffect(() => {
+    if (!draft || geometry) return;
+    setDraft(undefined);
+    setFailure(undefined);
+  }, [draft, geometry]);
+
+  if (!draft || !geometry) return null;
   const finish = () => {
     setDraft(undefined);
     setFailure(undefined);
@@ -71,8 +77,8 @@ export function InlineNodeTitle({
     <div
       className="inline-node-title"
       style={{
-        left: viewport.x + (position.x + (size?.width ?? 0) / 2) * viewport.zoom,
-        top: viewport.y + (position.y + (size?.height ?? 0) / 2) * viewport.zoom,
+        left: geometry.screenPoint.x,
+        top: geometry.screenPoint.y,
       }}
     >
       <input

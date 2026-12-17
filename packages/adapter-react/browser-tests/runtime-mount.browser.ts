@@ -130,6 +130,20 @@ try {
     subscriptionsAfterUnmount: { kernel: 0, session: 0, history: 0 },
   });
 
+  assert.deepEqual(await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterRendererProjection()'), {
+    initialProjection: '1|false|translate(10px, 20px) scale(1)',
+    initialOverlay: '40,60|true',
+    activeListenersInStrictMode: 2,
+    resubscribedOnInlineTarget: false,
+    rerenderedOnNoop: false,
+    afterDragOverlay: '120,140|true',
+    afterPanProjection: '1|true|translate(-30px, 45px) scale(2)',
+    listenersWhenTargetNull: 1,
+    portOverlay: '140,90|true',
+    edgeLabelOverlay: '150,120|true',
+    listenersAfterUnmount: 0,
+  });
+
   assert.deepEqual(await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterReporterRace()'), {
     committed: 1,
     abandoned: 0,

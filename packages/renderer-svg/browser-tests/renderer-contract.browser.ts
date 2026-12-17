@@ -58,6 +58,14 @@ const server = Bun.serve({
 
 try {
   await runAgentBrowser(['open', server.url.href]);
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgOverlayProjectionCases()', [
+    'projection-snapshot-and-stability',
+    'live-interaction-tracking',
+    'visibility-and-missing-targets',
+    'validation-and-lifecycle',
+    'runtime-plugin-integration',
+  ]);
+  console.info('SVG projection snapshot and overlay geometry cases passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgEdgePresentationCases()', [
     'orthogonal-display-and-hit',
     'bezier-display-and-hit',
