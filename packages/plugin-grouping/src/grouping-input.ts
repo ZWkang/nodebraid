@@ -60,18 +60,39 @@ export function captureOptionalNodeId(value: unknown, label: string): NodeId | u
   return captureRequiredNodeId(value, label);
 }
 
-export function captureNonEmptyNodeIds(value: unknown, commandName: string): readonly NodeId[] {
+export function captureIndexedArray<T>(
+  value: unknown,
+  label: string,
+  captureItem: (item: unknown) => T,
+  options?: Readonly<{ nonEmptyMessage?: string }>,
+): readonly T[] {
   if (!Array.isArray(value)) {
-    throw new GroupingError('INVALID_INPUT', `${commandName} requires a non-empty array of Node IDs.`);
+    throw new GroupingError('INVALID_INPUT', `${label} must be an array.`);
   }
-  const length = +value.length;
-  if (length === 0) {
-    throw new GroupingError('INVALID_INPUT', `${commandName} requires at least one target Node ID.`);
+  const length: unknown = value.length;
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
+    throw new GroupingError('INVALID_INPUT', `${label} must have a valid array length.`);
   }
-  const captured: NodeId[] = [];
+  if (options?.nonEmptyMessage !== undefined && length === 0) {
+    throw new GroupingError('INVALID_INPUT', options.nonEmptyMessage);
+  }
+  const captured: T[] = [];
   for (const index of Array.prototype.keys.call({ length })) {
-    captured.push(captureRequiredNodeId(value[index], `${commandName} target Node ID`));
+    if (!Object.hasOwn(value, index)) {
+      throw new GroupingError('INVALID_INPUT', `${label} must not contain sparse holes.`);
+    }
+    captured.push(captureItem(value[index]));
   }
+  return captured;
+}
+
+export function captureNonEmptyNodeIds(value: unknown, commandName: string): readonly NodeId[] {
+  const captured = captureIndexedArray(
+    value,
+    `${commandName} target Node IDs`,
+    (item) => captureRequiredNodeId(item, `${commandName} target Node ID`),
+    { nonEmptyMessage: `${commandName} requires at least one target Node ID.` },
+  );
   return canonicalIds(captured);
 }
 
@@ -110,14 +131,10 @@ export function captureEvidence(value: unknown, commandName: string): CapturedEv
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
     throw new GroupingError('INVALID_INPUT', `${commandName} evidence revision must be a non-negative safe integer.`);
   }
-  const rawNodes = value.nodes;
-  if (!Array.isArray(rawNodes)) {
-    throw new GroupingError('INVALID_INPUT', `${commandName} evidence must include a nodes array.`);
-  }
   const nodes = new Map<NodeId, EvidenceNode>();
-  const nodeLength = +rawNodes.length;
-  for (const index of Array.prototype.keys.call({ length: nodeLength })) {
-    const entry = captureEvidenceNode(rawNodes[index], commandName);
+  for (const entry of captureIndexedArray(value.nodes, `${commandName} evidence nodes`, (item) =>
+    captureEvidenceNode(item, commandName),
+  )) {
     if (nodes.has(entry.id)) {
       throw new GroupingError('INVALID_INPUT', `${commandName} evidence contains duplicate Node IDs.`, {
         nodeId: entry.id,
@@ -125,23 +142,17 @@ export function captureEvidence(value: unknown, commandName: string): CapturedEv
     }
     nodes.set(entry.id, entry);
   }
-  const rawEdges = value.edges;
-  if (!Array.isArray(rawEdges)) {
-    throw new GroupingError('INVALID_INPUT', `${commandName} evidence must include an edges array.`);
-  }
   const seenEdges = new Set<EdgeId>();
-  const edges: EvidenceEdge[] = [];
-  const edgeLength = +rawEdges.length;
-  for (const index of Array.prototype.keys.call({ length: edgeLength })) {
-    const entry = captureEvidenceEdge(rawEdges[index], commandName);
+  const edges = captureIndexedArray(value.edges, `${commandName} evidence edges`, (item) => {
+    const entry = captureEvidenceEdge(item, commandName);
     if (seenEdges.has(entry.id)) {
       throw new GroupingError('INVALID_INPUT', `${commandName} evidence contains duplicate Edge IDs.`, {
         edgeId: entry.id,
       });
     }
     seenEdges.add(entry.id);
-    edges.push(entry);
-  }
+    return entry;
+  });
   return { nodes, edges };
 }
 

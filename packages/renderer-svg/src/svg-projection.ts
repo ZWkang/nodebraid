@@ -4,23 +4,14 @@ import type {
   EdgeReconnectionInteractionProjection,
   InteractionProjection,
   NodeDragInteractionProjection,
+  TransientPathOverlayProjection,
 } from '@nodebraid/interaction-api';
-import type {
-  CanvasCommit,
-  CanvasEdge,
-  CanvasNode,
-  CanvasSnapshot,
-  CanvasView,
-  EdgeId,
-  GraphChange,
-  NodeId,
-  Point,
-} from '@nodebraid/kernel';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 
-import { validateCanvasView, validateSessionSnapshot } from './renderer-state';
+import { validateSessionSnapshot, type CapturedCanvasCommit } from './renderer-state';
 import { getNodePortGeometries, resolveConnectionAnchorPoint, resolveEdgeEndpointPoint } from './port-geometry';
 import type { NodeContentBuilder } from './node-content';
 import { createEdgeGeometry, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
@@ -31,7 +22,7 @@ const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
 /** @internal */
 export function renderReset(
-  view: CanvasView,
+  snapshot: CanvasSnapshot,
   document: Document,
   edgesLayer: SVGGElement,
   nodesLayer: SVGGElement,
@@ -40,15 +31,14 @@ export function renderReset(
   nodeContent?: NodeContentBuilder,
   edgeGeometries?: EdgeGeometries,
 ): void {
-  validateCanvasView(view);
-  const nodes = view.snapshot.nodes.map((node) => createNodeElement(document, node, nodeContent));
-  const nodesById = new Map(view.snapshot.nodes.map((node) => [node.id, node]));
-  const edges = view.snapshot.edges.map((edge) =>
+  const nodes = snapshot.nodes.map((node) => createNodeElement(document, node, nodeContent));
+  const nodesById = new Map(snapshot.nodes.map((node) => [node.id, node]));
+  const edges = snapshot.edges.map((edge) =>
     edgeGeometries
       ? createRoutedEdgeElement(document, edge.id, requireMapValue(edgeGeometries, edge.id))
       : createEdgeElement(document, edge, nodesById, ports),
   );
-  const targets = view.snapshot.nodes.flatMap((node) => createConnectionTargetElements(document, node, ports));
+  const targets = snapshot.nodes.flatMap((node) => createConnectionTargetElements(document, node, ports));
   edgesLayer.replaceChildren(...edges);
   nodesLayer.replaceChildren(...nodes);
   interactionLayer.replaceChildren(...targets);
@@ -56,7 +46,7 @@ export function renderReset(
 
 /** @internal */
 export function applyCommit(
-  commit: CanvasCommit,
+  commit: CapturedCanvasCommit,
   baselineSnapshot: CanvasSnapshot | undefined,
   acceptedSession: SessionSnapshot | undefined,
   document: Document,
@@ -68,11 +58,9 @@ export function applyCommit(
   edgeGeometries: EdgeGeometries | undefined,
   completeProjection?: (journal: DomMutationJournal) => void,
 ): void {
-  validateCanvasView(commit.before);
-  validateCanvasView(commit.after);
   const baselineRevision = baselineSnapshot?.revision;
-  const beforeRevision = commit.before.snapshot.revision;
-  const afterRevision = commit.after.snapshot.revision;
+  const beforeRevision = commit.before.revision;
+  const afterRevision = commit.after.revision;
   if (
     baselineRevision === undefined ||
     beforeRevision !== baselineRevision ||
@@ -85,7 +73,7 @@ export function applyCommit(
       receivedRevision: beforeRevision,
     });
   }
-  if (!canvasSnapshotsEqual(baselineSnapshot, commit.before.snapshot)) {
+  if (!canvasSnapshotsEqual(baselineSnapshot, commit.before)) {
     throw new RendererError('DOCUMENT_OUT_OF_SYNC', 'SVG Renderer Commit before View differs from its Baseline.', {
       issue: 'BASELINE_CONTENT_MISMATCH',
       expectedRevision: baselineRevision,
@@ -93,16 +81,16 @@ export function applyCommit(
     });
   }
   validateChangeSetConsistency(commit);
-  if (acceptedSession) validateSessionSnapshot(acceptedSession, commit.after.snapshot);
-  const afterNodesById = new Map(commit.after.snapshot.nodes.map((node) => [node.id, node]));
+  if (acceptedSession) validateSessionSnapshot(acceptedSession, commit.after);
+  const afterNodesById = new Map(commit.after.nodes.map((node) => [node.id, node]));
   const beforeNodesById = new Map(baselineSnapshot?.nodes.map((node) => [node.id, node]));
   const validatedNodes = new Map(
-    commit.after.snapshot.nodes.map(
+    commit.after.nodes.map(
       (node) => [node.id, createNodeElement(document, node, nodeContent, beforeNodesById.get(node.id))] as const,
     ),
   );
   const validatedEdges = new Map(
-    commit.after.snapshot.edges.map(
+    commit.after.edges.map(
       (edge) =>
         [
           edge.id,
@@ -121,7 +109,7 @@ export function applyCommit(
       if (change.entity === 'node') applyNodeChange(change, validatedNodes, nodesLayer, journal);
       else applyEdgeChange(change, validatedEdges, edgesLayer, journal);
     }
-    for (const edge of commit.after.snapshot.edges) {
+    for (const edge of commit.after.edges) {
       if (!edgeGeometries && !changedNodeIds.has(edge.source.nodeId) && !changedNodeIds.has(edge.target.nodeId))
         continue;
       const existing = requireEntityElement(edgesLayer, 'data-nodebraid-edge-id', edge.id);
@@ -129,12 +117,12 @@ export function applyCommit(
       copyEdgeProjection(validated, existing, journal);
     }
     nodesLayer.append(
-      ...commit.after.snapshot.nodes.map((node) => requireEntityElement(nodesLayer, 'data-nodebraid-node-id', node.id)),
+      ...commit.after.nodes.map((node) => requireEntityElement(nodesLayer, 'data-nodebraid-node-id', node.id)),
     );
     edgesLayer.append(
-      ...commit.after.snapshot.edges.map((edge) => requireEntityElement(edgesLayer, 'data-nodebraid-edge-id', edge.id)),
+      ...commit.after.edges.map((edge) => requireEntityElement(edgesLayer, 'data-nodebraid-edge-id', edge.id)),
     );
-    syncConnectionTargets(commit.after.snapshot.nodes, document, interactionLayer, ports, journal);
+    syncConnectionTargets(commit.after.nodes, document, interactionLayer, ports, journal);
     completeProjection?.(journal);
   } catch (error) {
     const rollbackErrors = journal.rollback();
@@ -177,7 +165,7 @@ export function syncConnectionTargets(
   interactionLayer.append(
     ...ordered,
     ...interactionLayer.querySelectorAll(
-      '[data-nodebraid-edge-endpoint-edge-id], [data-nodebraid-connection-preview], [data-nodebraid-box-selection]',
+      '[data-nodebraid-edge-endpoint-edge-id], [data-nodebraid-connection-preview], [data-nodebraid-box-selection], [data-nodebraid-transient-overlay]',
     ),
   );
 }
@@ -236,7 +224,9 @@ export function syncEdgeEndpoints(
   for (const element of existingByKey.values()) element.remove();
   interactionLayer.append(
     ...ordered,
-    ...interactionLayer.querySelectorAll('[data-nodebraid-connection-preview], [data-nodebraid-box-selection]'),
+    ...interactionLayer.querySelectorAll(
+      '[data-nodebraid-connection-preview], [data-nodebraid-box-selection], [data-nodebraid-transient-overlay]',
+    ),
   );
 }
 
@@ -429,6 +419,49 @@ export function clearBoxSelection(interactionLayer: SVGGElement): void {
 }
 
 /** @internal */
+export function applyTransientOverlay(
+  projection: TransientPathOverlayProjection,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+): void {
+  const document = interactionLayer.ownerDocument;
+  const pathElements = projection.paths.map((path) => {
+    const element = createSvgElement(document, 'path');
+    element.setAttribute('class', 'nodebraid-renderer-svg__transient-overlay-path');
+    element.setAttribute('data-nodebraid-transient-overlay-path', '');
+    element.setAttribute('data-nodebraid-transient-overlay-kind', path.kind);
+    element.setAttribute('data-nodebraid-transient-overlay-closed', path.closed === true ? 'true' : 'false');
+    element.setAttribute('d', formatTransientOverlayPath(path.points, path.closed === true));
+    return element;
+  });
+  let container = interactionLayer.querySelector<SVGGElement>('[data-nodebraid-transient-overlay]');
+  if (!container) {
+    container = createSvgElement(document, 'g');
+    container.setAttribute('class', 'nodebraid-renderer-svg__transient-overlay');
+    container.setAttribute('data-nodebraid-transient-overlay', '');
+    container.setAttribute('pointer-events', 'none');
+    container.replaceChildren(...pathElements);
+    interactionLayer.append(container);
+    return;
+  }
+  journal.replaceChildren(container, pathElements);
+}
+
+/** @internal */
+export function clearTransientOverlay(interactionLayer: SVGGElement): void {
+  interactionLayer.querySelector('[data-nodebraid-transient-overlay]')?.remove();
+}
+
+function formatTransientOverlayPath(points: readonly Point[], closed: boolean): string {
+  if (points.length === 0) return '';
+  const [first, ...rest] = points;
+  const segments = [`M ${first!.x} ${first!.y}`];
+  for (const point of rest) segments.push(`L ${point.x} ${point.y}`);
+  if (closed) segments.push('Z');
+  return segments.join(' ');
+}
+
+/** @internal */
 export function applyNodeDragProjection(
   projection: NodeDragInteractionProjection,
   baselineSnapshot: CanvasSnapshot,
@@ -467,7 +500,7 @@ export function applyNodeDragProjection(
 }
 
 function applyNodeChange(
-  change: Extract<CanvasCommit['changeSet']['changes'][number], { readonly entity: 'node' }>,
+  change: Extract<GraphChange, { readonly entity: 'node' }>,
   validatedNodes: ReadonlyMap<NodeId, SVGElement>,
   nodesLayer: SVGGElement,
   journal: DomMutationJournal,
@@ -492,7 +525,7 @@ function applyNodeChange(
 }
 
 function applyEdgeChange(
-  change: Extract<CanvasCommit['changeSet']['changes'][number], { readonly entity: 'edge' }>,
+  change: Extract<GraphChange, { readonly entity: 'edge' }>,
   validatedEdges: ReadonlyMap<string, SVGElement>,
   edgesLayer: SVGGElement,
   journal: DomMutationJournal,
@@ -782,8 +815,8 @@ function canvasEdgesEqual(left: CanvasEdge, right: CanvasEdge | undefined): bool
   );
 }
 
-function validateChangeSetConsistency(commit: CanvasCommit): void {
-  const expected = collectGraphChanges(commit.before.snapshot, commit.after.snapshot);
+function validateChangeSetConsistency(commit: CapturedCanvasCommit): void {
+  const expected = collectGraphChanges(commit.before, commit.after);
   const actual = commit.changeSet.changes;
   if (expected.length === 0 && actual.length === 0) {
     throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Renderer Canvas Commit must contain a Change.', {

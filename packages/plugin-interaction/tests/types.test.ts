@@ -8,6 +8,7 @@ import {
   gridSnapService,
   interactionPlugin,
   interactionShortcutService,
+  interactionToolService,
   moveNodesCommand,
   nodePlacementService,
   reconnectEdgeCommand,
@@ -19,6 +20,12 @@ import {
   type GridSnapService,
   type InteractionConfig,
   type InteractionShortcutService,
+  type InteractionTool,
+  type InteractionToolCancelReason,
+  type InteractionToolContext,
+  type InteractionToolRegistration,
+  type InteractionToolService,
+  type InteractionToolSnapshot,
   type MoveNodesInput,
   type MoveNodesResult,
   type NodeMaterializer,
@@ -71,11 +78,29 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
     service.set(next);
     return service.getSnapshot();
   };
+  const toolToken: typeof interactionToolService = interactionToolService;
+  const verifyToolService = (service: InteractionToolService, tool: InteractionTool): InteractionToolSnapshot => {
+    const registration: InteractionToolRegistration = service.register(tool);
+    service.setActiveTool(tool.id);
+    const snapshot = service.getSnapshot();
+    registration.dispose();
+    return snapshot;
+  };
+  const verifyToolContext = (context: InteractionToolContext, reason: InteractionToolCancelReason): void => {
+    context.setProjection({
+      type: 'transient-overlay',
+      paths: [{ kind: 'lasso', closed: true, points: [{ x: 0, y: 0 }] }],
+    });
+    void reason;
+  };
   void placementToken;
   void verifyPlacement;
   void verifyResult;
   void snapToken;
   void verifyGridSnap;
+  void toolToken;
+  void verifyToolService;
+  void verifyToolContext;
 });
 
 function expectCommand(id: string): void {

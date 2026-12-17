@@ -950,4 +950,166 @@ describe('@nodebraid/plugin-grouping', () => {
       }
     });
   });
+
+  describe('strict array boundary and overflow hardening', () => {
+    test('rejects invalid or coercible Proxy .length values and sparse arrays across all array boundaries without committing', async () => {
+      const { host, kernel, commands } = await setup();
+      try {
+        const a = node('a', { position: { x: 0, y: 0 } });
+        const b = node('b', { position: { x: 200, y: 0 } });
+        const container = node('g', {
+          type: 'group',
+          position: { x: -10, y: -10 },
+          size: { width: 320, height: 100 },
+        });
+        const containerEdge = edge('e1', 'g', 'b');
+        kernel.transact((tx) => {
+          tx.nodes.add(a);
+          tx.nodes.add(b);
+          tx.nodes.add(container);
+          tx.edges.add(containerEdge);
+        });
+        const snapshot = kernel.read().snapshot;
+        const revisionBefore = snapshot.revision;
+
+        let valueOfCalls = 0;
+        const badLengths: unknown[] = [
+          -1,
+          -0.5,
+          0.5,
+          Number.NaN,
+          Number.POSITIVE_INFINITY,
+          0x1_0000_0000,
+          '1',
+          '0',
+          '',
+          null,
+          false,
+          1n,
+          Symbol('len'),
+          {
+            valueOf() {
+              valueOfCalls += 1;
+              return 1;
+            },
+          },
+        ];
+
+        const makeBadLengthProxy = <T>(items: readonly T[], badLength: unknown): readonly T[] =>
+          new Proxy([...items], {
+            get(target, property, receiver) {
+              if (property === 'length') return badLength;
+              return Reflect.get(target, property, receiver);
+            },
+          });
+
+        for (const badLength of badLengths) {
+          expect(() => computeGroupBounds(makeBadLengthProxy([a], badLength))).toThrow(
+            expect.objectContaining({ domain: 'plugin.grouping', code: 'INVALID_INPUT' }),
+          );
+
+          await expect(
+            commands.execute(groupNodesCommand, {
+              groupNode: node('g-new', { type: 'group', position: { x: 0, y: 0 } }),
+              nodeIds: makeBadLengthProxy([a.id], badLength),
+              evidence: snapshot,
+            }),
+          ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+
+          await expect(
+            commands.execute(reparentNodesCommand, {
+              nodeIds: makeBadLengthProxy([a.id], badLength),
+              parentId: container.id,
+              evidence: snapshot,
+            }),
+          ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+
+          await expect(
+            commands.execute(groupNodesCommand, {
+              groupNode: node('g-ev-nodes', { type: 'group', position: { x: 0, y: 0 } }),
+              nodeIds: [a.id],
+              evidence: {
+                ...snapshot,
+                nodes: makeBadLengthProxy(snapshot.nodes, badLength),
+              },
+            }),
+          ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+
+          await expect(
+            commands.execute(ungroupNodeCommand, {
+              groupNodeId: container.id,
+              removeIncidentEdges: false,
+              evidence: {
+                ...snapshot,
+                edges: makeBadLengthProxy(snapshot.edges, badLength),
+              },
+            }),
+          ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+        }
+
+        expect(valueOfCalls).toBe(0);
+
+        const makeSparseWithProto = <T>(protoElement: T): readonly T[] => {
+          const sparse = new Array<T>(1);
+          Object.setPrototypeOf(sparse, Object.assign(Object.create(Array.prototype), { 0: protoElement }));
+          return sparse;
+        };
+
+        expect(() => computeGroupBounds(makeSparseWithProto(a))).toThrow(
+          expect.objectContaining({ domain: 'plugin.grouping', code: 'INVALID_INPUT' }),
+        );
+        await expect(
+          commands.execute(groupNodesCommand, {
+            groupNode: node('g-sparse', { type: 'group', position: { x: 0, y: 0 } }),
+            nodeIds: makeSparseWithProto(a.id),
+            evidence: snapshot,
+          }),
+        ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+        await expect(
+          commands.execute(reparentNodesCommand, {
+            nodeIds: makeSparseWithProto(a.id),
+            parentId: container.id,
+            evidence: snapshot,
+          }),
+        ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+        await expect(
+          commands.execute(groupNodesCommand, {
+            groupNode: node('g-sparse-ev-nodes', { type: 'group', position: { x: 0, y: 0 } }),
+            nodeIds: [a.id],
+            evidence: {
+              ...snapshot,
+              nodes: makeSparseWithProto(a),
+            },
+          }),
+        ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+        await expect(
+          commands.execute(ungroupNodeCommand, {
+            groupNodeId: container.id,
+            removeIncidentEdges: true,
+            evidence: {
+              ...snapshot,
+              edges: makeSparseWithProto(containerEdge),
+            },
+          }),
+        ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+
+        expect(kernel.read().snapshot.revision).toBe(revisionBefore);
+        expect(kernel.read().query.getNode(nodeId('g-new'))).toBeUndefined();
+      } finally {
+        await host.dispose();
+      }
+    });
+
+    test('computeGroupBounds rejects padded output whose right or bottom edge overflows finite range', () => {
+      const rightEdgeNode = node('huge-x', { position: { x: 1e308, y: 0 }, size: { width: 0, height: 10 } });
+      expect(() => computeGroupBounds([rightEdgeNode], { right: 1e308 })).toThrow(
+        expect.objectContaining({ domain: 'plugin.grouping', code: 'INVALID_INPUT' }),
+      );
+
+      const bottomEdgeNode = node('huge-y', { position: { x: 0, y: 1e308 }, size: { width: 10, height: 0 } });
+      expect(() => computeGroupBounds([bottomEdgeNode], { bottom: 1e308 })).toThrow(
+        expect.objectContaining({ domain: 'plugin.grouping', code: 'INVALID_INPUT' }),
+      );
+    });
+  });
 });

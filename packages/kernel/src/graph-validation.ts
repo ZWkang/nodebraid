@@ -2,6 +2,7 @@ import { describeNonFiniteNumber, type DiagnosticAttributes } from '@nodebraid/d
 
 import type { CanvasEdge, CanvasNode, GraphIssue, ParentCycleIssue } from './contracts';
 import type { EdgeId, NodeId } from './identifiers';
+import { describeValueType } from './kernel-error';
 import { compareIds } from './ordering';
 
 export function validateGraph(
@@ -48,10 +49,18 @@ export function describeGraphIssues(issues: readonly GraphIssue[]): readonly Dia
           code: issue.code,
           edgeId: issue.edgeId,
           endpoint: issue.endpoint,
-          nodeId: issue.nodeId,
+          ...(typeof issue.nodeId === 'string'
+            ? { nodeId: issue.nodeId }
+            : { receivedType: describeValueType(issue.nodeId) }),
         };
       case 'MISSING_PARENT':
-        return { code: issue.code, nodeId: issue.nodeId, parentId: issue.parentId };
+        return {
+          code: issue.code,
+          nodeId: issue.nodeId,
+          ...(typeof issue.parentId === 'string'
+            ? { parentId: issue.parentId }
+            : { receivedType: describeValueType(issue.parentId) }),
+        };
       case 'PARENT_CYCLE':
         return { code: issue.code, nodeIds: issue.nodeIds };
       case 'INVALID_POSITION':
@@ -59,16 +68,20 @@ export function describeGraphIssues(issues: readonly GraphIssue[]): readonly Dia
           code: issue.code,
           nodeId: issue.nodeId,
           coordinate: issue.coordinate,
-          receivedNumber: describeNonFiniteNumber(issue.value),
+          ...(typeof issue.value === 'number'
+            ? { receivedNumber: describeNonFiniteNumber(issue.value) }
+            : { receivedType: describeValueType(issue.value) }),
         };
       case 'INVALID_SIZE':
         return {
           code: issue.code,
           nodeId: issue.nodeId,
           dimension: issue.dimension,
-          ...(Number.isFinite(issue.value)
-            ? { value: issue.value }
-            : { receivedNumber: describeNonFiniteNumber(issue.value) }),
+          ...(typeof issue.value !== 'number'
+            ? { receivedType: describeValueType(issue.value) }
+            : Number.isFinite(issue.value)
+              ? { value: issue.value }
+              : { receivedNumber: describeNonFiniteNumber(issue.value) }),
         };
     }
   });

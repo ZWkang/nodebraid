@@ -20,9 +20,14 @@ export function resolveInteractionConfig(
     if (config === null || typeof config !== 'object' || Array.isArray(config)) {
       throw new InteractionError('INVALID_CONFIG', 'Interaction config must be an object.');
     }
-    for (const field of Object.keys(config)) {
-      if (!configFields.has(field)) {
-        throw new InteractionError('INVALID_CONFIG', `Unknown Interaction config field: ${field}.`);
+    for (const field of Reflect.ownKeys(config)) {
+      if (typeof field !== 'string' || !configFields.has(field)) {
+        throw new InteractionError(
+          'INVALID_CONFIG',
+          typeof field === 'string'
+            ? `Unknown Interaction config field: ${field}.`
+            : 'Interaction config contains an unknown field.',
+        );
       }
     }
   }

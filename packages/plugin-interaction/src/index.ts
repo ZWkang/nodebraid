@@ -43,3 +43,12 @@ export type {
 } from './node-placement';
 export { connectionFeedbackService, type ConnectionFeedbackService } from './connection-feedback';
 export { gridSnapService, type GridSnap, type GridSnapService } from './grid-snap';
+export { interactionToolService } from './tool-service';
+export type {
+  InteractionTool,
+  InteractionToolCancelReason,
+  InteractionToolContext,
+  InteractionToolRegistration,
+  InteractionToolService,
+  InteractionToolSnapshot,
+} from './tool-contracts';
