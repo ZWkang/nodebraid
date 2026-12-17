@@ -125,7 +125,7 @@ test('autosaves committed edits and atomically restores full graph with a fresh 
       });
       transaction.nodes.add({
         id: review,
-        type: 'note',
+        type: 'step',
         parentId: discover.id,
         position: { x: 420, y: 400 },
         size: { width: 160, height: 88 },
@@ -220,6 +220,65 @@ test('corrupted draft preserves graph, History, and raw draft while pausing auto
           type: 'flow',
           source: { nodeId: 'missing' },
           target: { nodeId: 'also-missing' },
+          data: 'null',
+        },
+      ],
+    }),
+    // Valid Kernel documents that violate the Examples SVG Renderer / Port contracts
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: exampleDataCodec.format,
+      nodes: [{ id: 'unsized', type: 'step', position: { x: 0, y: 0 }, data: 'null' }],
+      edges: [],
+    }),
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: exampleDataCodec.format,
+      nodes: [{ id: 'loop', type: 'step', position: { x: 0, y: 0 }, size: { width: 160, height: 88 }, data: 'null' }],
+      edges: [
+        {
+          id: 'self-loop',
+          type: 'sequence',
+          source: { nodeId: 'loop', portId: 'output' },
+          target: { nodeId: 'loop', portId: 'input' },
+          data: 'null',
+        },
+      ],
+    }),
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: exampleDataCodec.format,
+      nodes: [
+        { id: 'note-1', type: 'note', position: { x: 0, y: 0 }, size: { width: 160, height: 88 }, data: 'null' },
+        { id: 'step-1', type: 'step', position: { x: 240, y: 0 }, size: { width: 160, height: 88 }, data: 'null' },
+      ],
+      edges: [
+        {
+          id: 'bad-port',
+          type: 'flow',
+          source: { nodeId: 'note-1', portId: 'output' },
+          target: { nodeId: 'step-1', portId: 'input' },
+          data: 'null',
+        },
+      ],
+    }),
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: exampleDataCodec.format,
+      nodes: [
+        { id: 'zero-step', type: 'step', position: { x: 0, y: 0 }, size: { width: 0, height: 0 }, data: 'null' },
+        { id: 'step-2', type: 'step', position: { x: 240, y: 0 }, size: { width: 160, height: 88 }, data: 'null' },
+      ],
+      edges: [
+        {
+          id: 'zero-port',
+          type: 'flow',
+          source: { nodeId: 'zero-step', portId: 'output' },
+          target: { nodeId: 'step-2', portId: 'input' },
           data: 'null',
         },
       ],

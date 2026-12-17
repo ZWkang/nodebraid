@@ -149,6 +149,37 @@ try {
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(searchInput)}).value`), '');
   assert.equal(await evaluate(`document.querySelector('[data-search-status]')`), null);
 
+  // Narrow (<= 96px) and collapsed (0x0) canvas bounds must not throw uncaught RangeErrors on Fit/Zoom/Locate.
+  await evaluate(`(() => {
+    window.__viewportErrors = [];
+    window.addEventListener('error', (event) => window.__viewportErrors.push(String(event.message || event.error)));
+    window.addEventListener('unhandledrejection', (event) => window.__viewportErrors.push(String(event.reason)));
+    const target = document.querySelector('.canvas-target');
+    target.style.width = '80px';
+    target.style.height = '80px';
+  })()`);
+  await browser(['click', '[aria-label="Fit view"]']);
+  await browser(['click', '[aria-label="Zoom in"]']);
+  await browser(['fill', searchInput, 'step']);
+  await wait(`document.querySelector('[data-search-result-node-id="example-discover"]') !== null`);
+  await browser(['click', '[data-search-result-node-id="example-discover"]']);
+  await waitForMetrics({ selection: 'example-discover' });
+  await evaluate(`(() => {
+    const target = document.querySelector('.canvas-target');
+    target.style.width = '0px';
+    target.style.height = '0px';
+  })()`);
+  await browser(['click', '[aria-label="Fit view"]']);
+  await browser(['click', '[aria-label="Zoom in"]']);
+  await browser(['click', '[data-search-result-node-id="example-discover"]']);
+  assert.deepEqual(await evaluate<string[]>(`window.__viewportErrors`), []);
+  assert.equal(await evaluate(`document.querySelector('.error-card') === null`), true);
+  await evaluate(`(() => {
+    const target = document.querySelector('.canvas-target');
+    target.style.width = '';
+    target.style.height = '';
+  })()`);
+
   // Verify Chinese UI copy, canonical fallback matches, and empty state.
   await browser(['open', `${server.url.origin}/basic-svg?lang=zh`]);
   await waitForReady('基础 SVG 画布');

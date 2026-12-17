@@ -5,6 +5,7 @@ import { useKernelView } from '@nodebraid/adapter-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import type { ExampleRuntime } from '../example-runtime/create-example-runtime';
 import { locateNode, searchNodesByTitle } from '../example-runtime/node-search';
+import { hasPositiveTargetSize } from '../example-runtime/viewport';
 
 type Language = 'en' | 'zh';
 
@@ -12,7 +13,8 @@ export function NodeSearch({
   runtime,
   target,
   lang,
-}: Readonly<{ runtime: ExampleRuntime; target: SVGSVGElement; lang: Language }>) {
+  onError,
+}: Readonly<{ runtime: ExampleRuntime; target: SVGSVGElement; lang: Language; onError?: (error: unknown) => void }>) {
   const copy = translations[lang];
   const [query, setQuery] = useState('');
   const view = useKernelView(runtime.kernel);
@@ -45,7 +47,15 @@ export function NodeSearch({
                     type="button"
                     className="node-search-result"
                     data-search-result-node-id={match.id}
-                    onClick={() => locateNode(runtime, target.getBoundingClientRect(), match.id)}
+                    onClick={() => {
+                      const bounds = target.getBoundingClientRect();
+                      if (!hasPositiveTargetSize(bounds)) return;
+                      try {
+                        locateNode(runtime, bounds, match.id);
+                      } catch (error) {
+                        onError?.(error);
+                      }
+                    }}
                   >
                     <span className="node-search-result-title" data-search-result-title="">
                       {match.title}
