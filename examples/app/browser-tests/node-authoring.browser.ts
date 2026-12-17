@@ -263,6 +263,70 @@ try {
   await browser(['wait', '.inline-node-title [role="alert"]']);
   assert.equal(await label(noteId), 'Newer edit');
   await browser(['press', 'Escape']);
+
+  // NodeDataEditor: reverting edits while switching reconciles back to the selected node
+  await browser(['click', nodeSelector(cardId)]);
+  await waitForEditor(cardId);
+  await browser(['fill', '[aria-label="Node label"]', 'Temporary switching edit']);
+  await browser(['click', nodeSelector(initialNode)]);
+  await waitForMetrics({ selection: initialNode });
+  await wait(`document.querySelector('[aria-label="Unsaved node changes"]') !== null`);
+  await waitForEditor(cardId);
+  await browser(['fill', '[aria-label="Node label"]', 'Final card']);
+  await waitForEditor(initialNode);
+  await wait(`document.querySelector('[aria-label="Unsaved node changes"]') === null`);
+
+  // NodeDataEditor: switching selection clears an earlier validation error on clean drafts
+  await browser(['fill', '[aria-label="Tags (JSON array)"]', '[1]']);
+  await browser(['click', '[aria-label="Apply changes"]']);
+  await wait(`document.querySelector('[data-example-edit-error]') !== null`);
+  await browser(['fill', '[aria-label="Tags (JSON array)"]', '[]']);
+  await browser(['click', nodeSelector(cardId)]);
+  await waitForEditor(cardId);
+  await wait(`document.querySelector('[data-example-edit-error]') === null`);
+
+  // NodeDataEditor: reloading a stale draft while switching reconciles back to the selected node
+  await browser(['fill', '[aria-label="Node label"]', 'Stale switching draft']);
+  await scrollCanvas();
+  const cardDragStart = await center(nodeSelector(cardId));
+  await drag(cardDragStart, { x: cardDragStart.x + 20, y: cardDragStart.y + 10 });
+  await wait(`document.querySelector('[data-example-edit-conflict]') !== null`);
+  await browser(['click', nodeSelector(initialNode)]);
+  await waitForMetrics({ selection: initialNode });
+  await wait(`document.querySelector('[aria-label="Unsaved node changes"]') !== null`);
+  await browser(['click', '[aria-label="Reload node"]']);
+  await waitForEditor(initialNode);
+  await wait(`document.querySelector('[data-example-edit-conflict]') === null`);
+  await wait(`document.querySelector('[aria-label="Unsaved node changes"]') === null`);
+
+  // InlineNodeTitle: re-double-clicking a blurred clean node refocuses and selects the input
+  await browser(['dblclick', nodeSelector(initialNode)]);
+  await wait(`document.activeElement?.matches('${inline}') === true`);
+  await evaluate(`document.querySelector('.canvas-target').focus()`);
+  assert.equal(await evaluate(`document.activeElement?.matches('${inline}')`), false);
+  await browser(['dblclick', nodeSelector(initialNode)]);
+  await wait(`document.activeElement?.matches('${inline}') === true`);
+  await dispatchDeleteKey();
+  await wait(`document.querySelector('${inline}')?.value === ''`);
+  await waitForMetrics({ nodes: '5' });
+  await browser(['press', 'Escape']);
+
+  // InlineNodeTitle: tracks moved node coordinates and dismisses clean draft when node is deleted
+  await browser(['dblclick', nodeSelector(noteId)]);
+  await wait(`document.activeElement?.matches('${inline}') === true`);
+  await waitForMetrics({ selection: noteId });
+  const beforeInlinePos = await evaluate<{ left: number; top: number }>(
+    `(() => { const el = document.querySelector('.inline-node-title'); return { left: parseFloat(el.style.left), top: parseFloat(el.style.top) }; })()`,
+  );
+  await evaluate(`document.querySelector('.canvas-target').focus()`);
+  await browser(['press', 'ArrowRight']);
+  await wait(
+    `(() => { const el = document.querySelector('.inline-node-title'); return el !== null && parseFloat(el.style.left) > ${beforeInlinePos.left}; })()`,
+  );
+  await dispatchDeleteKey();
+  await waitForMetrics({ nodes: '4' });
+  await wait(`document.querySelector('.inline-node-title') === null`);
+
   await browser(['screenshot', resolve(evidence, 'after.png')]);
   console.log(`Node authoring workflow passed; evidence: ${evidence}`);
 } catch (error) {
@@ -377,6 +441,21 @@ async function drag(start: { x: number; y: number }, end: { x: number; y: number
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
+}
+
+async function dispatchDeleteKey(): Promise<void> {
+  await send('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Delete',
+    code: 'Delete',
+    windowsVirtualKeyCode: 46,
+  });
+  await send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Delete',
+    code: 'Delete',
+    windowsVirtualKeyCode: 46,
+  });
 }
 
 interface SavedDocument {

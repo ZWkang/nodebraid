@@ -4,7 +4,7 @@ import {
   AlignStartVertical,
   AlignVerticalSpaceBetween,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 import { useSessionSnapshot } from '@nodebraid/adapter-react';
 
@@ -51,6 +51,14 @@ export function SelectionArrange({ runtime, lang, onError }: SelectionArrangePro
   const { selection } = useSessionSnapshot(runtime.session);
   const selectedNodeCount = selection.nodeIds.length;
   const copy = labels[lang];
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   return (
     <>
@@ -66,7 +74,11 @@ export function SelectionArrange({ runtime, lang, onError }: SelectionArrangePro
                   variant="outline"
                   size="icon"
                   disabled={!canArrangeSelection(selectedNodeCount, operation)}
-                  onClick={() => void arrangeSelectedNodes(runtime, operation).catch(onError)}
+                  onClick={() =>
+                    void arrangeSelectedNodes(runtime, operation).catch((error: unknown) => {
+                      if (mounted.current) onError(error);
+                    })
+                  }
                 >
                   {icon}
                 </Button>

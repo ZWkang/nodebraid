@@ -70,16 +70,43 @@ export function materializeNodeDraft(draft: NodeDraft): unknown {
   if (!isNodeDraftDirty(draft)) return draft.expectedNode.data;
   const next = acceptExampleData({ label: draft.label, tags: JSON.parse(draft.tags) });
   const previous = acceptExampleData(draft.expectedNode.data);
+  const previousLabel = previous?.label ?? '';
+  const previousTags = previous?.tags ?? [];
   if (
-    previous !== null &&
     next !== null &&
-    previous.label === next.label &&
-    previous.tags.length === next.tags.length &&
-    previous.tags.every((tag, index) => tag === next.tags[index])
+    previousLabel === next.label &&
+    previousTags.length === next.tags.length &&
+    previousTags.every((tag, index) => tag === next.tags[index])
   ) {
     return draft.expectedNode.data;
   }
   return next;
+}
+
+export interface TitleDraft {
+  readonly expectedNode: CanvasNode;
+  readonly original: string;
+  readonly label: string;
+  readonly openCount: number;
+}
+
+export function createTitleDraft(expectedNode: CanvasNode, openCount = 1): TitleDraft {
+  const original = acceptExampleData(expectedNode.data)?.label ?? expectedNode.type;
+  return { expectedNode, original, label: original, openCount };
+}
+
+export function isTitleDraftDirty(draft: TitleDraft): boolean {
+  return draft.label !== draft.original;
+}
+
+export function reconcileTitleDraft(
+  draft: TitleDraft | undefined,
+  currentNode: CanvasNode | undefined,
+): TitleDraft | undefined {
+  if (!draft || isTitleDraftDirty(draft)) return draft;
+  if (!currentNode) return undefined;
+  if (currentNode === draft.expectedNode) return draft;
+  return createTitleDraft(currentNode, draft.openCount);
 }
 
 export async function applyNodeDraft(

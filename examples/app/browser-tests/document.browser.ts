@@ -430,6 +430,98 @@ try {
   await browser(['reload']);
   await waitForMetrics({ nodes: '3', edges: '1', history: '— / —' });
   assert.equal((await download('refresh-after-explicit-reset')).text, resetDraft);
+
+  // Stale async import and toolbar settlements after Reset example must not corrupt or surface SERVICE_DISPOSED errors
+  await evaluate(`(() => {
+    window.__staleErrors = [];
+    const record = (text) => {
+      if (/SERVICE_DISPOSED|late stale read failure/i.test(text)) window.__staleErrors.push(text);
+    };
+    window.addEventListener('error', (event) => record(String(event.message || event.error)));
+    window.addEventListener('unhandledrejection', (event) => record(String(event.reason)));
+    window.__originalFileText = File.prototype.text;
+    window.__pendingImport = null;
+    File.prototype.text = function () {
+      return new Promise((resolve, reject) => {
+        window.__pendingImport = { resolve, reject };
+      });
+    };
+  })()`);
+  await browser(['upload', '[aria-label="Document file"]', fixturePath]);
+  await evaluate(`new Promise((resolve, reject) => {
+    const deadline = Date.now() + 5000;
+    const poll = () => {
+      const importBtn = document.querySelector('[aria-label="Import document"]');
+      if (window.__pendingImport && importBtn?.disabled) return resolve(true);
+      if (Date.now() > deadline) return reject(new Error('Expected pending import promise'));
+      setTimeout(poll, 20);
+    };
+    poll();
+  })`);
+  await browser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+  await evaluate(`new Promise((resolve, reject) => {
+    const deadline = Date.now() + 5000;
+    const poll = () => {
+      const importBtn = document.querySelector('[aria-label="Import document"]');
+      if (importBtn && !importBtn.disabled) return resolve(true);
+      if (Date.now() > deadline) return reject(new Error('Expected fresh toolbar after reset'));
+      setTimeout(poll, 20);
+    };
+    poll();
+  })`);
+  await evaluate(`(() => {
+    const pending = window.__pendingImport;
+    window.__pendingImport = null;
+    pending.resolve(${JSON.stringify(JSON.stringify(fixture))});
+  })()`);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+  assert.equal(await evaluate(`document.querySelector('.error-card') === null`), true);
+  assert.deepEqual(await evaluate<string[]>(`window.__staleErrors`), []);
+
+  await browser(['upload', '[aria-label="Document file"]', fixturePath]);
+  await evaluate(`new Promise((resolve, reject) => {
+    const deadline = Date.now() + 5000;
+    const poll = () => {
+      const importBtn = document.querySelector('[aria-label="Import document"]');
+      if (window.__pendingImport && importBtn?.disabled) return resolve(true);
+      if (Date.now() > deadline) return reject(new Error('Expected pending import promise for rejection case'));
+      setTimeout(poll, 20);
+    };
+    poll();
+  })`);
+  await browser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+  await evaluate(`new Promise((resolve, reject) => {
+    const deadline = Date.now() + 5000;
+    const poll = () => {
+      const importBtn = document.querySelector('[aria-label="Import document"]');
+      if (importBtn && !importBtn.disabled) return resolve(true);
+      if (Date.now() > deadline) return reject(new Error('Expected fresh toolbar after second reset'));
+      setTimeout(poll, 20);
+    };
+    poll();
+  })`);
+  await evaluate(`(() => {
+    const pending = window.__pendingImport;
+    window.__pendingImport = null;
+    pending.reject(new Error('late stale read failure'));
+  })()`);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(await evaluate(`document.querySelector('.error-card') === null`), true);
+  assert.deepEqual(await evaluate<string[]>(`window.__staleErrors`), []);
+
+  await evaluate(`(() => {
+    File.prototype.text = window.__originalFileText;
+    document.querySelector('[aria-label="Auto layout"]').click();
+    document.querySelector('[aria-label="Reset example"]').click();
+  })()`);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(await evaluate(`document.querySelector('.error-card') === null`), true);
+  assert.deepEqual(await evaluate<string[]>(`window.__staleErrors`), []);
+
   console.log(`Document file workflow passed; evidence: ${evidence}`);
 } catch (error) {
   await browser(['screenshot', resolve(evidence, 'failure.png')]);

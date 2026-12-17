@@ -3,10 +3,13 @@ import { createCanvasKernel, edgeId, nodeId, type CanvasNode } from '@nodebraid/
 
 import {
   createNodeDraft,
+  createTitleDraft,
   isNodeDraftDirty,
+  isTitleDraftDirty,
   materializeNodeDraft,
   projectNodeEditor,
   reconcileNodeDraft,
+  reconcileTitleDraft,
 } from '../src/example-runtime/node-draft';
 
 const source = {
@@ -36,9 +39,41 @@ test('invalid application tag input fails before a Node Command is called', () =
   expect(() => materializeNodeDraft({ ...createNodeDraft(source), tags: '[1]' })).toThrow(TypeError);
 });
 
-test('formatting-only tag changes preserve the original data reference', () => {
+test('formatting-only tag changes preserve the original data reference, including null', () => {
   const draft = createNodeDraft(source);
   expect(materializeNodeDraft({ ...draft, tags: JSON.stringify(JSON.parse(draft.tags), null, 2) })).toBe(source.data);
+  const emptyNode = { ...source, data: null };
+  const emptyDraft = createNodeDraft(emptyNode);
+  expect(materializeNodeDraft({ ...emptyDraft, tags: '[ ]' })).toBeNull();
+  expect(materializeNodeDraft({ ...emptyDraft, tags: '\n[\n]\n' })).toBeNull();
+  expect(materializeNodeDraft({ ...emptyDraft, label: 'Named', tags: '[ ]' })).toEqual({ label: 'Named', tags: [] });
+  expect(materializeNodeDraft({ ...emptyDraft, tags: '["tag"]' })).toEqual({ label: '', tags: ['tag'] });
+});
+
+test('inline title drafts reconcile clean node updates and removals while preserving dirty drafts', () => {
+  const draft = createTitleDraft(source, 2);
+  expect(isTitleDraftDirty(draft)).toBe(false);
+  expect(reconcileTitleDraft(undefined, source)).toBeUndefined();
+  expect(reconcileTitleDraft(draft, source)).toBe(draft);
+  expect(reconcileTitleDraft(draft, undefined)).toBeUndefined();
+
+  const movedAndRenamed = {
+    ...source,
+    position: { x: 40, y: 80 },
+    data: { label: 'Renamed', tags: [] },
+  } as CanvasNode;
+  const reconciled = reconcileTitleDraft(draft, movedAndRenamed);
+  expect(reconciled).toEqual({
+    expectedNode: movedAndRenamed,
+    original: 'Renamed',
+    label: 'Renamed',
+    openCount: 2,
+  });
+
+  const dirty = { ...draft, label: 'Unsaved title' };
+  expect(isTitleDraftDirty(dirty)).toBe(true);
+  expect(reconcileTitleDraft(dirty, movedAndRenamed)).toBe(dirty);
+  expect(reconcileTitleDraft(dirty, undefined)).toBe(dirty);
 });
 
 test('clean drafts follow selection while unsaved input remains bound to its source', () => {
