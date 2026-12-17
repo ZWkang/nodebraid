@@ -16,8 +16,8 @@ export interface VerifyDocumentationResult {
 }
 
 const installCommandPattern = /\b(bun[ \t]+add|npm[ \t]+(?:install|i)|pnpm[ \t]+add|yarn[ \t]+add)\b/g;
-const nodebraidPackageTokenPattern = /^['"]?(@nodebraid\/[a-z0-9._-]+(?:@[^\s'"]+)?)['"]?[.,:;!?]?$/i;
-const englishMissingPrefixPattern = /\]\(<?\/(?:guide|modules|capabilities|status|roadmap)(?:[/#)>\s]|$)/;
+const nodebraidPackageTokenPattern = /^['"]?(@nodebraid\/[a-z0-9._-]+(?:@[^\s'"]+)?)['"]?$/i;
+const englishLocaleRootSectionPattern = /^\/(?:guide|modules|capabilities|status|roadmap)(?:\/|$)/;
 const markdownLinkPattern = /(!?)\[[^\]\n]*\]\(([^)\n]+)\)/g;
 
 export function findUnpublishedPackageCommands(content: string): string[] {
@@ -27,9 +27,11 @@ export function findUnpublishedPackageCommands(content: string): string[] {
     const command = match[1]!;
     const afterStart = (match.index ?? 0) + match[0].length;
     const remainder = normalized.slice(afterStart);
-    const stopIndex = remainder.search(/[\r\n`;|&)\]<]/);
+    const stopIndex = remainder.search(/[\r\n`;|&)\]<]|[,.:;!?](?=\s|$)/);
     const segment = stopIndex === -1 ? remainder : remainder.slice(0, stopIndex);
-    for (const token of segment.trim().split(/\s+/)) {
+    for (const rawToken of segment.trim().split(/\s+/)) {
+      if (rawToken.startsWith('#')) break;
+      const token = rawToken.replace(/[.,:;!?]+$/, '');
       const pkgMatch = nodebraidPackageTokenPattern.exec(token);
       if (pkgMatch) {
         found.push(`${command} ${pkgMatch[1]}`);
@@ -49,6 +51,10 @@ function stripFencedCodeBlocks(content: string): string {
       const marker = match[1]!;
       const char = marker[0]!;
       if (!fence) {
+        if (char === '`' && line.slice(match[0].length).includes('`')) {
+          output.push(line);
+          continue;
+        }
         fence = { char, length: marker.length };
         continue;
       }
@@ -77,7 +83,14 @@ function extractResolvedInternalLinks(pagePath: string, content: string): Set<st
     } else {
       rawTarget = rawTarget.split(/\s+/)[0] ?? '';
     }
-    if (!rawTarget || rawTarget.startsWith('#') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawTarget)) continue;
+    if (
+      !rawTarget ||
+      rawTarget.startsWith('#') ||
+      rawTarget.startsWith('//') ||
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawTarget)
+    ) {
+      continue;
+    }
     const withoutQueryOrHash = rawTarget.split(/[?#]/)[0] ?? '';
     if (!withoutQueryOrHash) continue;
     const resolved = withoutQueryOrHash.startsWith('/')
@@ -92,14 +105,15 @@ function extractResolvedInternalLinks(pagePath: string, content: string): Set<st
 export async function verifyDocumentationContent(
   options: VerifyDocumentationOptions = {},
 ): Promise<VerifyDocumentationResult> {
-  const websiteDir = resolve(options.websiteDir ?? 'website');
-  const packagesDir = resolve(options.packagesDir ?? 'packages');
+  const websiteDir = resolve(options.websiteDir ?? resolve(import.meta.dir, '..'));
+  const packagesDir = resolve(options.packagesDir ?? resolve(import.meta.dir, '../../packages'));
   const catalog = options.catalog ?? capabilityGroups;
   const catalogModules = catalog.flatMap((group) => group.modules);
 
   const unpublishedPackageCommands: string[] = [];
   const missingEnglishLinkPrefixes: string[] = [];
   const pagePaths: string[] = [];
+  const pageLinks = new Map<string, Set<string>>();
   let searchCorpus = '';
 
   for await (const rawPath of new Bun.Glob('**/*.md').scan({ cwd: websiteDir, onlyFiles: true })) {
@@ -110,8 +124,14 @@ export async function verifyDocumentationContent(
     for (const command of findUnpublishedPackageCommands(content)) {
       unpublishedPackageCommands.push(`${path}: ${command}`);
     }
-    if (path.startsWith('en/') && englishMissingPrefixPattern.test(content)) {
-      missingEnglishLinkPrefixes.push(`${path}: English internal link is missing the /en prefix`);
+    const resolvedLinks = extractResolvedInternalLinks(path, content);
+    pageLinks.set(path, resolvedLinks);
+    if (path.startsWith('en/')) {
+      for (const link of resolvedLinks) {
+        if (englishLocaleRootSectionPattern.test(link)) {
+          missingEnglishLinkPrefixes.push(`${path}: English internal link is missing the /en prefix (${link})`);
+        }
+      }
     }
   }
 
@@ -160,23 +180,15 @@ export async function verifyDocumentationContent(
     );
   }
 
-  const capabilitiesIndexFile = Bun.file(resolve(websiteDir, 'capabilities/index.md'));
-  if (!(await capabilitiesIndexFile.exists())) {
+  const capabilityIndexLinks = pageLinks.get('capabilities/index.md');
+  if (!capabilityIndexLinks) {
     throw new Error('Missing capability index page: capabilities/index.md');
   }
-  const englishCapabilitiesIndexFile = Bun.file(resolve(websiteDir, 'en/capabilities/index.md'));
-  if (!(await englishCapabilitiesIndexFile.exists())) {
+  const englishCapabilityIndexLinks = pageLinks.get('en/capabilities/index.md');
+  if (!englishCapabilityIndexLinks) {
     throw new Error('Missing English capability index page: en/capabilities/index.md');
   }
 
-  const capabilityIndexLinks = extractResolvedInternalLinks(
-    'capabilities/index.md',
-    await capabilitiesIndexFile.text(),
-  );
-  const englishCapabilityIndexLinks = extractResolvedInternalLinks(
-    'en/capabilities/index.md',
-    await englishCapabilitiesIndexFile.text(),
-  );
   const missingCapabilityCoverage: string[] = [];
 
   for (const group of catalog) {
@@ -191,16 +203,11 @@ export async function verifyDocumentationContent(
       );
     }
 
-    const capabilityPage = Bun.file(resolve(websiteDir, `capabilities/${group.slug}.md`));
-    if (!(await capabilityPage.exists())) throw new Error(`Missing capability page: ${group.slug}`);
-    const capabilityLinks = extractResolvedInternalLinks(`capabilities/${group.slug}.md`, await capabilityPage.text());
+    const capabilityLinks = pageLinks.get(`capabilities/${group.slug}.md`);
+    if (!capabilityLinks) throw new Error(`Missing capability page: ${group.slug}`);
 
-    const englishCapabilityPage = Bun.file(resolve(websiteDir, `en/capabilities/${group.slug}.md`));
-    if (!(await englishCapabilityPage.exists())) throw new Error(`Missing English capability page: ${group.slug}`);
-    const englishCapabilityLinks = extractResolvedInternalLinks(
-      `en/capabilities/${group.slug}.md`,
-      await englishCapabilityPage.text(),
-    );
+    const englishCapabilityLinks = pageLinks.get(`en/capabilities/${group.slug}.md`);
+    if (!englishCapabilityLinks) throw new Error(`Missing English capability page: ${group.slug}`);
 
     for (const module of group.modules) {
       if (!capabilityLinks.has(`/modules/${module.slug}`)) {

@@ -69,7 +69,7 @@ function createFixtureSite(): { root: string; websiteDir: string; packagesDir: s
   writeFile(
     websiteDir,
     'capabilities/foundations.md',
-    '# Foundations\n\n- [`@nodebraid/core`](../modules/core)\n- [`@nodebraid/diagnostics`](/modules/diagnostics)\n',
+    '# Foundations\n\n```@nodebraid/core``` see [`@nodebraid/core`](../modules/core)\n- [`@nodebraid/diagnostics`](/modules/diagnostics)\n',
   );
   writeFile(
     websiteDir,
@@ -96,7 +96,7 @@ function createFixtureSite(): { root: string; websiteDir: string; packagesDir: s
     writeFile(
       websiteDir,
       `en/modules/${slug}.md`,
-      `# ${slug}\n\n::: warning Package is not publicly released\nUse \`bun install\` from a source checkout.\n:::\n`,
+      `# ${slug}\n\n::: warning Package is not publicly released\nUse \`bun install\` from a source checkout.\n:::\n\n\`\`\`markdown\n[Example only](/guide/quick-start)\n\`\`\`\n\n![diagram](/modules/diagram.png)\n`,
     );
   }
 
@@ -106,6 +106,15 @@ function createFixtureSite(): { root: string; websiteDir: string; packagesDir: s
     packagesDir,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
+}
+
+async function expectRejectionMessage(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error('Expected promise to reject.');
 }
 
 test('verifyDocumentationContent passes on the real repository website and valid fixtures', async () => {
@@ -141,12 +150,17 @@ test('unpublished-package install detection covers all target package managers w
   ]);
   expect(findUnpublishedPackageCommands('yarn add @nodebraid/port-api')).toEqual(['yarn add @nodebraid/port-api']);
   expect(findUnpublishedPackageCommands('bun add \\\n  @nodebraid/core')).toEqual(['bun add @nodebraid/core']);
+  expect(findUnpublishedPackageCommands('Run bun add @nodebraid/core.')).toEqual(['bun add @nodebraid/core']);
 
-  // Source-checkout guidance and unrelated commands must not trigger false positives
+  // Source-checkout guidance, shell comments, and sentence breaks must not trigger false positives
   const safeGuidance = [
     'bun install',
     'Run `bun install` in the checkout, then build `@nodebraid/core`.',
     'Run `npm install` in the checkout, then inspect `@nodebraid/core`.',
+    'Run npm install. Then build @nodebraid/core.',
+    'Run npm install, then inspect @nodebraid/core.',
+    'npm install # install workspace deps for @nodebraid/core',
+    'bun add react # peer dep for @nodebraid/adapter-react',
     "npm install && bun run --filter '@nodebraid/core' build",
     'pnpm install\nimport { createCanvasKernel } from "@nodebraid/core";',
     'yarn install',
@@ -156,31 +170,39 @@ test('unpublished-package install detection covers all target package managers w
 });
 
 test('reports unpublished-package commands and missing /en link prefixes with distinct error messages', async () => {
-  const missingPrefixFixture = createFixtureSite();
-  try {
-    writeFile(
-      missingPrefixFixture.websiteDir,
+  for (const [relativePath, content, expectedLink] of [
+    [
       'en/modules/core.md',
       '# core\n\n::: warning Package is not publicly released\nSee [Foundations](/capabilities/foundations).\n:::\n',
-    );
-    await expect(
-      verifyDocumentationContent({
-        websiteDir: missingPrefixFixture.websiteDir,
-        packagesDir: missingPrefixFixture.packagesDir,
-        catalog: fixtureCatalog,
-      }),
-    ).rejects.toThrow(
-      /English documentation contains internal links missing the \/en prefix:[\s\S]*en\/modules\/core\.md/,
-    );
-    await expect(
-      verifyDocumentationContent({
-        websiteDir: missingPrefixFixture.websiteDir,
-        packagesDir: missingPrefixFixture.packagesDir,
-        catalog: fixtureCatalog,
-      }),
-    ).rejects.not.toThrow(/unpublished-package/);
-  } finally {
-    missingPrefixFixture.cleanup();
+      '/capabilities/foundations',
+    ],
+    [
+      'en/modules/core.md',
+      '# core\n\n::: warning Package is not publicly released\nSee [Status](/status.md) and [Roadmap](/roadmap?tab=1).\n:::\n',
+      '/status',
+    ],
+    [
+      'en/capabilities/foundations.md',
+      '# Foundations\n\n- [`@nodebraid/core`](/en/modules/core)\n- [`@nodebraid/diagnostics`](../modules/diagnostics)\n- [Chinese Core](../../modules/core)\n',
+      '/modules/core',
+    ],
+  ] as const) {
+    const missingPrefixFixture = createFixtureSite();
+    try {
+      writeFile(missingPrefixFixture.websiteDir, relativePath, content);
+      const message = await expectRejectionMessage(
+        verifyDocumentationContent({
+          websiteDir: missingPrefixFixture.websiteDir,
+          packagesDir: missingPrefixFixture.packagesDir,
+          catalog: fixtureCatalog,
+        }),
+      );
+      expect(message).toContain('English documentation contains internal links missing the /en prefix:');
+      expect(message).toContain(`${relativePath}: English internal link is missing the /en prefix (${expectedLink})`);
+      expect(message).not.toContain('unpublished-package');
+    } finally {
+      missingPrefixFixture.cleanup();
+    }
   }
 
   for (const command of [
@@ -197,13 +219,16 @@ test('reports unpublished-package commands and missing /en link prefixes with di
         'modules/core.md',
         `# core\n\n::: warning Package 尚未公开发布\n\`\`\`bash\n${command}\n\`\`\`\n:::\n`,
       );
-      await expect(
+      const message = await expectRejectionMessage(
         verifyDocumentationContent({
           websiteDir: commandFixture.websiteDir,
           packagesDir: commandFixture.packagesDir,
           catalog: fixtureCatalog,
         }),
-      ).rejects.toThrow(/Documentation contains unsafe unpublished-package install commands:/);
+      );
+      expect(message).toContain('Documentation contains unsafe unpublished-package install commands:');
+      expect(message).toContain(`modules/core.md: ${command}`);
+      expect(message).not.toContain('/en prefix');
     } finally {
       commandFixture.cleanup();
     }
@@ -272,7 +297,7 @@ test('rejects capability index or capability group pages that omit catalog group
     writeFile(
       missingEnModule.websiteDir,
       'en/capabilities/interaction.md',
-      '# Interaction\n\n![@nodebraid/port-api](/en/modules/port-api)\n[External](https://example.com/en/modules/port-api)\n',
+      '# Interaction\n\n![@nodebraid/port-api](/en/modules/port-api)\n[External](https://example.com/en/modules/port-api)\n[ProtocolRelative](//en/modules/port-api)\n',
     );
     await expect(
       verifyDocumentationContent({
