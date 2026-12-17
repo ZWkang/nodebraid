@@ -52,7 +52,7 @@
     "typecheck:self": "tsgo --noEmit -p tsconfig.json"
   },
   "peerDependencies": {
-    "react": ">=19.0.0 <20.0.0"
+    "react": ">=18.0.0 <20.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.18",
