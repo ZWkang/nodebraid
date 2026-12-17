@@ -1,6 +1,6 @@
 ---
 title: '@nodebraid/interaction-api'
-description: Pure backend-neutral Interaction Projection value contracts.
+description: Pure backend-neutral Interaction Projection and connection-feedback value contracts.
 ---
 
 # `@nodebraid/interaction-api`
@@ -11,17 +11,19 @@ This name identifies the current source module boundary; it does not mean the pa
 
 ## The problem it solves
 
-Transient Drag and Pan Preview must reach a Renderer without placing Runtime state machines, DOM Events, or backend objects in the Renderer API. This package owns only immutable NodeBraid Projection values, giving Interaction behavior and Renderer Providers a stable value seam.
+Transient Drag, Pan, box selection, connection/reconnection previews, and custom tool path overlays must reach a Renderer, and connection feedback needs stable read-only snapshots, without placing Runtime state machines, DOM Events, or backend objects in the Renderer API. This package owns only immutable NodeBraid Projection and connection-feedback values, giving Interaction behavior and Renderer Providers a stable value seam.
 
 ## What it provides
 
-- `InteractionProjection`: the `node-drag | viewport-pan | box-selection | connection-preview` discriminated union;
-- `NodeDragInteractionProjection`: canonical Node IDs, base positions, and absolute candidate positions;
+- `InteractionProjection`: a 6-variant discriminated union of `node-drag | viewport-pan | connection-preview | edge-reconnection | box-selection | transient-overlay`;
+- `NodeDragInteractionProjection` and `NodeDragProjectionNode`: canonical Node IDs, base positions, and absolute candidate positions;
 - `ViewportPanInteractionProjection`: a base Viewport and absolute candidate Viewport;
-- `NodeDragProjectionNode`: local evidence and a candidate position for one dragged Node.
-- `WorldRect` and `BoxSelectionInteractionProjection`: a direction-independent world-space selection rectangle (`WorldRect` is re-exported in place from `@nodebraid/session-api`);
-- `createWorldRect`: re-exported in place from `@nodebraid/session-api` to construct a frozen direction-independent World Rect from two World Points, preserving horizontal or vertical zero-area semantics;
-- `ConnectionAnchorIdentity` and `ConnectionPreviewInteractionProjection`: backend-neutral node-level connection preview values.
+- `WorldRect`, `createWorldRect`, and `BoxSelectionInteractionProjection`: a direction-independent world-space selection rectangle (`WorldRect` and `createWorldRect` are re-exported in place from `@nodebraid/session-api`, preserving horizontal or vertical zero-area semantics);
+- `ConnectionAnchorRole` (`'source' | 'target'`) and `ConnectionAnchorIdentity` (extending `ConnectionTargetReference` from `@nodebraid/port-api` with `role`);
+- `ConnectionPreviewInteractionProjection` (`type: 'connection-preview'`) and `ConnectionPreviewTarget` (`none | valid | invalid`, with optional `ConnectionFeedbackReason` on `invalid`);
+- `EdgeReconnectionInteractionProjection` (`type: 'edge-reconnection'`): carries `edgeId`, moving `endpoint`, `fixedAnchor`, `pointerWorldPoint`, and candidate `target`;
+- `TransientPathOverlayProjection` (`type: 'transient-overlay'`) and `TransientOverlayPath` (`{ points, closed?, kind }`): lets custom tools (such as lasso selection) express controlled semantic path overlays without leaking generic drawing instructions (ADR-0097);
+- `ConnectionFeedbackReason` (`{ origin: 'structure' | 'rule'; code; message }`), `ConnectionFeedbackTarget`, and `ConnectionFeedbackSnapshot` (`idle | preview | rejected`, with optional `edgeId` and `endpoint` during reconnection).
 
 ```ts
 import type { InteractionProjection } from '@nodebraid/interaction-api';
@@ -35,10 +37,10 @@ const preview: InteractionProjection = {
 
 ## Dependencies and boundaries
 
-The package depends only on Node identity and Point from `@nodebraid/kernel` and Viewport from `@nodebraid/session-api`. It does not depend on Renderer, Runtime, the Plugin Host, DOM, a concrete Provider, or `@nodebraid/core`. It also does not own Active Gestures, Commands, Selection, or lifecycle.
+The package depends only on `EdgeId`, `NodeId`, and `Point` from `@nodebraid/kernel`, `ConnectionTargetReference` from `@nodebraid/port-api`, and `Viewport`, `WorldRect`, and `createWorldRect` from `@nodebraid/session-api`. It does not depend on Renderer, Runtime, the Plugin Host, DOM, a concrete Provider, or `@nodebraid/core`. It also does not own Active Gestures, Commands, Selection, grid-snap state, Tool Host switching, or lifecycle.
 
 `@nodebraid/renderer-api` consumes these values as a Provider update contract, `@nodebraid/plugin-interaction` creates them, and `@nodebraid/plugin-renderer` mediates the single writer.
 
 ## Limits and verification
 
-The current contract includes Node Drag, Viewport Pan, Box Selection, and Connection Preview identities with optional `portId`. It owns no Port Runtime registration, hover, lasso, snapping, Tool Registry, or backend handle. `@nodebraid/port-api` and `@nodebraid/plugin-port` own Port values and Runtime registration; type and declaration checks reject Renderer, DOM, and concrete Provider leakage.
+The current contract covers Node Drag, Viewport Pan, Box Selection, Connection Preview and Edge Reconnection with optional `portId`, controlled `TransientPathOverlayProjection`, and `ConnectionFeedbackSnapshot`. As a pure value contract it owns no Port Runtime registration, grid-snap policy, Interaction Tool Host registration/switching, hover, or backend handles — those Runtime responsibilities belong to `@nodebraid/plugin-port` and `@nodebraid/plugin-interaction`. Type and declaration checks reject Renderer, DOM, and concrete Provider leakage.
