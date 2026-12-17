@@ -5,7 +5,7 @@
 Backend-neutral Basic Canvas Composition for NodeBraid. Applications explicitly
 create a Plugin Host, select a Renderer Factory, and install the returned Plugin
 with Provider-specific configuration. Optional `BasicCanvasPluginOptions` pass
-through `interaction` and `history` configuration. The Composition owns Kernel,
+through `interaction`, `history`, and `session` configuration. The Composition owns Kernel,
 Port, Command, Node Editing, Session, Renderer, Interaction, and History through
 one lifecycle.
 

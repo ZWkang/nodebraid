@@ -398,8 +398,14 @@ function createSnapshotSources(): SnapshotSources {
       return () => sessionListeners.delete(listener);
     },
     setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
     clearSelection() {},
     setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
   } satisfies SessionService;
   const history = {
     getSnapshot: () => historySnapshot,
