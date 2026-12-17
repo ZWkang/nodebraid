@@ -131,6 +131,22 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         slug: 'plugin-session',
         summary: { zh: 'Session Runtime Plugin。', en: 'The Session Runtime Plugin.' },
       },
+      {
+        name: '@nodebraid/validation-api',
+        slug: 'validation-api',
+        summary: {
+          zh: '渲染器无关的图级校验问题与 Snapshot 值契约。',
+          en: 'Renderer-independent graph validation issue and Snapshot value contracts.',
+        },
+      },
+      {
+        name: '@nodebraid/plugin-validation',
+        slug: 'plugin-validation',
+        summary: {
+          zh: 'Activation-scoped 增量图级校验 Runtime Plugin。',
+          en: 'The activation-scoped incremental graph validation Runtime Plugin.',
+        },
+      },
     ],
   },
   {

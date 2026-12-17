@@ -15,6 +15,7 @@ import {
   createRendererPlugin,
   createPluginHost,
   createPortContributionPlugin,
+  createValidationRulePlugin,
   defineCommand,
   definePlugin,
   defineService,
@@ -22,6 +23,9 @@ import {
   diagnosticEvents,
   duplicateSelectionCommand,
   edgeId,
+  getEdgeValidationIssues,
+  getNodeValidationIssues,
+  hasValidationErrors,
   historyPlugin,
   historyService,
   interactionDiagnosticEvents,
@@ -36,6 +40,10 @@ import {
   sessionPlugin,
   sessionService,
   rendererService,
+  ValidationError,
+  validationDiagnosticEvents,
+  validationPlugin,
+  validationService,
   type CommandService,
   redoCommand,
   undoCommand,
@@ -44,9 +52,35 @@ import {
   type InteractionProjection,
   type SessionService,
   type PortDefinition,
+  type ValidationSnapshot,
 } from '../src';
 
 describe('@nodebraid/core', () => {
+  test('publishes Validation values, query helpers, and Runtime rule seams', () => {
+    const emptySnapshot: ValidationSnapshot = {
+      documentRevision: 0,
+      portGeneration: 0,
+      ruleGeneration: 0,
+      valid: true,
+      errorCount: 0,
+      warningCount: 0,
+      infoCount: 0,
+      failedRuleIds: [],
+      issues: [],
+      graphIssues: [],
+      nodes: [],
+      edges: [],
+    };
+    expect(hasValidationErrors(emptySnapshot)).toBeFalse();
+    expect(getNodeValidationIssues(emptySnapshot, nodeId('n'))).toEqual([]);
+    expect(getEdgeValidationIssues(emptySnapshot, edgeId('e'))).toEqual([]);
+    expect(validationPlugin).toBeDefined();
+    expect(validationService).toBeDefined();
+    expect(typeof createValidationRulePlugin).toBe('function');
+    expect(new ValidationError('RULE_ALREADY_REGISTERED', 'Duplicate rule.')).toBeInstanceOf(NodeBraidError);
+    expect(validationDiagnosticEvents.ruleFault).toBe('nodebraid.plugin.validation.rule.fault');
+  });
+
   test('publishes Port values and Runtime contribution seams', () => {
     const definition: PortDefinition = { id: 'output', role: 'source' };
     void definition; // The exported value type is checked by typecheck.

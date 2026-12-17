@@ -36,6 +36,22 @@ _Avoid_: Port Entity Writer, Renderer Registration, Tool Contribution
 Port Capability 针对一个已提交 Canvas Snapshot 解析出的不可变、规范排序 Port 定义集合；它与 Document revision 和当前贡献 generation 对齐，但不属于 Document。
 _Avoid_: Port Document, Serialized Ports, Renderer Scene
 
+**Validation Rule**:
+由领域 Plugin 在其 Activation 内注册的具名同步校验规则，按 `node`、`edge` 或 `graph` 作用域评估已提交图与对齐的 Port 定义，不修改 Document 或阻塞事务提交。
+_Avoid_: Transaction Guard, Async Validator, Connection Rule
+
+**Validation Issue**:
+由一条健康 Validation Rule 产生的不可变诊断条目，携带 `ruleId`、稳定 `code`、`severity`、可读 `message` 与指向整图、Node（可选 `portId`）或 Edge 的 `target`。
+_Avoid_: Graph Issue, Kernel Error, Diagnostic Event
+
+**Validation Snapshot**:
+Validation Capability 针对已提交 Document revision、当前 `portGeneration` 与 `ruleGeneration` 聚合出的不可变、规范排序且引用稳定的只读校验投影，包含 `valid`、分级计数、`failedRuleIds` 与按整图、Node、Edge 索引的问题集合；它不属于 Document。
+_Avoid_: Validation Store, Error Bag, Serialized Diagnostics
+
+**Validation Service**:
+一次 Activation 内提供 Validation Rule 注册、稳定 `ValidationSnapshot` 读取与变更订阅的窄 Runtime Service，按规则隔离异常并通过宿主 Diagnostics 上报故障。
+_Avoid_: Global Validator, Rule Engine Registry, Renderer Overlay
+
 **Transaction**:
 对 Document 的一次同步、原子更新尝试；只有最终图满足 Kernel 结构不变量时才会提交。
 _Avoid_: Async Transaction, Mutation Session, Direct Write

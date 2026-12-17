@@ -66,11 +66,13 @@
     "@nodebraid/plugin-renderer": "workspace:*",
     "@nodebraid/plugin-session": "workspace:*",
     "@nodebraid/plugin-layout": "workspace:*",
+    "@nodebraid/plugin-validation": "workspace:*",
     "@nodebraid/preset-basic": "workspace:*",
     "@nodebraid/port-api": "workspace:*",
     "@nodebraid/renderer-api": "workspace:*",
     "@nodebraid/runtime-cordis": "workspace:*",
     "@nodebraid/session-api": "workspace:*",
+    "@nodebraid/validation-api": "workspace:*",
     "@nodebraid/document": "workspace:*",
     "@nodebraid/plugin-node-editing": "workspace:*"
   }

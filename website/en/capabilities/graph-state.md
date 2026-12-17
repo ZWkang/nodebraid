@@ -32,13 +32,15 @@ The pure [Document](/en/modules/document) module provides versioned complete gra
 
 ## What it provides
 
-| Module                                                    | Role                   | Key capabilities                                                                                   |
-| --------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------- |
-| [`@nodebraid/document`](/en/modules/document)             | Complete graph text    | Explicit application Data Codec, version and complete-graph validation, file round trip            |
-| [`@nodebraid/kernel`](/en/modules/kernel)                 | Pure graph Kernel      | Document, synchronous Transaction, revision-bound Canvas View, Canvas Query, reversible Change Set |
-| [`@nodebraid/plugin-kernel`](/en/modules/plugin-kernel)   | Kernel Runtime adapter | A fresh Kernel per Activation, narrow `KernelService`, ordered Canvas Commit observation           |
-| [`@nodebraid/session-api`](/en/modules/session-api)       | Session value contract | Renderer-independent `SelectionSnapshot`, `Viewport`, and `SessionSnapshot`                        |
-| [`@nodebraid/plugin-session`](/en/modules/plugin-session) | Session Runtime Plugin | Selection/Viewport mutation, subscriptions, and coordination between Selection and the Kernel View |
+| Module                                                          | Role                      | Key capabilities                                                                                   |
+| --------------------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------- |
+| [`@nodebraid/document`](/en/modules/document)                   | Complete graph text       | Explicit application Data Codec, version and complete-graph validation, file round trip            |
+| [`@nodebraid/kernel`](/en/modules/kernel)                       | Pure graph Kernel         | Document, synchronous Transaction, revision-bound Canvas View, Canvas Query, reversible Change Set |
+| [`@nodebraid/plugin-kernel`](/en/modules/plugin-kernel)         | Kernel Runtime adapter    | A fresh Kernel per Activation, narrow `KernelService`, ordered Canvas Commit observation           |
+| [`@nodebraid/session-api`](/en/modules/session-api)             | Session value contract    | Renderer-independent `SelectionSnapshot`, `Viewport`, and `SessionSnapshot`                        |
+| [`@nodebraid/plugin-session`](/en/modules/plugin-session)       | Session Runtime Plugin    | Selection/Viewport mutation, subscriptions, and coordination between Selection and the Kernel View |
+| [`@nodebraid/validation-api`](/en/modules/validation-api)       | Validation value contract | Renderer-independent `ValidationIssue`, `ValidationSnapshot`, and pure query helpers               |
+| [`@nodebraid/plugin-validation`](/en/modules/plugin-validation) | Validation Runtime Plugin | Activation-scoped incremental `node` / `edge` / `graph` validation with per-rule fault isolation   |
 
 These modules let consumers choose a layer. Pure algorithmic code can use only the Kernel; a Renderer Provider can depend only on the Session value contract; a Canvas Runtime can install both Runtime Plugins for complete Document and Session lifecycles.
 
