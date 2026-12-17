@@ -401,6 +401,10 @@ _Avoid_: Node Factory, Direct UI Write
 仅在目标仍与编辑起点的精确 Node 值相同时，原子替换其不透明 data 的强类型 Command。
 _Avoid_: Node Patch, Field Merge, Global Revision Lock
 
+**Update Edge Data Command**:
+仅在目标仍与编辑起点的精确 Edge 值相同时，原子替换其不透明 data 并保留其余字段的强类型 Command；`Object.is` 净零返回 `null`，不改变 Selection。
+_Avoid_: Edge Patch, Field Merge, Global Revision Lock
+
 **Node Placement**:
 一次由应用开始、在有效画布落点创建并选中 Node，或显式取消、失败结束的交互请求。
 _Avoid_: Tool Registry, Node Draft, Drop Import

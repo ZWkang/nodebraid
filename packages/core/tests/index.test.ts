@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   NodeBraidError,
+  NodeEditingError,
   KernelError,
   RendererError,
   commandPlugin,
@@ -12,6 +13,7 @@ import {
   createCanvasKernel,
   createDuplicateSelectionPlugin,
   createDuplicateSelectionShortcutPlugin,
+  createNodeCommand,
   createRendererPlugin,
   createPluginHost,
   createPortContributionPlugin,
@@ -28,6 +30,7 @@ import {
   interactionPlugin,
   kernelPlugin,
   kernelService,
+  nodeEditingPlugin,
   nodeId,
   moveNodesCommand,
   portPlugin,
@@ -39,11 +42,15 @@ import {
   type CommandService,
   redoCommand,
   undoCommand,
+  updateEdgeDataCommand,
+  updateNodeDataCommand,
   type KernelService,
   type PluginInstallation,
   type InteractionProjection,
   type SessionService,
   type PortDefinition,
+  type UpdateEdgeDataInput,
+  type UpdateEdgeDataResult,
 } from '../src';
 
 describe('@nodebraid/core', () => {
@@ -283,5 +290,28 @@ describe('@nodebraid/core', () => {
     expect(historyService).toBeDefined();
     expect(undoCommand.id).toBe('history.undo');
     expect(redoCommand.id).toBe('history.redo');
+  });
+
+  test('publishes Node and Edge data editing seams through the public facade', () => {
+    const input: UpdateEdgeDataInput = {
+      expectedEdge: {
+        id: edgeId('edge-1'),
+        type: 'flow',
+        source: { nodeId: nodeId('a') },
+        target: { nodeId: nodeId('b') },
+        data: null,
+      },
+      data: { label: 'next' },
+    };
+    const result: UpdateEdgeDataResult = null;
+    void input;
+    void result; // The exported value types are checked by typecheck.
+    const error = new NodeEditingError('STALE_EDGE', 'Edge is stale.', { edgeId: 'edge-1' });
+    expect(error).toBeInstanceOf(NodeBraidError);
+    expect(error.code).toBe('STALE_EDGE');
+    expect(nodeEditingPlugin).toBeDefined();
+    expect(createNodeCommand.id).toBe('node.create');
+    expect(updateNodeDataCommand.id).toBe('node.data.update');
+    expect(updateEdgeDataCommand.id).toBe('edge.data.update');
   });
 });

@@ -99,6 +99,7 @@ assert.equal(corePackage.diagnosticEvents.sinkFault, 'nodebraid.diagnostics.sink
 assert.ok(corePackage.nodeEditingPlugin);
 assert.equal(corePackage.createNodeCommand.id, 'node.create');
 assert.equal(corePackage.updateNodeDataCommand.id, 'node.data.update');
+assert.equal(corePackage.updateEdgeDataCommand.id, 'edge.data.update');
 assert.ok(corePackage.kernelPlugin);
 assert.ok(corePackage.kernelService);
 assert.ok(corePackage.portPlugin);
