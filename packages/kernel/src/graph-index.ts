@@ -1,6 +1,6 @@
 import type { CanvasEdge, CanvasNode, CanvasQuery } from './contracts';
 import type { EdgeId, NodeId } from './identifiers';
-import { KernelError } from './kernel-error';
+import { throwEntityNotFound } from './kernel-error';
 import { compareIds } from './ordering';
 
 /** Mutable relation indexes for one committed graph or one private Transaction Draft. */
@@ -75,7 +75,7 @@ export function createCanvasQuery(
 ): CanvasQuery {
   const requireNode = (id: NodeId): void => {
     if (!nodes.has(id)) {
-      throw new KernelError('ENTITY_NOT_FOUND', `Node "${id}" does not exist.`, Object.freeze({ entity: 'node', id }));
+      throwEntityNotFound('node', id);
     }
   };
   return Object.freeze({

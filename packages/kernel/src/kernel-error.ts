@@ -26,3 +26,19 @@ export class KernelError extends NodeBraidError<'kernel', KernelErrorCode> {
     super('kernel', code, message, { details, cause: options?.cause });
   }
 }
+
+export function describeValueType(value: unknown): string {
+  return value === null ? 'null' : typeof value;
+}
+
+export function throwEntityNotFound(entity: 'node' | 'edge', id: unknown): never {
+  const label = entity === 'node' ? 'Node' : 'Edge';
+  if (typeof id !== 'string') {
+    throw new KernelError(
+      'ENTITY_NOT_FOUND',
+      `${label} does not exist.`,
+      Object.freeze({ entity, receivedType: describeValueType(id) }),
+    );
+  }
+  throw new KernelError('ENTITY_NOT_FOUND', `${label} "${id}" does not exist.`, Object.freeze({ entity, id }));
+}
