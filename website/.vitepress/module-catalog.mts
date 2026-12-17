@@ -267,6 +267,14 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
     },
     modules: [
       {
+        name: '@nodebraid/edge-routing',
+        slug: 'edge-routing',
+        summary: {
+          zh: '零依赖、渲染器无关的确定性自动边路由与命中距离几何引擎。',
+          en: 'Zero-dependency, renderer-agnostic deterministic edge routing and hit-distance geometry.',
+        },
+      },
+      {
         name: '@nodebraid/renderer-api',
         slug: 'renderer-api',
         summary: { zh: 'Renderer Provider contract。', en: 'The Renderer Provider contract.' },

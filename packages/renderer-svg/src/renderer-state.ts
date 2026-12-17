@@ -304,8 +304,17 @@ function captureCanvasEdgeBody(value: Record<string, unknown>, id: EdgeId, onInv
   if (typeof type !== 'string' || !Object.hasOwn(value, 'data')) onInvalid();
   const source = captureEndpointValue(value.source, onInvalid);
   const target = captureEndpointValue(value.target, onInvalid);
+  const rawWaypoints = value.waypoints;
+  let waypoints: readonly Point[] | undefined;
+  if (rawWaypoints !== undefined) {
+    if (!Array.isArray(rawWaypoints)) onInvalid();
+    const captured = captureIndexedArray(rawWaypoints, (point) => capturePointValue(point, onInvalid), onInvalid);
+    if (captured.length > 0) {
+      waypoints = Object.freeze(captured);
+    }
+  }
   const data = value.data;
-  return { id, type, source, target, data };
+  return { id, type, source, target, ...(waypoints === undefined ? {} : { waypoints }), data };
 }
 
 function capturePointValue(value: unknown, onInvalid: () => never): Point {

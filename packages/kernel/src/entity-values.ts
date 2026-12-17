@@ -20,12 +20,17 @@ export function freezeCanvasNode(node: CanvasNode, id: NodeId): CanvasNode {
 }
 
 export function freezeCanvasEdge(edge: CanvasEdge, id: EdgeId): CanvasEdge {
-  // Endpoints are Kernel-owned values; edge.data remains opaque just like node.data.
+  // Endpoints and waypoints are Kernel-owned values; edge.data remains opaque just like node.data.
+  const type = edge.type;
+  const source = freezeEdgeEndpoint(edge.source);
+  const target = freezeEdgeEndpoint(edge.target);
+  const waypoints = freezeEdgeWaypoints(edge.waypoints);
   return Object.freeze({
     id,
-    type: edge.type,
-    source: freezeEdgeEndpoint(edge.source),
-    target: freezeEdgeEndpoint(edge.target),
+    type,
+    source,
+    target,
+    ...(waypoints === undefined ? {} : { waypoints }),
     data: edge.data,
   });
 }
@@ -56,6 +61,7 @@ export function canvasEdgesEqual(left: CanvasEdge | null, right: CanvasEdge | nu
     left.source.portId === right.source.portId &&
     left.target.nodeId === right.target.nodeId &&
     left.target.portId === right.target.portId &&
+    edgeWaypointsEqual(left.waypoints, right.waypoints) &&
     Object.is(left.data, right.data)
   );
 }
@@ -97,11 +103,19 @@ export function captureCanvasEdgeValue(value: unknown): CanvasEdge | undefined {
   if (!source) return undefined;
   const target = captureEndpointValue(value.target);
   if (!target || id.length === 0) return undefined;
+  const receivedWaypoints = value.waypoints;
+  let waypoints: readonly Point[] | undefined;
+  if (receivedWaypoints !== undefined) {
+    waypoints = captureWaypointsValue(receivedWaypoints);
+    if (waypoints === undefined) return undefined;
+    if (waypoints.length === 0) waypoints = undefined;
+  }
   return Object.freeze({
     id: edgeId(id),
     type,
     source,
     target,
+    ...(waypoints === undefined ? {} : { waypoints }),
     get data() {
       return value.data;
     },
@@ -119,6 +133,47 @@ function freezeEdgeEndpoint(endpoint: EdgeEndpoint): EdgeEndpoint {
     nodeId,
     ...(portId === undefined ? {} : { portId }),
   });
+}
+
+function freezeEdgeWaypoints(waypoints: readonly Point[] | undefined): readonly Point[] | undefined {
+  if (waypoints === undefined) return undefined;
+  if (!Array.isArray(waypoints)) {
+    const invalid = typeof waypoints === 'number' ? undefined : waypoints;
+    return Object.freeze([Object.freeze({ x: invalid as unknown as number, y: invalid as unknown as number })]);
+  }
+  const length = waypoints.length;
+  const copied: Point[] = [];
+  for (const index of Array.prototype.keys.call({ length })) {
+    const point: unknown = waypoints[index];
+    if (isRecord(point)) {
+      copied.push(Object.freeze({ x: point.x as number, y: point.y as number }));
+    } else {
+      const invalid = typeof point === 'number' ? undefined : point;
+      copied.push(Object.freeze({ x: invalid as unknown as number, y: invalid as unknown as number }));
+    }
+  }
+  return copied.length === 0 ? undefined : Object.freeze(copied);
+}
+
+function edgeWaypointsEqual(left: readonly Point[] | undefined, right: readonly Point[] | undefined): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index]!.x !== right[index]!.x || left[index]!.y !== right[index]!.y) return false;
+  }
+  return true;
+}
+
+function captureWaypointsValue(value: unknown): readonly Point[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const length = value.length;
+  const captured: Point[] = [];
+  for (const index of Array.prototype.keys.call({ length })) {
+    const point = capturePointValue(value[index]);
+    if (!point) return undefined;
+    captured.push(point);
+  }
+  return Object.freeze(captured);
 }
 
 function capturePointValue(value: unknown): Point | undefined {

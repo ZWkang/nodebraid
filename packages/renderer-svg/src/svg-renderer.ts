@@ -50,6 +50,7 @@ import {
   showsEdgeEndpoints,
   syncConnectionTargets,
   syncEdgeEndpoints,
+  translateEdgeForDrag,
 } from './svg-projection';
 import { acceptInteractionProjection, isInteractionCompatibleWithDocument } from './interaction-projection';
 import { SvgRendererError } from './svg-renderer-error';
@@ -795,14 +796,14 @@ function isInputDisposition(value: unknown): value is InputDisposition {
 
 function createEffectiveSnapshot(baseline: CanvasSnapshot, interaction: InteractionProjection | null): CanvasSnapshot {
   if (interaction?.type !== 'node-drag') return baseline;
-  const candidates = new Map(interaction.nodes.map((candidate) => [candidate.nodeId, candidate.position]));
+  const candidates = new Map(interaction.nodes.map((candidate) => [candidate.nodeId, candidate]));
   return {
     revision: baseline.revision,
     nodes: baseline.nodes.map((node) => {
-      const position = candidates.get(node.id);
-      return position ? { ...node, position } : node;
+      const candidate = candidates.get(node.id);
+      return candidate ? { ...node, position: candidate.position } : node;
     }),
-    edges: baseline.edges,
+    edges: baseline.edges.map((edge) => translateEdgeForDrag(edge, candidates)),
   };
 }
 

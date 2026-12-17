@@ -74,7 +74,12 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
     const previewPath = edgeConfig.previewPath;
     if (typeof resolve !== 'function')
       throw new SvgRendererError('INVALID_CONFIG', 'edges.resolve must be synchronous.', { field: 'edges.resolve' });
-    if (previewPath !== 'orthogonal' && previewPath !== 'bezier') {
+    if (
+      previewPath !== 'straight' &&
+      previewPath !== 'orthogonal' &&
+      previewPath !== 'bezier' &&
+      previewPath !== 'orthogonal-avoid'
+    ) {
       throw new SvgRendererError('INVALID_CONFIG', 'edges.previewPath must select a supported path.', {
         field: 'edges.previewPath',
       });

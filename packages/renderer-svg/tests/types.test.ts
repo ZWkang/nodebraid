@@ -85,15 +85,16 @@ test('publishes synchronous application-owned SVG Node content without exposing 
 
 test('publishes synchronous Edge presentation with an explicit independent preview path', () => {
   const verifyTypes = (target: SVGSVGElement, config: SvgEdgeConfig) => {
-    const path: SvgEdgePath = 'orthogonal';
+    const supportedPaths: readonly SvgEdgePath[] = ['straight', 'orthogonal', 'bezier', 'orthogonal-avoid'];
+    const path: SvgEdgePath = supportedPaths[1]!;
     const presentation: SvgEdgePresentation = { path, label: '' };
-    createSvgRenderer({ target, edges: { previewPath: 'bezier', resolve: () => presentation } });
+    createSvgRenderer({ target, edges: { previewPath: 'orthogonal-avoid', resolve: () => presentation } });
     // @ts-expect-error A preview has no Edge, so its path must be configured explicitly.
     const missingPreview: SvgEdgeConfig = { resolve: () => presentation };
     // @ts-expect-error Presentation resolution must finish synchronously.
     const asynchronous: SvgEdgeConfig['resolve'] = async () => presentation;
     // @ts-expect-error Only the supported path forms belong to the new presentation contract.
-    const unsupportedPath: SvgEdgePath = 'straight';
+    const unsupportedPath: SvgEdgePath = 'curved';
     // @ts-expect-error Labels are plain text, not elements or application components.
     const elementLabel: SvgEdgePresentation = { path, label: target };
     // @ts-expect-error Provider configuration is immutable.

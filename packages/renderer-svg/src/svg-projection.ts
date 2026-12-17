@@ -1,3 +1,4 @@
+import { formatEdgeRouteSvgPath, type EdgeRouteBounds, type EdgeRouteObstacle } from '@nodebraid/edge-routing';
 import type {
   BoxSelectionInteractionProjection,
   ConnectionPreviewInteractionProjection,
@@ -14,7 +15,13 @@ import type { SessionSnapshot } from '@nodebraid/session-api';
 import { validateSessionSnapshot, type CapturedCanvasCommit } from './renderer-state';
 import { getNodePortGeometries, resolveConnectionAnchorPoint, resolveEdgeEndpointPoint } from './port-geometry';
 import type { NodeContentBuilder } from './node-content';
-import { createEdgeGeometry, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
+import {
+  createDefaultEdgeRoute,
+  createEdgeGeometry,
+  isDefaultRoutedEdge,
+  resolveEdgeEndpointHandles,
+  type EdgeGeometries,
+} from './edge-geometry';
 import { appendEdgeVisuals, createRoutedEdgeElement } from './edge-projection';
 import type { SvgEdgePath } from './contracts';
 
@@ -302,14 +309,14 @@ export function applyConnectionPreview(
       ? preview.pointerWorldPoint
       : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor);
   const sourceNode = snapshot.nodes.find((node) => node.id === preview.source.nodeId)!;
-  const targetTop =
-    previewTarget.type === 'none'
-      ? endpoint.y
-      : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
+  const targetNode =
+    previewTarget.type === 'none' ? undefined : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId);
   renderConnectionPreviewElement(
     source,
     endpoint,
-    Math.min(sourceNode.position.y, targetTop),
+    snapshot,
+    sourceNode,
+    targetNode,
     previewTarget.type,
     interactionLayer,
     journal,
@@ -335,14 +342,16 @@ export function applyEdgeReconnectionPreview(
   const source = preview.endpoint === 'target' ? fixedPoint : movingPoint;
   const target = preview.endpoint === 'target' ? movingPoint : fixedPoint;
   const fixedNode = snapshot.nodes.find((node) => node.id === preview.fixedAnchor.nodeId)!;
-  const movingTop =
-    previewTarget.type === 'none'
-      ? movingPoint.y
-      : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
+  const movingNode =
+    previewTarget.type === 'none' ? undefined : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId);
+  const sourceNode = preview.endpoint === 'target' ? fixedNode : movingNode;
+  const targetNode = preview.endpoint === 'target' ? movingNode : fixedNode;
   renderConnectionPreviewElement(
     source,
     target,
-    Math.min(fixedNode.position.y, movingTop),
+    snapshot,
+    sourceNode,
+    targetNode,
     previewTarget.type,
     interactionLayer,
     journal,
@@ -353,14 +362,44 @@ export function applyEdgeReconnectionPreview(
 function renderConnectionPreviewElement(
   source: Point,
   endpoint: Point,
-  top: number,
+  snapshot: CanvasSnapshot,
+  sourceNode: CanvasNode | undefined,
+  targetNode: CanvasNode | undefined,
   targetState: 'none' | 'valid' | 'invalid',
   interactionLayer: SVGGElement,
   journal: DomMutationJournal,
   path?: SvgEdgePath,
 ): void {
   if (path) {
-    const geometry = createEdgeGeometry(source, endpoint, { path }, 0, 1, top);
+    const sourceBounds = toNodeBounds(sourceNode);
+    const targetBounds = toNodeBounds(targetNode);
+    const obstacles: readonly EdgeRouteObstacle[] | undefined =
+      path === 'orthogonal-avoid'
+        ? snapshot.nodes.flatMap((node) =>
+            node.size && node.id !== sourceNode?.id && node.id !== targetNode?.id
+              ? [
+                  {
+                    id: node.id,
+                    x: node.position.x,
+                    y: node.position.y,
+                    width: node.size.width,
+                    height: node.size.height,
+                  },
+                ]
+              : [],
+          )
+        : undefined;
+    const geometry = createEdgeGeometry(
+      source,
+      endpoint,
+      { path },
+      {
+        sourceBounds,
+        targetBounds,
+        obstacles,
+        isSelfLoop: sourceNode !== undefined && targetNode !== undefined && sourceNode.id === targetNode.id,
+      },
+    );
     const candidate = createSvgElement(interactionLayer.ownerDocument, 'g');
     appendEdgeVisuals(candidate, geometry);
     let element = interactionLayer.querySelector<SVGGElement>('[data-nodebraid-connection-preview]');
@@ -487,9 +526,10 @@ export function applyNodeDragProjection(
     for (const edge of baselineSnapshot.edges) {
       if (skipEdges) break;
       if (!candidates.has(edge.source.nodeId) && !candidates.has(edge.target.nodeId)) continue;
-      const existing = requireEntityElement(edgesLayer, 'data-nodebraid-edge-id', edge.id) as SVGLineElement;
-      const validated = createEdgeElement(edgesLayer.ownerDocument, edge, effectiveNodes, ports);
-      copyGeometryAttributes(validated, existing, ['x1', 'y1', 'x2', 'y2'], journal);
+      const effectiveEdge = translateEdgeForDrag(edge, candidates);
+      const existing = requireEntityElement(edgesLayer, 'data-nodebraid-edge-id', edge.id);
+      const validated = createEdgeElement(edgesLayer.ownerDocument, effectiveEdge, effectiveNodes, ports);
+      copyEdgeProjection(validated, existing, journal);
     }
   } catch (error) {
     if (suppliedJournal) throw error;
@@ -543,11 +583,21 @@ function applyEdgeChange(
   }
   if (!existing || change.after === null) throwBaselineEntityConflict('edge', change.id, 'present', 'missing');
   const validated = requireMapValue(validatedEdges, change.id);
-  if (validated.localName === 'line') copyEdgeProjection(validated, existing, journal);
+  if (validated.localName !== 'g') copyEdgeProjection(validated, existing, journal);
 }
 
 function copyEdgeProjection(source: SVGElement, target: SVGElement, journal: DomMutationJournal): void {
+  if (source.localName !== target.localName) {
+    for (const attr of ['data-nodebraid-selected', 'data-nodebraid-reconnecting'] as const) {
+      const value = target.getAttribute(attr);
+      if (value !== null) source.setAttribute(attr, value);
+    }
+    target.replaceWith(source);
+    return;
+  }
   if (source.localName === 'g') journal.replaceChildren(target, [...source.childNodes]);
+  else if (source.localName === 'path')
+    copyGeometryAttributes(source, target, ['d', 'data-nodebraid-edge-path'], journal);
   else copyGeometryAttributes(source, target, ['x1', 'y1', 'x2', 'y2'], journal);
 }
 
@@ -608,12 +658,16 @@ function createEdgeElement(
   edge: CanvasEdge,
   nodesById: ReadonlyMap<NodeId, CanvasNode>,
   ports: PortSnapshot,
-): SVGLineElement {
-  if (edge.source.nodeId === edge.target.nodeId) {
-    throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Renderer cannot project a self-loop as a straight Edge.', {
-      issue: 'UNSUPPORTED_SELF_LOOP',
-      edgeId: edge.id,
-    });
+): SVGLineElement | SVGPathElement {
+  if (isDefaultRoutedEdge(edge)) {
+    const route = createDefaultEdgeRoute(edge, nodesById, ports);
+    const element = createSvgElement(document, 'path');
+    element.setAttribute('class', 'nodebraid-renderer-svg__edge');
+    element.setAttribute('data-nodebraid-edge-id', edge.id);
+    element.setAttribute('data-nodebraid-edge-path', route.strategy);
+    element.setAttribute('d', formatEdgeRouteSvgPath(route.segments));
+    element.setAttribute('fill', 'none');
+    return element;
   }
   const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id);
   const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id);
@@ -625,6 +679,33 @@ function createEdgeElement(
   element.setAttribute('x2', String(target.x));
   element.setAttribute('y2', String(target.y));
   return element;
+}
+
+function toNodeBounds(node: CanvasNode | undefined): EdgeRouteBounds | undefined {
+  if (!node?.size) return undefined;
+  return { x: node.position.x, y: node.position.y, width: node.size.width, height: node.size.height };
+}
+
+/** @internal */
+export function translateEdgeForDrag(
+  edge: CanvasEdge,
+  candidates: ReadonlyMap<NodeId, Readonly<{ basePosition: Point; position: Point }>>,
+): CanvasEdge {
+  if (edge.waypoints === undefined || edge.waypoints.length === 0) return edge;
+  const sourceMove = candidates.get(edge.source.nodeId);
+  const targetMove = candidates.get(edge.target.nodeId);
+  if (!sourceMove || !targetMove) return edge;
+  const sourceDx = sourceMove.position.x - sourceMove.basePosition.x;
+  const sourceDy = sourceMove.position.y - sourceMove.basePosition.y;
+  const targetDx = targetMove.position.x - targetMove.basePosition.x;
+  const targetDy = targetMove.position.y - targetMove.basePosition.y;
+  const dx = sourceDx === targetDx ? sourceDx : sourceDx / 2 + targetDx / 2;
+  const dy = sourceDy === targetDy ? sourceDy : sourceDy / 2 + targetDy / 2;
+  if (dx === 0 && dy === 0) return edge;
+  return {
+    ...edge,
+    waypoints: edge.waypoints.map((point) => ({ x: point.x + dx, y: point.y + dy })),
+  };
 }
 
 /** @internal */
@@ -811,8 +892,18 @@ function canvasEdgesEqual(left: CanvasEdge, right: CanvasEdge | undefined): bool
     left.source.portId === right.source.portId &&
     left.target.nodeId === right.target.nodeId &&
     left.target.portId === right.target.portId &&
+    edgeWaypointsEqual(left.waypoints, right.waypoints) &&
     Object.is(left.data, right.data)
   );
+}
+
+function edgeWaypointsEqual(left: CanvasEdge['waypoints'], right: CanvasEdge['waypoints']): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index]!.x !== right[index]!.x || left[index]!.y !== right[index]!.y) return false;
+  }
+  return true;
 }
 
 function validateChangeSetConsistency(commit: CapturedCanvasCommit): void {

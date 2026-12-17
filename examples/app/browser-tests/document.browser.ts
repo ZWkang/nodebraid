@@ -67,6 +67,7 @@ try {
   const initial = await download('initial');
   assert.deepEqual(Object.keys(initial.document).sort(), ['dataFormat', 'edges', 'nodes', 'type', 'version']);
   assert.equal(initial.document.type, 'nodebraid/document');
+  assert.equal(initial.document.version, 2);
   assert.equal(initial.document.dataFormat, 'nodebraid.examples/data-v1');
   assert.equal(initial.document.nodes.length, 3);
 
@@ -92,7 +93,7 @@ try {
     'Flow',
   );
   const saved = await download('business-saved');
-  assert.deepEqual(saved.document, fixture);
+  assert.deepEqual(saved.document, { ...fixture, version: 2 });
   const selectEdge = async (id: string) => {
     await scrollCanvas();
     const edgePath = `[data-nodebraid-edge-id="${id}"] [data-nodebraid-edge-path]`;
@@ -137,6 +138,7 @@ try {
   const labeled = await download('edited-edge');
   assert.deepEqual(labeled.document, {
     ...fixture,
+    version: 2,
     edges: fixture.edges.map((e) =>
       e.id === 'example-initial-edge' ? { ...e, data: JSON.stringify({ label: 'If approved', tags: ['edge'] }) } : e,
     ),
@@ -227,7 +229,7 @@ try {
   const beforeFailureFile = await download('before-failure');
   const invalidFiles = [
     { name: 'malformed', text: '{', message: /JSON|property name|Unexpected/ },
-    { name: 'version', text: JSON.stringify({ ...fixture, version: 2 }), message: /version must be 1/ },
+    { name: 'version', text: JSON.stringify({ ...fixture, version: 3 }), message: /version must be 1 or 2/ },
     { name: 'format', text: JSON.stringify({ ...fixture, dataFormat: 'other' }), message: /data format/ },
     {
       name: 'reference',
@@ -378,7 +380,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('[role="alert"]')?.textContent ?? null`), null);
   await moveDiscover();
   const resetDraft = await draftText();
-  assert.match(combinedErrors, /version must be 1/);
+  assert.match(combinedErrors, /version must be 1 or 2/);
   assert.match(combinedErrors, /Local draft could not be saved.*quota/i);
   assert.equal(resetDraft, (await download('fresh-draft-after-reset')).text);
   await browser(['reload']);

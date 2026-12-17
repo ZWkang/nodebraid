@@ -24,10 +24,14 @@ import {
   defineService,
   describeError,
   diagnosticEvents,
+  distanceToEdgeRoute,
   duplicateSelectionCommand,
   edgeId,
+  EdgeRoutingError,
   fitViewport,
   fitViewportToRect,
+  formatEdgeRouteArrowSvgPath,
+  formatEdgeRouteSvgPath,
   getNodesBounds,
   getVisibleWorldRect,
   historyPlugin,
@@ -47,10 +51,13 @@ import {
   sessionPlugin,
   sessionService,
   rendererService,
+  routeEdge,
   worldToScreen,
   zoomViewportAtCenter,
   zoomViewportAtPoint,
   type CommandService,
+  type EdgeRouteResult,
+  type EdgeRoutingStrategy,
   redoCommand,
   undoCommand,
   updateEdgeDataCommand,
@@ -384,5 +391,19 @@ describe('@nodebraid/core', () => {
     });
     expect(fitViewportToRect(rect, { width: 220, height: 120 }, options)).toEqual({ x: 10, y: 10, zoom: 2 });
     expect(fitViewport([], { width: 220, height: 120 }, options)).toBeNull();
+  });
+
+  test('publishes renderer-agnostic edge-routing helpers without re-export collisions', () => {
+    const strategy: EdgeRoutingStrategy = 'orthogonal-avoid';
+    const route: EdgeRouteResult = routeEdge({
+      strategy,
+      source: { x: 0, y: 50 },
+      target: { x: 200, y: 50 },
+      waypoints: [{ x: 100, y: 10 }],
+    });
+    expect(distanceToEdgeRoute({ x: 100, y: 10 }, route)).toBeLessThan(1e-6);
+    expect(formatEdgeRouteSvgPath(route.segments)).toContain('M 0 50');
+    expect(formatEdgeRouteArrowSvgPath(route.arrow)).toContain('Z');
+    expect(new EdgeRoutingError('INVALID_ROUTE_INPUT', 'bad').code).toBe('INVALID_ROUTE_INPUT');
   });
 });

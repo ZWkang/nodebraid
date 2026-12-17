@@ -135,6 +135,16 @@ function canvasEdgesEqual(left: CanvasEdge | null, right: CanvasEdge | null): bo
     left.source.portId === right.source.portId &&
     left.target.nodeId === right.target.nodeId &&
     left.target.portId === right.target.portId &&
+    edgeWaypointsEqual(left.waypoints, right.waypoints) &&
     Object.is(left.data, right.data)
   );
+}
+
+function edgeWaypointsEqual(left: CanvasEdge['waypoints'], right: CanvasEdge['waypoints']): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index]!.x !== right[index]!.x || left[index]!.y !== right[index]!.y) return false;
+  }
+  return true;
 }
