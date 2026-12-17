@@ -103,6 +103,83 @@ try {
     'disposal-cleanup',
   ]);
   console.info('SVG transient overlay: public projection, update, non-hittable, rollback and cleanup cases passed.');
+
+  await withRendererPageCdp(async (send) => {
+    const focusPoint = await evaluateBrowserScenario<{ x: number; y: number }>(
+      'globalThis.__nodebraidSelectAllSetup()',
+    );
+    try {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: focusPoint.x, y: focusPoint.y, buttons: 0 });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: focusPoint.x,
+        y: focusPoint.y,
+        button: 'left',
+        buttons: 1,
+        clickCount: 1,
+      });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: focusPoint.x,
+        y: focusPoint.y,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+      const dispatchSelectAll = async (modifiers: number): Promise<void> => {
+        await send('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key: 'a',
+          code: 'KeyA',
+          windowsVirtualKeyCode: 65,
+          nativeVirtualKeyCode: 65,
+          modifiers,
+          commands: ['selectAll'],
+        });
+        await send('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: 'a',
+          code: 'KeyA',
+          windowsVirtualKeyCode: 65,
+          nativeVirtualKeyCode: 65,
+          modifiers,
+        });
+      };
+
+      for (const { modifiers, ctrlKey, metaKey } of [
+        { modifiers: 2, ctrlKey: true, metaKey: false },
+        { modifiers: 4, ctrlKey: false, metaKey: true },
+      ]) {
+        await evaluateBrowserScenario('globalThis.__nodebraidSelectAllReset(true)');
+        await dispatchSelectAll(modifiers);
+        await assertBrowserScenario('globalThis.__nodebraidSelectAllRead()', {
+          selection: { nodeIds: ['select-all-a', 'select-all-b'], edgeIds: [] },
+          revision: 1,
+          history: { canUndo: true, canRedo: false },
+          domSelectedText: '',
+          lastKeyDown: { code: 'KeyA', ctrlKey, metaKey, defaultPrevented: true },
+          customShortcutRuns: 0,
+          targetFocused: true,
+        });
+      }
+
+      await evaluateBrowserScenario('globalThis.__nodebraidSelectAllRegisterCustom()');
+      await evaluateBrowserScenario('globalThis.__nodebraidSelectAllReset(false)');
+      await dispatchSelectAll(2);
+      await assertBrowserScenario('globalThis.__nodebraidSelectAllRead()', {
+        selection: { nodeIds: [], edgeIds: [] },
+        revision: 1,
+        history: { canUndo: true, canRedo: false },
+        domSelectedText: '',
+        lastKeyDown: { code: 'KeyA', ctrlKey: true, metaKey: false, defaultPrevented: true },
+        customShortcutRuns: 1,
+        targetFocused: true,
+      });
+    } finally {
+      await evaluateBrowserScenario('globalThis.__nodebraidSelectAllCleanup()');
+    }
+  });
+  console.info('SVG Ctrl/Cmd+A select-all: built-in selection, preventDefault, and custom shortcut override passed.');
   const declaredGeometry = await evaluateBrowserScenario('globalThis.__nodebraidRendererSvgDeclaredGeometryTracer()');
   assert.deepEqual(declaredGeometry, { x: '80', y: '90', baselineUnchanged: true });
 
