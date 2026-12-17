@@ -1,39 +1,67 @@
-import type { CanvasSnapshot } from '@nodebraid/kernel';
+import type { CanvasEdge, CanvasNode, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import { RendererError, type HitResult, type ScreenPoint } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
+import type { SpatialIndex, WorldBounds } from '@nodebraid/spatial-index';
 
-import { readTargetMatrix } from './target-mapping';
-import { getNodePortGeometries, resolveEdgeEndpointPoint } from './port-geometry';
 import { distanceToEdge, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
+import { getNodePortGeometries, resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
+import { readTargetMatrix } from './target-mapping';
+
+const ALL_WORLD_BOUNDS: WorldBounds = {
+  minX: -Number.MAX_VALUE,
+  minY: -Number.MAX_VALUE,
+  maxX: Number.MAX_VALUE,
+  maxY: Number.MAX_VALUE,
+};
+
+export interface HitTestScene {
+  readonly getNode: (id: NodeId) => CanvasNode | undefined;
+  readonly getEdge: (id: EdgeId) => CanvasEdge | undefined;
+  readonly nodeSpatial: SpatialIndex<NodeId>;
+  readonly edgeSpatial: SpatialIndex<EdgeId>;
+  readonly portSnapshot: PortSnapshot;
+  readonly portsByNode: PortsByNode;
+  readonly sessionSnapshot: SessionSnapshot;
+  readonly edgeHitTolerance: number;
+  readonly connectionAnchorHitTolerance: number;
+  readonly edgeGeometries?: EdgeGeometries;
+  readonly includeEdgeEndpoints: boolean;
+}
 
 /** @internal */
-export function hitTestProjection(
-  point: ScreenPoint,
-  target: SVGSVGElement,
-  documentSnapshot: CanvasSnapshot,
-  portSnapshot: PortSnapshot,
-  sessionSnapshot: SessionSnapshot,
-  edgeHitTolerance: number,
-  connectionAnchorHitTolerance: number,
-  edgeGeometries?: EdgeGeometries,
-  includeEdgeEndpoints = true,
-): HitResult | null {
+export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, scene: HitTestScene): HitResult | null {
   validateScreenPoint(point);
   readTargetMatrix(target, 'TARGET_UNAVAILABLE');
   const bounds = target.getBoundingClientRect();
   if (point.x < 0 || point.y < 0 || point.x >= bounds.width || point.y >= bounds.height) return null;
+  const {
+    getNode,
+    getEdge,
+    nodeSpatial,
+    edgeSpatial,
+    portSnapshot,
+    portsByNode,
+    sessionSnapshot,
+    edgeHitTolerance,
+    connectionAnchorHitTolerance,
+    edgeGeometries,
+    includeEdgeEndpoints,
+  } = scene;
   const viewport = sessionSnapshot.viewport;
   const worldPoint = {
     x: (point.x - viewport.x) / viewport.zoom,
     y: (point.y - viewport.y) / viewport.zoom,
   };
+
   let bestHandleHit: HitResult | undefined;
   let bestHandleDistance = Number.POSITIVE_INFINITY;
-  for (let index = documentSnapshot.nodes.length - 1; index >= 0; index -= 1) {
-    const node = documentSnapshot.nodes[index];
+  const handleWorldTolerance = broadPhaseWorldTolerance(connectionAnchorHitTolerance, viewport.zoom, worldPoint);
+  const handleNodeCandidates = queryPointCandidates(nodeSpatial, worldPoint, handleWorldTolerance);
+  for (let index = handleNodeCandidates.length - 1; index >= 0; index -= 1) {
+    const node = getNode(handleNodeCandidates[index]!);
     if (!node?.size || node.size.width <= 0 || node.size.height <= 0) continue;
-    const portGeometries = getNodePortGeometries(node, portSnapshot);
+    const portGeometries = getNodePortGeometries(node, portSnapshot, portsByNode);
     for (let portIndex = portGeometries.length - 1; portIndex >= 0; portIndex -= 1) {
       const geometry = portGeometries[portIndex];
       if (!geometry) continue;
@@ -70,13 +98,22 @@ export function hitTestProjection(
       }
     }
   }
+
   if (includeEdgeEndpoints && sessionSnapshot.selection.edgeIds.length > 0) {
-    const selectedEdges = new Set<string>(sessionSnapshot.selection.edgeIds);
-    const nodesById = edgeGeometries ? undefined : new Map(documentSnapshot.nodes.map((node) => [node.id, node]));
-    for (let index = documentSnapshot.edges.length - 1; index >= 0; index -= 1) {
-      const edge = documentSnapshot.edges[index];
-      if (!edge || !selectedEdges.has(edge.id)) continue;
-      const handles = resolveEdgeEndpointHandles(edge, nodesById ?? new Map(), portSnapshot, edgeGeometries);
+    const selectedEdgeIds = sessionSnapshot.selection.edgeIds;
+    let candidateEdgeIds: readonly EdgeId[];
+    if (selectedEdgeIds.length <= 16) {
+      candidateEdgeIds = selectedEdgeIds;
+    } else {
+      const selectedSet = new Set<EdgeId>(selectedEdgeIds);
+      candidateEdgeIds = queryPointCandidates(edgeSpatial, worldPoint, handleWorldTolerance).filter((edgeId) =>
+        selectedSet.has(edgeId),
+      );
+    }
+    for (let index = candidateEdgeIds.length - 1; index >= 0; index -= 1) {
+      const edge = getEdge(candidateEdgeIds[index]!);
+      if (!edge) continue;
+      const handles = resolveEdgeEndpointHandles(edge, getNode, portSnapshot, edgeGeometries, portsByNode);
       for (const endpoint of ['target', 'source'] as const) {
         const handlePoint = endpoint === 'source' ? handles.source : handles.target;
         const handleScreenPoint = {
@@ -92,8 +129,10 @@ export function hitTestProjection(
     }
   }
   if (bestHandleHit) return bestHandleHit;
-  for (let index = documentSnapshot.nodes.length - 1; index >= 0; index -= 1) {
-    const node = documentSnapshot.nodes[index];
+
+  const nodeCandidates = queryPointCandidates(nodeSpatial, worldPoint, 0);
+  for (let index = nodeCandidates.length - 1; index >= 0; index -= 1) {
+    const node = getNode(nodeCandidates[index]!);
     if (!node?.size) continue;
     if (
       worldPoint.x >= node.position.x &&
@@ -104,27 +143,38 @@ export function hitTestProjection(
       return { type: 'node', nodeId: node.id, worldPoint };
     }
   }
+
+  const edgeWorldTolerance = broadPhaseWorldTolerance(edgeHitTolerance, viewport.zoom, worldPoint);
+  const edgeCandidates = queryPointCandidates(edgeSpatial, worldPoint, edgeWorldTolerance);
   if (edgeGeometries) {
     let nearest: HitResult | undefined;
     let nearestDistance = Number.POSITIVE_INFINITY;
-    for (let index = documentSnapshot.edges.length - 1; index >= 0; index -= 1) {
-      const edge = documentSnapshot.edges[index]!;
-      const geometry = edgeGeometries.get(edge.id);
+    for (let index = edgeCandidates.length - 1; index >= 0; index -= 1) {
+      const edgeId = edgeCandidates[index]!;
+      const geometry = edgeGeometries.get(edgeId);
       if (!geometry) throw new Error('Accepted Edge Geometry is missing.');
       const distance = distanceToEdge(worldPoint, geometry) * viewport.zoom;
       if (distance <= edgeHitTolerance && distance < nearestDistance) {
         nearestDistance = distance;
-        nearest = { type: 'edge', edgeId: edge.id, worldPoint };
+        nearest = { type: 'edge', edgeId, worldPoint };
       }
     }
     return nearest ?? { type: 'canvas', worldPoint };
   }
-  const nodesById = new Map(documentSnapshot.nodes.map((node) => [node.id, node]));
-  for (let index = documentSnapshot.edges.length - 1; index >= 0; index -= 1) {
-    const edge = documentSnapshot.edges[index];
+
+  for (let index = edgeCandidates.length - 1; index >= 0; index -= 1) {
+    const edge = getEdge(edgeCandidates[index]!);
     if (!edge) continue;
-    const source = resolveEdgeEndpointPoint(nodesById, portSnapshot, edge.source, 'source', edge.id);
-    const destination = resolveEdgeEndpointPoint(nodesById, portSnapshot, edge.target, 'target', edge.id);
+    const source = resolveEdgeEndpointPoint(getNode, portSnapshot, edge.source, 'source', edge.id, false, portsByNode);
+    const destination = resolveEdgeEndpointPoint(
+      getNode,
+      portSnapshot,
+      edge.target,
+      'target',
+      edge.id,
+      false,
+      portsByNode,
+    );
     const sourceScreen = {
       x: source.x * viewport.zoom + viewport.x,
       y: source.y * viewport.zoom + viewport.y,
@@ -138,6 +188,23 @@ export function hitTestProjection(
     }
   }
   return { type: 'canvas', worldPoint };
+}
+
+function queryPointCandidates<Id extends string>(
+  spatial: SpatialIndex<Id>,
+  worldPoint: Point,
+  tolerance: number,
+): readonly Id[] {
+  if (!Number.isFinite(worldPoint.x) || !Number.isFinite(worldPoint.y) || !Number.isFinite(tolerance)) {
+    return spatial.queryRect(ALL_WORLD_BOUNDS);
+  }
+  return spatial.queryPoint(worldPoint, tolerance);
+}
+
+function broadPhaseWorldTolerance(screenTolerance: number, zoom: number, worldPoint: Point): number {
+  const base = screenTolerance / zoom;
+  const scale = Math.max(1, Math.abs(worldPoint.x), Math.abs(worldPoint.y), base);
+  return base + scale * 1e-9;
 }
 
 function validateScreenPoint(point: ScreenPoint): void {

@@ -40,7 +40,7 @@ Provider 只管理自己在 Target 下创建的 projection subtree。调用方�
 
 ## 依赖与组合
 
-该 package 依赖 [`@nodebraid/renderer-api`](/modules/renderer-api) 的 backend-neutral contract，以及其使用的 Kernel、Session、Interaction Projection 与 Diagnostics 值契约。它不依赖 Plugin Host、framework adapter、Interaction 状态机或 `@nodebraid/core`。
+该 package 依赖 [`@nodebraid/renderer-api`](/modules/renderer-api) 的 backend-neutral contract、[`@nodebraid/spatial-index`](/modules/spatial-index)（用于内部 Node/Edge 空间命中粗筛），以及其使用的 Kernel、Session、Interaction Projection 与 Diagnostics 值契约。它不依赖 Plugin Host、framework adapter、Interaction 状态机或 `@nodebraid/core`。
 
 应用可以直接创建 Renderer；需要 Runtime 生命周期与 Kernel/Session 同步时，把 `createSvgRenderer` 交给 [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)。NodeBraid 不会默认选择该 Provider，`@nodebraid/core` 也不会重导出它。
 
@@ -149,7 +149,7 @@ Document revision、Session、Input subscriber、Pointer 与 disposed-state 失�
 
 ## 验证依据
 
-类型测试锁定具名同步 Factory、Config 与错误入口；Bun 测试覆盖 config 和值语义；真实 Chromium 测试覆盖 SVG/Interaction projection、DOM identity、连续 Commit、Session、Hit Test、screen-to-SVG 坐标转换、ResizeObserver、原生输入 policy、Pointer Capture、lost capture、Focus、Runtime Plugin 组合、Target reservation、回滚与释放。声明产物检查同时保证公共入口不泄漏内部实现。
+类型测试锁定具名同步 Factory、Config 与错误入口；Bun 测试覆盖 config 和值语义；真实 Chromium 测试覆盖 SVG/Interaction projection、DOM identity、连续 Commit、索引化增量更新与 2,000 节点 / 4,000 边大图拖拽/命中、Session、Hit Test、screen-to-SVG 坐标转换、ResizeObserver、原生输入 policy、Pointer Capture、lost capture、Focus、Runtime Plugin 组合、Target reservation、回滚与释放。声明产物检查同时保证公共入口不泄漏内部实现。
 
 ## 可读连线
 

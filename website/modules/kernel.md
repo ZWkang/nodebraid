@@ -22,7 +22,7 @@ description: NodeBraid 的 Renderer-independent 图内核、同步 Transaction �
 ## 适用场景
 
 - 在不启动 Plugin Host 的测试、服务端任务或领域逻辑中直接操作图。
-- 需要严格区分 NodeId 与 EdgeId，并查询入边、出边、关联边和直接子 Node。
+- 需要严格区分 NodeId 与 EdgeId，并查询入边、出边、关联边、直接子 Node 以及世界坐标矩形内的 Node。
 - 需要从一次提交获得完整 `before` / `after` Canvas View 与 Change Set。
 - 需要通过同一 Transaction 写路径正向或反向回放 Change Set。
 - 为 Runtime Plugin、History、Layout 或 Renderer adapter 提供稳定的 Document seam。
@@ -32,7 +32,7 @@ description: NodeBraid 的 Renderer-independent 图内核、同步 Transaction �
 - `createCanvasKernel()`：创建空的 revision-zero Kernel。
 - `CanvasKernel`：`read()` 与同步 `transact()` 两个顶层操作。
 - `CanvasNode`、`CanvasEdge`、`EdgeEndpoint`、`Point`、`Size`：Renderer-independent 图值。
-- `CanvasView`：同一已提交 revision 的不可变 `CanvasSnapshot` 与 `CanvasQuery`。
+- `CanvasView`：同一已提交 revision 的不可变 `CanvasSnapshot` 与 `CanvasQuery`（含按需惰性构建的 `queryNodesInRect()`）。
 - `TransactionContext`：严格的 Node/Edge `add`、`replace`、`remove` 与 Change Set replay。
 - `CanvasCommit` / `ChangeSet`：一次净变化提交的完整证据，包含相邻 revision 与实体级 before/after。
 - `nodeId()` / `edgeId()`：运行时为非空字符串、类型层彼此隔离的 ID 构造入口。
@@ -40,7 +40,7 @@ description: NodeBraid 的 Renderer-independent 图内核、同步 Transaction �
 
 ## 依赖与组合
 
-`@nodebraid/kernel` 的唯一 workspace 依赖是叶子包 `@nodebraid/diagnostics`，用于共享结构性错误契约。它不依赖 `@nodebraid/core`，也不依赖任何 Runtime 或 Renderer package。
+`@nodebraid/kernel` 仅依赖两个零运行时依赖的叶子包：[`@nodebraid/diagnostics`](/modules/diagnostics)（结构性错误契约）与 [`@nodebraid/spatial-index`](/modules/spatial-index)（用于已提交 `CanvasView` 首次矩形查询时的惰性 Node 空间索引）。它不依赖 `@nodebraid/core`，也不依赖任何 Runtime 或 Renderer package。
 
 在 Canvas Runtime 中，不要把裸 `CanvasKernel` 当作全局对象传递；由 [`@nodebraid/plugin-kernel`](/modules/plugin-kernel) 把它封装成窄 `KernelService`，并拥有 Commit Observer 与 Activation 生命周期。
 
@@ -86,6 +86,7 @@ console.log(commit?.after.snapshot.revision); // 1
 - 无净变化返回 `null`；有净变化时 revision 单调增加 1，并返回同一次提交的 `before`、`after` 与 Change Set。
 - `applyChangeSet()` 仍运行在新 Transaction 中。回放会预检当前实体是否匹配来源侧；冲突不会部分覆盖当前状态。
 - Snapshot、Query 结果和 NodeBraid 自有值按规范 ID 顺序且不可变；这个顺序只保证确定性，不代表 z-index。
+- `queryNodesInRect(rect, options?)` 默认 `includeUnsized: false`（与 ADR-0071 一致），仅在已提交 `CanvasView` 首次调用时惰性构建 Node 空间索引；未调用不引入提交开销，未提交 Draft 上不预建索引，且绝不对 Edge 建立空间索引。非法矩形或选项会抛出 `KernelError`（`INVALID_QUERY_RECT`）。
 
 最终图必须满足：Node position 是有限数值；可选 size 是有限且非负；parent 必须存在且不能成环；每个 Edge Endpoint 必须引用现存 Node。
 
@@ -103,4 +104,4 @@ console.log(commit?.after.snapshot.revision); // 1
 - [公共导出](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts)只包含 Kernel contract、ID helper 与结构性错误。
 - [Kernel 行为测试](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/tests/index.test.ts)覆盖原子提交、回滚、关系查询、最终图校验、净零事务和 Change Set replay。
 - [错误与类型测试](https://github.com/ZWkang/nodebraid/tree/main/packages/kernel/tests)验证稳定 error identity、readonly View/Commit 与同步 Transaction 边界。
-- ADR-0009 至 ADR-0012 固定了纯 Kernel、revision-bound Canvas View、Transaction replay 与不透明领域数据语义。
+- ADR-0009 至 ADR-0012 固定了纯 Kernel、revision-bound Canvas View、Transaction replay 与不透明领域数据语义；ADR-0096 固定了 Kernel 外置空间索引与惰性 Node 矩形查询边界。

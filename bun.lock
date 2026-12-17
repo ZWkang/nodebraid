@@ -102,6 +102,7 @@
         "@nodebraid/renderer-api": "workspace:*",
         "@nodebraid/runtime-cordis": "workspace:*",
         "@nodebraid/session-api": "workspace:*",
+        "@nodebraid/spatial-index": "workspace:*",
       },
     },
     "packages/diagnostics": {
@@ -130,6 +131,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/spatial-index": "workspace:*",
       },
     },
     "packages/layout-api": {
@@ -343,6 +345,7 @@
         "@nodebraid/port-api": "workspace:*",
         "@nodebraid/renderer-api": "workspace:*",
         "@nodebraid/session-api": "workspace:*",
+        "@nodebraid/spatial-index": "workspace:*",
       },
       "devDependencies": {
         "@nodebraid/plugin-history": "workspace:*",
@@ -364,6 +367,10 @@
       "dependencies": {
         "@nodebraid/kernel": "workspace:*",
       },
+    },
+    "packages/spatial-index": {
+      "name": "@nodebraid/spatial-index",
+      "version": "0.0.1",
     },
   },
   "trustedDependencies": [
@@ -651,6 +658,8 @@
     "@nodebraid/runtime-cordis": ["@nodebraid/runtime-cordis@workspace:packages/runtime-cordis"],
 
     "@nodebraid/session-api": ["@nodebraid/session-api@workspace:packages/session-api"],
+
+    "@nodebraid/spatial-index": ["@nodebraid/spatial-index@workspace:packages/spatial-index"],
 
     "@nodelib/fs.scandir": ["@nodelib/fs.scandir@2.1.5", "", { "dependencies": { "@nodelib/fs.stat": "2.0.5", "run-parallel": "^1.1.9" } }, "sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g=="],
 

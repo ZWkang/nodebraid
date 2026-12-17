@@ -1,5 +1,5 @@
 import type { InteractionProjection } from '@nodebraid/interaction-api';
-import type { CanvasSnapshot } from '@nodebraid/kernel';
+import type { CanvasNode, CanvasSnapshot, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import {
   RendererError,
@@ -14,6 +14,16 @@ import {
 import type { SessionSnapshot } from '@nodebraid/session-api';
 
 import type { SvgRendererConfig } from './contracts';
+import {
+  createEdgeGeometries,
+  createEdgeGeometriesForIds,
+  resolveEdgePresentations,
+  resolveIncrementalEdgePresentations,
+  type EdgeGeometries,
+  type EdgeGeometry,
+  type EdgePresentations,
+} from './edge-geometry';
+import { applyRoutedEdgeElements, prepareRoutedEdgeElements } from './edge-projection';
 import { hitTestProjection } from './hit-test';
 import {
   applyDomEventPolicy,
@@ -23,22 +33,31 @@ import {
   normalizeWheelInput,
   releaseNativePointerCapture,
 } from './input-normalization';
+import { acceptInteractionProjection, isInteractionCompatibleWithDocument } from './interaction-projection';
+import { createNodeContentBuilder } from './node-content';
+import { buildPortsByNode } from './port-geometry';
 import {
+  collectIncidentEdgeIds,
+  collectPortChangedNodeIds,
+  planCommitLaneChanges,
+  SvgProjectionIndex,
+} from './projection-index';
+import {
+  acceptPortSnapshot,
   cloneCanvasSnapshot,
   cloneSessionSnapshot,
-  acceptPortSnapshot,
   validateRendererDocumentUpdate,
   validateSessionSnapshot,
 } from './renderer-state';
 import { normalizeInputPolicies, validateConfig } from './svg-config';
 import {
-  applyCommit,
   applyBoxSelection,
+  applyCommit,
   applyConnectionPreview,
+  applyDirtyNodeDragProjection,
   applyEdgeReconnectionPreview,
-  applyNodeDragProjection,
-  clearConnectionPreview,
   clearBoxSelection,
+  clearConnectionPreview,
   createSvgElement,
   DomMutationJournal,
   ProjectionRollbackError,
@@ -47,22 +66,15 @@ import {
   setReconnectingEdge,
   setSelected,
   showsEdgeEndpoints,
-  syncConnectionTargets,
   syncEdgeEndpoints,
+  updateDirtyDragConnectionTargets,
+  validateCommitAgainstBaseline,
 } from './svg-projection';
-import { acceptInteractionProjection, isInteractionCompatibleWithDocument } from './interaction-projection';
 import { SvgRendererError } from './svg-renderer-error';
-import { createNodeContentBuilder } from './node-content';
 import { type AffineMatrix, formatSvgMatrix, readTargetMatrix } from './target-mapping';
-import {
-  createEdgeGeometries,
-  resolveEdgePresentations,
-  type EdgeGeometries,
-  type EdgePresentations,
-} from './edge-geometry';
-import { applyRoutedEdgeElements, prepareRoutedEdgeElements } from './edge-projection';
 
 const targetReservations = new WeakSet<SVGSVGElement>();
+const emptyIdSet: ReadonlySet<string> = new Set();
 
 export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRenderer {
   const { target, edgeHitTolerance, connectionAnchorHitTolerance, createNodeContent, edges } = validateConfig(config);
@@ -96,13 +108,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     throw error;
   }
 
+  const projectionIndex = new SvgProjectionIndex();
   let disposed = false;
   let acceptedSession: SessionSnapshot | undefined;
   let acceptedInteraction: InteractionProjection | null = null;
   let baselineSnapshot: CanvasSnapshot | undefined;
   let acceptedPorts: PortSnapshot | undefined;
   let acceptedEdgePresentations: EdgePresentations | undefined;
-  let acceptedEdgeGeometries: EdgeGeometries | undefined;
+  let acceptedEdgeGeometries: Map<EdgeId, EdgeGeometry> | undefined;
   let projectionOutOfSync = false;
   let observedResizeError: unknown;
   let disposePromise: Promise<void> | undefined;
@@ -134,21 +147,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     if (projectionOutOfSync) throwProjectionOutOfSync();
   };
 
-  const applySession = (
-    snapshot: SessionSnapshot,
+  const applyViewportTransform = (
+    viewport: SessionSnapshot['viewport'],
     journal?: DomMutationJournal,
     acceptedTargetMatrix?: AffineMatrix,
   ): void => {
-    const { x, y, zoom } = snapshot.viewport;
+    const { x, y, zoom } = viewport;
     const localToUser = acceptedTargetMatrix ?? readTargetMatrix(target, 'TARGET_UNAVAILABLE');
-    const selectedNodeIds = new Set<string>(snapshot.selection.nodeIds);
-    const selectedEdgeIds = new Set<string>(snapshot.selection.edgeIds);
-    for (const node of nodesLayer.children) {
-      setSelected(node as SVGElement, selectedNodeIds.has(node.getAttribute('data-nodebraid-node-id') ?? ''), journal);
-    }
-    for (const edge of edgesLayer.querySelectorAll<SVGLineElement>('[data-nodebraid-edge-id]')) {
-      setSelected(edge, selectedEdgeIds.has(edge.getAttribute('data-nodebraid-edge-id') ?? ''), journal);
-    }
     const matrix: AffineMatrix = {
       a: localToUser.a * zoom,
       b: localToUser.b * zoom,
@@ -160,93 +165,50 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     setElementAttribute(projection, 'transform', formatSvgMatrix(matrix), journal);
   };
 
-  const applyInteractionProjection = (
-    previous: InteractionProjection | null,
-    next: InteractionProjection | null,
-    baseline: CanvasSnapshot,
-    ports: PortSnapshot,
-    session: SessionSnapshot,
-    journal: DomMutationJournal,
-    targetMatrix?: AffineMatrix,
-    presentations = acceptedEdgePresentations,
-    preparedGeometries?: EdgeGeometries,
-  ): EdgeGeometries | undefined => {
-    const worldChanged = previous !== next && (previous?.type === 'node-drag' || next?.type === 'node-drag');
-    const recompute = presentations !== undefined && preparedGeometries === undefined && worldChanged;
-    const effective = createEffectiveSnapshot(baseline, next);
-    const geometries =
-      preparedGeometries ??
-      (recompute ? createEdgeGeometries(effective, ports, presentations!) : acceptedEdgeGeometries);
-    const edgeElements = recompute ? prepareRoutedEdgeElements(document, geometries!) : undefined;
-    applySession(session, journal, targetMatrix);
-    if (previous?.type === 'node-drag') {
-      applyNodeDragProjection(
-        {
-          type: 'node-drag',
-          nodes: baseline.nodes.map((node) => ({
-            nodeId: node.id,
-            basePosition: node.position,
-            position: node.position,
-          })),
-        },
-        baseline,
-        edgesLayer,
-        nodesLayer,
-        ports,
-        journal,
-        presentations !== undefined,
-      );
+  const applySelectionDelta = (
+    previousNodeIds: ReadonlySet<NodeId>,
+    previousEdgeIds: ReadonlySet<EdgeId>,
+    nextNodeIds: readonly NodeId[],
+    nextEdgeIds: readonly EdgeId[],
+    resolveNodeElement: (id: NodeId) => SVGElement | undefined,
+    resolveEdgeElement: (id: EdgeId) => SVGElement | undefined,
+    journal?: DomMutationJournal,
+  ): void => {
+    const nextNodes = new Set<NodeId>(nextNodeIds);
+    const nextEdges = new Set<EdgeId>(nextEdgeIds);
+    for (const id of previousNodeIds) {
+      if (nextNodes.has(id)) continue;
+      const element = resolveNodeElement(id);
+      if (element) setSelected(element, false, journal);
     }
-    const hadPreview = previous?.type === 'connection-preview' || previous?.type === 'edge-reconnection';
-    const hasNextPreview = next?.type === 'connection-preview' || next?.type === 'edge-reconnection';
-    if (hadPreview && !hasNextPreview) {
-      clearConnectionPreview(interactionLayer);
+    for (const id of nextNodes) {
+      if (previousNodeIds.has(id)) continue;
+      const element = resolveNodeElement(id);
+      if (element) setSelected(element, true, journal);
     }
-    if (previous?.type === 'edge-reconnection' || next?.type === 'edge-reconnection') {
-      setReconnectingEdge(edgesLayer, next?.type === 'edge-reconnection' ? next.edgeId : null, journal);
+    for (const id of previousEdgeIds) {
+      if (nextEdges.has(id)) continue;
+      const element = resolveEdgeElement(id);
+      if (element) setSelected(element, false, journal);
     }
-    if (previous?.type === 'box-selection' && next?.type !== 'box-selection') {
-      clearBoxSelection(interactionLayer);
+    for (const id of nextEdges) {
+      if (previousEdgeIds.has(id)) continue;
+      const element = resolveEdgeElement(id);
+      if (element) setSelected(element, true, journal);
     }
-    if (presentations && (worldChanged || preparedGeometries)) {
-      syncConnectionTargets(effective.nodes, document, interactionLayer, ports, journal);
-    }
-    syncEdgeEndpoints(effective, ports, session, next, document, interactionLayer, journal, geometries);
-    switch (next?.type) {
-      case 'node-drag':
-        applyNodeDragProjection(next, baseline, edgesLayer, nodesLayer, ports, journal, presentations !== undefined);
-        break;
-      case 'viewport-pan':
-        applySession({ selection: session.selection, viewport: next.viewport }, journal, targetMatrix);
-        break;
-      case 'connection-preview':
-        applyConnectionPreview(next, baseline, ports, interactionLayer, journal, edges?.previewPath);
-        break;
-      case 'edge-reconnection':
-        applyEdgeReconnectionPreview(
-          next,
-          baseline,
-          ports,
-          interactionLayer,
-          journal,
-          presentations?.get(next.edgeId)?.path ?? edges?.previewPath,
-        );
-        break;
-      case 'box-selection':
-        applyBoxSelection(next, interactionLayer, journal);
-        break;
-    }
-    if (edgeElements) applyRoutedEdgeElements(edgeElements, edgesLayer, journal);
-    return geometries;
   };
 
   const refreshProjectionMapping = (): AffineMatrix => {
     assertProjectionSynchronized();
     const targetMatrix = readTargetMatrix(target, 'TARGET_UNAVAILABLE');
     if (!acceptedSession) return targetMatrix;
-    const journal = new DomMutationJournal(edgesLayer, nodesLayer);
+    const journal = new DomMutationJournal();
     try {
-      applySession(createEffectiveSession(acceptedSession, acceptedInteraction), journal, targetMatrix);
+      applyViewportTransform(
+        createEffectiveSession(acceptedSession, acceptedInteraction).viewport,
+        journal,
+        targetMatrix,
+      );
       return targetMatrix;
     } catch (error) {
       const rollbackErrors = journal.rollback();
@@ -267,9 +229,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   }
   const resizeObserver = new window.ResizeObserver(() => {
     if (disposed || !acceptedSession || projectionOutOfSync) return;
-    const journal = new DomMutationJournal(edgesLayer, nodesLayer);
+    const journal = new DomMutationJournal();
     try {
-      applySession(createEffectiveSession(acceptedSession, acceptedInteraction), journal);
+      applyViewportTransform(createEffectiveSession(acceptedSession, acceptedInteraction).viewport, journal);
       if (isTargetUnavailableError(observedResizeError)) observedResizeError = undefined;
     } catch (error) {
       const rollbackErrors = journal.rollback();
@@ -358,6 +320,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     if (errors.length === 1) throw errors[0];
     if (errors.length > 1) throw new AggregateError(errors, 'SVG Renderer Input listeners failed.');
   };
+
   const handlePointer = (event: PointerEvent): void => {
     if (disposed) return;
     const endsPointer = event.type === 'pointerup' || event.type === 'pointercancel';
@@ -487,34 +450,56 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         const targetMatrix = readTargetMatrix(target, 'TARGET_UNAVAILABLE');
         const nextBaseline = cloneCanvasSnapshot(acceptedUpdate.view.snapshot);
         const nextPorts = acceptPortSnapshot(acceptedUpdate.ports, acceptedUpdate.view.snapshot);
+        const nextPortsByNode = buildPortsByNode(nextPorts);
         const nextPresentations = edges ? resolveEdgePresentations(nextBaseline, edges) : undefined;
         const nextGeometries = nextPresentations
-          ? createEdgeGeometries(nextBaseline, nextPorts, nextPresentations)
+          ? createEdgeGeometries(nextBaseline, nextPorts, nextPresentations, nextPortsByNode)
           : undefined;
-        const journal = new DomMutationJournal(edgesLayer, nodesLayer, interactionLayer);
+        const journal = new DomMutationJournal();
+        let dom: ReturnType<typeof renderReset>;
+        let nextEdgeEndpoints = new Map<string, SVGCircleElement>();
         try {
-          renderReset(
+          dom = renderReset(
             acceptedUpdate.view,
             document,
             edgesLayer,
             nodesLayer,
             interactionLayer,
             nextPorts,
+            nextPortsByNode,
+            journal,
             nodeContent,
             nextGeometries,
           );
           if (acceptedSession) {
-            applySession(acceptedSession, journal, targetMatrix);
-            syncEdgeEndpoints(
-              nextBaseline,
-              nextPorts,
-              acceptedSession,
-              null,
-              document,
-              interactionLayer,
+            applyViewportTransform(acceptedSession.viewport, journal, targetMatrix);
+            applySelectionDelta(
+              emptyIdSet as ReadonlySet<NodeId>,
+              emptyIdSet as ReadonlySet<EdgeId>,
+              acceptedSession.selection.nodeIds,
+              acceptedSession.selection.edgeIds,
+              (id) => dom.nodeElements.get(id),
+              (id) => dom.edgeElements.get(id),
               journal,
-              nextGeometries,
             );
+            if (acceptedSession.selection.edgeIds.length > 0) {
+              const nextNodesById = new Map(nextBaseline.nodes.map((node) => [node.id, node]));
+              const nextEdgesById = new Map(nextBaseline.edges.map((edge) => [edge.id, edge]));
+              nextEdgeEndpoints = syncEdgeEndpoints(
+                (id) => nextNodesById.get(id),
+                (id) => nextEdgesById.get(id),
+                nextPorts,
+                nextPortsByNode,
+                acceptedSession,
+                null,
+                document,
+                interactionLayer,
+                nextEdgeEndpoints,
+                null,
+                journal,
+                nextGeometries,
+              );
+            }
           }
         } catch (error) {
           const rollbackErrors = journal.rollback();
@@ -529,6 +514,15 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         acceptedEdgePresentations = nextPresentations;
         acceptedEdgeGeometries = nextGeometries;
         acceptedInteraction = null;
+        projectionIndex.reset(
+          nextBaseline,
+          nextPorts,
+          dom,
+          nextGeometries,
+          acceptedSession?.selection.nodeIds,
+          acceptedSession?.selection.edgeIds,
+          nextEdgeEndpoints,
+        );
         projectionOutOfSync = false;
         observedResizeError = undefined;
       } else {
@@ -536,55 +530,224 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         const targetMatrix = readTargetMatrix(target, 'TARGET_UNAVAILABLE');
         const session = acceptedSession;
         const nextPorts = acceptPortSnapshot(acceptedUpdate.ports, acceptedUpdate.commit.after.snapshot);
+        const nextPortsByNode = buildPortsByNode(nextPorts);
         const nextBaseline = cloneCanvasSnapshot(acceptedUpdate.commit.after.snapshot);
-        const nextPresentations = edges ? resolveEdgePresentations(nextBaseline, edges) : undefined;
-        const nextInteraction = isInteractionCompatibleWithDocument(
-          acceptedInteraction,
-          acceptedUpdate.commit.after.snapshot,
-          nextPorts,
-        )
+        const afterNodesById = new Map(nextBaseline.nodes.map((node) => [node.id, node]));
+        const afterEdgesById = new Map(nextBaseline.edges.map((edge) => [edge.id, edge]));
+        validateCommitAgainstBaseline(acceptedUpdate.commit, baselineSnapshot, session, afterNodesById, afterEdgesById);
+        const nextInteraction = isInteractionCompatibleWithDocument(acceptedInteraction, nextBaseline, nextPorts, {
+          nodesById: afterNodesById,
+          edgesById: afterEdgesById,
+          portsByNode: nextPortsByNode,
+        })
           ? acceptedInteraction
           : null;
-        const nextGeometries = nextPresentations
-          ? createEdgeGeometries(createEffectiveSnapshot(nextBaseline, nextInteraction), nextPorts, nextPresentations)
-          : undefined;
+
+        const changedNodeIds = new Set<NodeId>();
+        const changedEdgeIds = new Set<EdgeId>();
+        for (const change of acceptedUpdate.commit.changeSet.changes) {
+          if (change.entity === 'node') changedNodeIds.add(change.id);
+          else changedEdgeIds.add(change.id);
+        }
+        const portChangedNodeIds = collectPortChangedNodeIds(projectionIndex.portsByNode, nextPortsByNode);
+        const restoredDragNodeIds = new Set<NodeId>();
+        if (acceptedInteraction?.type === 'node-drag' && nextInteraction === null) {
+          for (const candidate of acceptedInteraction.nodes) {
+            if (!changedNodeIds.has(candidate.nodeId) && afterNodesById.has(candidate.nodeId)) {
+              restoredDragNodeIds.add(candidate.nodeId);
+            }
+          }
+        }
+        const dirtyVisualNodeIds = new Set<NodeId>([...changedNodeIds, ...portChangedNodeIds, ...restoredDragNodeIds]);
+
+        const nextDragPositions =
+          nextInteraction?.type === 'node-drag'
+            ? new Map<NodeId, Point>(nextInteraction.nodes.map((candidate) => [candidate.nodeId, candidate.position]))
+            : undefined;
+        const effectiveAfterNode = (id: NodeId): CanvasNode | undefined => {
+          const base = afterNodesById.get(id);
+          if (!base) return undefined;
+          const dragged = nextDragPositions?.get(id);
+          return dragged ? { ...base, position: dragged } : base;
+        };
+
+        const lanePlan = planCommitLaneChanges(projectionIndex, acceptedUpdate.commit.changeSet.changes);
+        const dirtyEdgeIds = new Set<EdgeId>();
+        for (const id of changedEdgeIds) {
+          if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+        }
+        for (const id of lanePlan.affectedEdgeIds) {
+          if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+        }
+        for (const id of collectIncidentEdgeIds(projectionIndex.incidentEdges, dirtyVisualNodeIds)) {
+          if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+        }
+
+        const nextPresentations =
+          edges && baselineSnapshot && acceptedEdgePresentations
+            ? resolveIncrementalEdgePresentations(
+                acceptedEdgePresentations,
+                acceptedUpdate.commit.changeSet.changes,
+                edges,
+              ).presentations
+            : undefined;
+        const combinedLanes = createOverlayLookup(
+          projectionIndex.laneInfo,
+          lanePlan.updatedLanes,
+          lanePlan.removedEdgeIds,
+        );
+
+        const dirtyEdgeGeometries =
+          nextPresentations && baselineSnapshot
+            ? createEdgeGeometriesForIds(
+                dirtyEdgeIds,
+                (id) => afterEdgesById.get(id),
+                effectiveAfterNode,
+                nextPorts,
+                nextPortsByNode,
+                nextPresentations,
+                combinedLanes,
+              )
+            : undefined;
+        const geometriesOverlay: EdgeGeometries | undefined =
+          dirtyEdgeGeometries && acceptedEdgeGeometries
+            ? createOverlayLookup(acceptedEdgeGeometries, dirtyEdgeGeometries, lanePlan.removedEdgeIds)
+            : dirtyEdgeGeometries;
+
+        let domDelta: ReturnType<typeof applyCommit>;
+        let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
+        let nextPreviewEl = projectionIndex.connectionPreviewElement;
+        let nextBoxEl = projectionIndex.boxSelectionElement;
         try {
-          applyCommit(
-            acceptedUpdate.commit,
-            baselineSnapshot,
-            session,
+          domDelta = applyCommit({
+            commit: acceptedUpdate.commit,
             document,
             edgesLayer,
             nodesLayer,
             interactionLayer,
-            nextPorts,
+            ports: nextPorts,
+            portsByNode: nextPortsByNode,
+            projectionIndex,
             nodeContent,
-            nextGeometries,
-            (journal) => {
-              if (session) {
-                applyInteractionProjection(
-                  acceptedInteraction,
-                  nextInteraction,
-                  acceptedUpdate.commit.after.snapshot,
-                  nextPorts,
-                  session,
+            dirtyEdgeGeometries,
+            dirtyEdgeIds,
+            dirtyTargetNodeIds: dirtyVisualNodeIds,
+            restoredDragNodeIds,
+            effectiveAfterNode,
+            afterEdgesById,
+            completeProjection: (journal, delta) => {
+              if (!session) return;
+              const resolveNodeEl = (id: NodeId): SVGElement | undefined =>
+                delta.addedNodes.get(id) ??
+                (delta.removedNodeIds.has(id) ? undefined : projectionIndex.nodeElements.get(id));
+              const resolveEdgeEl = (id: EdgeId): SVGElement | undefined =>
+                delta.addedEdges.get(id) ??
+                (delta.removedEdgeIds.has(id) ? undefined : projectionIndex.edgeElements.get(id));
+              applyViewportTransform(createEffectiveSession(session, nextInteraction).viewport, journal, targetMatrix);
+              applySelectionDelta(
+                projectionIndex.selectedNodeIds,
+                projectionIndex.selectedEdgeIds,
+                session.selection.nodeIds,
+                session.selection.edgeIds,
+                resolveNodeEl,
+                resolveEdgeEl,
+                journal,
+              );
+              const hadPreview =
+                acceptedInteraction?.type === 'connection-preview' || acceptedInteraction?.type === 'edge-reconnection';
+              const hasNextPreview =
+                nextInteraction?.type === 'connection-preview' || nextInteraction?.type === 'edge-reconnection';
+              if (hadPreview && !hasNextPreview) {
+                nextPreviewEl = clearConnectionPreview(nextPreviewEl, interactionLayer, journal);
+              }
+              if (acceptedInteraction?.type === 'edge-reconnection' || nextInteraction?.type === 'edge-reconnection') {
+                setReconnectingEdge(
+                  projectionIndex.reconnectingEdgeId,
+                  nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null,
+                  resolveEdgeEl,
                   journal,
-                  targetMatrix,
-                  nextPresentations,
-                  nextGeometries,
                 );
               }
+              if (acceptedInteraction?.type === 'box-selection' && nextInteraction?.type !== 'box-selection') {
+                nextBoxEl = clearBoxSelection(nextBoxEl, interactionLayer, journal);
+              }
+              nextEdgeEndpoints = syncEdgeEndpoints(
+                effectiveAfterNode,
+                (id) => afterEdgesById.get(id),
+                nextPorts,
+                nextPortsByNode,
+                session,
+                nextInteraction,
+                document,
+                interactionLayer,
+                nextEdgeEndpoints,
+                firstLiveElement(interactionLayer, nextPreviewEl, nextBoxEl),
+                journal,
+                geometriesOverlay,
+              );
+              switch (nextInteraction?.type) {
+                case 'connection-preview':
+                  nextPreviewEl = applyConnectionPreview(
+                    nextInteraction,
+                    nextBaseline,
+                    afterNodesById,
+                    nextPorts,
+                    nextPortsByNode,
+                    interactionLayer,
+                    nextPreviewEl,
+                    journal,
+                    edges?.previewPath,
+                  );
+                  break;
+                case 'edge-reconnection':
+                  nextPreviewEl = applyEdgeReconnectionPreview(
+                    nextInteraction,
+                    nextBaseline,
+                    afterNodesById,
+                    nextPorts,
+                    nextPortsByNode,
+                    interactionLayer,
+                    nextPreviewEl,
+                    journal,
+                    nextPresentations?.get(nextInteraction.edgeId)?.path ?? edges?.previewPath,
+                  );
+                  break;
+                case 'box-selection':
+                  nextBoxEl = applyBoxSelection(nextInteraction, interactionLayer, nextBoxEl, journal);
+                  break;
+              }
             },
-          );
+          });
         } catch (error) {
           if (error instanceof ProjectionRollbackError) projectionOutOfSync = true;
           throw error;
         }
+        if (acceptedEdgeGeometries && dirtyEdgeGeometries) {
+          for (const id of lanePlan.removedEdgeIds) acceptedEdgeGeometries.delete(id);
+          for (const [id, geometry] of dirtyEdgeGeometries) acceptedEdgeGeometries.set(id, geometry);
+        } else if (dirtyEdgeGeometries) {
+          acceptedEdgeGeometries = new Map(dirtyEdgeGeometries);
+        }
         baselineSnapshot = nextBaseline;
         acceptedPorts = nextPorts;
         acceptedEdgePresentations = nextPresentations;
-        acceptedEdgeGeometries = nextGeometries;
         acceptedInteraction = nextInteraction;
+        projectionIndex.edgeEndpointElements = nextEdgeEndpoints;
+        projectionIndex.connectionPreviewElement = nextPreviewEl;
+        projectionIndex.boxSelectionElement = nextBoxEl;
+        projectionIndex.reconnectingEdgeId =
+          nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
+        projectionIndex.applyCommitDelta(
+          acceptedUpdate.commit.changeSet.changes,
+          domDelta,
+          lanePlan,
+          nextPorts,
+          nextPortsByNode,
+          nextInteraction?.type === 'node-drag' ? nextInteraction : null,
+          dirtyVisualNodeIds,
+          dirtyEdgeIds,
+          acceptedEdgeGeometries,
+        );
       }
     },
     updateSession(snapshot: SessionSnapshot): void {
@@ -596,7 +759,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           issue: 'DOCUMENT_BASELINE_MISSING',
         });
       }
-      validateSessionSnapshot(snapshot, baselineSnapshot);
+      validateSessionSnapshot(snapshot, baselineSnapshot, projectionIndex.baselineNodes, projectionIndex.baselineEdges);
       const accepted = cloneSessionSnapshot(snapshot);
       const nextInteraction =
         acceptedInteraction?.type === 'viewport-pan' &&
@@ -605,16 +768,32 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           accepted.viewport.zoom !== acceptedInteraction.baseViewport.zoom)
           ? null
           : acceptedInteraction;
-      const journal = new DomMutationJournal(edgesLayer, nodesLayer, interactionLayer);
-      let nextGeometries: EdgeGeometries | undefined;
+      const journal = new DomMutationJournal();
+      let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
       try {
-        nextGeometries = applyInteractionProjection(
-          acceptedInteraction,
-          nextInteraction,
-          baselineSnapshot,
-          acceptedPorts,
-          accepted,
+        applyViewportTransform(createEffectiveSession(accepted, nextInteraction).viewport, journal);
+        applySelectionDelta(
+          projectionIndex.selectedNodeIds,
+          projectionIndex.selectedEdgeIds,
+          accepted.selection.nodeIds,
+          accepted.selection.edgeIds,
+          (id) => projectionIndex.nodeElements.get(id),
+          (id) => projectionIndex.edgeElements.get(id),
           journal,
+        );
+        nextEdgeEndpoints = syncEdgeEndpoints(
+          projectionIndex.getEffectiveNode,
+          (id) => projectionIndex.baselineEdges.get(id),
+          acceptedPorts,
+          projectionIndex.portsByNode,
+          accepted,
+          nextInteraction,
+          document,
+          interactionLayer,
+          projectionIndex.edgeEndpointElements,
+          projectionIndex.firstPreviewOrBoxElement(interactionLayer),
+          journal,
+          acceptedEdgeGeometries,
         );
       } catch (error) {
         const rollbackErrors = journal.rollback();
@@ -626,7 +805,8 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       }
       acceptedSession = accepted;
       acceptedInteraction = nextInteraction;
-      acceptedEdgeGeometries = nextGeometries;
+      projectionIndex.edgeEndpointElements = nextEdgeEndpoints;
+      projectionIndex.setSelection(accepted.selection.nodeIds, accepted.selection.edgeIds);
     },
     updateInteraction(projection: InteractionProjection | null): void {
       assertActive();
@@ -642,18 +822,156 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       const accepted =
         projection === null
           ? null
-          : acceptInteractionProjection(projection, baselineSnapshot, acceptedPorts, acceptedSession);
-      const journal = new DomMutationJournal(edgesLayer, nodesLayer, interactionLayer);
-      let nextGeometries: EdgeGeometries | undefined;
+          : acceptInteractionProjection(projection, baselineSnapshot, acceptedPorts, acceptedSession, {
+              nodesById: projectionIndex.baselineNodes,
+              edgesById: projectionIndex.baselineEdges,
+              portsByNode: projectionIndex.portsByNode,
+            });
+      const previous = acceptedInteraction;
+      const worldChanged = previous !== accepted && (previous?.type === 'node-drag' || accepted?.type === 'node-drag');
+
+      const dirtyNodeIds = worldChanged
+        ? collectDirtyDragNodeIds(previous, accepted, projectionIndex.baselineNodes)
+        : new Set<NodeId>();
+      const dirtyEdgeIds =
+        dirtyNodeIds.size > 0 ? collectIncidentEdgeIds(projectionIndex.incidentEdges, dirtyNodeIds) : new Set<EdgeId>();
+
+      const nextDragPositions =
+        accepted?.type === 'node-drag'
+          ? new Map<NodeId, Point>(accepted.nodes.map((candidate) => [candidate.nodeId, candidate.position]))
+          : undefined;
+      const nextEffectiveNode = (id: NodeId): CanvasNode | undefined => {
+        const base = projectionIndex.baselineNodes.get(id);
+        if (!base) return undefined;
+        const dragged = nextDragPositions?.get(id);
+        return dragged ? { ...base, position: dragged } : base;
+      };
+
+      const dirtyEdgeGeometries =
+        worldChanged && acceptedEdgePresentations && dirtyEdgeIds.size > 0
+          ? createEdgeGeometriesForIds(
+              dirtyEdgeIds,
+              (id) => projectionIndex.baselineEdges.get(id),
+              nextEffectiveNode,
+              acceptedPorts,
+              projectionIndex.portsByNode,
+              acceptedEdgePresentations,
+              projectionIndex.laneInfo,
+            )
+          : undefined;
+      const dirtyEdgeElements = dirtyEdgeGeometries
+        ? prepareRoutedEdgeElements(document, dirtyEdgeGeometries)
+        : undefined;
+      const geometriesOverlay: EdgeGeometries | undefined =
+        dirtyEdgeGeometries && acceptedEdgeGeometries
+          ? createOverlayLookup(acceptedEdgeGeometries, dirtyEdgeGeometries)
+          : acceptedEdgeGeometries;
+
+      const journal = new DomMutationJournal();
+      let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
+      let nextPreviewEl = projectionIndex.connectionPreviewElement;
+      let nextBoxEl = projectionIndex.boxSelectionElement;
       try {
-        nextGeometries = applyInteractionProjection(
-          acceptedInteraction,
-          accepted,
-          baselineSnapshot,
-          acceptedPorts,
-          acceptedSession,
-          journal,
-        );
+        applyViewportTransform(createEffectiveSession(acceptedSession, accepted).viewport, journal);
+        if (worldChanged && dirtyNodeIds.size > 0) {
+          applyDirtyNodeDragProjection(
+            dirtyNodeIds,
+            dirtyEdgeIds,
+            nextEffectiveNode,
+            (id) => projectionIndex.baselineEdges.get(id),
+            projectionIndex.nodeElements,
+            projectionIndex.edgeElements,
+            document,
+            acceptedPorts,
+            projectionIndex.portsByNode,
+            journal,
+            acceptedEdgePresentations !== undefined,
+          );
+          if (dirtyEdgeElements) {
+            applyRoutedEdgeElements(dirtyEdgeElements, projectionIndex.edgeElements, journal);
+          }
+          if (acceptedEdgePresentations) {
+            updateDirtyDragConnectionTargets(
+              dirtyNodeIds,
+              nextEffectiveNode,
+              document,
+              acceptedPorts,
+              projectionIndex.portsByNode,
+              projectionIndex.connectionTargetElements,
+              journal,
+            );
+          }
+        }
+
+        const hadPreview = previous?.type === 'connection-preview' || previous?.type === 'edge-reconnection';
+        const hasNextPreview = accepted?.type === 'connection-preview' || accepted?.type === 'edge-reconnection';
+        if (hadPreview && !hasNextPreview) {
+          nextPreviewEl = clearConnectionPreview(nextPreviewEl, interactionLayer, journal);
+        }
+        if (previous?.type === 'edge-reconnection' || accepted?.type === 'edge-reconnection') {
+          setReconnectingEdge(
+            projectionIndex.reconnectingEdgeId,
+            accepted?.type === 'edge-reconnection' ? accepted.edgeId : null,
+            (id) => projectionIndex.edgeElements.get(id),
+            journal,
+          );
+        }
+        if (previous?.type === 'box-selection' && accepted?.type !== 'box-selection') {
+          nextBoxEl = clearBoxSelection(nextBoxEl, interactionLayer, journal);
+        }
+
+        const endpointsAffected =
+          acceptedSession.selection.edgeIds.length > 0 &&
+          (showsEdgeEndpoints(previous) !== showsEdgeEndpoints(accepted) ||
+            (worldChanged && acceptedSession.selection.edgeIds.some((edgeId) => dirtyEdgeIds.has(edgeId))));
+        if (endpointsAffected) {
+          nextEdgeEndpoints = syncEdgeEndpoints(
+            nextEffectiveNode,
+            (id) => projectionIndex.baselineEdges.get(id),
+            acceptedPorts,
+            projectionIndex.portsByNode,
+            acceptedSession,
+            accepted,
+            document,
+            interactionLayer,
+            nextEdgeEndpoints,
+            firstLiveElement(interactionLayer, nextPreviewEl, nextBoxEl),
+            journal,
+            geometriesOverlay,
+          );
+        }
+
+        switch (accepted?.type) {
+          case 'connection-preview':
+            nextPreviewEl = applyConnectionPreview(
+              accepted,
+              baselineSnapshot,
+              projectionIndex.baselineNodes,
+              acceptedPorts,
+              projectionIndex.portsByNode,
+              interactionLayer,
+              nextPreviewEl,
+              journal,
+              edges?.previewPath,
+            );
+            break;
+          case 'edge-reconnection':
+            nextPreviewEl = applyEdgeReconnectionPreview(
+              accepted,
+              baselineSnapshot,
+              projectionIndex.baselineNodes,
+              acceptedPorts,
+              projectionIndex.portsByNode,
+              interactionLayer,
+              nextPreviewEl,
+              journal,
+              acceptedEdgePresentations?.get(accepted.edgeId)?.path ?? edges?.previewPath,
+            );
+            break;
+          case 'box-selection':
+            nextBoxEl = applyBoxSelection(accepted, interactionLayer, nextBoxEl, journal);
+            break;
+        }
       } catch (error) {
         const rollbackErrors = journal.rollback();
         if (rollbackErrors.length > 0) {
@@ -662,8 +980,24 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         }
         throw error;
       }
+
       acceptedInteraction = accepted;
-      acceptedEdgeGeometries = nextGeometries;
+      projectionIndex.edgeEndpointElements = nextEdgeEndpoints;
+      projectionIndex.connectionPreviewElement = nextPreviewEl;
+      projectionIndex.boxSelectionElement = nextBoxEl;
+      projectionIndex.reconnectingEdgeId = accepted?.type === 'edge-reconnection' ? accepted.edgeId : null;
+      if (worldChanged) {
+        if (acceptedEdgeGeometries && dirtyEdgeGeometries) {
+          for (const [id, geometry] of dirtyEdgeGeometries) acceptedEdgeGeometries.set(id, geometry);
+        }
+        projectionIndex.applyDragDelta(
+          accepted?.type === 'node-drag' ? accepted : null,
+          dirtyNodeIds,
+          dirtyEdgeIds,
+          acceptedPorts,
+          acceptedEdgeGeometries,
+        );
+      }
     },
     subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {
       assertActive();
@@ -698,17 +1032,19 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         );
       }
       refreshProjectionMapping();
-      return hitTestProjection(
-        point,
-        target,
-        createEffectiveSnapshot(baselineSnapshot, acceptedInteraction),
-        acceptedPorts,
-        createEffectiveSession(acceptedSession, acceptedInteraction),
+      return hitTestProjection(point, target, {
+        getNode: projectionIndex.getEffectiveNode,
+        getEdge: (id) => projectionIndex.baselineEdges.get(id),
+        nodeSpatial: projectionIndex.nodeSpatial,
+        edgeSpatial: projectionIndex.edgeSpatial,
+        portSnapshot: acceptedPorts,
+        portsByNode: projectionIndex.portsByNode,
+        sessionSnapshot: createEffectiveSession(acceptedSession, acceptedInteraction),
         edgeHitTolerance,
         connectionAnchorHitTolerance,
-        acceptedEdgeGeometries,
-        showsEdgeEndpoints(acceptedInteraction),
-      );
+        edgeGeometries: acceptedEdgeGeometries,
+        includeEdgeEndpoints: showsEdgeEndpoints(acceptedInteraction),
+      });
     },
     capturePointer(pointerId: number): void {
       assertActive();
@@ -770,6 +1106,51 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   return renderer;
 }
 
+function collectDirtyDragNodeIds(
+  previous: InteractionProjection | null,
+  next: InteractionProjection | null,
+  baselineNodes: ReadonlyMap<NodeId, CanvasNode>,
+): Set<NodeId> {
+  const prevPositions = new Map<NodeId, Point>();
+  if (previous?.type === 'node-drag') {
+    for (const candidate of previous.nodes) prevPositions.set(candidate.nodeId, candidate.position);
+  }
+  const nextPositions = new Map<NodeId, Point>();
+  if (next?.type === 'node-drag') {
+    for (const candidate of next.nodes) nextPositions.set(candidate.nodeId, candidate.position);
+  }
+  const dirty = new Set<NodeId>();
+  for (const [id, prevPos] of prevPositions) {
+    const nextPos = nextPositions.get(id) ?? baselineNodes.get(id)?.position;
+    if (!nextPos || prevPos.x !== nextPos.x || prevPos.y !== nextPos.y) dirty.add(id);
+  }
+  for (const [id, nextPos] of nextPositions) {
+    const prevPos = prevPositions.get(id) ?? baselineNodes.get(id)?.position;
+    if (!prevPos || prevPos.x !== nextPos.x || prevPos.y !== nextPos.y) dirty.add(id);
+  }
+  return dirty;
+}
+
+function firstLiveElement(layer: SVGGElement, ...candidates: readonly (Element | null)[]): Element | null {
+  for (const candidate of candidates) {
+    if (candidate?.parentNode === layer) return candidate;
+  }
+  return null;
+}
+
+function createOverlayLookup<Key, Value>(
+  base: Readonly<{ get(key: Key): Value | undefined }>,
+  overrides: ReadonlyMap<Key, Value>,
+  deleted?: ReadonlySet<Key>,
+): Readonly<{ get(key: Key): Value | undefined }> {
+  return {
+    get(key: Key) {
+      if (deleted?.has(key)) return undefined;
+      return overrides.get(key) ?? base.get(key);
+    },
+  };
+}
+
 function attemptCleanup(errors: unknown[], cleanup: () => void): void {
   try {
     cleanup();
@@ -788,21 +1169,10 @@ function isInputDisposition(value: unknown): value is InputDisposition {
   return keys.length === 1 && keys[0] === 'defaultAction' && Reflect.get(value, 'defaultAction') === 'prevent';
 }
 
-function createEffectiveSnapshot(baseline: CanvasSnapshot, interaction: InteractionProjection | null): CanvasSnapshot {
-  if (interaction?.type !== 'node-drag') return baseline;
-  const candidates = new Map(interaction.nodes.map((candidate) => [candidate.nodeId, candidate.position]));
+function createEffectiveSession(baseline: SessionSnapshot, interaction: InteractionProjection | null): SessionSnapshot {
+  if (interaction?.type !== 'viewport-pan') return baseline;
   return {
-    revision: baseline.revision,
-    nodes: baseline.nodes.map((node) => {
-      const position = candidates.get(node.id);
-      return position ? { ...node, position } : node;
-    }),
-    edges: baseline.edges,
+    selection: baseline.selection,
+    viewport: interaction.viewport,
   };
-}
-
-function createEffectiveSession(session: SessionSnapshot, interaction: InteractionProjection | null): SessionSnapshot {
-  return interaction?.type === 'viewport-pan'
-    ? { selection: session.selection, viewport: interaction.viewport }
-    : session;
 }

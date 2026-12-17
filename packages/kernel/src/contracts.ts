@@ -1,3 +1,5 @@
+import type { WorldBounds } from '@nodebraid/spatial-index';
+
 import type { EdgeId, NodeId } from './identifiers';
 
 export interface InvalidPositionIssue {
@@ -76,6 +78,10 @@ export interface CanvasSnapshot {
   readonly edges: readonly CanvasEdge[];
 }
 
+export interface QueryNodesInRectOptions {
+  readonly includeUnsized?: boolean;
+}
+
 /** Read-only graph access shared by a committed Canvas View and a live Transaction Draft. */
 export interface CanvasQuery {
   getNode(id: NodeId): CanvasNode | undefined;
@@ -84,6 +90,7 @@ export interface CanvasQuery {
   getOutgoingEdges(nodeId: NodeId): readonly CanvasEdge[];
   getIncidentEdges(nodeId: NodeId): readonly CanvasEdge[];
   getChildren(parentId: NodeId): readonly CanvasNode[];
+  queryNodesInRect(rect: WorldBounds, options?: QueryNodesInRectOptions): readonly CanvasNode[];
 }
 
 export interface CanvasView {

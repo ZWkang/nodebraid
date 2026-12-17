@@ -1,12 +1,29 @@
-import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeEndpoint, EdgeId, NodeId, Point } from '@nodebraid/kernel';
+import type {
+  CanvasEdge,
+  CanvasNode,
+  CanvasSnapshot,
+  EdgeEndpoint,
+  EdgeId,
+  GraphChange,
+  NodeId,
+  Point,
+} from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
+import type { WorldBounds } from '@nodebraid/spatial-index';
 import type { SvgEdgeConfig, SvgEdgePath, SvgEdgePresentation } from './contracts';
-import { resolveEdgeEndpointPoint } from './port-geometry';
+import { resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
 import { SvgRendererError } from './svg-renderer-error';
 
+export type EdgeLookup<Value> = Readonly<{ get(id: EdgeId): Value | undefined }>;
 export type EdgePresentations = ReadonlyMap<EdgeId, Readonly<SvgEdgePresentation>>;
-export type EdgeGeometries = ReadonlyMap<EdgeId, EdgeGeometry>;
+export type EdgeGeometries = EdgeLookup<EdgeGeometry>;
+
+export interface EdgeLaneInfo {
+  readonly groupKey: string;
+  readonly index: number;
+  readonly count: number;
+}
 
 type Line = readonly [Point, Point];
 type Cubic = readonly [Point, Point, Point, Point];
@@ -24,26 +41,47 @@ export interface EdgeGeometry {
 }
 
 export function resolveEdgePresentations(snapshot: CanvasSnapshot, config: SvgEdgeConfig): EdgePresentations {
-  return new Map(
-    snapshot.edges.map((edge) => {
-      const input = Object.freeze({
-        ...edge,
-        source: Object.freeze({ ...edge.source }),
-        target: Object.freeze({ ...edge.target }),
-      });
-      const value: unknown = config.resolve(input);
-      if (typeof value !== 'object' || value === null || Array.isArray(value)) invalidPresentation(edge.id);
-      const path: unknown = Reflect.get(value, 'path');
-      const label: unknown = Reflect.get(value, 'label');
-      if (
-        (path !== 'orthogonal' && path !== 'bezier') ||
-        (label !== undefined && typeof label !== 'string') ||
-        Reflect.ownKeys(value).some((key) => key !== 'path' && key !== 'label')
-      )
-        invalidPresentation(edge.id);
-      return [edge.id, Object.freeze({ path, ...(label === undefined ? {} : { label }) })] as const;
-    }),
-  );
+  return new Map(snapshot.edges.map((edge) => [edge.id, resolveSingleEdgePresentation(edge, config)] as const));
+}
+
+export function resolveIncrementalEdgePresentations(
+  previous: EdgePresentations,
+  changes: readonly GraphChange[],
+  config: SvgEdgeConfig,
+): { readonly presentations: EdgePresentations; readonly changedPresentationIds: ReadonlySet<EdgeId> } {
+  let next: Map<EdgeId, Readonly<SvgEdgePresentation>> | undefined;
+  const changedPresentationIds = new Set<EdgeId>();
+  for (const change of changes) {
+    if (change.entity !== 'edge') continue;
+    next ??= new Map(previous);
+    if (change.after === null) {
+      next.delete(change.id);
+    } else {
+      const resolved = resolveSingleEdgePresentation(change.after, config);
+      next.set(change.id, resolved);
+      changedPresentationIds.add(change.id);
+    }
+  }
+  return { presentations: next ?? previous, changedPresentationIds };
+}
+
+function resolveSingleEdgePresentation(edge: CanvasEdge, config: SvgEdgeConfig): Readonly<SvgEdgePresentation> {
+  const input = Object.freeze({
+    ...edge,
+    source: Object.freeze({ ...edge.source }),
+    target: Object.freeze({ ...edge.target }),
+  });
+  const value: unknown = config.resolve(input);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) invalidPresentation(edge.id);
+  const path: unknown = Reflect.get(value, 'path');
+  const label: unknown = Reflect.get(value, 'label');
+  if (
+    (path !== 'orthogonal' && path !== 'bezier') ||
+    (label !== undefined && typeof label !== 'string') ||
+    Reflect.ownKeys(value).some((key) => key !== 'path' && key !== 'label')
+  )
+    invalidPresentation(edge.id);
+  return Object.freeze({ path, ...(label === undefined ? {} : { label }) });
 }
 
 function invalidPresentation(edgeId: EdgeId): never {
@@ -54,47 +92,111 @@ function invalidPresentation(edgeId: EdgeId): never {
   );
 }
 
-export function createEdgeGeometries(
-  snapshot: CanvasSnapshot,
-  ports: PortSnapshot,
-  presentations: EdgePresentations,
-): EdgeGeometries {
-  const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
+export function buildEdgeLaneMap(edges: readonly CanvasEdge[]): {
+  readonly groups: Map<string, EdgeId[]>;
+  readonly lanes: Map<EdgeId, EdgeLaneInfo>;
+} {
   const groups = new Map<string, EdgeId[]>();
-  for (const edge of snapshot.edges) {
-    const key = endpointPair(edge.source, edge.target);
+  for (const edge of edges) {
+    const key = endpointPairKey(edge.source, edge.target);
     const group = groups.get(key);
     if (group) group.push(edge.id);
     else groups.set(key, [edge.id]);
   }
-  const lanes = new Map<EdgeId, { index: number; count: number }>();
-  for (const group of groups.values()) {
-    group.forEach((id, index) => lanes.set(id, { index, count: group.length }));
+  const lanes = new Map<EdgeId, EdgeLaneInfo>();
+  for (const [groupKey, group] of groups) {
+    group.forEach((id, index) => lanes.set(id, { groupKey, index, count: group.length }));
   }
+  return { groups, lanes };
+}
+
+export function createEdgeGeometries(
+  snapshot: CanvasSnapshot,
+  ports: PortSnapshot,
+  presentations: EdgePresentations,
+  portsByNode?: PortsByNode,
+): Map<EdgeId, EdgeGeometry> {
+  const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
+  const { lanes } = buildEdgeLaneMap(snapshot.edges);
   const result = new Map<EdgeId, EdgeGeometry>();
   for (const edge of snapshot.edges) {
-    if (edge.source.nodeId === edge.target.nodeId) {
-      throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Renderer does not support self-loop Edges.', {
-        issue: 'UNSUPPORTED_SELF_LOOP',
-        edgeId: edge.id,
-      });
-    }
-    const source = resolveEdgeEndpointPoint(nodes, ports, edge.source, 'source', edge.id, true);
-    const target = resolveEdgeEndpointPoint(nodes, ports, edge.target, 'target', edge.id, true);
     const lane = lanes.get(edge.id)!;
     const presentation = presentations.get(edge.id);
     if (!presentation) throw new Error('Accepted Edge presentation is missing.');
-    const top = Math.min(nodes.get(edge.source.nodeId)!.position.y, nodes.get(edge.target.nodeId)!.position.y);
-    result.set(edge.id, createEdgeGeometry(source, target, presentation, lane.index, lane.count, top));
+    result.set(
+      edge.id,
+      createEdgeGeometryForEdge(edge, (id) => nodes.get(id), ports, portsByNode, presentation, lane),
+    );
   }
   return result;
 }
 
-function endpointPair(source: EdgeEndpoint, target: EdgeEndpoint): string {
+export function createEdgeGeometriesForIds(
+  edgeIds: Iterable<EdgeId>,
+  getEdge: (id: EdgeId) => CanvasEdge | undefined,
+  getNode: (id: NodeId) => CanvasNode | undefined,
+  ports: PortSnapshot,
+  portsByNode: PortsByNode | undefined,
+  presentations: EdgePresentations,
+  lanes: EdgeLookup<EdgeLaneInfo>,
+): Map<EdgeId, EdgeGeometry> {
+  const result = new Map<EdgeId, EdgeGeometry>();
+  for (const edgeId of edgeIds) {
+    const edge = getEdge(edgeId);
+    if (!edge) continue;
+    const lane = lanes.get(edgeId);
+    const presentation = presentations.get(edgeId);
+    if (!lane || !presentation) throw new Error('Accepted Edge presentation or lane metadata is missing.');
+    result.set(edgeId, createEdgeGeometryForEdge(edge, getNode, ports, portsByNode, presentation, lane));
+  }
+  return result;
+}
+
+export function createEdgeGeometryForEdge(
+  edge: CanvasEdge,
+  getNode: (id: NodeId) => CanvasNode | undefined,
+  ports: PortSnapshot,
+  portsByNode: PortsByNode | undefined,
+  presentation: Readonly<SvgEdgePresentation>,
+  lane: Readonly<{ index: number; count: number }>,
+): EdgeGeometry {
+  if (edge.source.nodeId === edge.target.nodeId) {
+    throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Renderer does not support self-loop Edges.', {
+      issue: 'UNSUPPORTED_SELF_LOOP',
+      edgeId: edge.id,
+    });
+  }
+  const source = resolveEdgeEndpointPoint(getNode, ports, edge.source, 'source', edge.id, true, portsByNode);
+  const target = resolveEdgeEndpointPoint(getNode, ports, edge.target, 'target', edge.id, true, portsByNode);
+  const top = Math.min(getNode(edge.source.nodeId)!.position.y, getNode(edge.target.nodeId)!.position.y);
+  return createEdgeGeometry(source, target, presentation, lane.index, lane.count, top);
+}
+
+export function endpointPairKey(source: EdgeEndpoint, target: EdgeEndpoint): string {
   const identity = (endpoint: EdgeEndpoint) => JSON.stringify([endpoint.nodeId, endpoint.portId ?? null]);
   const a = identity(source),
     b = identity(target);
   return JSON.stringify(a < b ? [a, b] : [b, a]);
+}
+
+export function computeRoutedEdgeBounds(geometry: EdgeGeometry): WorldBounds {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  const include = (point: Point): void => {
+    if (point.x < minX) minX = point.x;
+    if (point.y < minY) minY = point.y;
+    if (point.x > maxX) maxX = point.x;
+    if (point.y > maxY) maxY = point.y;
+  };
+  for (const vertex of geometry.arrow) include(vertex);
+  for (const segment of geometry.segments) {
+    for (const point of segment) include(point);
+  }
+  include(geometry.sourceHandle);
+  include(geometry.targetHandle);
+  return { minX, minY, maxX, maxY };
 }
 
 export function createEdgeGeometry(
@@ -172,17 +274,18 @@ const EDGE_ENDPOINT_HANDLE_OFFSET = 16;
 
 export function resolveEdgeEndpointHandles(
   edge: CanvasEdge,
-  nodesById: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
   edgeGeometries?: EdgeGeometries,
+  portsByNode?: PortsByNode,
 ): Readonly<{ source: Point; target: Point }> {
   if (edgeGeometries) {
     const geometry = edgeGeometries.get(edge.id);
     if (!geometry) throw new Error('Accepted Edge Geometry is missing.');
     return { source: geometry.sourceHandle, target: geometry.targetHandle };
   }
-  const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id);
-  const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id);
+  const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id, false, portsByNode);
+  const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id, false, portsByNode);
   return computeHandlesAlongSegments(source, target, [[source, target]]);
 }
 

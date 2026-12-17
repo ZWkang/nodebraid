@@ -1,0 +1,303 @@
+import { describe, expect, test } from 'bun:test';
+
+import { createSpatialIndex, type SpatialEntry, type WorldBounds } from '../src';
+
+function compareIds(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function boundsIntersect(left: WorldBounds, right: WorldBounds): boolean {
+  return left.minX <= right.maxX && left.maxX >= right.minX && left.minY <= right.maxY && left.maxY >= right.minY;
+}
+
+function createBruteForceOracle() {
+  const entries = new Map<string, WorldBounds>();
+  return {
+    insert(entry: SpatialEntry<string>) {
+      entries.set(entry.id, { ...entry.bounds });
+    },
+    update(entry: SpatialEntry<string>) {
+      entries.set(entry.id, { ...entry.bounds });
+    },
+    remove(id: string): boolean {
+      return entries.delete(id);
+    },
+    bulkLoad(batch: readonly SpatialEntry<string>[]) {
+      for (const entry of batch) entries.set(entry.id, { ...entry.bounds });
+    },
+    queryRect(rect: WorldBounds): string[] {
+      const result: string[] = [];
+      for (const [id, bounds] of entries) {
+        if (boundsIntersect(bounds, rect)) result.push(id);
+      }
+      return result.sort(compareIds);
+    },
+    queryPoint(point: Readonly<{ x: number; y: number }>, tolerance = 0): string[] {
+      const rect: WorldBounds = {
+        minX: point.x - tolerance,
+        minY: point.y - tolerance,
+        maxX: point.x + tolerance,
+        maxY: point.y + tolerance,
+      };
+      return this.queryRect(rect);
+    },
+    clear() {
+      entries.clear();
+    },
+  };
+}
+
+function createPrng(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('@nodebraid/spatial-index', () => {
+  test('returns empty frozen arrays on empty index and handles negative and zero-area bounds', () => {
+    const index = createSpatialIndex<string>();
+    const emptyRect = index.queryRect({ minX: -100, minY: -100, maxX: 100, maxY: 100 });
+    expect(emptyRect).toEqual([]);
+    expect(Object.isFrozen(emptyRect)).toBe(true);
+    expect(index.queryPoint({ x: 0, y: 0 })).toEqual([]);
+    expect(index.remove('missing')).toBe(false);
+
+    index.insert({ id: 'neg', bounds: { minX: -50, minY: -40, maxX: -10, maxY: -5 } });
+    index.insert({ id: 'point', bounds: { minX: -10, minY: -5, maxX: -10, maxY: -5 } });
+    index.insert({ id: 'hline', bounds: { minX: -20, minY: 0, maxX: 20, maxY: 0 } });
+    index.insert({ id: 'vline', bounds: { minX: 0, minY: -20, maxX: 0, maxY: 20 } });
+    index.insert({ id: 'Z-upper', bounds: { minX: -15, minY: -15, maxX: 15, maxY: 15 } });
+    index.insert({ id: 'a-lower', bounds: { minX: -15, minY: -15, maxX: 15, maxY: 15 } });
+
+    // Canonical UTF-16 order puts 'Z-upper' before 'a-lower' (unlike localeCompare).
+    expect(index.queryPoint({ x: -10, y: -5 })).toEqual(['Z-upper', 'a-lower', 'neg', 'point']);
+    expect(index.queryPoint({ x: 0, y: 0 })).toEqual(['Z-upper', 'a-lower', 'hline', 'vline']);
+    expect(index.queryRect({ minX: 0, minY: 0, maxX: 0, maxY: 0 })).toEqual(['Z-upper', 'a-lower', 'hline', 'vline']);
+    expect(index.queryPoint({ x: -5, y: 0 }, 5)).toEqual(['Z-upper', 'a-lower', 'hline', 'neg', 'point', 'vline']);
+  });
+
+  test('supports incremental insert, update, remove, upsert, and clear', () => {
+    const index = createSpatialIndex<string>();
+    index.insert({ id: 'n1', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } });
+    index.insert({ id: 'n2', bounds: { minX: 100, minY: 100, maxX: 120, maxY: 120 } });
+    // Duplicate insert updates existing entry without duplicating ID.
+    index.insert({ id: 'n1', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } });
+    expect(index.queryPoint({ x: 5, y: 5 })).toEqual([]);
+    expect(index.queryPoint({ x: 25, y: 25 })).toEqual(['n1']);
+
+    // Update no-op and update move.
+    index.update({ id: 'n1', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } });
+    expect(index.queryPoint({ x: 25, y: 25 })).toEqual(['n1']);
+    index.update({ id: 'n1', bounds: { minX: 105, minY: 105, maxX: 115, maxY: 115 } });
+    expect(index.queryPoint({ x: 25, y: 25 })).toEqual([]);
+    expect(index.queryPoint({ x: 110, y: 110 })).toEqual(['n1', 'n2']);
+
+    // Update on absent ID inserts cleanly.
+    index.update({ id: 'n3', bounds: { minX: 108, minY: 108, maxX: 112, maxY: 112 } });
+    expect(index.queryPoint({ x: 110, y: 110 })).toEqual(['n1', 'n2', 'n3']);
+
+    expect(index.remove('n2')).toBe(true);
+    expect(index.remove('n2')).toBe(false);
+    expect(index.queryPoint({ x: 110, y: 110 })).toEqual(['n1', 'n3']);
+
+    index.clear();
+    expect(index.queryRect({ minX: -1000, minY: -1000, maxX: 1000, maxY: 1000 })).toEqual([]);
+    expect(index.remove('n1')).toBe(false);
+  });
+
+  test('bulkLoad validates atomically, deduplicates by last entry, and merges cleanly', () => {
+    const index = createSpatialIndex<string>();
+    index.insert({ id: 'keep', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } });
+
+    expect(() =>
+      index.bulkLoad([
+        { id: 'valid', bounds: { minX: 1, minY: 1, maxX: 2, maxY: 2 } },
+        { id: 'bad', bounds: { minX: Number.NaN, minY: 0, maxX: 5, maxY: 5 } },
+      ]),
+    ).toThrow(RangeError);
+    expect(() =>
+      index.bulkLoad([
+        { id: 'valid', bounds: { minX: 1, minY: 1, maxX: 2, maxY: 2 } },
+        { id: '', bounds: { minX: 0, minY: 0, maxX: 5, maxY: 5 } },
+      ]),
+    ).toThrow(RangeError);
+    // Index must remain unchanged after atomic bulkLoad rejection.
+    expect(index.queryRect({ minX: -10, minY: -10, maxX: 20, maxY: 20 })).toEqual(['keep']);
+
+    index.bulkLoad([
+      { id: 'dup', bounds: { minX: 0, minY: 0, maxX: 5, maxY: 5 } },
+      { id: 'dup', bounds: { minX: 50, minY: 50, maxX: 60, maxY: 60 } },
+      { id: 'keep', bounds: { minX: 55, minY: 55, maxX: 65, maxY: 65 } },
+    ]);
+    expect(index.queryPoint({ x: 2, y: 2 })).toEqual([]);
+    expect(index.queryPoint({ x: 56, y: 56 })).toEqual(['dup', 'keep']);
+  });
+
+  test('validates bounds, points, tolerances, and IDs at public boundaries', () => {
+    const index = createSpatialIndex<string>();
+    expect(() => index.insert({ id: 'a', bounds: { minX: 10, minY: 0, maxX: 5, maxY: 10 } })).toThrow(RangeError);
+    expect(() => index.insert({ id: 'a', bounds: { minX: 0, minY: 10, maxX: 10, maxY: 5 } })).toThrow(RangeError);
+    expect(() => index.insert({ id: 'a', bounds: { minX: Infinity, minY: 0, maxX: Infinity, maxY: 1 } })).toThrow(
+      RangeError,
+    );
+    expect(() => index.insert({ id: 123 as never, bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 } })).toThrow(TypeError);
+    expect(() => index.insert({ id: '', bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 } })).toThrow(RangeError);
+    expect(() => index.update({ id: '', bounds: { minX: 0, minY: 0, maxX: 1, maxY: 1 } })).toThrow(RangeError);
+    expect(() => index.insert(null as never)).toThrow(TypeError);
+    expect(() => index.remove(123 as never)).toThrow(TypeError);
+    expect(() => index.remove('')).toThrow(RangeError);
+    expect(() => index.queryRect({ minX: 5, minY: 0, maxX: 2, maxY: 1 })).toThrow(RangeError);
+    expect(() => index.queryRect({ minX: 0, minY: Number.NaN, maxX: 2, maxY: 1 })).toThrow(RangeError);
+    expect(() => index.queryPoint({ x: Number.NaN, y: 0 })).toThrow(RangeError);
+    expect(() => index.queryPoint({ x: 0, y: 0 }, -1)).toThrow(RangeError);
+    expect(() => index.queryPoint({ x: 0, y: 0 }, Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(() => index.bulkLoad(null as never)).toThrow(TypeError);
+  });
+
+  test('differential fuzz test matches brute-force scan 100% across mixed workloads', () => {
+    const scenarios = [
+      { seed: 101, steps: 800, poolSize: 80, spread: 500, zeroAreaRate: 0.2 },
+      { seed: 202, steps: 800, poolSize: 200, spread: 2000, zeroAreaRate: 0.35 },
+      // Stress identical overlapping zero-area coordinates to test leaf splits and removals.
+      { seed: 303, steps: 600, poolSize: 60, spread: 2, zeroAreaRate: 0.8 },
+    ] as const;
+
+    for (const scenario of scenarios) {
+      const rand = createPrng(scenario.seed);
+      const index = createSpatialIndex<string>();
+      const oracle = createBruteForceOracle();
+      const ids = Array.from({ length: scenario.poolSize }, (_, i) => `item-${String(i).padStart(3, '0')}`);
+
+      const randomBounds = (): WorldBounds => {
+        const minX = Math.round((rand() - 0.5) * scenario.spread * 2);
+        const minY = Math.round((rand() - 0.5) * scenario.spread * 2);
+        if (rand() < scenario.zeroAreaRate) {
+          const kind = Math.floor(rand() * 3);
+          return {
+            minX,
+            minY,
+            maxX: kind === 1 ? minX + Math.round(rand() * 40) : minX,
+            maxY: kind === 2 ? minY + Math.round(rand() * 40) : minY,
+          };
+        }
+        return {
+          minX,
+          minY,
+          maxX: minX + Math.round(rand() * 120),
+          maxY: minY + Math.round(rand() * 120),
+        };
+      };
+
+      for (let step = 0; step < scenario.steps; step += 1) {
+        const op = rand();
+        if (op < 0.25) {
+          const id = ids[Math.floor(rand() * ids.length)]!;
+          const entry = { id, bounds: randomBounds() };
+          index.insert(entry);
+          oracle.insert(entry);
+        } else if (op < 0.48) {
+          const id = ids[Math.floor(rand() * ids.length)]!;
+          const entry = { id, bounds: randomBounds() };
+          index.update(entry);
+          oracle.update(entry);
+        } else if (op < 0.65) {
+          const id = ids[Math.floor(rand() * ids.length)]!;
+          expect(index.remove(id)).toBe(oracle.remove(id));
+        } else if (op < 0.72) {
+          const count = Math.floor(rand() * 30);
+          const batch: SpatialEntry<string>[] = [];
+          for (let j = 0; j < count; j += 1) {
+            batch.push({ id: ids[Math.floor(rand() * ids.length)]!, bounds: randomBounds() });
+          }
+          index.bulkLoad(batch);
+          oracle.bulkLoad(batch);
+        } else if (op < 0.74) {
+          index.clear();
+          oracle.clear();
+        } else if (op < 0.87) {
+          const rect = randomBounds();
+          expect(index.queryRect(rect)).toEqual(oracle.queryRect(rect));
+        } else {
+          const point = {
+            x: Math.round((rand() - 0.5) * scenario.spread * 2),
+            y: Math.round((rand() - 0.5) * scenario.spread * 2),
+          };
+          const tolerance = rand() < 0.4 ? 0 : Math.round(rand() * 40);
+          expect(index.queryPoint(point, tolerance)).toEqual(oracle.queryPoint(point, tolerance));
+        }
+      }
+      const everything = { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 };
+      expect(index.queryRect(everything)).toEqual(oracle.queryRect(everything));
+    }
+  });
+
+  test('matches brute-force scan on 5,000 bulk-loaded entries with incremental moves', () => {
+    const rand = createPrng(9999);
+    const index = createSpatialIndex<string>();
+    const oracle = createBruteForceOracle();
+    const initial: SpatialEntry<string>[] = [];
+    for (let i = 0; i < 5000; i += 1) {
+      const x = (i % 100) * 180 - 9000;
+      const y = Math.floor(i / 100) * 120 - 3000;
+      initial.push({
+        id: `node-${String(i).padStart(4, '0')}`,
+        bounds: { minX: x, minY: y, maxX: x + 120, maxY: y + 60 },
+      });
+    }
+    index.bulkLoad(initial);
+    oracle.bulkLoad(initial);
+
+    for (let i = 0; i < 100; i += 1) {
+      const id = `node-${String(Math.floor(rand() * 5000)).padStart(4, '0')}`;
+      const x = (rand() - 0.5) * 18000;
+      const y = (rand() - 0.5) * 6000;
+      const entry = { id, bounds: { minX: x, minY: y, maxX: x + 120, maxY: y + 60 } };
+      index.update(entry);
+      oracle.update(entry);
+    }
+    for (let i = 0; i < 50; i += 1) {
+      const x = (rand() - 0.5) * 18000;
+      const y = (rand() - 0.5) * 6000;
+      const rect = { minX: x, minY: y, maxX: x + 600, maxY: y + 400 };
+      expect(index.queryRect(rect)).toEqual(oracle.queryRect(rect));
+      expect(index.queryPoint({ x, y }, 15)).toEqual(oracle.queryPoint({ x, y }, 15));
+    }
+
+    // Small bulkLoad on large index exercises incremental merge path.
+    const extra = [
+      { id: 'node-0000', bounds: { minX: -9999, minY: -9999, maxX: -9900, maxY: -9900 } },
+      { id: 'node-extra', bounds: { minX: -9950, minY: -9950, maxX: -9920, maxY: -9920 } },
+    ];
+    index.bulkLoad(extra);
+    oracle.bulkLoad(extra);
+    expect(index.queryRect({ minX: -10000, minY: -10000, maxX: -9800, maxY: -9800 })).toEqual(
+      oracle.queryRect({ minX: -10000, minY: -10000, maxX: -9800, maxY: -9800 }),
+    );
+  });
+
+  test('condenses multi-level trees down to empty and handles extreme finite coordinates', () => {
+    const index = createSpatialIndex<string>();
+    const ids: string[] = [];
+    for (let i = 0; i < 320; i += 1) {
+      const id = `c-${String(i).padStart(3, '0')}`;
+      ids.push(id);
+      index.insert({ id, bounds: { minX: i * 10, minY: -i * 5, maxX: i * 10 + 4, maxY: -i * 5 + 4 } });
+    }
+    for (let i = 0; i < ids.length; i += 1) {
+      expect(index.remove(ids[i]!)).toBe(true);
+      if (i % 40 === 0) {
+        expect(index.queryRect({ minX: -10000, minY: -10000, maxX: 10000, maxY: 10000 })).toEqual(ids.slice(i + 1));
+      }
+    }
+    expect(index.queryRect({ minX: -10000, minY: -10000, maxX: 10000, maxY: 10000 })).toEqual([]);
+
+    index.insert({ id: 'huge', bounds: { minX: -1e200, minY: -1e200, maxX: 1e200, maxY: 1e200 } });
+    index.insert({ id: 'neg-zero', bounds: { minX: -0, minY: -0, maxX: 0, maxY: 0 } });
+    expect(index.queryPoint({ x: 0, y: 0 })).toEqual(['huge', 'neg-zero']);
+    expect(index.queryPoint({ x: 1e308, y: 0 }, 1e308)).toEqual(['huge', 'neg-zero']);
+  });
+});

@@ -1,4 +1,7 @@
-import type { CanvasEdge, CanvasNode, CanvasQuery } from './contracts';
+import { describeNonFiniteNumber } from '@nodebraid/diagnostics';
+import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBounds } from '@nodebraid/spatial-index';
+
+import type { CanvasEdge, CanvasNode, CanvasQuery, QueryNodesInRectOptions } from './contracts';
 import type { EdgeId, NodeId } from './identifiers';
 import { KernelError } from './kernel-error';
 import { compareIds } from './ordering';
@@ -72,7 +75,11 @@ export function createCanvasQuery(
   edges: ReadonlyMap<EdgeId, CanvasEdge>,
   index: GraphIndex,
   assertOpen: () => void = () => {},
+  useLazySpatialIndex = false,
 ): CanvasQuery {
+  let sizedSpatialIndex: SpatialIndex<NodeId> | undefined;
+  let unsizedSpatialIndex: SpatialIndex<NodeId> | undefined;
+
   const requireNode = (id: NodeId): void => {
     if (!nodes.has(id)) {
       throw new KernelError('ENTITY_NOT_FOUND', `Node "${id}" does not exist.`, Object.freeze({ entity: 'node', id }));
@@ -106,6 +113,26 @@ export function createCanvasQuery(
       assertOpen();
       requireNode(id);
       return index.getChildren(id);
+    },
+    queryNodesInRect(rect: WorldBounds, options?: QueryNodesInRectOptions): readonly CanvasNode[] {
+      assertOpen();
+      const bounds = captureQueryRect(rect);
+      const includeUnsized = captureIncludeUnsized(options);
+      if (!useLazySpatialIndex) {
+        return Object.freeze(scanNodesInRect(nodes, bounds, includeUnsized));
+      }
+      if (sizedSpatialIndex === undefined) {
+        sizedSpatialIndex = buildNodeSpatialIndex(nodes, true);
+      }
+      const sizedMatches = sizedSpatialIndex.queryRect(bounds).map((id) => nodes.get(id)!);
+      if (!includeUnsized) return Object.freeze(sizedMatches);
+      if (unsizedSpatialIndex === undefined) {
+        unsizedSpatialIndex = buildNodeSpatialIndex(nodes, false);
+      }
+      const unsizedMatches = unsizedSpatialIndex.queryRect(bounds).map((id) => nodes.get(id)!);
+      if (unsizedMatches.length === 0) return Object.freeze(sizedMatches);
+      if (sizedMatches.length === 0) return Object.freeze(unsizedMatches);
+      return Object.freeze(mergeById(sizedMatches, unsizedMatches));
     },
   });
 }
@@ -178,4 +205,139 @@ function mergeById<Value extends Identified>(left: readonly Value[], right: read
     }
   }
   return merged;
+}
+
+function buildNodeSpatialIndex(nodes: ReadonlyMap<NodeId, CanvasNode>, sizedOnly: boolean): SpatialIndex<NodeId> {
+  const spatialIndex = createSpatialIndex<NodeId>();
+  const entries: SpatialEntry<NodeId>[] = [];
+  for (const node of nodes.values()) {
+    if (sizedOnly) {
+      if (node.size === undefined) continue;
+      entries.push({
+        id: node.id,
+        bounds: {
+          minX: node.position.x,
+          minY: node.position.y,
+          maxX: Math.min(Number.MAX_VALUE, node.position.x + node.size.width),
+          maxY: Math.min(Number.MAX_VALUE, node.position.y + node.size.height),
+        },
+      });
+    } else {
+      if (node.size !== undefined) continue;
+      entries.push({
+        id: node.id,
+        bounds: {
+          minX: node.position.x,
+          minY: node.position.y,
+          maxX: node.position.x,
+          maxY: node.position.y,
+        },
+      });
+    }
+  }
+  spatialIndex.bulkLoad(entries);
+  return spatialIndex;
+}
+
+function scanNodesInRect(
+  nodes: ReadonlyMap<NodeId, CanvasNode>,
+  rect: WorldBounds,
+  includeUnsized: boolean,
+): CanvasNode[] {
+  const matches: CanvasNode[] = [];
+  for (const node of nodes.values()) {
+    const x = node.position.x;
+    const y = node.position.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (node.size === undefined) {
+      if (!includeUnsized) continue;
+      if (x <= rect.maxX && x >= rect.minX && y <= rect.maxY && y >= rect.minY) matches.push(node);
+      continue;
+    }
+    const { width, height } = node.size;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0) continue;
+    const maxX = Math.min(Number.MAX_VALUE, x + width);
+    const maxY = Math.min(Number.MAX_VALUE, y + height);
+    if (x <= rect.maxX && maxX >= rect.minX && y <= rect.maxY && maxY >= rect.minY) matches.push(node);
+  }
+  return matches.sort((left, right) => compareIds(left.id, right.id));
+}
+
+function captureQueryRect(value: unknown): WorldBounds {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new KernelError(
+      'INVALID_QUERY_RECT',
+      'Query rect must be a plain bounds object.',
+      Object.freeze({ issue: 'INVALID_RECT', receivedType: describeValueType(value) }),
+    );
+  }
+  const record = value as Record<string, unknown>;
+  const minX = captureFiniteCoordinate(record.minX, 'minX');
+  const minY = captureFiniteCoordinate(record.minY, 'minY');
+  const maxX = captureFiniteCoordinate(record.maxX, 'maxX');
+  const maxY = captureFiniteCoordinate(record.maxY, 'maxY');
+  if (minX > maxX) {
+    throw new KernelError(
+      'INVALID_QUERY_RECT',
+      'Query rect minX must not exceed maxX.',
+      Object.freeze({ issue: 'INVERTED_BOUNDS', axis: 'x', minX, maxX }),
+    );
+  }
+  if (minY > maxY) {
+    throw new KernelError(
+      'INVALID_QUERY_RECT',
+      'Query rect minY must not exceed maxY.',
+      Object.freeze({ issue: 'INVERTED_BOUNDS', axis: 'y', minY, maxY }),
+    );
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function captureFiniteCoordinate(value: unknown, field: 'minX' | 'minY' | 'maxX' | 'maxY'): number {
+  if (typeof value !== 'number') {
+    throw new KernelError(
+      'INVALID_QUERY_RECT',
+      `Query rect ${field} must be a finite number.`,
+      Object.freeze({ issue: 'INVALID_COORDINATE', field, receivedType: describeValueType(value) }),
+    );
+  }
+  if (!Number.isFinite(value)) {
+    throw new KernelError(
+      'INVALID_QUERY_RECT',
+      `Query rect ${field} must be finite.`,
+      Object.freeze({ issue: 'NON_FINITE_COORDINATE', field, receivedNumber: describeNonFiniteNumber(value) }),
+    );
+  }
+  return value === 0 ? 0 : value;
+}
+
+function captureIncludeUnsized(options: unknown): boolean {
+  if (options === undefined) return false;
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+    throw new KernelError(
+      'INVALID_QUERY_RECT',
+      'Query options must be an object when provided.',
+      Object.freeze({ issue: 'INVALID_OPTIONS', receivedType: describeValueType(options) }),
+    );
+  }
+  const includeUnsized = (options as Record<string, unknown>).includeUnsized;
+  if (includeUnsized === undefined) return false;
+  if (typeof includeUnsized !== 'boolean') {
+    throw new KernelError(
+      'INVALID_QUERY_RECT',
+      'Query option includeUnsized must be a boolean when provided.',
+      Object.freeze({
+        issue: 'INVALID_OPTION_VALUE',
+        field: 'includeUnsized',
+        receivedType: describeValueType(includeUnsized),
+      }),
+    );
+  }
+  return includeUnsized;
+}
+
+function describeValueType(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
 }

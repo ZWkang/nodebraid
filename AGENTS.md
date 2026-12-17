@@ -77,6 +77,7 @@ GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订�
 - `bun run build`：构建根入口，再按依赖拓扑构建公共 facade、Layout Providers、SVG Renderer、React Adapter 及其 workspace 依赖。
 - `bun run typecheck`：先构建 workspace package-name 类型解析所需的依赖声明，再检查根 TypeScript project 和所有 `@nodebraid/*` workspace。
 - `bun run --filter '@nodebraid/diagnostics' build`：构建零依赖 Diagnostics 契约、运行声明隔离检查并验证 package-name import。
+- `bun run --filter '@nodebraid/spatial-index' build`：构建零依赖 Spatial Index 契约、运行声明隔离检查并验证 package-name import。
 - `bun run --filter '@nodebraid/plugin-kernel' build:dependencies`：按 Kernel、Runtime 顺序生成 Kernel Runtime Plugin 构建与类型检查所需的 workspace 声明。
 - `bun run --filter '@nodebraid/plugin-command' build:dependencies`：生成 Command Runtime Plugin 构建与类型检查所需的 Runtime workspace 声明。
 - `bun run --filter '@nodebraid/layout-api' build:dependencies`：生成 Layout API 构建与类型检查所需的 Kernel workspace 声明。

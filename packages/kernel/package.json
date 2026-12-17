@@ -51,6 +51,7 @@
     "typecheck:self": "tsgo --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@nodebraid/diagnostics": "workspace:*"
+    "@nodebraid/diagnostics": "workspace:*",
+    "@nodebraid/spatial-index": "workspace:*"
   }
 }

@@ -1,5 +1,5 @@
 import type { EdgeId } from '@nodebraid/kernel';
-import type { EdgeGeometries, EdgeGeometry } from './edge-geometry';
+import type { EdgeGeometry } from './edge-geometry';
 import type { DomMutationJournal } from './svg-projection';
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
@@ -38,20 +38,19 @@ export function appendEdgeVisuals(element: SVGGElement, geometry: EdgeGeometry):
 
 export function prepareRoutedEdgeElements(
   document: Document,
-  geometries: EdgeGeometries,
+  geometries: ReadonlyMap<EdgeId, EdgeGeometry>,
 ): ReadonlyMap<EdgeId, SVGGElement> {
   return new Map(Array.from(geometries, ([id, geometry]) => [id, createRoutedEdgeElement(document, id, geometry)]));
 }
 
 export function applyRoutedEdgeElements(
   candidates: ReadonlyMap<EdgeId, SVGGElement>,
-  edgesLayer: SVGGElement,
+  edgeElements: ReadonlyMap<EdgeId, SVGElement>,
   journal: DomMutationJournal,
 ): void {
-  for (const existing of edgesLayer.children) {
-    const id = existing.getAttribute('data-nodebraid-edge-id') as EdgeId;
-    const candidate = candidates.get(id);
-    if (!candidate) throw new Error('Accepted Edge Geometry is missing.');
-    journal.replaceChildren(existing as SVGElement, [...candidate.childNodes]);
+  for (const [id, candidate] of candidates) {
+    const existing = edgeElements.get(id);
+    if (!existing) throw new Error('Accepted Edge element is missing.');
+    journal.replaceChildren(existing, [...candidate.childNodes]);
   }
 }

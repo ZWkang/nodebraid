@@ -30,6 +30,7 @@ If you are building an internal NodeBraid package or need only one narrow low-le
 `@nodebraid/core` currently re-exports:
 
 - structured errors and Diagnostic Event contracts from `@nodebraid/diagnostics`;
+- zero-dependency incremental AABB spatial indexing and `WorldBounds` contracts from `@nodebraid/spatial-index`;
 - the pure graph model, Transactions, Canvas View, Canvas Query, and Change Set from `@nodebraid/kernel`;
 - complete Document text and application Data Codecs from `@nodebraid/document`;
 - pure in-memory selected-Node subgraph values from `@nodebraid/canvas-fragment`;
@@ -79,6 +80,7 @@ The package has one public subpath: `@nodebraid/core`. Representative public ent
 | Clipboard   | `captureCanvasFragment`, `createClipboardPlugin`, `copySelectionToClipboardCommand`, `pasteClipboardCommand`          |
 | Composition | `createBasicCanvasPlugin`, `BasicCanvasPluginOptions`                                                                 |
 | Diagnostics | `NodeBraidError`, `diagnosticEvents`, `describeError`                                                                 |
+| Spatial     | `createSpatialIndex`, `WorldBounds`, `SpatialEntry`, `SpatialIndex`                                                   |
 
 The complete export surface is the facade source's explicit `export *` declarations for public packages. There are no additional hidden subpaths.
 

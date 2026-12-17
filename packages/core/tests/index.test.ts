@@ -15,6 +15,7 @@ import {
   createRendererPlugin,
   createPluginHost,
   createPortContributionPlugin,
+  createSpatialIndex,
   defineCommand,
   definePlugin,
   defineService,
@@ -44,6 +45,9 @@ import {
   type InteractionProjection,
   type SessionService,
   type PortDefinition,
+  type SpatialEntry,
+  type SpatialIndex,
+  type WorldBounds,
 } from '../src';
 
 describe('@nodebraid/core', () => {
@@ -283,5 +287,14 @@ describe('@nodebraid/core', () => {
     expect(historyService).toBeDefined();
     expect(undoCommand.id).toBe('history.undo');
     expect(redoCommand.id).toBe('history.redo');
+  });
+
+  test('publishes the pure Spatial Index seam', () => {
+    const index: SpatialIndex<string> = createSpatialIndex<string>();
+    const bounds: WorldBounds = { minX: 0, minY: 0, maxX: 40, maxY: 20 };
+    const entry: SpatialEntry<string> = { id: 'a', bounds };
+    index.bulkLoad([entry, { id: 'b', bounds: { minX: 30, minY: 10, maxX: 80, maxY: 50 } }]);
+    expect(index.queryRect({ minX: 25, minY: 5, maxX: 35, maxY: 15 })).toEqual(['a', 'b']);
+    expect(index.queryPoint({ x: 5, y: 5 })).toEqual(['a']);
   });
 });

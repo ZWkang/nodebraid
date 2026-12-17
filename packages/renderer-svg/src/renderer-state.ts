@@ -1,4 +1,12 @@
-import type { CanvasCommit, CanvasEdge, CanvasNode, CanvasSnapshot, CanvasView, NodeId } from '@nodebraid/kernel';
+import type {
+  CanvasCommit,
+  CanvasEdge,
+  CanvasNode,
+  CanvasSnapshot,
+  CanvasView,
+  EdgeId,
+  NodeId,
+} from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import { RendererError, type RendererDocumentUpdate } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
@@ -183,9 +191,15 @@ export function validateCanvasView(value: unknown): asserts value is CanvasView 
 
 function isCanvasQuerySurface(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  return ['getNode', 'getEdge', 'getIncomingEdges', 'getOutgoingEdges', 'getIncidentEdges', 'getChildren'].every(
-    (method) => typeof value[method] === 'function',
-  );
+  return [
+    'getNode',
+    'getEdge',
+    'getIncomingEdges',
+    'getOutgoingEdges',
+    'getIncidentEdges',
+    'getChildren',
+    'queryNodesInRect',
+  ].every((method) => typeof value[method] === 'function');
 }
 
 function validateParentAcyclic(nodes: readonly CanvasNode[]): void {
@@ -283,14 +297,21 @@ function throwInvalidSnapshot(field: string, reason: string): never {
 }
 
 /** @internal */
-export function validateSessionSnapshot(snapshot: SessionSnapshot, documentSnapshot: CanvasSnapshot): void {
+export function validateSessionSnapshot(
+  snapshot: SessionSnapshot,
+  documentSnapshot: CanvasSnapshot,
+  knownNodes?: ReadonlyMap<NodeId, CanvasNode>,
+  knownEdges?: ReadonlyMap<EdgeId, CanvasEdge>,
+): void {
   if (!isRecord(snapshot) || !isRecord(snapshot.selection) || !isRecord(snapshot.viewport)) {
     throwInvalidSession('INVALID_SESSION_STRUCTURE');
   }
   if (!Array.isArray(snapshot.selection.nodeIds)) throwInvalidSession('INVALID_SELECTION', { field: 'nodeIds' });
   if (!Array.isArray(snapshot.selection.edgeIds)) throwInvalidSession('INVALID_SELECTION', { field: 'edgeIds' });
-  const nodeIds = new Set(documentSnapshot.nodes.map((node) => node.id));
-  const edgeIds = new Set(documentSnapshot.edges.map((edge) => edge.id));
+  const nodeIds: Readonly<{ has(id: string): boolean }> =
+    knownNodes ?? new Set(documentSnapshot.nodes.map((node) => node.id));
+  const edgeIds: Readonly<{ has(id: string): boolean }> =
+    knownEdges ?? new Set(documentSnapshot.edges.map((edge) => edge.id));
   validateSelectionIds(snapshot.selection.nodeIds, 'nodeIds', 'node', nodeIds);
   validateSelectionIds(snapshot.selection.edgeIds, 'edgeIds', 'edge', edgeIds);
   for (const field of ['x', 'y', 'zoom'] as const) {
@@ -305,7 +326,7 @@ function validateSelectionIds(
   ids: readonly string[],
   field: 'nodeIds' | 'edgeIds',
   entity: 'node' | 'edge',
-  availableIds: ReadonlySet<string>,
+  availableIds: Readonly<{ has(id: string): boolean }>,
 ): void {
   let previous: string | undefined;
   for (const id of ids) {

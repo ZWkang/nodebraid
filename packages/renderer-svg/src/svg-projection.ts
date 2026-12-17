@@ -3,7 +3,6 @@ import type {
   ConnectionPreviewInteractionProjection,
   EdgeReconnectionInteractionProjection,
   InteractionProjection,
-  NodeDragInteractionProjection,
 } from '@nodebraid/interaction-api';
 import type {
   CanvasCommit,
@@ -16,18 +15,35 @@ import type {
   NodeId,
   Point,
 } from '@nodebraid/kernel';
-import { RendererError } from '@nodebraid/renderer-api';
 import type { PortSnapshot } from '@nodebraid/port-api';
+import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 
-import { validateCanvasView, validateSessionSnapshot } from './renderer-state';
-import { getNodePortGeometries, resolveConnectionAnchorPoint, resolveEdgeEndpointPoint } from './port-geometry';
-import type { NodeContentBuilder } from './node-content';
-import { createEdgeGeometry, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
-import { appendEdgeVisuals, createRoutedEdgeElement } from './edge-projection';
 import type { SvgEdgePath } from './contracts';
+import {
+  createEdgeGeometry,
+  resolveEdgeEndpointHandles,
+  type EdgeGeometries,
+  type EdgeGeometry,
+} from './edge-geometry';
+import { appendEdgeVisuals, createRoutedEdgeElement } from './edge-projection';
+import type { NodeContentBuilder } from './node-content';
+import {
+  getNodePortGeometries,
+  resolveConnectionAnchorPoint,
+  resolveEdgeEndpointPoint,
+  type PortsByNode,
+} from './port-geometry';
+import type { CommitDomDelta, SvgProjectionIndex } from './projection-index';
+import { validateSessionSnapshot } from './renderer-state';
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+
+export interface ResetDomResult {
+  readonly nodeElements: Map<NodeId, SVGElement>;
+  readonly edgeElements: Map<EdgeId, SVGElement>;
+  readonly connectionTargetElements: Map<NodeId, SVGCircleElement[]>;
+}
 
 /** @internal */
 export function renderReset(
@@ -37,39 +53,74 @@ export function renderReset(
   nodesLayer: SVGGElement,
   interactionLayer: SVGGElement,
   ports: PortSnapshot,
+  portsByNode: PortsByNode,
+  journal: DomMutationJournal,
   nodeContent?: NodeContentBuilder,
   edgeGeometries?: EdgeGeometries,
-): void {
-  validateCanvasView(view);
-  const nodes = view.snapshot.nodes.map((node) => createNodeElement(document, node, nodeContent));
-  const nodesById = new Map(view.snapshot.nodes.map((node) => [node.id, node]));
-  const edges = view.snapshot.edges.map((edge) =>
-    edgeGeometries
+): ResetDomResult {
+  const nodeElements = new Map<NodeId, SVGElement>();
+  const edgeElements = new Map<EdgeId, SVGElement>();
+  const connectionTargetElements = new Map<NodeId, SVGCircleElement[]>();
+  const nodes: SVGElement[] = [];
+  const nodesById = new Map<NodeId, CanvasNode>();
+  for (const node of view.snapshot.nodes) {
+    nodesById.set(node.id, node);
+    const element = createNodeElement(document, node, nodeContent);
+    nodeElements.set(node.id, element);
+    nodes.push(element);
+  }
+  const edges: SVGElement[] = [];
+  for (const edge of view.snapshot.edges) {
+    const element = edgeGeometries
       ? createRoutedEdgeElement(document, edge.id, requireMapValue(edgeGeometries, edge.id))
-      : createEdgeElement(document, edge, nodesById, ports),
-  );
-  const targets = view.snapshot.nodes.flatMap((node) => createConnectionTargetElements(document, node, ports));
+      : createEdgeElement(document, edge, nodesById, ports, portsByNode);
+    edgeElements.set(edge.id, element);
+    edges.push(element);
+  }
+  const targets: SVGCircleElement[] = [];
+  for (const node of view.snapshot.nodes) {
+    const circles = [...createConnectionTargetElements(document, node, ports, portsByNode)];
+    if (circles.length > 0) {
+      connectionTargetElements.set(node.id, circles);
+      for (const circle of circles) targets.push(circle);
+    }
+  }
+  journal.captureLayer(edgesLayer);
+  journal.captureLayer(nodesLayer);
+  journal.captureLayer(interactionLayer);
   edgesLayer.replaceChildren(...edges);
   nodesLayer.replaceChildren(...nodes);
   interactionLayer.replaceChildren(...targets);
+  return { nodeElements, edgeElements, connectionTargetElements };
+}
+
+export interface CommitProjectionInput {
+  readonly commit: CanvasCommit;
+  readonly document: Document;
+  readonly edgesLayer: SVGGElement;
+  readonly nodesLayer: SVGGElement;
+  readonly interactionLayer: SVGGElement;
+  readonly ports: PortSnapshot;
+  readonly portsByNode: PortsByNode;
+  readonly projectionIndex: SvgProjectionIndex;
+  readonly nodeContent: NodeContentBuilder | undefined;
+  readonly dirtyEdgeGeometries: ReadonlyMap<EdgeId, EdgeGeometry> | undefined;
+  readonly dirtyEdgeIds: ReadonlySet<EdgeId>;
+  readonly dirtyTargetNodeIds: ReadonlySet<NodeId>;
+  readonly restoredDragNodeIds: ReadonlySet<NodeId>;
+  readonly effectiveAfterNode: (id: NodeId) => CanvasNode | undefined;
+  readonly afterEdgesById: ReadonlyMap<EdgeId, CanvasEdge>;
+  readonly completeProjection?: (journal: DomMutationJournal, delta: CommitDomDelta) => void;
 }
 
 /** @internal */
-export function applyCommit(
+export function validateCommitAgainstBaseline(
   commit: CanvasCommit,
   baselineSnapshot: CanvasSnapshot | undefined,
   acceptedSession: SessionSnapshot | undefined,
-  document: Document,
-  edgesLayer: SVGGElement,
-  nodesLayer: SVGGElement,
-  interactionLayer: SVGGElement,
-  ports: PortSnapshot,
-  nodeContent: NodeContentBuilder | undefined,
-  edgeGeometries: EdgeGeometries | undefined,
-  completeProjection?: (journal: DomMutationJournal) => void,
+  afterNodesById: ReadonlyMap<NodeId, CanvasNode>,
+  afterEdgesById: ReadonlyMap<EdgeId, CanvasEdge>,
 ): void {
-  validateCanvasView(commit.before);
-  validateCanvasView(commit.after);
   const baselineRevision = baselineSnapshot?.revision;
   const beforeRevision = commit.before.snapshot.revision;
   const afterRevision = commit.after.snapshot.revision;
@@ -93,49 +144,153 @@ export function applyCommit(
     });
   }
   validateChangeSetConsistency(commit);
-  if (acceptedSession) validateSessionSnapshot(acceptedSession, commit.after.snapshot);
-  const afterNodesById = new Map(commit.after.snapshot.nodes.map((node) => [node.id, node]));
-  const beforeNodesById = new Map(baselineSnapshot?.nodes.map((node) => [node.id, node]));
-  const validatedNodes = new Map(
-    commit.after.snapshot.nodes.map(
-      (node) => [node.id, createNodeElement(document, node, nodeContent, beforeNodesById.get(node.id))] as const,
-    ),
-  );
-  const validatedEdges = new Map(
-    commit.after.snapshot.edges.map(
-      (edge) =>
-        [
-          edge.id,
-          edgeGeometries
-            ? createRoutedEdgeElement(document, edge.id, requireMapValue(edgeGeometries, edge.id))
-            : createEdgeElement(document, edge, afterNodesById, ports),
-        ] as const,
-    ),
-  );
-  const changedNodeIds = new Set(
-    commit.changeSet.changes.filter((change) => change.entity === 'node').map((change) => change.id),
-  );
-  const journal = new DomMutationJournal(edgesLayer, nodesLayer, interactionLayer);
-  try {
-    for (const change of commit.changeSet.changes) {
-      if (change.entity === 'node') applyNodeChange(change, validatedNodes, nodesLayer, journal);
-      else applyEdgeChange(change, validatedEdges, edgesLayer, journal);
+  if (acceptedSession) validateSessionSnapshot(acceptedSession, commit.after.snapshot, afterNodesById, afterEdgesById);
+}
+
+/** @internal */
+export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
+  const {
+    commit,
+    document,
+    edgesLayer,
+    nodesLayer,
+    interactionLayer,
+    ports,
+    portsByNode,
+    projectionIndex,
+    nodeContent,
+    dirtyEdgeGeometries,
+    dirtyEdgeIds,
+    dirtyTargetNodeIds,
+    restoredDragNodeIds,
+    effectiveAfterNode,
+    afterEdgesById,
+    completeProjection,
+  } = input;
+
+  const addedNodes = new Map<NodeId, SVGElement>();
+  const removedNodeIds = new Set<NodeId>();
+  const replacedNodeChanges: Array<{
+    readonly id: NodeId;
+    readonly after: CanvasNode;
+    readonly validated: SVGElement;
+  }> = [];
+  const addedEdges = new Map<EdgeId, SVGElement>();
+  const removedEdgeIds = new Set<EdgeId>();
+
+  // Pre-validate all changed entities and dirty edges before touching live DOM.
+  for (const change of commit.changeSet.changes) {
+    if (change.entity === 'node') {
+      const existing = lookupLiveEntityElement(projectionIndex.nodeElements, nodesLayer, change.id);
+      if (change.before === null && change.after !== null) {
+        if (existing) throwBaselineEntityConflict('node', change.id, 'missing', 'present');
+        const effective = effectiveAfterNode(change.id) ?? change.after;
+        addedNodes.set(change.id, createNodeElement(document, effective, nodeContent));
+      } else if (change.before !== null && change.after === null) {
+        if (!existing) throwBaselineEntityConflict('node', change.id, 'present', 'missing');
+        removedNodeIds.add(change.id);
+      } else {
+        if (!existing || change.after === null) throwBaselineEntityConflict('node', change.id, 'present', 'missing');
+        const effective = effectiveAfterNode(change.id) ?? change.after;
+        const previous = projectionIndex.baselineNodes.get(change.id);
+        replacedNodeChanges.push({
+          id: change.id,
+          after: effective,
+          validated: createNodeElement(document, effective, nodeContent, previous),
+        });
+      }
+    } else {
+      const existing = lookupLiveEntityElement(projectionIndex.edgeElements, edgesLayer, change.id);
+      if (change.before === null && change.after !== null) {
+        if (existing) throwBaselineEntityConflict('edge', change.id, 'missing', 'present');
+        addedEdges.set(
+          change.id,
+          dirtyEdgeGeometries
+            ? createRoutedEdgeElement(document, change.id, requireMapValue(dirtyEdgeGeometries, change.id))
+            : createEdgeElement(document, change.after, effectiveAfterNode, ports, portsByNode),
+        );
+      } else if (change.before !== null && change.after === null) {
+        if (!existing) throwBaselineEntityConflict('edge', change.id, 'present', 'missing');
+        removedEdgeIds.add(change.id);
+      } else if (!existing || change.after === null) {
+        throwBaselineEntityConflict('edge', change.id, 'present', 'missing');
+      }
     }
-    for (const edge of commit.after.snapshot.edges) {
-      if (!edgeGeometries && !changedNodeIds.has(edge.source.nodeId) && !changedNodeIds.has(edge.target.nodeId))
-        continue;
-      const existing = requireEntityElement(edgesLayer, 'data-nodebraid-edge-id', edge.id);
-      const validated = requireMapValue(validatedEdges, edge.id);
+  }
+
+  const validatedDirtyEdges = new Map<EdgeId, SVGElement>();
+  for (const edgeId of dirtyEdgeIds) {
+    if (removedEdgeIds.has(edgeId) || addedEdges.has(edgeId)) continue;
+    const edge = afterEdgesById.get(edgeId);
+    if (!edge) continue;
+    const existing = lookupLiveEntityElement(projectionIndex.edgeElements, edgesLayer, edgeId);
+    if (!existing) throwBaselineEntityConflict('edge', edgeId, 'present', 'missing');
+    validatedDirtyEdges.set(
+      edgeId,
+      dirtyEdgeGeometries
+        ? createRoutedEdgeElement(document, edgeId, requireMapValue(dirtyEdgeGeometries, edgeId))
+        : createEdgeElement(document, edge, effectiveAfterNode, ports, portsByNode),
+    );
+  }
+
+  const journal = new DomMutationJournal();
+  try {
+    if (addedNodes.size > 0 || removedNodeIds.size > 0) journal.captureLayer(nodesLayer);
+    for (const id of removedNodeIds) {
+      projectionIndex.nodeElements.get(id)!.remove();
+    }
+    for (const entry of replacedNodeChanges) {
+      const existing = projectionIndex.nodeElements.get(entry.id)!;
+      updateNodeElement(existing, entry.after, journal);
+      if (existing.localName === 'g' && entry.validated.firstChild) {
+        journal.replaceChildren(existing, [...entry.validated.childNodes]);
+      }
+    }
+    for (const id of restoredDragNodeIds) {
+      if (removedNodeIds.has(id) || addedNodes.has(id)) continue;
+      const existing = projectionIndex.nodeElements.get(id);
+      const effective = effectiveAfterNode(id);
+      if (existing && effective) updateNodePosition(existing, effective.position, journal);
+    }
+    if (addedNodes.size > 0) {
+      insertAddedInCanonicalOrder(nodesLayer, commit.after.snapshot.nodes, addedNodes, projectionIndex.nodeElements);
+    }
+
+    if (addedEdges.size > 0 || removedEdgeIds.size > 0) journal.captureLayer(edgesLayer);
+    for (const id of removedEdgeIds) {
+      projectionIndex.edgeElements.get(id)!.remove();
+    }
+    for (const [edgeId, validated] of validatedDirtyEdges) {
+      const existing = projectionIndex.edgeElements.get(edgeId)!;
       copyEdgeProjection(validated, existing, journal);
     }
-    nodesLayer.append(
-      ...commit.after.snapshot.nodes.map((node) => requireEntityElement(nodesLayer, 'data-nodebraid-node-id', node.id)),
+    if (addedEdges.size > 0) {
+      insertAddedInCanonicalOrder(edgesLayer, commit.after.snapshot.edges, addedEdges, projectionIndex.edgeElements);
+    }
+
+    const targetDelta = syncDirtyConnectionTargets(
+      commit.after.snapshot.nodes,
+      dirtyTargetNodeIds,
+      effectiveAfterNode,
+      document,
+      interactionLayer,
+      ports,
+      portsByNode,
+      projectionIndex.connectionTargetElements,
+      projectionIndex.firstTransientInteractionElement(interactionLayer),
+      journal,
     );
-    edgesLayer.append(
-      ...commit.after.snapshot.edges.map((edge) => requireEntityElement(edgesLayer, 'data-nodebraid-edge-id', edge.id)),
-    );
-    syncConnectionTargets(commit.after.snapshot.nodes, document, interactionLayer, ports, journal);
-    completeProjection?.(journal);
+
+    const domDelta: CommitDomDelta = {
+      addedNodes,
+      removedNodeIds,
+      addedEdges,
+      removedEdgeIds,
+      updatedConnectionTargets: targetDelta.updated,
+      removedConnectionTargetNodeIds: targetDelta.removed,
+    };
+    completeProjection?.(journal, domDelta);
+    return domDelta;
   } catch (error) {
     const rollbackErrors = journal.rollback();
     if (rollbackErrors.length > 0) {
@@ -145,41 +300,119 @@ export function applyCommit(
   }
 }
 
-/** @internal */
-export function syncConnectionTargets(
-  nodes: readonly CanvasNode[],
+/** Updates only dirty nodes' connection targets without scanning or re-appending untouched nodes. */
+export function syncDirtyConnectionTargets(
+  orderedNodes: readonly CanvasNode[],
+  dirtyNodeIds: ReadonlySet<NodeId>,
+  getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
   document: Document,
   interactionLayer: SVGGElement,
   ports: PortSnapshot,
+  portsByNode: PortsByNode,
+  existingTargetsByNode: ReadonlyMap<NodeId, SVGCircleElement[]>,
+  trailingAnchor: Element | null,
   journal: DomMutationJournal,
-): void {
-  const ordered: SVGCircleElement[] = [];
-  const existingTargets = Array.from(
-    interactionLayer.querySelectorAll<SVGCircleElement>(
-      '[data-nodebraid-connection-anchor-node-id], [data-nodebraid-port-node-id]',
-    ),
-  );
-  const existingTargetsByKey = new Map(existingTargets.map((element) => [connectionTargetKey(element), element]));
-  for (const node of nodes) {
-    for (const candidate of createConnectionTargetElements(document, node, ports)) {
+): {
+  readonly updated: Map<NodeId, SVGCircleElement[]>;
+  readonly removed: Set<NodeId>;
+} {
+  const updated = new Map<NodeId, SVGCircleElement[]>();
+  const removed = new Set<NodeId>();
+  if (dirtyNodeIds.size === 0) return { updated, removed };
+
+  const structuralNodes: Array<{
+    readonly index: number;
+    readonly nodeId: NodeId;
+    readonly circles: SVGCircleElement[];
+  }> = [];
+
+  for (const nodeId of dirtyNodeIds) {
+    const node = getEffectiveNode(nodeId);
+    const existing = existingTargetsByNode.get(nodeId) ?? [];
+    if (!node) {
+      if (existing.length > 0) {
+        journal.captureLayer(interactionLayer);
+        for (const circle of existing) circle.remove();
+        removed.add(nodeId);
+      }
+      continue;
+    }
+    const candidates = createConnectionTargetElements(document, node, ports, portsByNode);
+    if (existing.length === candidates.length && sameConnectionTargetKeys(existing, candidates)) {
+      for (let index = 0; index < existing.length; index += 1) {
+        copyGeometryAttributes(candidates[index]!, existing[index]!, ['cx', 'cy'], journal);
+      }
+      continue;
+    }
+
+    journal.captureLayer(interactionLayer);
+    const existingByKey = new Map(existing.map((element) => [connectionTargetKey(element), element]));
+    const nextCircles: SVGCircleElement[] = [];
+    for (const candidate of candidates) {
       const key = connectionTargetKey(candidate);
-      const existing = existingTargetsByKey.get(key);
-      if (existing) {
-        copyGeometryAttributes(candidate, existing, ['cx', 'cy'], journal);
-        ordered.push(existing);
-        existingTargetsByKey.delete(key);
+      const reused = existingByKey.get(key);
+      if (reused) {
+        copyGeometryAttributes(candidate, reused, ['cx', 'cy'], journal);
+        nextCircles.push(reused);
+        existingByKey.delete(key);
       } else {
-        ordered.push(candidate);
+        nextCircles.push(candidate);
+      }
+    }
+    for (const obsolete of existingByKey.values()) obsolete.remove();
+
+    if (nextCircles.length === 0) {
+      removed.add(nodeId);
+    } else {
+      updated.set(nodeId, nextCircles);
+      const canonicalIndex = findCanonicalIndex(orderedNodes, nodeId);
+      if (canonicalIndex >= 0) structuralNodes.push({ index: canonicalIndex, nodeId, circles: nextCircles });
+    }
+  }
+
+  if (structuralNodes.length > 0) {
+    structuralNodes.sort((left, right) => right.index - left.index);
+    const lookupCircles = (id: NodeId): readonly SVGCircleElement[] | undefined => {
+      if (removed.has(id)) return undefined;
+      return updated.get(id) ?? existingTargetsByNode.get(id);
+    };
+    for (const entry of structuralNodes) {
+      let anchor: Element | null = trailingAnchor;
+      for (let nextIndex = entry.index + 1; nextIndex < orderedNodes.length; nextIndex += 1) {
+        const nextCircles = lookupCircles(orderedNodes[nextIndex]!.id);
+        if (nextCircles && nextCircles.length > 0 && nextCircles[0]!.parentNode === interactionLayer) {
+          anchor = nextCircles[0]!;
+          break;
+        }
+      }
+      for (const circle of entry.circles) {
+        interactionLayer.insertBefore(circle, anchor);
       }
     }
   }
-  for (const element of existingTargetsByKey.values()) element.remove();
-  interactionLayer.append(
-    ...ordered,
-    ...interactionLayer.querySelectorAll(
-      '[data-nodebraid-edge-endpoint-edge-id], [data-nodebraid-connection-preview], [data-nodebraid-box-selection]',
-    ),
-  );
+
+  return { updated, removed };
+}
+
+/** Updates only dirty nodes' existing connection target circle coordinates during node-drag. */
+export function updateDirtyDragConnectionTargets(
+  dirtyNodeIds: ReadonlySet<NodeId>,
+  getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
+  document: Document,
+  ports: PortSnapshot,
+  portsByNode: PortsByNode,
+  existingTargetsByNode: ReadonlyMap<NodeId, SVGCircleElement[]>,
+  journal: DomMutationJournal,
+): void {
+  for (const nodeId of dirtyNodeIds) {
+    const node = getEffectiveNode(nodeId);
+    const existing = existingTargetsByNode.get(nodeId);
+    if (!node || !existing || existing.length === 0) continue;
+    const candidates = createConnectionTargetElements(document, node, ports, portsByNode);
+    for (let index = 0; index < existing.length && index < candidates.length; index += 1) {
+      copyGeometryAttributes(candidates[index]!, existing[index]!, ['cx', 'cy'], journal);
+    }
+  }
 }
 
 /** @internal */
@@ -189,30 +422,42 @@ export function showsEdgeEndpoints(interaction: InteractionProjection | null): b
 
 /** @internal */
 export function syncEdgeEndpoints(
-  snapshot: CanvasSnapshot,
+  getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
+  getEdge: (id: EdgeId) => CanvasEdge | undefined,
   ports: PortSnapshot,
+  portsByNode: PortsByNode,
   session: SessionSnapshot,
   interaction: InteractionProjection | null,
   document: Document,
   interactionLayer: SVGGElement,
+  existingEdgeEndpoints: ReadonlyMap<string, SVGCircleElement>,
+  trailingAnchor: Element | null,
   journal: DomMutationJournal,
   edgeGeometries?: EdgeGeometries,
-): void {
+): Map<string, SVGCircleElement> {
   const showHandles = showsEdgeEndpoints(interaction);
-  const existing = Array.from(
-    interactionLayer.querySelectorAll<SVGCircleElement>('[data-nodebraid-edge-endpoint-edge-id]'),
-  );
-  if (!showHandles || session.selection.edgeIds.length === 0) {
-    for (const element of existing) element.remove();
-    return;
+  const existing: SVGCircleElement[] = [];
+  const existingByKey = new Map<string, SVGCircleElement>();
+  for (const [key, element] of existingEdgeEndpoints) {
+    if (element.parentNode === interactionLayer) {
+      existing.push(element);
+      existingByKey.set(key, element);
+    }
   }
-  const existingByKey = new Map(existing.map((element) => [edgeEndpointKey(element), element]));
-  const selectedEdges = new Set<string>(session.selection.edgeIds);
-  const nodesById = edgeGeometries ? undefined : new Map(snapshot.nodes.map((node) => [node.id, node]));
+  if (!showHandles || session.selection.edgeIds.length === 0) {
+    if (existing.length > 0) {
+      journal.captureLayer(interactionLayer);
+      for (const element of existing) element.remove();
+    }
+    return new Map();
+  }
+  const nextEdgeEndpoints = new Map<string, SVGCircleElement>();
   const ordered: SVGCircleElement[] = [];
-  for (const edge of snapshot.edges) {
-    if (!selectedEdges.has(edge.id)) continue;
-    const handles = resolveEdgeEndpointHandles(edge, nodesById ?? new Map(), ports, edgeGeometries);
+  let structuralChange = false;
+  for (const edgeId of session.selection.edgeIds) {
+    const edge = getEdge(edgeId);
+    if (!edge) continue;
+    const handles = resolveEdgeEndpointHandles(edge, getEffectiveNode, ports, edgeGeometries, portsByNode);
     for (const endpoint of ['source', 'target'] as const) {
       const point = endpoint === 'source' ? handles.source : handles.target;
       const key = `${edge.id}\u0000${endpoint}`;
@@ -221,8 +466,10 @@ export function syncEdgeEndpoints(
         setElementAttribute(reused, 'cx', String(point.x), journal);
         setElementAttribute(reused, 'cy', String(point.y), journal);
         ordered.push(reused);
+        nextEdgeEndpoints.set(key, reused);
         existingByKey.delete(key);
       } else {
+        structuralChange = true;
         const element = createSvgElement(document, 'circle');
         element.setAttribute('class', 'nodebraid-renderer-svg__edge-endpoint');
         element.setAttribute('data-nodebraid-edge-endpoint-edge-id', edge.id);
@@ -230,30 +477,37 @@ export function syncEdgeEndpoints(
         element.setAttribute('cx', String(point.x));
         element.setAttribute('cy', String(point.y));
         ordered.push(element);
+        nextEdgeEndpoints.set(key, element);
       }
     }
   }
-  for (const element of existingByKey.values()) element.remove();
-  interactionLayer.append(
-    ...ordered,
-    ...interactionLayer.querySelectorAll('[data-nodebraid-connection-preview], [data-nodebraid-box-selection]'),
-  );
-}
-
-function edgeEndpointKey(element: SVGElement): string {
-  return `${element.getAttribute('data-nodebraid-edge-endpoint-edge-id')}\u0000${element.getAttribute('data-nodebraid-edge-endpoint')}`;
+  if (existingByKey.size > 0) {
+    structuralChange = true;
+    journal.captureLayer(interactionLayer);
+    for (const element of existingByKey.values()) element.remove();
+  }
+  if (structuralChange || !elementsAlreadyInOrder(existing, ordered)) {
+    journal.captureLayer(interactionLayer);
+    for (const element of ordered) interactionLayer.insertBefore(element, trailingAnchor);
+  }
+  return nextEdgeEndpoints;
 }
 
 /** @internal */
 export function setReconnectingEdge(
-  edgesLayer: SVGGElement,
-  edgeId: EdgeId | null,
+  previousEdgeId: EdgeId | null,
+  nextEdgeId: EdgeId | null,
+  resolveEdgeElement: (id: EdgeId) => SVGElement | undefined,
   journal?: DomMutationJournal,
 ): void {
-  for (const edge of edgesLayer.children) {
-    const matches = edgeId !== null && edge.getAttribute('data-nodebraid-edge-id') === edgeId;
-    if (matches) setElementAttribute(edge as SVGElement, 'data-nodebraid-reconnecting', 'true', journal);
-    else removeElementAttribute(edge as SVGElement, 'data-nodebraid-reconnecting', journal);
+  if (previousEdgeId === nextEdgeId) return;
+  if (previousEdgeId !== null) {
+    const previous = resolveEdgeElement(previousEdgeId);
+    if (previous) removeElementAttribute(previous, 'data-nodebraid-reconnecting', journal);
+  }
+  if (nextEdgeId !== null) {
+    const next = resolveEdgeElement(nextEdgeId);
+    if (next) setElementAttribute(next, 'data-nodebraid-reconnecting', 'true', journal);
   }
 }
 
@@ -261,10 +515,11 @@ function createConnectionTargetElements(
   document: Document,
   node: CanvasNode,
   ports: PortSnapshot,
+  portsByNode: PortsByNode,
 ): readonly SVGCircleElement[] {
   const size = node.size;
   if (!size || size.width <= 0 || size.height <= 0) return [];
-  const portGeometries = getNodePortGeometries(node, ports);
+  const portGeometries = getNodePortGeometries(node, ports, portsByNode);
   if (portGeometries.length > 0) {
     return portGeometries.map((geometry) => {
       const element = createSvgElement(document, 'circle');
@@ -296,32 +551,43 @@ function connectionTargetKey(element: SVGElement): string {
   return `anchor\u0000${element.getAttribute('data-nodebraid-connection-anchor-node-id')}\u0000${element.getAttribute('data-nodebraid-connection-anchor-role')}`;
 }
 
+function sameConnectionTargetKeys(
+  existing: readonly SVGCircleElement[],
+  candidates: readonly SVGCircleElement[],
+): boolean {
+  for (let index = 0; index < existing.length; index += 1) {
+    if (connectionTargetKey(existing[index]!) !== connectionTargetKey(candidates[index]!)) return false;
+  }
+  return true;
+}
+
 /** @internal */
 export function applyConnectionPreview(
   preview: ConnectionPreviewInteractionProjection,
   snapshot: CanvasSnapshot,
+  nodesById: ReadonlyMap<NodeId, CanvasNode>,
   ports: PortSnapshot,
+  portsByNode: PortsByNode,
   interactionLayer: SVGGElement,
+  existingPreview: SVGElement | null,
   journal: DomMutationJournal,
   path?: SvgEdgePath,
-): void {
-  const source = resolveConnectionAnchorPoint(snapshot, ports, preview.source);
+): SVGElement {
+  const source = resolveConnectionAnchorPoint(snapshot, ports, preview.source, nodesById, portsByNode);
   const previewTarget = preview.target;
   const endpoint =
     previewTarget.type === 'none'
       ? preview.pointerWorldPoint
-      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor);
-  const sourceNode = snapshot.nodes.find((node) => node.id === preview.source.nodeId)!;
-  const targetTop =
-    previewTarget.type === 'none'
-      ? endpoint.y
-      : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
-  renderConnectionPreviewElement(
+      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor, nodesById, portsByNode);
+  const sourceNode = nodesById.get(preview.source.nodeId)!;
+  const targetTop = previewTarget.type === 'none' ? endpoint.y : nodesById.get(previewTarget.anchor.nodeId)!.position.y;
+  return renderConnectionPreviewElement(
     source,
     endpoint,
     Math.min(sourceNode.position.y, targetTop),
     previewTarget.type,
     interactionLayer,
+    existingPreview,
     journal,
     path,
   );
@@ -331,30 +597,32 @@ export function applyConnectionPreview(
 export function applyEdgeReconnectionPreview(
   preview: EdgeReconnectionInteractionProjection,
   snapshot: CanvasSnapshot,
+  nodesById: ReadonlyMap<NodeId, CanvasNode>,
   ports: PortSnapshot,
+  portsByNode: PortsByNode,
   interactionLayer: SVGGElement,
+  existingPreview: SVGElement | null,
   journal: DomMutationJournal,
   path?: SvgEdgePath,
-): void {
-  const fixedPoint = resolveConnectionAnchorPoint(snapshot, ports, preview.fixedAnchor);
+): SVGElement {
+  const fixedPoint = resolveConnectionAnchorPoint(snapshot, ports, preview.fixedAnchor, nodesById, portsByNode);
   const previewTarget = preview.target;
   const movingPoint =
     previewTarget.type === 'none'
       ? preview.pointerWorldPoint
-      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor);
+      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor, nodesById, portsByNode);
   const source = preview.endpoint === 'target' ? fixedPoint : movingPoint;
   const target = preview.endpoint === 'target' ? movingPoint : fixedPoint;
-  const fixedNode = snapshot.nodes.find((node) => node.id === preview.fixedAnchor.nodeId)!;
+  const fixedNode = nodesById.get(preview.fixedAnchor.nodeId)!;
   const movingTop =
-    previewTarget.type === 'none'
-      ? movingPoint.y
-      : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
-  renderConnectionPreviewElement(
+    previewTarget.type === 'none' ? movingPoint.y : nodesById.get(previewTarget.anchor.nodeId)!.position.y;
+  return renderConnectionPreviewElement(
     source,
     target,
     Math.min(fixedNode.position.y, movingTop),
     previewTarget.type,
     interactionLayer,
+    existingPreview,
     journal,
     path,
   );
@@ -366,15 +634,19 @@ function renderConnectionPreviewElement(
   top: number,
   targetState: 'none' | 'valid' | 'invalid',
   interactionLayer: SVGGElement,
+  existingPreview: SVGElement | null,
   journal: DomMutationJournal,
   path?: SvgEdgePath,
-): void {
+): SVGElement {
+  const liveExisting = existingPreview?.parentNode === interactionLayer ? existingPreview : null;
   if (path) {
     const geometry = createEdgeGeometry(source, endpoint, { path }, 0, 1, top);
     const candidate = createSvgElement(interactionLayer.ownerDocument, 'g');
     appendEdgeVisuals(candidate, geometry);
-    let element = interactionLayer.querySelector<SVGGElement>('[data-nodebraid-connection-preview]');
+    let element = liveExisting?.localName === 'g' ? (liveExisting as SVGGElement) : null;
     if (!element) {
+      journal.captureLayer(interactionLayer);
+      if (liveExisting) liveExisting.remove();
       element = candidate;
       element.setAttribute('class', 'nodebraid-renderer-svg__connection-preview');
       element.setAttribute('data-nodebraid-connection-preview', '');
@@ -383,10 +655,12 @@ function renderConnectionPreviewElement(
       journal.replaceChildren(element, [...candidate.childNodes]);
     }
     setElementAttribute(element, 'data-nodebraid-connection-target', targetState, journal);
-    return;
+    return element;
   }
-  let element = interactionLayer.querySelector<SVGLineElement>('[data-nodebraid-connection-preview]');
+  let element = liveExisting?.localName === 'line' ? (liveExisting as SVGLineElement) : null;
   if (!element) {
+    journal.captureLayer(interactionLayer);
+    if (liveExisting) liveExisting.remove();
     element = createSvgElement(interactionLayer.ownerDocument, 'line');
     element.setAttribute('class', 'nodebraid-renderer-svg__connection-preview');
     element.setAttribute('data-nodebraid-connection-preview', '');
@@ -397,21 +671,32 @@ function renderConnectionPreviewElement(
   setElementAttribute(element, 'x2', String(endpoint.x), journal);
   setElementAttribute(element, 'y2', String(endpoint.y), journal);
   setElementAttribute(element, 'data-nodebraid-connection-target', targetState, journal);
+  return element;
 }
 
 /** @internal */
-export function clearConnectionPreview(interactionLayer: SVGGElement): void {
-  interactionLayer.querySelector('[data-nodebraid-connection-preview]')?.remove();
+export function clearConnectionPreview(
+  existingPreview: SVGElement | null,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+): null {
+  if (existingPreview?.parentNode === interactionLayer) {
+    journal.captureLayer(interactionLayer);
+    existingPreview.remove();
+  }
+  return null;
 }
 
 /** @internal */
 export function applyBoxSelection(
   projection: BoxSelectionInteractionProjection,
   interactionLayer: SVGGElement,
+  existingBoxSelection: SVGRectElement | null,
   journal: DomMutationJournal,
-): void {
-  let element = interactionLayer.querySelector<SVGRectElement>('[data-nodebraid-box-selection]');
+): SVGRectElement {
+  let element = existingBoxSelection?.parentNode === interactionLayer ? existingBoxSelection : null;
   if (!element) {
+    journal.captureLayer(interactionLayer);
     element = createSvgElement(interactionLayer.ownerDocument, 'rect');
     element.setAttribute('class', 'nodebraid-renderer-svg__box-selection');
     element.setAttribute('data-nodebraid-box-selection', '');
@@ -421,96 +706,104 @@ export function applyBoxSelection(
   setElementAttribute(element, 'y', String(projection.rect.y), journal);
   setElementAttribute(element, 'width', String(projection.rect.width), journal);
   setElementAttribute(element, 'height', String(projection.rect.height), journal);
+  return element;
 }
 
 /** @internal */
-export function clearBoxSelection(interactionLayer: SVGGElement): void {
-  interactionLayer.querySelector('[data-nodebraid-box-selection]')?.remove();
+export function clearBoxSelection(
+  existingBoxSelection: SVGRectElement | null,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+): null {
+  if (existingBoxSelection?.parentNode === interactionLayer) {
+    journal.captureLayer(interactionLayer);
+    existingBoxSelection.remove();
+  }
+  return null;
 }
 
-/** @internal */
-export function applyNodeDragProjection(
-  projection: NodeDragInteractionProjection,
-  baselineSnapshot: CanvasSnapshot,
-  edgesLayer: SVGGElement,
-  nodesLayer: SVGGElement,
+/** Updates only dirty dragged nodes and their incident straight edges in O(|dirty|). */
+export function applyDirtyNodeDragProjection(
+  dirtyNodeIds: ReadonlySet<NodeId>,
+  dirtyEdgeIds: ReadonlySet<EdgeId>,
+  getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
+  getEdge: (id: EdgeId) => CanvasEdge | undefined,
+  nodeElements: ReadonlyMap<NodeId, SVGElement>,
+  edgeElements: ReadonlyMap<EdgeId, SVGElement>,
+  document: Document,
   ports: PortSnapshot,
-  suppliedJournal?: DomMutationJournal,
-  skipEdges = false,
+  portsByNode: PortsByNode,
+  journal: DomMutationJournal,
+  skipStraightEdges: boolean,
 ): void {
-  const journal = suppliedJournal ?? new DomMutationJournal(edgesLayer, nodesLayer);
-  try {
-    const candidates = new Map(projection.nodes.map((candidate) => [candidate.nodeId, candidate]));
-    const effectiveNodes = new Map(
-      baselineSnapshot.nodes.map((node) => {
-        const candidate = candidates.get(node.id);
-        return [node.id, candidate ? { ...node, position: candidate.position } : node] as const;
-      }),
-    );
-    for (const candidate of projection.nodes) {
-      const element = requireEntityElement(nodesLayer, 'data-nodebraid-node-id', candidate.nodeId);
-      updateNodePosition(element, candidate.position, journal);
-    }
-    for (const edge of baselineSnapshot.edges) {
-      if (skipEdges) break;
-      if (!candidates.has(edge.source.nodeId) && !candidates.has(edge.target.nodeId)) continue;
-      const existing = requireEntityElement(edgesLayer, 'data-nodebraid-edge-id', edge.id) as SVGLineElement;
-      const validated = createEdgeElement(edgesLayer.ownerDocument, edge, effectiveNodes, ports);
-      copyGeometryAttributes(validated, existing, ['x1', 'y1', 'x2', 'y2'], journal);
-    }
-  } catch (error) {
-    if (suppliedJournal) throw error;
-    const rollbackErrors = journal.rollback();
-    if (rollbackErrors.length > 0) throw new ProjectionRollbackError([error, ...rollbackErrors]);
-    throw error;
+  for (const nodeId of dirtyNodeIds) {
+    const node = getEffectiveNode(nodeId);
+    const element = nodeElements.get(nodeId);
+    if (!node || !element) throwBaselineEntityConflict('node', nodeId, 'present', 'missing');
+    updateNodePosition(element, node.position, journal);
+  }
+  if (skipStraightEdges) return;
+  for (const edgeId of dirtyEdgeIds) {
+    const edge = getEdge(edgeId);
+    const existing = edgeElements.get(edgeId);
+    if (!edge || !existing) throwBaselineEntityConflict('edge', edgeId, 'present', 'missing');
+    const validated = createEdgeElement(document, edge, getEffectiveNode, ports, portsByNode);
+    copyGeometryAttributes(validated, existing, ['x1', 'y1', 'x2', 'y2'], journal);
   }
 }
 
-function applyNodeChange(
-  change: Extract<CanvasCommit['changeSet']['changes'][number], { readonly entity: 'node' }>,
-  validatedNodes: ReadonlyMap<NodeId, SVGElement>,
-  nodesLayer: SVGGElement,
-  journal: DomMutationJournal,
+function insertAddedInCanonicalOrder<Id extends string>(
+  layer: SVGGElement,
+  orderedEntities: readonly Readonly<{ readonly id: Id }>[],
+  addedElements: ReadonlyMap<Id, SVGElement>,
+  existingElements: ReadonlyMap<Id, SVGElement>,
 ): void {
-  const existing = findEntityElement<SVGElement>(nodesLayer, 'data-nodebraid-node-id', change.id);
-  if (change.before === null && change.after !== null) {
-    if (existing) throwBaselineEntityConflict('node', change.id, 'missing', 'present');
-    nodesLayer.append(requireMapValue(validatedNodes, change.id));
-    return;
+  const placements: Array<{ readonly index: number; readonly element: SVGElement }> = [];
+  for (const [id, element] of addedElements) {
+    const index = findCanonicalIndex(orderedEntities, id);
+    if (index >= 0) placements.push({ index, element });
   }
-  if (change.before !== null && change.after === null) {
-    if (!existing) throwBaselineEntityConflict('node', change.id, 'present', 'missing');
-    existing.remove();
-    return;
-  }
-  if (!existing || change.after === null) throwBaselineEntityConflict('node', change.id, 'present', 'missing');
-  updateNodeElement(existing, change.after, journal);
-  const validated = requireMapValue(validatedNodes, change.id);
-  if (existing.localName === 'g' && validated.firstChild) {
-    journal.replaceChildren(existing, [...validated.childNodes]);
+  placements.sort((left, right) => right.index - left.index);
+  for (const placement of placements) {
+    const nextEntity = orderedEntities[placement.index + 1];
+    const nextElement = nextEntity
+      ? (addedElements.get(nextEntity.id) ?? existingElements.get(nextEntity.id) ?? null)
+      : null;
+    layer.insertBefore(placement.element, nextElement);
   }
 }
 
-function applyEdgeChange(
-  change: Extract<CanvasCommit['changeSet']['changes'][number], { readonly entity: 'edge' }>,
-  validatedEdges: ReadonlyMap<string, SVGElement>,
-  edgesLayer: SVGGElement,
-  journal: DomMutationJournal,
-): void {
-  const existing = findEntityElement<SVGElement>(edgesLayer, 'data-nodebraid-edge-id', change.id);
-  if (change.before === null && change.after !== null) {
-    if (existing) throwBaselineEntityConflict('edge', change.id, 'missing', 'present');
-    edgesLayer.append(requireMapValue(validatedEdges, change.id));
-    return;
+function findCanonicalIndex<Id extends string>(
+  orderedEntities: readonly Readonly<{ readonly id: Id }>[],
+  id: Id,
+): number {
+  let low = 0;
+  let high = orderedEntities.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const candidate = orderedEntities[mid]!.id;
+    if (candidate === id) return mid;
+    if (candidate < id) low = mid + 1;
+    else high = mid - 1;
   }
-  if (change.before !== null && change.after === null) {
-    if (!existing) throwBaselineEntityConflict('edge', change.id, 'present', 'missing');
-    existing.remove();
-    return;
+  return -1;
+}
+
+function elementsAlreadyInOrder(previous: readonly Element[], next: readonly Element[]): boolean {
+  if (previous.length !== next.length) return false;
+  for (let index = 0; index < previous.length; index += 1) {
+    if (previous[index] !== next[index]) return false;
   }
-  if (!existing || change.after === null) throwBaselineEntityConflict('edge', change.id, 'present', 'missing');
-  const validated = requireMapValue(validatedEdges, change.id);
-  if (validated.localName === 'line') copyEdgeProjection(validated, existing, journal);
+  return true;
+}
+
+function lookupLiveEntityElement<Id extends string>(
+  elements: ReadonlyMap<Id, SVGElement>,
+  layer: SVGGElement,
+  id: Id,
+): SVGElement | undefined {
+  const existing = elements.get(id);
+  return existing && existing.parentNode === layer ? existing : undefined;
 }
 
 function copyEdgeProjection(source: SVGElement, target: SVGElement, journal: DomMutationJournal): void {
@@ -573,8 +866,9 @@ function updateNodePosition(element: SVGElement, position: CanvasNode['position'
 function createEdgeElement(
   document: Document,
   edge: CanvasEdge,
-  nodesById: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
+  portsByNode: PortsByNode,
 ): SVGLineElement {
   if (edge.source.nodeId === edge.target.nodeId) {
     throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Renderer cannot project a self-loop as a straight Edge.', {
@@ -582,8 +876,8 @@ function createEdgeElement(
       edgeId: edge.id,
     });
   }
-  const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id);
-  const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id);
+  const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id, false, portsByNode);
+  const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id, false, portsByNode);
   const element = createSvgElement(document, 'line');
   element.setAttribute('class', 'nodebraid-renderer-svg__edge');
   element.setAttribute('data-nodebraid-edge-id', edge.id);
@@ -608,22 +902,7 @@ export function setSelected(element: SVGElement, selected: boolean, journal?: Do
   else removeElementAttribute(element, 'data-nodebraid-selected', journal);
 }
 
-function findEntityElement<ElementType extends SVGElement>(
-  layer: SVGGElement,
-  attribute: string,
-  id: string,
-): ElementType | undefined {
-  return Array.from(layer.children).find((element) => element.getAttribute(attribute) === id) as
-    ElementType | undefined;
-}
-
-function requireEntityElement(layer: SVGGElement, attribute: string, id: string): SVGElement {
-  const element = findEntityElement(layer, attribute, id);
-  if (!element) throwBaselineEntityConflict(attribute.includes('node') ? 'node' : 'edge', id, 'present', 'missing');
-  return element;
-}
-
-function requireMapValue<Key, Value>(map: ReadonlyMap<Key, Value>, key: Key): Value {
+function requireMapValue<Key, Value>(map: Readonly<{ get(key: Key): Value | undefined }>, key: Key): Value {
   const value = map.get(key);
   if (!value) throw new Error('Validated SVG Projection value is missing.');
   return value;
@@ -658,19 +937,13 @@ function throwBaselineEntityConflict(
 
 /** @internal */
 export class DomMutationJournal {
-  readonly #edgeChildren: readonly Element[];
-  readonly #nodeChildren: readonly Element[];
-  readonly #interactionChildren: readonly Element[] | undefined;
+  readonly #capturedLayers = new Map<SVGGElement, readonly Element[]>();
   readonly #undos: (() => void)[] = [];
 
-  constructor(
-    readonly edgesLayer: SVGGElement,
-    readonly nodesLayer: SVGGElement,
-    readonly interactionLayer?: SVGGElement,
-  ) {
-    this.#edgeChildren = [...edgesLayer.children];
-    this.#nodeChildren = [...nodesLayer.children];
-    this.#interactionChildren = interactionLayer ? [...interactionLayer.children] : undefined;
+  captureLayer(layer: SVGGElement): void {
+    if (!this.#capturedLayers.has(layer)) {
+      this.#capturedLayers.set(layer, [...layer.children]);
+    }
   }
 
   setAttribute(element: SVGElement, name: string, value: string): void {
@@ -705,14 +978,7 @@ export class DomMutationJournal {
         errors.push(error);
       }
     }
-    const layers: ReadonlyArray<readonly [SVGGElement, readonly Element[]]> = [
-      [this.edgesLayer, this.#edgeChildren],
-      [this.nodesLayer, this.#nodeChildren],
-      ...(this.interactionLayer && this.#interactionChildren
-        ? ([[this.interactionLayer, this.#interactionChildren]] as const)
-        : []),
-    ];
-    for (const [layer, children] of layers) {
+    for (const [layer, children] of this.#capturedLayers) {
       try {
         layer.replaceChildren(...children);
       } catch (error) {
@@ -807,50 +1073,48 @@ function validateChangeSetConsistency(commit: CanvasCommit): void {
   );
 }
 
-function collectGraphChanges(before: CanvasSnapshot, after: CanvasSnapshot): readonly GraphChange[] {
+function collectGraphChanges(before: CanvasSnapshot, after: CanvasSnapshot): GraphChange[] {
   const changes: GraphChange[] = [];
   const beforeNodes = new Map(before.nodes.map((node) => [node.id, node]));
   const afterNodes = new Map(after.nodes.map((node) => [node.id, node]));
-  for (const id of sortedUnion(beforeNodes.keys(), afterNodes.keys())) {
-    const beforeNode = beforeNodes.get(id) ?? null;
-    const afterNode = afterNodes.get(id) ?? null;
-    if (canvasNodeValuesEqual(beforeNode, afterNode)) continue;
-    changes.push({ entity: 'node', id, before: beforeNode, after: afterNode });
+  for (const id of [...new Set([...beforeNodes.keys(), ...afterNodes.keys()])].sort()) {
+    const previous = beforeNodes.get(id) ?? null;
+    const next = afterNodes.get(id) ?? null;
+    if (previous === null && next !== null) changes.push({ entity: 'node', id, before: null, after: next });
+    else if (previous !== null && next === null) changes.push({ entity: 'node', id, before: previous, after: null });
+    else if (previous !== null && next !== null && !canvasNodesEqual(previous, next)) {
+      changes.push({ entity: 'node', id, before: previous, after: next });
+    }
   }
   const beforeEdges = new Map(before.edges.map((edge) => [edge.id, edge]));
   const afterEdges = new Map(after.edges.map((edge) => [edge.id, edge]));
-  for (const id of sortedUnion(beforeEdges.keys(), afterEdges.keys())) {
-    const beforeEdge = beforeEdges.get(id) ?? null;
-    const afterEdge = afterEdges.get(id) ?? null;
-    if (canvasEdgeValuesEqual(beforeEdge, afterEdge)) continue;
-    changes.push({ entity: 'edge', id, before: beforeEdge, after: afterEdge });
+  for (const id of [...new Set([...beforeEdges.keys(), ...afterEdges.keys()])].sort()) {
+    const previous = beforeEdges.get(id) ?? null;
+    const next = afterEdges.get(id) ?? null;
+    if (previous === null && next !== null) changes.push({ entity: 'edge', id, before: null, after: next });
+    else if (previous !== null && next === null) changes.push({ entity: 'edge', id, before: previous, after: null });
+    else if (previous !== null && next !== null && !canvasEdgesEqual(previous, next)) {
+      changes.push({ entity: 'edge', id, before: previous, after: next });
+    }
   }
   return changes;
-}
-
-function sortedUnion<Id extends string>(left: Iterable<Id>, right: Iterable<Id>): readonly Id[] {
-  return [...new Set([...left, ...right])].sort();
 }
 
 function graphChangesEqual(left: GraphChange, right: GraphChange | undefined): boolean {
   if (!right || left.entity !== right.entity || left.id !== right.id) return false;
   if (left.entity === 'node' && right.entity === 'node') {
-    return canvasNodeValuesEqual(left.before, right.before) && canvasNodeValuesEqual(left.after, right.after);
+    return optionalNodeEqual(left.before, right.before) && optionalNodeEqual(left.after, right.after);
   }
   if (left.entity === 'edge' && right.entity === 'edge') {
-    return canvasEdgeValuesEqual(left.before, right.before) && canvasEdgeValuesEqual(left.after, right.after);
+    return optionalEdgeEqual(left.before, right.before) && optionalEdgeEqual(left.after, right.after);
   }
   return false;
 }
 
-function canvasNodeValuesEqual(left: CanvasNode | null, right: CanvasNode | null): boolean {
-  if (left === right) return true;
-  if (left === null || right === null) return false;
-  return canvasNodesEqual(left, right);
+function optionalNodeEqual(left: CanvasNode | null, right: CanvasNode | null): boolean {
+  return (left === null && right === null) || (left !== null && right !== null && canvasNodesEqual(left, right));
 }
 
-function canvasEdgeValuesEqual(left: CanvasEdge | null, right: CanvasEdge | null): boolean {
-  if (left === right) return true;
-  if (left === null || right === null) return false;
-  return canvasEdgesEqual(left, right);
+function optionalEdgeEqual(left: CanvasEdge | null, right: CanvasEdge | null): boolean {
+  return (left === null && right === null) || (left !== null && right !== null && canvasEdgesEqual(left, right));
 }

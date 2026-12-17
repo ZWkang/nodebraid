@@ -22,6 +22,7 @@ import { sessionPlugin } from '@nodebraid/plugin-session';
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
 import type { CanvasRenderer } from '@nodebraid/renderer-api';
 import { createPluginHost, definePlugin, type Plugin } from '@nodebraid/runtime-cordis';
+import { createSpatialIndex } from '@nodebraid/spatial-index';
 import { trackReads } from './fixtures/read-tracker';
 
 const a = nodeId('a');
@@ -116,6 +117,28 @@ async function activateInteraction(
 // Each boundary receives tracked caller input; the tracker reports any own property path read twice.
 const boundaries: [string, (track: <T extends object>(value: T, root: string) => T) => unknown][] = [
   ['createWorldRect', (t) => createWorldRect(t({ x: 1, y: 2 }, 'start'), t({ x: 5, y: 9 }, 'end'))],
+  [
+    'SpatialIndex insert/update/bulkLoad/queryRect',
+    (t) => {
+      const index = createSpatialIndex<string>();
+      index.insert(t({ id: 'a', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } }, 'insertEntry'));
+      index.update(t({ id: 'a', bounds: { minX: 5, minY: 5, maxX: 15, maxY: 15 } }, 'updateEntry'));
+      index.bulkLoad([
+        t({ id: 'b', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } }, 'bulkEntry0'),
+        t({ id: 'c', bounds: { minX: -10, minY: -10, maxX: 0, maxY: 0 } }, 'bulkEntry1'),
+      ]);
+      index.queryRect(t({ minX: -5, minY: -5, maxX: 25, maxY: 25 }, 'queryRect'));
+      index.queryPoint(t({ x: 5, y: 5 }, 'queryPoint'), 2);
+    },
+  ],
+  [
+    'CanvasQuery.queryNodesInRect',
+    (t) =>
+      view().query.queryNodesInRect(
+        t({ minX: 0, minY: 0, maxX: 100, maxY: 100 }, 'rect'),
+        t({ includeUnsized: true }, 'options'),
+      ),
+  ],
   ['Transaction nodes.add', (t) => createCanvasKernel().transact((tx) => tx.nodes.add(t(node(), 'node')))],
   [
     'Transaction edges.add',
