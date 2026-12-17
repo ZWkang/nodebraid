@@ -96,7 +96,7 @@ Renderer Installation 在 Kernel、Port 或 Session Service 缺失时保持 pend
 
 `RendererService.subscribeInput()` 隔离 Consumer listener error，并通过 `nodebraid.plugin.renderer.input-listener.fault` 报告；一个 listener 失败不会阻断后续 listener。Service 不公开 `updateDocument`、`updateSession` 或 `dispose`，只有 Binding 拥有瞬态 `updateInteraction` 权限。
 
-Activation 结束时，Runtime 先标记 Service disposed、清空待交付更新，停止 Session、Kernel 与 Input subscriptions，再异步等待 Renderer `dispose()`。旧 Service 调用以 `RendererPluginError` 的 `SERVICE_DISPOSED` 失败；重复绑定 Interaction Projection 返回 `INTERACTION_ALREADY_BOUND`，已释放 Binding 上的更新返回 `INTERACTION_BINDING_DISPOSED`。Factory 与 dispose 原始错误保留身份，并参与 Plugin Host 的显式 cleanup failure 聚合。
+Activation 结束时，Runtime 先标记 Service disposed、清空待交付更新，停止 Session、Kernel 与 Input subscriptions，再异步等待 Renderer `dispose()`。旧 Service 调用以 `RendererPluginError` 的 `SERVICE_DISPOSED` 失败；已有活跃 Binding 时再次绑定 Interaction Projection 以 `INTERACTION_ALREADY_BOUND` 失败，已释放 Binding 上的更新以 `INTERACTION_BINDING_DISPOSED` 失败。Factory 与 dispose 原始错误保留身份，并参与 Plugin Host 的显式 cleanup failure 聚合。
 
 ## 限制与非目标
 

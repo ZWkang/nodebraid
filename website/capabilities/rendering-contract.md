@@ -8,7 +8,7 @@ description: 用 backend-neutral Renderer 协议连接 Document、Session 与 In
 Rendering Contract 能力族定义“怎样把 NodeBraid Canvas 语义交给渲染后端”，以及“怎样把后端输入还原为 NodeBraid 值”。它刻意不选择 SVG、Canvas2D、Konva、Pixi 或任何默认实现：应用持有 concrete Renderer Factory，Runtime adapter 只负责状态同步和生命周期。
 
 ::: info SVG Renderer Provider 已交付
-`@nodebraid/renderer-svg` 是当前首个参考级官方 Provider：它把通用矩形 Node（及可选自定义 SVG 内容）、默认直线或显式正交/贝塞尔 Edge、方向箭头、标签、Port、Selection、Viewport 与标准化输入投影到调用方已有的 SVG Target。它不是默认 Renderer，也不解释产品 Node type 或 data。
+`@nodebraid/renderer-svg` 是当前首个参考级官方 Provider：它把通用矩形 Node（及可选自定义 SVG 内容）、默认直线或显式正交/贝塞尔 Edge、方向箭头、标签、Port 与 Connection Anchor、Selection、Viewport 与标准化输入投影到调用方已有的 SVG Target。它不是默认 Renderer，也不解释产品 Node type 或 data。
 :::
 
 ## 解决的问题

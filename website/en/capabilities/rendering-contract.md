@@ -8,7 +8,7 @@ description: Connect Document, Session, and Interaction through a backend-neutra
 The Rendering Contract capability family defines how NodeBraid Canvas semantics are handed to a rendering backend and how backend input is converted back into NodeBraid values. It deliberately does not select SVG, Canvas2D, Konva, Pixi, or any default implementation: the application owns the concrete Renderer Factory, while the Runtime adapter handles only state synchronization and lifecycle.
 
 ::: info SVG Renderer Provider delivered
-`@nodebraid/renderer-svg` is the first reference-quality official Provider. It projects generic rectangular Nodes (with optional custom SVG content), default straight or opt-in orthogonal/Bezier Edges, direction arrows, labels, Ports, Selection, Viewport, and standardized input into an existing application-owned SVG Target. It is not the default Renderer and does not interpret product Node types or data.
+`@nodebraid/renderer-svg` is the first reference-quality official Provider. It projects generic rectangular Nodes (with optional custom SVG content), default straight or opt-in orthogonal/Bezier Edges, direction arrows, labels, Ports and Connection Anchors, Selection, Viewport, and standardized input into an existing application-owned SVG Target. It is not the default Renderer and does not interpret product Node types or data.
 :::
 
 ## Problems it solves
