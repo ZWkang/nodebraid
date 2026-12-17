@@ -15,7 +15,7 @@ import {
   type GridSnapService,
 } from '@nodebraid/plugin-interaction';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
-import { createLayoutPlugin } from '@nodebraid/plugin-layout';
+import { createLayoutPlugin, type LayoutCommandInput, type LayoutCommandResult } from '@nodebraid/plugin-layout';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
 import { sessionPlugin } from '@nodebraid/plugin-session';
@@ -146,7 +146,15 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       );
     },
   ],
-  ['defineLayoutEngine', (t) => defineLayoutEngine(t(engine(), 'engine'))],
+  [
+    'defineLayoutEngine',
+    async (t) => {
+      const defined = defineLayoutEngine(t(engine(), 'engine'));
+      const input = createLayoutInput(createCanvasKernel().read(), { mode: 'full', fixedNodeIds: [] });
+      await defined.compute(input, {}, { signal: new AbortController().signal });
+      await defined.compute(input, {}, { signal: new AbortController().signal });
+    },
+  ],
   ['acceptCanvasFragment', (t) => acceptCanvasFragment(t(fragment(), 'fragment'))],
   ['captureCanvasFragment', (t) => captureCanvasFragment(view(), t({ nodeIds: [a, b], edgeIds: [ab] }, 'selection'))],
   [
@@ -185,12 +193,40 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
   ],
   [
     'createLayoutPlugin',
-    (t) =>
-      activate(
-        createLayoutPlugin(
-          t({ engine: defineLayoutEngine(engine()), command: defineCommand('scan.layout') }, 'config') as never,
-        ),
-      ),
+    async (t) => {
+      const command = defineCommand<LayoutCommandInput<Record<string, never>>, LayoutCommandResult>('scan.layout');
+      const plugin = createLayoutPlugin(
+        t({ engine: defineLayoutEngine<Record<string, never>>(engine()), command }, 'config'),
+      );
+      const host = createPluginHost();
+      let commands!: CommandService;
+      const kernelInstallation = host.install(kernelPlugin);
+      const commandInstallation = host.install(commandPlugin);
+      const layoutInstallation = host.install(plugin);
+      const consumerInstallation = host.install(
+        definePlugin({
+          requires: { commands: commandService },
+          setup({ services }) {
+            commands = services.commands;
+          },
+        }),
+      );
+      try {
+        await Promise.all(
+          [kernelInstallation, commandInstallation, layoutInstallation, consumerInstallation].map((installation) =>
+            installation.whenActive(),
+          ),
+        );
+        await commands.execute(command, { mode: 'full', fixedNodeIds: [], config: {} });
+        await kernelInstallation.dispose();
+        const nextConsumerActivation = consumerInstallation.whenActive();
+        const replacement = host.install(kernelPlugin);
+        await Promise.all([replacement.whenActive(), layoutInstallation.whenActive(), nextConsumerActivation]);
+        await commands.execute(command, { mode: 'full', fixedNodeIds: [], config: {} });
+      } finally {
+        await host.dispose();
+      }
+    },
   ],
   [
     'createDuplicateSelectionPlugin',
