@@ -138,3 +138,154 @@ test('Layout preserves the original Engine option read failure at creation', () 
   expect(received).toBe(failure);
   expect(reads).toBe(1);
 });
+
+test('Layout retains its bound Command and Engine ID across activation, recovery, and capability errors', async () => {
+  const firstCommand = defineCommand<LayoutCommandInput<Configuration>, LayoutCommandResult>('layout.bound-first');
+  const secondCommand = defineCommand<LayoutCommandInput<Configuration>, LayoutCommandResult>('layout.bound-second');
+  let commandReads = 0;
+  let idReads = 0;
+  let currentCommand = firstCommand;
+  let currentEngineId = 'bound-engine';
+  const engine: LayoutEngine<Configuration> = {
+    get id() {
+      idReads += 1;
+      return currentEngineId;
+    },
+    capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+    async compute(input) {
+      return {
+        sourceRevision: input.revision,
+        positions: input.nodes.map((node) => ({ id: node.id, position: { x: 15, y: 25 } })),
+      };
+    },
+  };
+  const plugin = createLayoutPlugin({
+    engine,
+    get command() {
+      commandReads += 1;
+      return currentCommand;
+    },
+  });
+  currentCommand = secondCommand;
+  currentEngineId = 'mutated-engine';
+
+  let kernel: KernelService | undefined;
+  let commands: CommandService | undefined;
+  const consumer = definePlugin({
+    requires: { kernel: kernelService, commands: commandService },
+    setup(context) {
+      kernel = context.services.kernel;
+      commands = context.services.commands;
+    },
+  });
+  const host = createPluginHost();
+  const provider = host.install(kernelPlugin);
+  const commandInstallation = host.install(commandPlugin);
+  const layoutInstallation = host.install(plugin);
+  const consumerInstallation = host.install(consumer);
+  try {
+    await Promise.all(
+      [provider, commandInstallation, layoutInstallation, consumerInstallation].map((installation) =>
+        installation.whenActive(),
+      ),
+    );
+    if (!kernel || !commands) throw new Error('Expected public Layout binding services.');
+    expect(plugin.name).toBe('@nodebraid/plugin-layout:bound-engine');
+    const id = nodeId('task');
+    kernel.transact((transaction) => {
+      transaction.nodes.add({
+        id,
+        type: 'task',
+        position: { x: 0, y: 0 },
+        size: { width: 80, height: 40 },
+        data: null,
+      });
+    });
+
+    await commands.execute(firstCommand, { mode: 'full', fixedNodeIds: [], config: {} });
+    expect(kernel.read().query.getNode(id)?.position).toEqual({ x: 15, y: 25 });
+    await expect(commands.execute(secondCommand, { mode: 'full', fixedNodeIds: [], config: {} })).rejects.toMatchObject(
+      {
+        code: 'COMMAND_NOT_FOUND',
+      },
+    );
+    await expect(
+      commands.execute(firstCommand, { mode: 'incremental', fixedNodeIds: [], config: {} }),
+    ).rejects.toMatchObject({
+      code: 'UNSUPPORTED_FEATURE',
+      details: { feature: 'incremental', providerId: 'bound-engine' },
+    });
+
+    await provider.dispose();
+    expect(layoutInstallation.getSnapshot().status).toBe('pending');
+    const nextConsumerActivation = consumerInstallation.whenActive();
+    const replacement = host.install(kernelPlugin);
+    await Promise.all([replacement.whenActive(), layoutInstallation.whenActive(), nextConsumerActivation]);
+    kernel.transact((transaction) => {
+      transaction.nodes.add({
+        id,
+        type: 'task',
+        position: { x: 0, y: 0 },
+        size: { width: 80, height: 40 },
+        data: null,
+      });
+    });
+
+    await commands.execute(firstCommand, { mode: 'full', fixedNodeIds: [], config: {} });
+    expect(kernel.read().query.getNode(id)?.position).toEqual({ x: 15, y: 25 });
+    await expect(commands.execute(secondCommand, { mode: 'full', fixedNodeIds: [], config: {} })).rejects.toMatchObject(
+      {
+        code: 'COMMAND_NOT_FOUND',
+      },
+    );
+    expect({ commandReads, idReads }).toEqual({ commandReads: 1, idReads: 1 });
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('Layout preserves the original Command option read failure at creation after Engine binding', () => {
+  const engineFailure = { source: 'caller-owned Engine getter' };
+  const commandFailure = { source: 'caller-owned Command getter' };
+  let commandReads = 0;
+  let received: unknown;
+  try {
+    createLayoutPlugin({
+      get engine(): LayoutEngine<Configuration> {
+        throw engineFailure;
+      },
+      get command(): never {
+        commandReads += 1;
+        throw commandFailure;
+      },
+    });
+  } catch (error) {
+    received = error;
+  }
+  expect(received).toBe(engineFailure);
+  expect(commandReads).toBe(0);
+
+  const engine: LayoutEngine<Configuration> = {
+    id: 'command-read-failure',
+    capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+    async compute(input) {
+      return { sourceRevision: input.revision, positions: [] };
+    },
+  };
+  const options = {
+    engine,
+    get command(): ReturnType<typeof defineCommand<LayoutCommandInput<Configuration>, LayoutCommandResult>> {
+      commandReads += 1;
+      expect(this).toBe(options);
+      throw commandFailure;
+    },
+  };
+  received = undefined;
+  try {
+    createLayoutPlugin(options);
+  } catch (error) {
+    received = error;
+  }
+  expect(received).toBe(commandFailure);
+  expect(commandReads).toBe(1);
+});
