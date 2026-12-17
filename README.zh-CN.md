@@ -91,6 +91,7 @@ Renderer、Layout Provider。
 | [Plugin Host](./packages/runtime-cordis/README.md) · [Diagnostics](./packages/diagnostics/README.md)                                                                                      | Service 依赖、生命周期和可观察的错误。   |
 | [Command](./packages/plugin-command/README.md) · [Session](./packages/plugin-session/README.md) · [History](./packages/plugin-history/README.md)                                          | 动作、Selection／Viewport 和撤销／重做。 |
 | [Interaction](./packages/plugin-interaction/README.md) · [Port](./packages/plugin-port/README.md)                                                                                         | 手势、快捷键和节点连接定义。             |
+| [Validation API](./packages/validation-api/README.md) · [Validation Plugin](./packages/plugin-validation/README.md)                                                                       | 渲染器无关的增量图级校验规则。           |
 | [Node Editing](./packages/plugin-node-editing/README.md) · [Duplicate Selection](./packages/plugin-duplicate-selection/README.md) · [Clipboard](./packages/plugin-clipboard/README.md)    | 编辑行为与应用需要提供的输入。           |
 | [Renderer API](./packages/renderer-api/README.md) · [SVG Renderer](./packages/renderer-svg/README.md)                                                                                     | 后端无关的渲染契约与 SVG 实现。          |
 | [Layout API](./packages/layout-api/README.md) · [Layout Plugin](./packages/plugin-layout/README.md) · [Dagre](./packages/layout-dagre/README.md) · [ELK](./packages/layout-elk/README.md) | 布局计算与结果的原子提交。               |

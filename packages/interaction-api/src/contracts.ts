@@ -1,6 +1,6 @@
 import type { EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { ConnectionTargetReference } from '@nodebraid/port-api';
-import type { Viewport } from '@nodebraid/session-api';
+import type { Viewport, WorldRect } from '@nodebraid/session-api';
 
 export type ConnectionAnchorRole = 'source' | 'target';
 
@@ -54,13 +54,6 @@ export interface EdgeReconnectionInteractionProjection {
   readonly fixedAnchor: ConnectionAnchorIdentity;
   readonly pointerWorldPoint: Point;
   readonly target: ConnectionPreviewTarget;
-}
-
-export interface WorldRect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 export interface BoxSelectionInteractionProjection {

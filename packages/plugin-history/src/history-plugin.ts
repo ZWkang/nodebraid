@@ -3,15 +3,36 @@ import { commandService, type CommandRegistration } from '@nodebraid/plugin-comm
 import { kernelService } from '@nodebraid/plugin-kernel';
 import { definePlugin, defineService } from '@nodebraid/runtime-cordis';
 
-import type { HistoryService, HistorySnapshot } from './contracts';
+import type {
+  HistoryCoalesceContext,
+  HistoryConfig,
+  HistoryGroup,
+  HistoryGroupService,
+  HistoryService,
+  HistorySnapshot,
+} from './contracts';
 import { historyDiagnosticEvents } from './diagnostic-events';
 import { establishHistoryBaselineCommand, redoCommand, undoCommand } from './history-commands';
+import { captureHistoryConfig, resolveHistoryConfig } from './history-config';
+import {
+  createHistoryEntry,
+  foldIntoHistoryEntry,
+  getReplayChangeSet,
+  sealHistoryEntry,
+  type HistoryEntry,
+} from './history-entry';
 import { HistoryError } from './history-error';
+
+interface HistoryGroupSpan {
+  readonly startRevision: number;
+  endRevision: number | undefined;
+  entry: HistoryEntry | undefined;
+}
 
 interface PendingReplay extends PendingCommit<CanvasCommit> {
   readonly kind: 'replay';
   readonly direction: 'undo' | 'redo';
-  readonly entry: ChangeSet;
+  readonly entry: HistoryEntry;
 }
 
 interface PendingBaseline extends PendingCommit<CanvasCommit | null> {
@@ -34,20 +55,30 @@ type PendingCommitState =
   | { readonly phase: 'observed'; readonly expectedCommit: CanvasCommit; readonly observedCommit: CanvasCommit };
 
 export const historyService = defineService<HistoryService>('history');
+export const historyGroupService = defineService<HistoryGroupService>('history.group');
 
 export const historyPlugin = definePlugin({
   name: '@nodebraid/plugin-history',
   requires: { commands: commandService, kernel: kernelService },
-  provides: { history: historyService },
-  setup(context) {
+  provides: { history: historyService, group: historyGroupService },
+  captureConfig(config: HistoryConfig | undefined): HistoryConfig | undefined {
+    return captureHistoryConfig(config);
+  },
+  setup(context, providedConfig: HistoryConfig | undefined) {
+    const config = resolveHistoryConfig(providedConfig);
     const commands = context.services.commands;
     const kernel = context.services.kernel;
-    const undoEntries: ChangeSet[] = [];
-    const redoEntries: ChangeSet[] = [];
+    const undoEntries: HistoryEntry[] = [];
+    const redoEntries: HistoryEntry[] = [];
     const listeners = new Set<() => void>();
     let snapshot = createSnapshot(false, false);
     let pendingOperation: PendingReplay | PendingBaseline | undefined;
     let observedRevision = kernel.read().snapshot.revision;
+    const pendingSealRevisions = new Set<number>();
+    let activeGroupDepth = 0;
+    let activeGroupSpan: HistoryGroupSpan | undefined;
+    const groupSpans: HistoryGroupSpan[] = [];
+    let evaluatingCoalesce = false;
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
     let undoRegistration: CommandRegistration | undefined;
@@ -63,6 +94,11 @@ export const historyPlugin = definePlugin({
     const close = (): void => {
       if (disposed) return;
       disposed = true;
+      activeGroupDepth = 0;
+      activeGroupSpan = undefined;
+      groupSpans.length = 0;
+      pendingSealRevisions.clear();
+      evaluatingCoalesce = false;
       listeners.clear();
       completeCommittedOperationAfterClose();
     };
@@ -70,6 +106,11 @@ export const historyPlugin = definePlugin({
       undoEntries.length = 0;
       redoEntries.length = 0;
       pendingOperation = undefined;
+      activeGroupDepth = 0;
+      activeGroupSpan = undefined;
+      groupSpans.length = 0;
+      pendingSealRevisions.clear();
+      evaluatingCoalesce = false;
     };
     context.signal.addEventListener('abort', close, { once: true });
     context.own(async () => {
@@ -117,6 +158,162 @@ export const historyPlugin = definePlugin({
       }
     };
 
+    const pushUndoEntry = (entry: HistoryEntry): void => {
+      undoEntries.push(entry);
+      if (config.maxEntries !== undefined && undoEntries.length > config.maxEntries) {
+        undoEntries.splice(0, undoEntries.length - config.maxEntries);
+      }
+    };
+
+    const readTimestamp = (changeSet: ChangeSet): number | undefined => {
+      if (!config.shouldCoalesce) return undefined;
+      const clock = config.now;
+      try {
+        const timestamp = clock();
+        if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) {
+          throw new TypeError('History now() clock must return a finite number.');
+        }
+        return timestamp;
+      } catch (error) {
+        context.diagnostics.reportFault(error, {
+          name: historyDiagnosticEvents.coalesceFault,
+          attributes: {
+            beforeRevision: changeSet.beforeRevision,
+            revision: changeSet.revision,
+          },
+        });
+        return undefined;
+      }
+    };
+
+    const evaluateShouldCoalesce = (
+      predicate: NonNullable<HistoryConfig['shouldCoalesce']>,
+      coalesceContext: HistoryCoalesceContext,
+    ): boolean => {
+      try {
+        const decision = predicate(coalesceContext);
+        if (typeof decision !== 'boolean') {
+          throw new TypeError('History shouldCoalesce must return a boolean.');
+        }
+        return decision;
+      } catch (error) {
+        context.diagnostics.reportFault(error, {
+          name: historyDiagnosticEvents.coalesceFault,
+          attributes: {
+            beforeRevision: coalesceContext.next.beforeRevision,
+            revision: coalesceContext.next.revision,
+          },
+        });
+        return false;
+      }
+    };
+
+    const removeGroupSpan = (span: HistoryGroupSpan): void => {
+      const index = groupSpans.indexOf(span);
+      if (index !== -1) groupSpans.splice(index, 1);
+    };
+
+    const pruneEndedGroupSpans = (revision: number): void => {
+      while (groupSpans.length > 0) {
+        const front = groupSpans[0]!;
+        if (front.endRevision !== undefined && front.endRevision <= revision) {
+          groupSpans.shift();
+          continue;
+        }
+        break;
+      }
+    };
+
+    const findGroupSpanForRevision = (revision: number): HistoryGroupSpan | undefined => {
+      while (groupSpans.length > 0) {
+        const front = groupSpans[0]!;
+        if (front.endRevision !== undefined && revision > front.endRevision) {
+          groupSpans.shift();
+          continue;
+        }
+        return revision > front.startRevision ? front : undefined;
+      }
+      return undefined;
+    };
+
+    const recordCommit = (commit: CanvasCommit): void => {
+      const changeSet = commit.changeSet;
+      const groupSpan = findGroupSpanForRevision(changeSet.revision);
+      if (groupSpan !== undefined) {
+        pendingSealRevisions.delete(changeSet.revision);
+        redoEntries.length = 0;
+        if (groupSpan.entry !== undefined) {
+          if (!foldIntoHistoryEntry(groupSpan.entry, changeSet, undefined)) {
+            undoEntries.pop();
+            groupSpan.entry = undefined;
+          }
+        } else {
+          const previousTop = undoEntries.at(-1);
+          if (previousTop) sealHistoryEntry(previousTop);
+          const entry = createHistoryEntry(changeSet, undefined);
+          pushUndoEntry(entry);
+          groupSpan.entry = entry;
+        }
+        if (groupSpan.endRevision === changeSet.revision) {
+          removeGroupSpan(groupSpan);
+        }
+        return;
+      }
+
+      const groupDepthBefore = activeGroupDepth;
+      const nextTimestamp = readTimestamp(changeSet);
+      if (disposed) return;
+      const previousTop = undoEntries.at(-1);
+      const previousCoalesce = previousTop?.coalesce;
+      let coalesce = false;
+      if (
+        activeGroupDepth === groupDepthBefore &&
+        config.shouldCoalesce !== undefined &&
+        previousTop !== undefined &&
+        previousCoalesce !== undefined &&
+        nextTimestamp !== undefined
+      ) {
+        const coalesceContext: HistoryCoalesceContext = Object.freeze({
+          previous: previousCoalesce.lastChangeSet,
+          next: changeSet,
+          previousTimestamp: previousCoalesce.lastTimestamp,
+          nextTimestamp,
+          elapsedMs: nextTimestamp - previousCoalesce.lastTimestamp,
+        });
+        evaluatingCoalesce = true;
+        try {
+          coalesce = evaluateShouldCoalesce(config.shouldCoalesce, coalesceContext);
+        } finally {
+          evaluatingCoalesce = false;
+        }
+        if (disposed) return;
+      }
+
+      const sealedAtRevision = pendingSealRevisions.delete(changeSet.revision);
+      const groupOpenedDuringEval = activeGroupDepth > groupDepthBefore;
+      const nextCoalesce =
+        nextTimestamp !== undefined && !groupOpenedDuringEval && !sealedAtRevision
+          ? Object.freeze({ lastChangeSet: changeSet, lastTimestamp: nextTimestamp })
+          : undefined;
+
+      redoEntries.length = 0;
+      if (
+        coalesce &&
+        !groupOpenedDuringEval &&
+        previousTop !== undefined &&
+        previousTop.coalesce !== undefined &&
+        undoEntries.at(-1) === previousTop
+      ) {
+        if (!foldIntoHistoryEntry(previousTop, changeSet, nextCoalesce)) {
+          undoEntries.pop();
+        }
+        return;
+      }
+
+      if (previousTop) sealHistoryEntry(previousTop);
+      pushUndoEntry(createHistoryEntry(changeSet, nextCoalesce));
+    };
+
     unsubscribe = kernel.observeCommits((commit) => {
       if (disposed) return;
       if (commit.changeSet.beforeRevision !== observedRevision) {
@@ -124,7 +321,6 @@ export const historyPlugin = definePlugin({
           `History expected Commit after revision ${observedRevision}, received ${commit.changeSet.beforeRevision}.`,
         );
       }
-      observedRevision = commit.changeSet.revision;
       const operation = pendingOperation;
       const operationState = operation?.state;
       const matchesOperation =
@@ -133,6 +329,9 @@ export const historyPlugin = definePlugin({
         (operationState.phase === 'transacting' ||
           (operationState.phase === 'committed' && operationState.expectedCommit === commit));
       if (matchesOperation) {
+        observedRevision = commit.changeSet.revision;
+        pendingSealRevisions.delete(observedRevision);
+        pruneEndedGroupSpans(observedRevision);
         operation.state =
           operationState.phase === 'committed'
             ? { phase: 'observed', expectedCommit: operationState.expectedCommit, observedCommit: commit }
@@ -140,11 +339,16 @@ export const historyPlugin = definePlugin({
         if (operation.kind === 'baseline') {
           undoEntries.length = 0;
           redoEntries.length = 0;
+          for (const span of groupSpans) span.entry = undefined;
         } else if (operation.direction === 'undo') {
           undoEntries.pop();
+          sealHistoryEntry(operation.entry);
           redoEntries.push(operation.entry);
+          const nextTop = undoEntries.at(-1);
+          if (nextTop) sealHistoryEntry(nextTop);
         } else {
           redoEntries.pop();
+          sealHistoryEntry(operation.entry);
           undoEntries.push(operation.entry);
         }
         queueMicrotask(() => {
@@ -160,8 +364,9 @@ export const historyPlugin = definePlugin({
           operation.complete(commit);
         });
       } else {
-        undoEntries.push(commit.changeSet);
-        redoEntries.length = 0;
+        recordCommit(commit);
+        if (disposed) return;
+        observedRevision = commit.changeSet.revision;
       }
       if (observedRevision === kernel.read().snapshot.revision) publishSnapshot();
     });
@@ -174,6 +379,13 @@ export const historyPlugin = definePlugin({
           'HISTORY_BUSY',
           'Another History Command is still in progress.',
           Object.freeze({ activeCommandId: pendingOperation.commandId, requestedCommandId: commandId }),
+        );
+      }
+      if (activeGroupDepth > 0) {
+        throw new HistoryError(
+          'HISTORY_GROUP_ACTIVE',
+          'Cannot execute History Command while a History Group is active.',
+          Object.freeze({ activeGroupDepth, requestedCommandId: commandId }),
         );
       }
       const kernelRevision = kernel.read().snapshot.revision;
@@ -219,8 +431,9 @@ export const historyPlugin = definePlugin({
       };
       pendingOperation = pending;
       try {
+        const replayChangeSet = getReplayChangeSet(entry);
         const commit = kernel.transact(
-          (transaction) => transaction.applyChangeSet(entry, direction === 'undo' ? 'reverse' : 'forward'),
+          (transaction) => transaction.applyChangeSet(replayChangeSet, direction === 'undo' ? 'reverse' : 'forward'),
           { origin: 'history', commandId },
         );
         if (!commit) throw new Error(`${direction} replay did not produce a Canvas Commit.`);
@@ -254,6 +467,7 @@ export const historyPlugin = definePlugin({
           } else {
             undoEntries.length = 0;
             redoEntries.length = 0;
+            for (const span of groupSpans) span.entry = undefined;
             pending.state = { phase: 'unchanged' };
             if (!disposed) publishSnapshot();
             queueMicrotask(() => {
@@ -280,7 +494,55 @@ export const historyPlugin = definePlugin({
         return () => listeners.delete(listener);
       },
     });
-    return { history: service };
+    const groupService: HistoryGroupService = Object.freeze({
+      begin(): HistoryGroup {
+        assertActive();
+        activeGroupDepth += 1;
+        if (activeGroupDepth === 1) {
+          const span: HistoryGroupSpan = {
+            startRevision: kernel.read().snapshot.revision,
+            endRevision: undefined,
+            entry: undefined,
+          };
+          activeGroupSpan = span;
+          groupSpans.push(span);
+        }
+        let handleClosed = false;
+        return Object.freeze({
+          close(): void {
+            if (handleClosed) return;
+            handleClosed = true;
+            if (disposed) return;
+            activeGroupDepth -= 1;
+            if (activeGroupDepth === 0 && activeGroupSpan !== undefined) {
+              const span = activeGroupSpan;
+              activeGroupSpan = undefined;
+              const endRevision = kernel.read().snapshot.revision;
+              span.endRevision = endRevision;
+              if (endRevision === span.startRevision || endRevision <= observedRevision) {
+                if (span.entry) sealHistoryEntry(span.entry);
+                removeGroupSpan(span);
+              }
+            }
+          },
+        });
+      },
+      seal(): void {
+        assertActive();
+        const currentRevision = kernel.read().snapshot.revision;
+        if (observedRevision === currentRevision) {
+          const top = undoEntries.at(-1);
+          if (top) sealHistoryEntry(top);
+          return;
+        }
+        if (evaluatingCoalesce) {
+          const top = undoEntries.at(-1);
+          if (top) sealHistoryEntry(top);
+        }
+        pendingSealRevisions.add(currentRevision);
+      },
+    });
+    return { history: service, group: groupService };
   },
 });
 

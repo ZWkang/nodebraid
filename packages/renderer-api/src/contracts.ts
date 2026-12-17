@@ -1,13 +1,7 @@
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import type { CanvasCommit, CanvasView, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { PortRole, PortSnapshot } from '@nodebraid/port-api';
-import type { SessionSnapshot } from '@nodebraid/session-api';
-
-export interface ScreenPoint {
-  /** Logical screen coordinates, not device or backing-store pixels. */
-  readonly x: number;
-  readonly y: number;
-}
+import type { ScreenPoint, SessionSnapshot } from '@nodebraid/session-api';
 
 export interface InputModifiers {
   readonly alt: boolean;

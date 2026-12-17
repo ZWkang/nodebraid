@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 
 import { edgeId, nodeId } from '@nodebraid/kernel';
 
+import { createWorldRect as createSessionWorldRect } from '@nodebraid/session-api';
+
 import { createWorldRect, type InteractionProjection, type WorldRect } from '../src';
 
 test('describes backend-neutral Interaction Projection values', () => {
@@ -61,4 +63,5 @@ test('creates immutable direction-independent World Rect values including zero a
   expect(horizontal).toEqual({ x: 20, y: 40, width: 60, height: 0 });
   expect(Object.isFrozen(reverse)).toBeTrue();
   expect(Object.isFrozen(horizontal)).toBeTrue();
+  expect(createWorldRect).toBe(createSessionWorldRect);
 });
