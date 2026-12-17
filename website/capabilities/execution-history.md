@@ -28,11 +28,11 @@ Execution & History 能力族把“发起一个行为”和“记录已经提交
 
 ## 提供的能力
 
-| 角色             | Package                                                          | 交付内容                                                                  |
-| ---------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 行为执行         | [`@nodebraid/plugin-command`](/modules/plugin-command)           | Command 定义、Activation-scoped 注册与执行、协作式取消、in-flight cleanup |
-| Node Editing     | [`@nodebraid/plugin-node-editing`](/modules/plugin-node-editing) | 原子创建 Node 与精确源值保护的 data 更新                                  |
-| Document History | [`@nodebraid/plugin-history`](/modules/plugin-history)           | Commit 记录、Undo/Redo Command、稳定 History Snapshot、单飞 Replay        |
+| 角色             | Package                                                          | 交付内容                                                                                           |
+| ---------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 行为执行         | [`@nodebraid/plugin-command`](/modules/plugin-command)           | Command 定义、Activation-scoped 注册与执行、协作式取消、in-flight cleanup                          |
+| Node Editing     | [`@nodebraid/plugin-node-editing`](/modules/plugin-node-editing) | 原子创建 Node 与精确源值保护的 data 更新                                                           |
+| Document History | [`@nodebraid/plugin-history`](/modules/plugin-history)           | Commit 记录、Undo/Redo Command、稳定 History Snapshot、栈深度上限、显式分组与提交合并、单飞 Replay |
 
 典型链路如下：
 
@@ -54,7 +54,7 @@ History 记录的是 Change Set，不是 Command。没有 Command metadata 的 C
 
 `commandPlugin` 的 Runtime 组合只依赖 NodeBraid Plugin Host seam，结构化错误使用 Diagnostics；它提供 `CommandService`，不依赖 Kernel、Session、History 或 `@nodebraid/core`。
 
-`historyPlugin` 静态要求 `KernelService` 与 `CommandService`，并提供 `HistoryService`。缺少任一 Required Service 时，它的 Plugin Installation 保持 pending；`whenActive()` 只有在依赖齐备、Command 注册完成后才结束等待。
+`historyPlugin` 静态要求 `KernelService` 与 `CommandService`，并提供 `HistoryService` 与 `HistoryGroupService`。缺少任一 Required Service 时，它的 Plugin Installation 保持 pending；`whenActive()` 只有在依赖齐备、Command 注册完成后才结束等待。
 
 应用自己的 Feature Plugin 通过 `requires` 取得所需 Runtime Service，在 Command handler 的闭包中使用它们。Command Service 本身不会动态查找依赖。
 
@@ -78,7 +78,7 @@ History 记录的是 Change Set，不是 Command。没有 Command metadata 的 C
 ## 限制与非目标
 
 - 不提供 middleware、权限、Command queue、重试、去重或全局 Command Registry；
-- 不提供 History grouping、时间合并、选择性撤销、分支树或旧 revision 回退；
+- 不提供选择性撤销、分支树或旧 revision 回退；
 - 不持久化或同步 History，不处理 CRDT 与协作式 Undo；
 - 不撤销 Session、Selection、Viewport、Renderer 状态或外部副作用；
 - 不提供完整编辑器、默认 Canvas Composition 或 UI adapter。
