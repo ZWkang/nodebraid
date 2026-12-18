@@ -204,7 +204,7 @@ const STATIC_VIOLATION_RULES: readonly { readonly rule: string; readonly pattern
   },
   {
     rule: 'secret-cookie-header',
-    pattern: /\b(?:Set-Cookie|Cookie)\s*:\s*(?=[^\r\n]*[A-Za-z0-9!#$%&'*+.^_`|~-]+=[^\s;,\r\n]{3,})[^\r\n]{8,}/gi,
+    pattern: /\b(?:Set-Cookie|Cookie)["']?\s*:\s*["']?(?=[A-Za-z0-9!#$%&'*+.^_`|~-]+=[^\s;,\r\n])[^\r\n]{8,}/gi,
   },
   {
     rule: 'secret-env-assignment',

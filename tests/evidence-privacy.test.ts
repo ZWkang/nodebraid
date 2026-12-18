@@ -78,7 +78,7 @@ test('allows safe public CI/repo content without false positives', () => {
     'Local preview server: http://127.0.0.1:41234/basic-svg?lang=en',
     'Package import: @nodebraid/core@1.2.3',
     'Prose and code identifiers: user/home/worktree, docs/Users/guide, options.local, parsed.local, https://example.com/home/page',
-    'Prose cookie note: Cookie: policies forbid publishing session headers and Set-Cookie: strip auth values',
+    'Prose cookie note: Cookie: policies forbid publishing session headers and Set-Cookie: strip auth values (status=passed)',
     'Non-IPv4 version path: http://10.1.2/release-notes',
   ].join('\n');
 
@@ -206,6 +206,12 @@ test('hard red-line gate rejects every local info, personal email, and credentia
       content: 'Set-Cookie: session=abc1234567890; HttpOnly',
       rule: 'secret-cookie-header',
       secretText: 'session=abc1234567890',
+    },
+    {
+      name: 'json cookie header',
+      content: '{"Cookie": "a=1; sid=xyz987654321"}',
+      rule: 'secret-cookie-header',
+      secretText: 'sid=xyz987654321',
     },
     {
       name: 'codex api key env assignment',
