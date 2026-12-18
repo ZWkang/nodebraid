@@ -7,6 +7,11 @@ import { freezeLayoutProposal } from './owned-values';
 import { describeInputType, iterateSafely } from './safe-iterable';
 
 export function validateLayoutProposal(input: LayoutInput, proposal: LayoutProposal): LayoutProposal {
+  if (typeof proposal !== 'object' || proposal === null || Array.isArray(proposal)) {
+    throwInvalidProposal('INVALID_PROPOSAL', 'Layout Proposal must be an object.', {
+      receivedType: describeInputType(proposal),
+    });
+  }
   const expectedRevision = input.revision;
   const sourceRevision = proposal.sourceRevision;
   if (sourceRevision !== expectedRevision) {
@@ -19,42 +24,62 @@ export function validateLayoutProposal(input: LayoutInput, proposal: LayoutPropo
           : { receivedNumber: describeNonFiniteNumber(sourceRevision) }),
     });
   }
+  const rawPositions = proposal.positions;
   const inputNodes = new Map(input.nodes.map((node) => [node.id, node]));
   const seenNodeIds = new Set<NodeId>();
   const positions: LayoutPosition[] = [];
-  for (const result of proposal.positions) {
-    const id = result.id;
-    if (typeof id !== 'string') {
-      throwInvalidProposal('UNKNOWN_NODE', 'Layout Proposal contains an unknown Node.', {
-        receivedType: describeValueType(id),
-      });
-    }
-    if (seenNodeIds.has(id)) {
-      throwInvalidProposal('DUPLICATE_NODE', `Layout Proposal contains Node "${id}" more than once.`, {
-        nodeId: id,
-      });
-    }
-    const inputNode = inputNodes.get(id);
-    if (!inputNode) {
-      throwInvalidProposal('UNKNOWN_NODE', `Layout Proposal contains unknown Node "${id}".`, {
-        nodeId: id,
-      });
-    }
-    seenNodeIds.add(id);
-    const receivedPosition = result.position;
-    const position = {
-      x: acceptCoordinate(receivedPosition.x, 'x', id),
-      y: acceptCoordinate(receivedPosition.y, 'y', id),
-    };
-    if (inputNode.fixed && (position.x !== inputNode.position.x || position.y !== inputNode.position.y)) {
-      throwInvalidProposal('FIXED_NODE_MOVED', `Layout Proposal moves Fixed Node "${id}".`, {
-        nodeId: id,
-        expected: Object.freeze({ ...inputNode.position }),
-        actual: Object.freeze({ ...position }),
-      });
-    }
-    positions.push({ id, position });
-  }
+  iterateSafely(
+    rawPositions,
+    () =>
+      throwInvalidProposal('INVALID_POSITIONS', 'Layout Proposal positions must be iterable.', {
+        receivedType: describeInputType(rawPositions),
+      }),
+    (rawResult) => {
+      if (typeof rawResult !== 'object' || rawResult === null || Array.isArray(rawResult)) {
+        throwInvalidProposal('INVALID_POSITION', 'Layout Proposal contains an invalid Node position entry.', {
+          receivedType: describeInputType(rawResult),
+        });
+      }
+      const result = rawResult as LayoutPosition;
+      const id = result.id;
+      if (typeof id !== 'string') {
+        throwInvalidProposal('UNKNOWN_NODE', 'Layout Proposal contains an unknown Node.', {
+          receivedType: describeValueType(id),
+        });
+      }
+      if (seenNodeIds.has(id)) {
+        throwInvalidProposal('DUPLICATE_NODE', `Layout Proposal contains Node "${id}" more than once.`, {
+          nodeId: id,
+        });
+      }
+      const inputNode = inputNodes.get(id);
+      if (!inputNode) {
+        throwInvalidProposal('UNKNOWN_NODE', `Layout Proposal contains unknown Node "${id}".`, {
+          nodeId: id,
+        });
+      }
+      seenNodeIds.add(id);
+      const receivedPosition = result.position;
+      if (typeof receivedPosition !== 'object' || receivedPosition === null || Array.isArray(receivedPosition)) {
+        throwInvalidProposal('INVALID_POSITION', `Layout Proposal contains an invalid position for Node "${id}".`, {
+          nodeId: id,
+          receivedType: describeInputType(receivedPosition),
+        });
+      }
+      const position = {
+        x: acceptCoordinate(receivedPosition.x, 'x', id),
+        y: acceptCoordinate(receivedPosition.y, 'y', id),
+      };
+      if (inputNode.fixed && (position.x !== inputNode.position.x || position.y !== inputNode.position.y)) {
+        throwInvalidProposal('FIXED_NODE_MOVED', `Layout Proposal moves Fixed Node "${id}".`, {
+          nodeId: id,
+          expected: Object.freeze({ ...inputNode.position }),
+          actual: Object.freeze({ ...position }),
+        });
+      }
+      positions.push({ id, position });
+    },
+  );
   for (const inputNode of input.nodes) {
     if (!seenNodeIds.has(inputNode.id)) {
       throwInvalidProposal('MISSING_NODE', `Layout Proposal is missing Node "${inputNode.id}".`, {
