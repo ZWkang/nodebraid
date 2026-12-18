@@ -68,7 +68,13 @@ test('Duplicate Selection copies the current Node and selects its duplicate as o
   });
   expect(runtime.kernel.read().query.getNode(duplicateId)?.data).toBe(data);
   expect(runtime.session.getSnapshot().selection).toEqual({ nodeIds: [duplicateId], edgeIds: [] });
-  expect(runtime.history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+  expect(runtime.history.getSnapshot()).toEqual({
+    canUndo: true,
+    canRedo: false,
+    undoCount: 2,
+    redoCount: 0,
+    isDirty: true,
+  });
   await runtime.host.dispose();
 });
 

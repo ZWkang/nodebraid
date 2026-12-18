@@ -467,7 +467,7 @@ test('Move Nodes retains owned earlier Point values, Node fields and one atomic 
       position: { x: 120, y: 30 },
     });
     expect(kernel.read().query.getNode(b)?.data).toBe(data);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toMatchObject({ canUndo: true, canRedo: false, isDirty: true });
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().query.getNode(a)?.position).toEqual({ x: 0, y: 0 });
     expect(kernel.read().query.getNode(b)?.position).toEqual({ x: 100, y: 0 });

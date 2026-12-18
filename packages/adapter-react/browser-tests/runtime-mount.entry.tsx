@@ -392,7 +392,13 @@ function createSnapshotSources(): SnapshotSources {
     selection: Object.freeze({ nodeIds: Object.freeze([]), edgeIds: Object.freeze([]) }),
     viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
   }) as SessionSnapshot;
-  let historySnapshot = Object.freeze({ canUndo: false, canRedo: false }) as HistorySnapshot;
+  let historySnapshot = Object.freeze({
+    canUndo: false,
+    canRedo: false,
+    undoCount: 0,
+    redoCount: 0,
+    isDirty: false,
+  }) as HistorySnapshot;
 
   const kernel = {
     read: () => view,
@@ -446,7 +452,13 @@ function createSnapshotSources(): SnapshotSources {
       for (const listener of sessionListeners) listener();
     },
     updateHistory() {
-      historySnapshot = Object.freeze({ canUndo: true, canRedo: false });
+      historySnapshot = Object.freeze({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: true,
+      });
       for (const listener of historyListeners) listener();
     },
   };

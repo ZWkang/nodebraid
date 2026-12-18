@@ -27,11 +27,13 @@ const pluginPortDist = fileURLToPath(new URL('../../plugin-port/dist/', import.m
 const pluginRendererDist = fileURLToPath(new URL('../../plugin-renderer/dist/', import.meta.url));
 const pluginSessionDist = fileURLToPath(new URL('../../plugin-session/dist/', import.meta.url));
 const pluginLayoutDist = fileURLToPath(new URL('../../plugin-layout/dist/', import.meta.url));
+const pluginValidationDist = fileURLToPath(new URL('../../plugin-validation/dist/', import.meta.url));
 const presetBasicDist = fileURLToPath(new URL('../../preset-basic/dist/', import.meta.url));
 const portApiDist = fileURLToPath(new URL('../../port-api/dist/', import.meta.url));
 const rendererApiDist = fileURLToPath(new URL('../../renderer-api/dist/', import.meta.url));
 const runtimeDist = fileURLToPath(new URL('../../runtime-cordis/dist/', import.meta.url));
 const sessionApiDist = fileURLToPath(new URL('../../session-api/dist/', import.meta.url));
+const validationApiDist = fileURLToPath(new URL('../../validation-api/dist/', import.meta.url));
 const coreDeclaration = await readFile(join(coreDist, 'index.d.ts'), 'utf8');
 const declarationFiles = await Promise.all([
   collectDeclarations(coreDist),
@@ -53,11 +55,13 @@ const declarationFiles = await Promise.all([
   collectDeclarations(pluginRendererDist),
   collectDeclarations(pluginSessionDist),
   collectDeclarations(pluginLayoutDist),
+  collectDeclarations(pluginValidationDist),
   collectDeclarations(presetBasicDist),
   collectDeclarations(portApiDist),
   collectDeclarations(rendererApiDist),
   collectDeclarations(runtimeDist),
   collectDeclarations(sessionApiDist),
+  collectDeclarations(validationApiDist),
 ]);
 
 assert.match(coreDeclaration, /export \* from '@nodebraid\/canvas-fragment';/);
@@ -76,11 +80,13 @@ assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-port';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-renderer';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-session';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-layout';/);
+assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-validation';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/preset-basic';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/port-api';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/renderer-api';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/runtime-cordis';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/session-api';/);
+assert.match(coreDeclaration, /export \* from '@nodebraid\/validation-api';/);
 assert.doesNotMatch(coreDeclaration, /@nodebraid\/layout-(?:dagre|elk)/);
 assert.doesNotMatch(coreDeclaration, /@nodebraid\/renderer-svg/);
 for (const declaration of declarationFiles.flat()) {
@@ -93,6 +99,8 @@ const corePackageName = '@nodebraid/core';
 const corePackage = (await import(corePackageName)) as typeof import('../src/index');
 const kernel = corePackage.createCanvasKernel();
 assert.equal(kernel.read().snapshot.revision, 0);
+assert.equal(typeof corePackage.canvasNodesEqual, 'function');
+assert.equal(typeof corePackage.canvasEdgesEqual, 'function');
 assert.ok(corePackage.NodeBraidError);
 const documentCodec = { format: 'artifact/null-v1', encode: () => 'null', decode: () => null };
 const documentText = corePackage.serializeCanvasDocument(kernel.read().snapshot, documentCodec);
@@ -114,6 +122,13 @@ assert.ok(corePackage.kernelService);
 assert.ok(corePackage.portPlugin);
 assert.ok(corePackage.portService);
 assert.equal(typeof corePackage.createPortContributionPlugin, 'function');
+assert.ok(corePackage.validationPlugin);
+assert.ok(corePackage.validationService);
+assert.equal(typeof corePackage.createValidationRulePlugin, 'function');
+assert.equal(typeof corePackage.ValidationError, 'function');
+assert.equal(typeof corePackage.getNodeValidationIssues, 'function');
+assert.equal(typeof corePackage.getEdgeValidationIssues, 'function');
+assert.equal(typeof corePackage.hasValidationErrors, 'function');
 assert.ok(corePackage.commandPlugin);
 assert.ok(corePackage.commandService);
 assert.equal(corePackage.copySelectionToClipboardCommand.id, 'clipboard.copy');
@@ -146,7 +161,9 @@ assert.equal(
 assert.equal(corePackage.defineCommand('artifact.command').id, 'artifact.command');
 assert.ok(corePackage.historyGroupService);
 assert.ok(corePackage.historyPlugin);
+assert.ok(corePackage.historySavepointService);
 assert.ok(corePackage.historyService);
+assert.equal(corePackage.historyDiagnosticEvents.recordFilterFault, 'nodebraid.plugin.history.record-filter.fault');
 assert.ok(corePackage.interactionPlugin);
 assert.ok(corePackage.gridSnapService);
 assert.ok(corePackage.interactionToolService);

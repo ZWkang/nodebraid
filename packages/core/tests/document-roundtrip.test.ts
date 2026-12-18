@@ -58,7 +58,13 @@ test('the public facade restores a file and records only subsequent editing', as
       transaction.nodes.add({ id: nodeId('old'), type: 'note', position: { x: 0, y: 0 }, data: 'Old note' });
     });
     await services.commands.execute(undoCommand, undefined);
-    expect(services.history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(services.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
 
     await services.commands.execute(establishHistoryBaselineCommand, (transaction) => {
       const previous = services.kernel.read().snapshot;
@@ -68,14 +74,26 @@ test('the public facade restores a file and records only subsequent editing', as
       for (const edge of document.edges) transaction.edges.add(edge);
     });
     expect(services.kernel.read().snapshot.nodes).toEqual(source.read().snapshot.nodes);
-    expect(services.history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(services.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
     const restored = services.kernel.read().query.getNode(restoredId)!;
     services.kernel.transact((transaction) => {
       transaction.nodes.replace(restoredId, { ...restored, position: { x: 90, y: 80 } });
     });
     await services.commands.execute(undoCommand, undefined);
     expect(services.kernel.read().query.getNode(restoredId)).toEqual(restored);
-    expect(services.history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(services.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
   } finally {
     await host.dispose();
   }

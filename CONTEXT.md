@@ -36,6 +36,22 @@ _Avoid_: Port Entity Writer, Renderer Registration, Tool Contribution
 Port Capability 针对一个已提交 Canvas Snapshot 解析出的不可变、规范排序 Port 定义集合；它与 Document revision 和当前贡献 generation 对齐，但不属于 Document。
 _Avoid_: Port Document, Serialized Ports, Renderer Scene
 
+**Validation Rule**:
+由领域 Plugin 在其 Activation 内注册的具名同步校验规则，按 `node`、`edge` 或 `graph` 作用域评估已提交图与对齐的 Port 定义，不修改 Document 或阻塞事务提交。
+_Avoid_: Transaction Guard, Async Validator, Connection Rule
+
+**Validation Issue**:
+由一条健康 Validation Rule 产生的不可变诊断条目，携带 `ruleId`、稳定 `code`、`severity`、可读 `message` 与指向整图、Node（可选 `portId`）或 Edge 的 `target`。
+_Avoid_: Graph Issue, Kernel Error, Diagnostic Event
+
+**Validation Snapshot**:
+Validation Capability 针对已提交 Document revision、当前 `portGeneration` 与 `ruleGeneration` 聚合出的不可变、规范排序且引用稳定的只读校验投影，包含 `valid`、分级计数、`failedRuleIds` 与按整图、Node、Edge 索引的问题集合；它不属于 Document。
+_Avoid_: Validation Store, Error Bag, Serialized Diagnostics
+
+**Validation Service**:
+一次 Activation 内提供 Validation Rule 注册、稳定 `ValidationSnapshot` 读取与变更订阅的窄 Runtime Service，按规则隔离异常并通过宿主 Diagnostics 上报故障。
+_Avoid_: Global Validator, Rule Engine Registry, Renderer Overlay
+
 **Transaction**:
 对 Document 的一次同步、原子更新尝试；只有最终图满足 Kernel 结构不变量时才会提交。
 _Avoid_: Async Transaction, Mutation Session, Direct Write
@@ -550,7 +566,7 @@ _Avoid_: Command Log, Document Backup, Persistent Timeline
 _Avoid_: Command Entry, Snapshot Copy, Undo Action
 
 **Recordable Commit**:
-History 应当建立 History Entry 的 Canvas Commit；包括当前 Activation 观察到的所有非 Replay、非 Baseline Commit。
+History 应当建立 History Entry 的 Canvas Commit；包括当前 Activation 观察到的所有非 Replay、非 Baseline 且未被 `shouldRecord` 过滤的 Commit。
 _Avoid_: User Commit, Command Commit, Ordinary Commit
 
 **Replay Commit**:
@@ -558,11 +574,11 @@ History 为撤销或重做 History Entry 而产生的新 Canvas Commit，其 rev
 _Avoid_: Restored Commit, Reverted Revision, Rollback Commit
 
 **History Snapshot**:
-History 在当前状态下是否可撤销、可重做的稳定不可变读取表示。
+History 在当前状态下是否可撤销、可重做、栈深度计数及相对保存点脏状态的稳定不可变读取表示（`{ canUndo, canRedo, undoCount, redoCount, isDirty }`）。
 _Avoid_: History Stack, Entry List, Mutable History State
 
 **History Service**:
-一次 Activation 内提供 History Snapshot 稳定读取与变化订阅的窄 Runtime Service，不另行提供撤销或重做行为入口。
+一次 Activation 内提供 History Snapshot 稳定读取与变化订阅的窄 Runtime Service，不另行提供撤销、重做或保存点写入口。
 _Avoid_: Undo Manager, History Controller, History Command Bus
 
 **History Baseline**:
@@ -580,3 +596,11 @@ _Avoid_: Transaction Batch, Macro Command, Nested Undo Stack
 **History Group Service**:
 一次 Activation 内独立于只读 History Service 的分组与封口 Runtime Service，提供显式 History Group 与打断自动合并链的 `seal()` 能力，不暴露栈内容或 Session 依赖。
 _Avoid_: Undo Manager, History Controller, Session Grouping Service
+
+**History Savepoint**:
+一次 History Activation 内由初始 Baseline、`establishHistoryBaselineCommand` 或显式 `markSaved()` 标定的干净参考位置，用于判定当前文档相对上次保存是否处于脏状态（`isDirty`）；若因分叉写入、分组原地折叠或 `maxEntries` 淘汰而不可达，则在重新标记或重建 Baseline 前保持脏状态。
+_Avoid_: Saved Revision, Document Checkpoint, Persistence Cursor
+
+**History Savepoint Service**:
+一次 Activation 内独立于只读 History Service 的保存点标记 Runtime Service（`markSaved(): void`），用于声明当前已观察状态为干净保存点并封口栈顶条目，不暴露栈内容或持久化逻辑。
+_Avoid_: Save Manager, Persistence Service, Dirty State Controller

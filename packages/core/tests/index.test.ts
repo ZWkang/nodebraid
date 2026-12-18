@@ -21,6 +21,7 @@ import {
   createRendererPlugin,
   createPluginHost,
   createPortContributionPlugin,
+  createValidationRulePlugin,
   createWorldRect,
   defineCommand,
   definePlugin,
@@ -31,10 +32,13 @@ import {
   edgeId,
   fitViewport,
   fitViewportToRect,
+  getEdgeValidationIssues,
+  getNodeValidationIssues,
   getNodesBounds,
   getVisibleWorldRect,
   groupingPlugin,
   groupNodesCommand,
+  hasValidationErrors,
   historyPlugin,
   historyService,
   interactionDiagnosticEvents,
@@ -54,6 +58,10 @@ import {
   sessionPlugin,
   sessionService,
   rendererService,
+  ValidationError,
+  validationDiagnosticEvents,
+  validationPlugin,
+  validationService,
   worldToScreen,
   zoomViewportAtCenter,
   zoomViewportAtPoint,
@@ -78,6 +86,7 @@ import {
   type PortDefinition,
   type UpdateEdgeDataInput,
   type UpdateEdgeDataResult,
+  type ValidationSnapshot,
   type ViewportConstraints,
   type ViewportTransitionOptions,
   type ViewportTranslateExtent,
@@ -86,6 +95,31 @@ import {
 } from '../src';
 
 describe('@nodebraid/core', () => {
+  test('publishes Validation values, query helpers, and Runtime rule seams', () => {
+    const emptySnapshot: ValidationSnapshot = {
+      documentRevision: 0,
+      portGeneration: 0,
+      ruleGeneration: 0,
+      valid: true,
+      errorCount: 0,
+      warningCount: 0,
+      infoCount: 0,
+      failedRuleIds: [],
+      issues: [],
+      graphIssues: [],
+      nodes: [],
+      edges: [],
+    };
+    expect(hasValidationErrors(emptySnapshot)).toBeFalse();
+    expect(getNodeValidationIssues(emptySnapshot, nodeId('n'))).toEqual([]);
+    expect(getEdgeValidationIssues(emptySnapshot, edgeId('e'))).toEqual([]);
+    expect(validationPlugin).toBeDefined();
+    expect(validationService).toBeDefined();
+    expect(typeof createValidationRulePlugin).toBe('function');
+    expect(new ValidationError('RULE_ALREADY_REGISTERED', 'Duplicate rule.')).toBeInstanceOf(NodeBraidError);
+    expect(validationDiagnosticEvents.ruleFault).toBe('nodebraid.plugin.validation.rule.fault');
+  });
+
   test('publishes Port values and Runtime contribution seams', () => {
     const definition: PortDefinition = { id: 'output', role: 'source' };
     void definition; // The exported value type is checked by typecheck.

@@ -8,31 +8,46 @@ import {
   establishHistoryBaselineCommand,
   historyGroupService,
   historyPlugin,
+  historySavepointService,
   redoCommand,
   undoCommand,
   type HistoryCoalesceContext,
   type HistoryConfig,
   type HistoryGroup,
   type HistoryGroupService,
+  type HistorySavepointService,
   type HistoryService,
   type HistorySnapshot,
 } from '../src';
 
 test('keeps the public History seam narrow and type-safe', () => {
-  const verifyServiceTypes = (service: HistoryService, groupService: HistoryGroupService) => {
+  const verifyServiceTypes = (
+    service: HistoryService,
+    groupService: HistoryGroupService,
+    savepointService: HistorySavepointService,
+  ) => {
     const snapshot: HistorySnapshot = service.getSnapshot();
     service.subscribe(() => {});
     // @ts-expect-error History Snapshot is immutable.
     snapshot.canUndo = false;
+    // @ts-expect-error History Snapshot counts and dirty state are immutable.
+    snapshot.undoCount = 1;
+    // @ts-expect-error History Snapshot counts and dirty state are immutable.
+    snapshot.redoCount = 1;
+    // @ts-expect-error History Snapshot counts and dirty state are immutable.
+    snapshot.isDirty = false;
     // @ts-expect-error Undo remains a Command rather than a Service method.
     service.undo();
     // @ts-expect-error Grouping stays on historyGroupService rather than HistoryService.
     service.begin();
     // @ts-expect-error Sealing stays on historyGroupService rather than HistoryService.
     service.seal();
+    // @ts-expect-error Savepoint marking stays on historySavepointService rather than HistoryService.
+    service.markSaved();
     const group: HistoryGroup = groupService.begin();
     group.close();
     groupService.seal();
+    savepointService.markSaved();
     const undo: Command<void, CanvasCommit> = undoCommand;
     const redo: Command<void, CanvasCommit> = redoCommand;
     const baseline: Command<(transaction: TransactionContext) => void, CanvasCommit | null> =
@@ -43,6 +58,7 @@ test('keeps the public History seam narrow and type-safe', () => {
     const wrongInput: Command<string, CanvasCommit> = undoCommand;
     void group;
     void historyGroupService;
+    void historySavepointService;
     void undo;
     void redo;
     void baseline;
@@ -58,6 +74,7 @@ test('keeps the public History seam narrow and type-safe', () => {
         context.elapsedMs = 0;
         return context.elapsedMs <= 500;
       },
+      shouldRecord: (commit: CanvasCommit) => commit.changeSet.origin !== 'remote',
     };
     host.install(historyPlugin);
     host.install(historyPlugin, undefined);
@@ -67,6 +84,8 @@ test('keeps the public History seam narrow and type-safe', () => {
     host.install(historyPlugin, { unexpected: true });
     // @ts-expect-error maxEntries must be a number.
     host.install(historyPlugin, { maxEntries: '10' });
+    // @ts-expect-error shouldRecord must return a boolean.
+    host.install(historyPlugin, { shouldRecord: () => 'yes' });
   };
   void verifyServiceTypes;
   void verifyPluginTypes;

@@ -89,12 +89,24 @@ describe('@nodebraid/plugin-history coalescing and fault isolation', () => {
       // First Undo undoes both data updates in one step.
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(baseNode.id)).toEqual(movedNode);
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: true,
+        undoCount: 1,
+        redoCount: 1,
+        isDirty: true,
+      });
 
       // Second Undo undoes all three moves in one step.
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(baseNode.id)).toEqual(baseNode);
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 2,
+        isDirty: false,
+      });
 
       // Redo steps back cleanly through both folded entries.
       await commands.execute(redoCommand, undefined);
@@ -162,11 +174,23 @@ describe('@nodebraid/plugin-history coalescing and fault isolation', () => {
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(node.id)?.position).toEqual({ x: 5, y: 0 });
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: true,
+        undoCount: 1,
+        redoCount: 1,
+        isDirty: true,
+      });
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(node.id)?.position).toEqual({ x: 0, y: 0 });
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 2,
+        isDirty: false,
+      });
     } finally {
       await host.dispose();
     }

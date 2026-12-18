@@ -99,11 +99,13 @@
         "@nodebraid/plugin-port": "workspace:*",
         "@nodebraid/plugin-renderer": "workspace:*",
         "@nodebraid/plugin-session": "workspace:*",
+        "@nodebraid/plugin-validation": "workspace:*",
         "@nodebraid/port-api": "workspace:*",
         "@nodebraid/preset-basic": "workspace:*",
         "@nodebraid/renderer-api": "workspace:*",
         "@nodebraid/runtime-cordis": "workspace:*",
         "@nodebraid/session-api": "workspace:*",
+        "@nodebraid/validation-api": "workspace:*",
       },
     },
     "packages/diagnostics": {
@@ -315,6 +317,19 @@
         "@nodebraid/session-api": "workspace:*",
       },
     },
+    "packages/plugin-validation": {
+      "name": "@nodebraid/plugin-validation",
+      "version": "0.0.1",
+      "dependencies": {
+        "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/kernel": "workspace:*",
+        "@nodebraid/plugin-kernel": "workspace:*",
+        "@nodebraid/plugin-port": "workspace:*",
+        "@nodebraid/port-api": "workspace:*",
+        "@nodebraid/runtime-cordis": "workspace:*",
+        "@nodebraid/validation-api": "workspace:*",
+      },
+    },
     "packages/port-api": {
       "name": "@nodebraid/port-api",
       "version": "0.0.1",
@@ -376,6 +391,13 @@
     },
     "packages/session-api": {
       "name": "@nodebraid/session-api",
+      "version": "0.0.1",
+      "dependencies": {
+        "@nodebraid/kernel": "workspace:*",
+      },
+    },
+    "packages/validation-api": {
+      "name": "@nodebraid/validation-api",
       "version": "0.0.1",
       "dependencies": {
         "@nodebraid/kernel": "workspace:*",
@@ -658,6 +680,8 @@
 
     "@nodebraid/plugin-session": ["@nodebraid/plugin-session@workspace:packages/plugin-session"],
 
+    "@nodebraid/plugin-validation": ["@nodebraid/plugin-validation@workspace:packages/plugin-validation"],
+
     "@nodebraid/port-api": ["@nodebraid/port-api@workspace:packages/port-api"],
 
     "@nodebraid/preset-basic": ["@nodebraid/preset-basic@workspace:packages/preset-basic"],
@@ -669,6 +693,8 @@
     "@nodebraid/runtime-cordis": ["@nodebraid/runtime-cordis@workspace:packages/runtime-cordis"],
 
     "@nodebraid/session-api": ["@nodebraid/session-api@workspace:packages/session-api"],
+
+    "@nodebraid/validation-api": ["@nodebraid/validation-api@workspace:packages/validation-api"],
 
     "@nodelib/fs.scandir": ["@nodelib/fs.scandir@2.1.5", "", { "dependencies": { "@nodelib/fs.stat": "2.0.5", "run-parallel": "^1.1.9" } }, "sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g=="],
 

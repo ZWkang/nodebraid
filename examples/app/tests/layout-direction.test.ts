@@ -185,7 +185,13 @@ test('same three-node path supports LR and TB main axes while preserving ports, 
       expect(afterLrView.query.getEdge(edge.id)).toBe(edge);
     }
     expect(session.getSnapshot()).toBe(initialSession);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 2,
+      redoCount: 0,
+      isDirty: true,
+    });
 
     // Re-running LR with no position changes is a no-op and adds no redundant History entry.
     const commitCountAfterLr = commits.length;
