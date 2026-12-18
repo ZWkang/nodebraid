@@ -27,8 +27,12 @@ export function selectPreviewScenes(files: readonly string[], all = false): read
       selected.add('node-authoring');
     } else if (/^packages\/(port-api|plugin-port)\/src\//.test(file)) {
       selected.add('port-connection');
-    } else if (/^packages\/(plugin-clipboard|canvas-fragment)\/src\//.test(file)) {
+    } else if (file.startsWith('packages/plugin-clipboard/src/')) {
       selected.add('clipboard');
+    } else if (file.startsWith('packages/canvas-fragment/src/')) {
+      selected.add('selection-history');
+      selected.add('clipboard');
+      selected.add('document-files');
     } else if (
       /^(src\/|packages\/[^/]+\/src\/|examples\/app\/src\/)/.test(file) ||
       /^(package\.json|bun\.lock|packages\/[^/]+\/package\.json|examples\/app\/(package\.json|index\.html|vite\.config\.ts))$/.test(
