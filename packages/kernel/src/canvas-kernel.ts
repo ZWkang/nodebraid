@@ -14,17 +14,22 @@ import type {
 } from './contracts';
 import { collectEntityChanges, createEntityWriter } from './entity-collection';
 import { canvasEdgesEqual, canvasNodesEqual, freezeCanvasEdge, freezeCanvasNode } from './entity-values';
-import { createCanvasQuery, GraphIndex } from './graph-index';
+import { createDraftCanvasQuery, GraphIndex } from './graph-index';
 import { describeGraphIssues, validateGraph } from './graph-validation';
 import { edgeId, nodeId, type EdgeId, type NodeId } from './identifiers';
 import { KernelError } from './kernel-error';
+import { compareIds, findIndexById } from './ordering';
 import { incrementRevision } from './revision';
 
 /** Creates one empty revision-zero Document with no Runtime or Renderer lifecycle attached. */
 export function createCanvasKernel(): CanvasKernel {
   let nodes = new Map<NodeId, CanvasNode>();
   let edges = new Map<EdgeId, CanvasEdge>();
-  let view = createCanvasView(0, nodes, edges, new GraphIndex(nodes, edges));
+  let index = new GraphIndex();
+  // Unfrozen canonical backing arrays avoid slow element-wise copying from frozen Snapshot arrays.
+  let sortedNodesBacking: CanvasNode[] = [];
+  let sortedEdgesBacking: CanvasEdge[] = [];
+  let view = createCanvasView(0, nodes, edges, index, Object.freeze([]), Object.freeze([]));
   let transactionActive = false;
 
   return Object.freeze({
@@ -38,10 +43,28 @@ export function createCanvasKernel(): CanvasKernel {
         );
       }
       const before = view;
-      // The committed Maps are never mutated. A callback sees only these private Draft copies.
-      const draftNodes = new Map(nodes);
-      const draftEdges = new Map(edges);
-      const draftIndex = new GraphIndex(draftNodes, draftEdges);
+      // Committed Maps and GraphIndex are never mutated; Draft copies are forked lazily on first write.
+      let draftNodes: Map<NodeId, CanvasNode> = nodes;
+      let draftEdges: Map<EdgeId, CanvasEdge> = edges;
+      let nodesCloned = false;
+      let edgesCloned = false;
+      const getDraftNodes = (): ReadonlyMap<NodeId, CanvasNode> => draftNodes;
+      const getDraftEdges = (): ReadonlyMap<EdgeId, CanvasEdge> => draftEdges;
+      const getMutableDraftNodes = (): Map<NodeId, CanvasNode> => {
+        if (!nodesCloned) {
+          draftNodes = new Map(nodes);
+          nodesCloned = true;
+        }
+        return draftNodes;
+      };
+      const getMutableDraftEdges = (): Map<EdgeId, CanvasEdge> => {
+        if (!edgesCloned) {
+          draftEdges = new Map(edges);
+          edgesCloned = true;
+        }
+        return draftEdges;
+      };
+      const draftIndex = index.fork();
       const touchedNodeIds = new Set<NodeId>();
       const touchedEdgeIds = new Set<EdgeId>();
       let transactionOpen = true;
@@ -50,10 +73,11 @@ export function createCanvasKernel(): CanvasKernel {
           throw new KernelError('TRANSACTION_CLOSED', 'Transaction Context is closed.', Object.freeze({}));
         }
       };
-      const query = createCanvasQuery(draftNodes, draftEdges, draftIndex, assertTransactionOpen);
+      const query = createDraftCanvasQuery(getDraftNodes, getDraftEdges, draftIndex, assertTransactionOpen);
       const nodeWriter: EntityWriter<NodeId, CanvasNode> = createEntityWriter({
         kind: 'node',
-        draft: draftNodes,
+        getDraft: getDraftNodes,
+        getMutableDraft: getMutableDraftNodes,
         touchedIds: touchedNodeIds,
         validateId: nodeId,
         freeze: freezeCanvasNode,
@@ -64,7 +88,8 @@ export function createCanvasKernel(): CanvasKernel {
       });
       const edgeWriter: EntityWriter<EdgeId, CanvasEdge> = createEntityWriter({
         kind: 'edge',
-        draft: draftEdges,
+        getDraft: getDraftEdges,
+        getMutableDraft: getMutableDraftEdges,
         touchedIds: touchedEdgeIds,
         validateId: edgeId,
         freeze: freezeCanvasEdge,
@@ -79,7 +104,7 @@ export function createCanvasKernel(): CanvasKernel {
         edges: edgeWriter,
         applyChangeSet(changeSet: ChangeSet, direction: ChangeDirection): void {
           assertTransactionOpen();
-          applyChangeSetToDraft(changeSet, direction, draftNodes, draftEdges, nodeWriter, edgeWriter);
+          applyChangeSetToDraft(changeSet, direction, getDraftNodes, getDraftEdges, nodeWriter, edgeWriter);
         },
       });
 
@@ -101,7 +126,7 @@ export function createCanvasKernel(): CanvasKernel {
         }
 
         // Intermediate states may be incomplete; only the final Draft is subject to structural validation.
-        const issues = validateGraph(draftNodes, draftEdges);
+        const issues = validateGraph(nodes, draftNodes, draftEdges, draftIndex, touchedNodeIds, touchedEdgeIds);
         if (issues.length > 0) {
           throw new KernelError(
             'INVALID_GRAPH',
@@ -123,14 +148,23 @@ export function createCanvasKernel(): CanvasKernel {
             Object.freeze({ revision: before.snapshot.revision }),
           );
         }
-        // Value-equal writes can still replace entity identity, so only untouched collections are reusable.
+
+        const nextNodesBacking = updateSortedEntities(sortedNodesBacking, nodes, draftNodes, touchedNodeIds);
+        const nextEdgesBacking = updateSortedEntities(sortedEdgesBacking, edges, draftEdges, touchedEdgeIds);
+        const nextSnapshotNodes =
+          nextNodesBacking === null ? before.snapshot.nodes : Object.freeze(nextNodesBacking.slice());
+        const nextSnapshotEdges =
+          nextEdgesBacking === null ? before.snapshot.edges : Object.freeze(nextEdgesBacking.slice());
+        const committedIndex = draftIndex.mutated ? draftIndex : index;
+        if (committedIndex === draftIndex) committedIndex.seal();
+
         const after = createCanvasView(
           revision,
           draftNodes,
           draftEdges,
-          draftIndex,
-          touchedNodeIds.size === 0 ? before.snapshot.nodes : undefined,
-          touchedEdgeIds.size === 0 ? before.snapshot.edges : undefined,
+          committedIndex,
+          nextSnapshotNodes,
+          nextSnapshotEdges,
         );
         const origin = metadata?.origin;
         const commandId = metadata?.commandId;
@@ -146,6 +180,9 @@ export function createCanvasKernel(): CanvasKernel {
         // Publish only after every potentially throwing preparation step succeeds.
         nodes = draftNodes;
         edges = draftEdges;
+        index = committedIndex;
+        if (nextNodesBacking !== null) sortedNodesBacking = nextNodesBacking;
+        if (nextEdgesBacking !== null) sortedEdgesBacking = nextEdgesBacking;
         view = after;
         return commit;
       } finally {
@@ -153,6 +190,83 @@ export function createCanvasKernel(): CanvasKernel {
       }
     },
   });
+}
+
+function updateSortedEntities<Id extends string, Entity extends { readonly id: Id }>(
+  previousSorted: readonly Entity[],
+  previousMap: ReadonlyMap<Id, Entity>,
+  draftMap: ReadonlyMap<Id, Entity>,
+  touchedIds: ReadonlySet<Id>,
+): Entity[] | null {
+  if (touchedIds.size === 0) return null;
+  let hasEffectiveTouch = false;
+  let structureChanged = false;
+  for (const id of touchedIds) {
+    const hadBefore = previousMap.has(id);
+    const hasAfter = draftMap.has(id);
+    if (!hadBefore && !hasAfter) continue;
+    hasEffectiveTouch = true;
+    if (hadBefore !== hasAfter) {
+      structureChanged = true;
+      break;
+    }
+  }
+  if (!hasEffectiveTouch) return null;
+
+  if (!structureChanged) {
+    if (touchedIds.size * 8 > previousSorted.length && previousSorted.length > 0) {
+      const next = new Array<Entity>(previousSorted.length);
+      for (let position = 0; position < previousSorted.length; position += 1) {
+        const entity = previousSorted[position]!;
+        next[position] = touchedIds.has(entity.id) ? draftMap.get(entity.id)! : entity;
+      }
+      return next;
+    }
+    const next = previousSorted.slice();
+    for (const id of touchedIds) {
+      const entity = draftMap.get(id);
+      if (entity === undefined) continue;
+      const position = findIndexById(next, id);
+      next[position] = entity;
+    }
+    return next;
+  }
+
+  if (previousSorted.length === 0 || touchedIds.size * 8 > previousSorted.length) {
+    return [...draftMap.values()].sort((left, right) => compareIds(left.id, right.id));
+  }
+
+  const added: Entity[] = [];
+  for (const id of touchedIds) {
+    if (!previousMap.has(id)) {
+      const entity = draftMap.get(id);
+      if (entity !== undefined) added.push(entity);
+    }
+  }
+  if (added.length > 1) added.sort((left, right) => compareIds(left.id, right.id));
+
+  const next: Entity[] = [];
+  let previousIndex = 0;
+  let addedIndex = 0;
+  while (previousIndex < previousSorted.length || addedIndex < added.length) {
+    const previousEntity = previousSorted[previousIndex];
+    if (previousEntity !== undefined && touchedIds.has(previousEntity.id) && !draftMap.has(previousEntity.id)) {
+      previousIndex += 1;
+      continue;
+    }
+    const addedEntity = added[addedIndex];
+    if (previousEntity === undefined) {
+      next.push(addedEntity!);
+      addedIndex += 1;
+    } else if (addedEntity === undefined || compareIds(previousEntity.id, addedEntity.id) < 0) {
+      next.push(touchedIds.has(previousEntity.id) ? draftMap.get(previousEntity.id)! : previousEntity);
+      previousIndex += 1;
+    } else {
+      next.push(addedEntity);
+      addedIndex += 1;
+    }
+  }
+  return next;
 }
 
 function isThenable(value: unknown): boolean {

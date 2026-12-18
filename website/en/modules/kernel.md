@@ -37,6 +37,7 @@ Canvas writes must satisfy three requirements at once: the graph structure must 
 - `CanvasCommit` / `ChangeSet`: complete evidence for one net-change commit, including adjacent revisions and entity-level before/after values.
 - `nodeId()` / `edgeId()`: constructors for non-empty strings at runtime that keep the two ID types distinct at compile time.
 - `KernelError`: a failure type with stable `domain: 'kernel'` and structured code/details.
+- Pure `CanvasView`-bound graph topology query helpers: `getNodeParent`, `getNodeAncestors`, `getNodeDescendants`, `getRootNodes`, `getPredecessors`, `getSuccessors`, `getEdgesByPort`, `getEdgesBetween`, `topologicalSort` (returning `TopologicalSortResult`), `findDirectedCycles`, and `getConnectedComponents`.
 
 ## Dependencies and composition
 
@@ -101,7 +102,7 @@ The final graph must satisfy these rules: Node positions are finite numbers; opt
 
 ## Verification evidence
 
-- [Public exports](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts) contain only the Kernel contract, ID helpers, readonly entity equality helpers (`canvasNodesEqual` / `canvasEdgesEqual`), and structural errors.
-- [Kernel behavior tests](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/tests/index.test.ts) cover atomic commits, rollback, relationship queries, final-graph validation, net-zero Transactions, and Change Set replay.
+- [Public exports](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts) contain only the Kernel contract, ID helpers, readonly entity equality helpers (`canvasNodesEqual` / `canvasEdgesEqual`), pure topology query helpers, and structural errors.
+- [Kernel behavior tests](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/tests/index.test.ts) plus incremental-transaction and topology tests cover atomic commits, rollback, copy-on-write relation indexes and dirty-entity validation, relationship/topology queries, final-graph validation, net-zero Transactions, and Change Set replay.
 - [Error and type tests](https://github.com/ZWkang/nodebraid/tree/main/packages/kernel/tests) verify stable error identity, readonly Views and Commits, and synchronous Transaction boundaries.
-- ADR-0009 through ADR-0012 establish the pure Kernel, revision-bound Canvas View, Transaction replay, and opaque domain-data semantics; ADR-0096 establishes external spatial indexing and lazy Node rectangle query boundaries.
+- ADR-0009 through ADR-0012 and ADR-0114 establish the pure Kernel, revision-bound Canvas View, incremental transactions, topology helpers, Transaction replay, and opaque domain-data semantics; ADR-0096 establishes external spatial indexing and lazy Node rectangle query boundaries.

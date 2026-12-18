@@ -28,7 +28,8 @@ import {
 ```
 
 The facade re-exports structured errors and Diagnostic Event contracts from
-`@nodebraid/diagnostics`, the pure graph interface from `@nodebraid/kernel`, immutable
+`@nodebraid/diagnostics`, the pure graph interface and deterministic topology
+query helpers from `@nodebraid/kernel`, immutable
 Session values from `@nodebraid/session-api`, immutable Port values from
 `@nodebraid/port-api`, immutable Validation values from `@nodebraid/validation-api`,
 backend-neutral Interaction and Renderer contracts from
@@ -37,8 +38,9 @@ backend-neutral Interaction and Renderer contracts from
 Port, Validation, Session, Renderer, Interaction, and History Runtime Plugins from their corresponding
 `@nodebraid/plugin-*` packages, plus generic Layout contracts and Runtime
 integration from `@nodebraid/layout-api` and `@nodebraid/plugin-layout`.
-The facade publishes `serializeCanvasDocument` / `deserializeCanvasDocument` and
-application Data Codec types from `@nodebraid/document`, plus
+The facade publishes `serializeCanvasDocument` / `deserializeCanvasDocument`,
+application Data Codec context and ascending version migration types from
+`@nodebraid/document`, plus
 `establishHistoryBaselineCommand` for atomic graph restoration with fresh History.
 It also publishes the pure `@nodebraid/canvas-fragment` value seam and
 the explicit `@nodebraid/plugin-clipboard` Behavior/Shortcut factories without

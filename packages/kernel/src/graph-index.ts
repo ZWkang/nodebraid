@@ -4,69 +4,198 @@ import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBou
 import type { CanvasEdge, CanvasNode, CanvasQuery, QueryNodesInRectOptions } from './contracts';
 import type { EdgeId, NodeId } from './identifiers';
 import { KernelError, throwEntityNotFound } from './kernel-error';
-import { compareIds } from './ordering';
+import { compareIds, findIndexById } from './ordering';
 
-/** Mutable relation indexes for one committed graph or one private Transaction Draft. */
+interface Identified {
+  readonly id: string;
+}
+
+/** Copy-on-write sorted relation map shared immutably across committed Views and forked on Transaction writes. */
+class RelationBuckets<Key, Value extends Identified> {
+  #map: Map<Key, Value[]>;
+  #mapOwned = false;
+  #ownedBuckets: Set<Key> | null = null;
+
+  constructor(source?: Map<Key, Value[]>) {
+    this.#map = source ?? new Map<Key, Value[]>();
+  }
+
+  get mutated(): boolean {
+    return this.#mapOwned;
+  }
+
+  fork(): RelationBuckets<Key, Value> {
+    this.seal();
+    return new RelationBuckets(this.#map);
+  }
+
+  seal(): void {
+    this.#mapOwned = false;
+    this.#ownedBuckets = null;
+  }
+
+  peek(key: Key): readonly Value[] | undefined {
+    return this.#map.get(key);
+  }
+
+  getFrozen(key: Key): readonly Value[] {
+    return frozenCopy(this.#map.get(key));
+  }
+
+  insert(key: Key, value: Value): void {
+    const map = this.#ensureMap();
+    const bucket = this.#ownBucket(key);
+    if (bucket === undefined) {
+      map.set(key, [value]);
+      this.#ownedBuckets!.add(key);
+      return;
+    }
+    insertSorted(bucket, value);
+  }
+
+  replaceSameKey(key: Key, value: Value): void {
+    const bucket = this.#ownBucket(key);
+    if (bucket === undefined) {
+      this.insert(key, value);
+      return;
+    }
+    const index = findIndexById(bucket, value.id);
+    if (index >= 0) bucket[index] = value;
+    else insertSorted(bucket, value);
+  }
+
+  remove(key: Key, id: string): void {
+    if (!this.#map.has(key)) return;
+    const bucket = this.#ownBucket(key);
+    if (bucket === undefined) return;
+    const index = findIndexById(bucket, id);
+    if (index >= 0) bucket.splice(index, 1);
+    if (bucket.length === 0) {
+      this.#map.delete(key);
+      this.#ownedBuckets!.delete(key);
+    }
+  }
+
+  #ensureMap(): Map<Key, Value[]> {
+    if (!this.#mapOwned) {
+      this.#map = new Map(this.#map);
+      this.#mapOwned = true;
+      this.#ownedBuckets = new Set();
+    }
+    return this.#map;
+  }
+
+  #ownBucket(key: Key): Value[] | undefined {
+    const map = this.#ensureMap();
+    const bucket = map.get(key);
+    if (bucket === undefined) return undefined;
+    if (this.#ownedBuckets!.has(key)) return bucket;
+    const copy = bucket.slice();
+    map.set(key, copy);
+    this.#ownedBuckets!.add(key);
+    return copy;
+  }
+}
+
+/** Copy-on-write relation indexes for one committed graph or one private Transaction Draft. */
 export class GraphIndex {
-  readonly #incoming = new Map<NodeId, CanvasEdge[]>();
-  readonly #outgoing = new Map<NodeId, CanvasEdge[]>();
-  readonly #children = new Map<NodeId, CanvasNode[]>();
+  readonly #incoming: RelationBuckets<NodeId, CanvasEdge>;
+  readonly #outgoing: RelationBuckets<NodeId, CanvasEdge>;
+  readonly #children: RelationBuckets<NodeId, CanvasNode>;
 
-  constructor(nodes: ReadonlyMap<NodeId, CanvasNode>, edges: ReadonlyMap<EdgeId, CanvasEdge>) {
-    for (const node of nodes.values()) {
-      if (node.parentId !== undefined) append(this.#children, node.parentId, node);
-    }
-    for (const edge of edges.values()) {
-      append(this.#outgoing, edge.source.nodeId, edge);
-      append(this.#incoming, edge.target.nodeId, edge);
-    }
-    sortBuckets(this.#children);
-    sortBuckets(this.#incoming);
-    sortBuckets(this.#outgoing);
+  constructor(
+    incoming = new RelationBuckets<NodeId, CanvasEdge>(),
+    outgoing = new RelationBuckets<NodeId, CanvasEdge>(),
+    children = new RelationBuckets<NodeId, CanvasNode>(),
+  ) {
+    this.#incoming = incoming;
+    this.#outgoing = outgoing;
+    this.#children = children;
+  }
+
+  get mutated(): boolean {
+    return this.#incoming.mutated || this.#outgoing.mutated || this.#children.mutated;
+  }
+
+  fork(): GraphIndex {
+    return new GraphIndex(this.#incoming.fork(), this.#outgoing.fork(), this.#children.fork());
+  }
+
+  seal(): void {
+    this.#incoming.seal();
+    this.#outgoing.seal();
+    this.#children.seal();
   }
 
   addNode(node: CanvasNode): void {
-    if (node.parentId !== undefined) insertSorted(this.#children, node.parentId, node);
+    if (node.parentId !== undefined) this.#children.insert(node.parentId, node);
   }
 
   replaceNode(before: CanvasNode, after: CanvasNode): void {
-    if (before.parentId !== undefined) removeById(this.#children, before.parentId, before.id);
-    if (after.parentId !== undefined) insertSorted(this.#children, after.parentId, after);
+    if (before.parentId === undefined && after.parentId === undefined) return;
+    if (before.parentId === after.parentId) {
+      this.#children.replaceSameKey(after.parentId!, after);
+      return;
+    }
+    if (before.parentId !== undefined) this.#children.remove(before.parentId, before.id);
+    if (after.parentId !== undefined) this.#children.insert(after.parentId, after);
   }
 
   removeNode(node: CanvasNode): void {
-    if (node.parentId !== undefined) removeById(this.#children, node.parentId, node.id);
+    if (node.parentId !== undefined) this.#children.remove(node.parentId, node.id);
   }
 
   addEdge(edge: CanvasEdge): void {
-    insertSorted(this.#outgoing, edge.source.nodeId, edge);
-    insertSorted(this.#incoming, edge.target.nodeId, edge);
+    this.#outgoing.insert(edge.source.nodeId, edge);
+    this.#incoming.insert(edge.target.nodeId, edge);
   }
 
   replaceEdge(before: CanvasEdge, after: CanvasEdge): void {
-    this.removeEdge(before);
-    this.addEdge(after);
+    if (before.source.nodeId === after.source.nodeId) {
+      this.#outgoing.replaceSameKey(after.source.nodeId, after);
+    } else {
+      this.#outgoing.remove(before.source.nodeId, before.id);
+      this.#outgoing.insert(after.source.nodeId, after);
+    }
+    if (before.target.nodeId === after.target.nodeId) {
+      this.#incoming.replaceSameKey(after.target.nodeId, after);
+    } else {
+      this.#incoming.remove(before.target.nodeId, before.id);
+      this.#incoming.insert(after.target.nodeId, after);
+    }
   }
 
   removeEdge(edge: CanvasEdge): void {
-    removeById(this.#outgoing, edge.source.nodeId, edge.id);
-    removeById(this.#incoming, edge.target.nodeId, edge.id);
+    this.#outgoing.remove(edge.source.nodeId, edge.id);
+    this.#incoming.remove(edge.target.nodeId, edge.id);
+  }
+
+  peekIncoming(nodeId: NodeId): readonly CanvasEdge[] | undefined {
+    return this.#incoming.peek(nodeId);
+  }
+
+  peekOutgoing(nodeId: NodeId): readonly CanvasEdge[] | undefined {
+    return this.#outgoing.peek(nodeId);
+  }
+
+  peekChildren(parentId: NodeId): readonly CanvasNode[] | undefined {
+    return this.#children.peek(parentId);
   }
 
   getIncoming(nodeId: NodeId): readonly CanvasEdge[] {
-    return frozenCopy(this.#incoming.get(nodeId));
+    return this.#incoming.getFrozen(nodeId);
   }
 
   getOutgoing(nodeId: NodeId): readonly CanvasEdge[] {
-    return frozenCopy(this.#outgoing.get(nodeId));
+    return this.#outgoing.getFrozen(nodeId);
   }
 
   getIncident(nodeId: NodeId): readonly CanvasEdge[] {
-    return Object.freeze(mergeById(this.#incoming.get(nodeId) ?? [], this.#outgoing.get(nodeId) ?? []));
+    return Object.freeze(mergeById(this.#incoming.peek(nodeId) ?? [], this.#outgoing.peek(nodeId) ?? []));
   }
 
   getChildren(parentId: NodeId): readonly CanvasNode[] {
-    return frozenCopy(this.#children.get(parentId));
+    return this.#children.getFrozen(parentId);
   }
 }
 
@@ -74,25 +203,41 @@ export function createCanvasQuery(
   nodes: ReadonlyMap<NodeId, CanvasNode>,
   edges: ReadonlyMap<EdgeId, CanvasEdge>,
   index: GraphIndex,
-  assertOpen: () => void = () => {},
+  assertOpen: () => void = noop,
+  useLazySpatialIndex = false,
+): CanvasQuery {
+  return createDraftCanvasQuery(
+    () => nodes,
+    () => edges,
+    index,
+    assertOpen,
+    useLazySpatialIndex,
+  );
+}
+
+export function createDraftCanvasQuery(
+  getNodes: () => ReadonlyMap<NodeId, CanvasNode>,
+  getEdges: () => ReadonlyMap<EdgeId, CanvasEdge>,
+  index: GraphIndex,
+  assertOpen: () => void = noop,
   useLazySpatialIndex = false,
 ): CanvasQuery {
   let sizedSpatialIndex: SpatialIndex<NodeId> | undefined;
   let unsizedSpatialIndex: SpatialIndex<NodeId> | undefined;
 
   const requireNode = (id: NodeId): void => {
-    if (!nodes.has(id)) {
+    if (!getNodes().has(id)) {
       throwEntityNotFound('node', id);
     }
   };
   return Object.freeze({
     getNode(id: NodeId) {
       assertOpen();
-      return nodes.get(id);
+      return getNodes().get(id);
     },
     getEdge(id: EdgeId) {
       assertOpen();
-      return edges.get(id);
+      return getEdges().get(id);
     },
     getIncomingEdges(id: NodeId) {
       assertOpen();
@@ -118,6 +263,7 @@ export function createCanvasQuery(
       assertOpen();
       const bounds = captureQueryRect(rect);
       const includeUnsized = captureIncludeUnsized(options);
+      const nodes = getNodes();
       if (!useLazySpatialIndex) {
         return Object.freeze(scanNodesInRect(nodes, bounds, includeUnsized));
       }
@@ -137,26 +283,9 @@ export function createCanvasQuery(
   });
 }
 
-interface Identified {
-  readonly id: string;
-}
+function noop(): void {}
 
-function append<Key, Value>(buckets: Map<Key, Value[]>, key: Key, value: Value): void {
-  const bucket = buckets.get(key);
-  if (bucket === undefined) buckets.set(key, [value]);
-  else bucket.push(value);
-}
-
-function sortBuckets<Key, Value extends Identified>(buckets: Map<Key, Value[]>): void {
-  for (const bucket of buckets.values()) bucket.sort((left, right) => compareIds(left.id, right.id));
-}
-
-function insertSorted<Key, Value extends Identified>(buckets: Map<Key, Value[]>, key: Key, value: Value): void {
-  const bucket = buckets.get(key);
-  if (bucket === undefined) {
-    buckets.set(key, [value]);
-    return;
-  }
+function insertSorted<Value extends Identified>(bucket: Value[], value: Value): void {
   let low = 0;
   let high = bucket.length;
   while (low < high) {
@@ -165,14 +294,6 @@ function insertSorted<Key, Value extends Identified>(buckets: Map<Key, Value[]>,
     else high = middle;
   }
   bucket.splice(low, 0, value);
-}
-
-function removeById<Key, Value extends Identified>(buckets: Map<Key, Value[]>, key: Key, id: string): void {
-  const bucket = buckets.get(key);
-  if (bucket === undefined) return;
-  const index = bucket.findIndex((value) => value.id === id);
-  if (index >= 0) bucket.splice(index, 1);
-  if (bucket.length === 0) buckets.delete(key);
 }
 
 function frozenCopy<Value>(values: readonly Value[] | undefined): readonly Value[] {

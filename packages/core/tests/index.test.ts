@@ -33,13 +33,23 @@ import {
   duplicateSelectionCommand,
   edgeId,
   EdgeRoutingError,
+  findDirectedCycles,
   fitViewport,
   fitViewportToRect,
   formatEdgeRouteArrowSvgPath,
   formatEdgeRouteSvgPath,
+  getConnectedComponents,
+  getEdgesBetween,
+  getEdgesByPort,
   getEdgeValidationIssues,
+  getNodeAncestors,
+  getNodeDescendants,
+  getNodeParent,
   getNodeValidationIssues,
   getNodesBounds,
+  getPredecessors,
+  getRootNodes,
+  getSuccessors,
   getVisibleWorldRect,
   groupingPlugin,
   groupNodesCommand,
@@ -65,6 +75,7 @@ import {
   sessionService,
   rendererService,
   routeEdge,
+  topologicalSort,
   ValidationError,
   validationDiagnosticEvents,
   validationPlugin,
@@ -97,6 +108,7 @@ import {
   type ScreenPoint,
   type SessionConfig,
   type SessionService,
+  type TopologicalSortResult,
   type TransientPathOverlayProjection,
   type PortDefinition,
   type SpatialEntry,
@@ -526,5 +538,36 @@ describe('@nodebraid/core', () => {
     expect(formatEdgeRouteSvgPath(route.segments)).toContain('M 0 50');
     expect(formatEdgeRouteArrowSvgPath(route.arrow)).toContain('Z');
     expect(new EdgeRoutingError('INVALID_ROUTE_INPUT', 'bad').code).toBe('INVALID_ROUTE_INPUT');
+  });
+
+  test('publishes Kernel graph topology query helpers without re-export collisions', () => {
+    const kernel = createCanvasKernel();
+    const root = nodeId('root');
+    const child = nodeId('child');
+    const link = edgeId('link');
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: root, type: 'group', position: { x: 0, y: 0 }, data: null });
+      tx.nodes.add({ id: child, type: 'task', position: { x: 10, y: 20 }, parentId: root, data: null });
+      tx.edges.add({
+        id: link,
+        type: 'flow',
+        source: { nodeId: root, portId: 'out' },
+        target: { nodeId: child, portId: 'in' },
+        data: null,
+      });
+    });
+    const view = kernel.read();
+    const topo: TopologicalSortResult = topologicalSort(view);
+    expect(getNodeParent(view, child)?.id).toBe(root);
+    expect(getNodeAncestors(view, child).map((item) => item.id)).toEqual([root]);
+    expect(getNodeDescendants(view, root).map((item) => item.id)).toEqual([child]);
+    expect(getRootNodes(view).map((item) => item.id)).toEqual([root]);
+    expect(getPredecessors(view, child).map((item) => item.id)).toEqual([root]);
+    expect(getSuccessors(view, root).map((item) => item.id)).toEqual([child]);
+    expect(getEdgesByPort(view, root, 'out').map((item) => item.id)).toEqual([link]);
+    expect(getEdgesBetween(view, root, child).map((item) => item.id)).toEqual([link]);
+    expect(topo).toEqual({ order: [root, child], hasCycle: false, remaining: [] });
+    expect(findDirectedCycles(view)).toEqual([]);
+    expect(getConnectedComponents(view)).toEqual([[child, root]]);
   });
 });

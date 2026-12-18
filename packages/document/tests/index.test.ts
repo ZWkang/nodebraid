@@ -170,8 +170,20 @@ test.each([
   );
 });
 
-test('rejects malformed JSON and non-finite JSON geometry', () => {
-  expect(() => deserializeCanvasDocument('{', textCodec)).toThrow(SyntaxError);
+test('rejects malformed JSON with structured CanvasDocumentError and rejects non-finite JSON geometry', () => {
+  let caught: unknown;
+  try {
+    deserializeCanvasDocument('{', textCodec);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toMatchObject({
+    name: 'CanvasDocumentError',
+    domain: 'document',
+    code: 'INVALID_DOCUMENT',
+  });
+  expect((caught as Error).message).toMatch(/JSON/);
+  expect((caught as Error).cause).toBeInstanceOf(SyntaxError);
   const text = JSON.stringify(file()).replace('"x":3', '"x":1e309');
   expect(() => deserializeCanvasDocument(text, textCodec)).toThrow(expect.objectContaining({ code: 'INVALID_GRAPH' }));
   const v2NonFiniteWaypoint = JSON.stringify({

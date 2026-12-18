@@ -107,10 +107,28 @@ const kernel = corePackage.createCanvasKernel();
 assert.equal(kernel.read().snapshot.revision, 0);
 assert.equal(typeof corePackage.canvasNodesEqual, 'function');
 assert.equal(typeof corePackage.canvasEdgesEqual, 'function');
+assert.equal(typeof corePackage.getNodeParent, 'function');
+assert.equal(typeof corePackage.getNodeAncestors, 'function');
+assert.equal(typeof corePackage.getNodeDescendants, 'function');
+assert.equal(typeof corePackage.getRootNodes, 'function');
+assert.equal(typeof corePackage.getPredecessors, 'function');
+assert.equal(typeof corePackage.getSuccessors, 'function');
+assert.equal(typeof corePackage.getEdgesByPort, 'function');
+assert.equal(typeof corePackage.getEdgesBetween, 'function');
+assert.equal(typeof corePackage.topologicalSort, 'function');
+assert.equal(typeof corePackage.findDirectedCycles, 'function');
+assert.equal(typeof corePackage.getConnectedComponents, 'function');
+assert.deepEqual(corePackage.topologicalSort(kernel.read()), { order: [], hasCycle: false, remaining: [] });
 assert.ok(corePackage.NodeBraidError);
 const documentCodec = { format: 'artifact/null-v1', encode: () => 'null', decode: () => null };
 const documentText = corePackage.serializeCanvasDocument(kernel.read().snapshot, documentCodec);
 assert.deepEqual(corePackage.deserializeCanvasDocument(documentText, documentCodec), { nodes: [], edges: [] });
+assert.deepEqual(
+  corePackage.deserializeCanvasDocument(JSON.stringify({ ...JSON.parse(documentText), version: 0 }), documentCodec, {
+    migrations: { 0: (envelope) => ({ ...envelope, version: 1 }) },
+  }),
+  { nodes: [], edges: [] },
+);
 assert.equal(corePackage.establishHistoryBaselineCommand.id, 'history.establish-baseline');
 assert.equal(corePackage.diagnosticEvents.sinkFault, 'nodebraid.diagnostics.sink.fault');
 assert.ok(corePackage.nodeEditingPlugin);

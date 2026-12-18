@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import {
+  CanvasDocumentError,
   commandPlugin,
   commandService,
   createCanvasKernel,
@@ -15,8 +16,11 @@ import {
   nodeId,
   serializeCanvasDocument,
   undoCommand,
+  type CanvasDocumentCodecContext,
   type CanvasDocumentDataCodec,
+  type CanvasDocumentMigration,
   type CommandService,
+  type DeserializeCanvasDocumentOptions,
   type HistoryService,
   type KernelService,
 } from '../src';
@@ -97,4 +101,45 @@ test('the public facade restores a file and records only subsequent editing', as
   } finally {
     await host.dispose();
   }
+});
+
+test('the public facade exposes Document codec context, version migrations, and wrapped JSON errors', () => {
+  const seenContexts: CanvasDocumentCodecContext[] = [];
+  const codec: CanvasDocumentDataCodec = {
+    format: 'core-test/v1',
+    encode(data, context) {
+      if (context) seenContexts.push(context);
+      return String(data);
+    },
+    decode(text, context) {
+      if (context) seenContexts.push(context);
+      return text;
+    },
+  };
+  const migrate0To1: CanvasDocumentMigration = (envelope) => ({
+    ...envelope,
+    version: 1,
+    edges: [],
+  });
+  const options: DeserializeCanvasDocumentOptions = { migrations: { 0: migrate0To1 } };
+  const legacy = JSON.stringify({
+    type: 'nodebraid/document',
+    version: 0,
+    dataFormat: 'core-test/v1',
+    nodes: [{ id: 'saved', type: 'note', position: { x: 1, y: 2 }, data: 'hello' }],
+  });
+
+  const restored = deserializeCanvasDocument(legacy, codec, options);
+  expect(restored.nodes).toEqual([{ id: nodeId('saved'), type: 'note', position: { x: 1, y: 2 }, data: 'hello' }]);
+  expect(seenContexts).toEqual([{ entity: 'node', id: nodeId('saved'), type: 'note' }]);
+
+  let caught: unknown;
+  try {
+    deserializeCanvasDocument('{', codec);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(CanvasDocumentError);
+  expect((caught as CanvasDocumentError).code).toBe('INVALID_DOCUMENT');
+  expect((caught as CanvasDocumentError).cause).toBeInstanceOf(SyntaxError);
 });
