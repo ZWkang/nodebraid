@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
   checkAgentWorkflows,
+  checkRepoLocalGitIdentity,
   parseWorkflowCheckArgs,
   resolveAgentStateDir,
   resolveWorkflowExecutor,
@@ -347,5 +348,50 @@ test('CLI supports default local check without codex, explicit codex check, and 
     rmSync(unauthGhBin, { recursive: true });
     rmSync(codexBin, { recursive: true });
     rmSync(codexUnauthBin, { recursive: true });
+  }
+});
+
+test('local check requires repo-local git user.name and user.email in git checkouts and worktrees', async () => {
+  const repoDir = createWorkflowRepoFixture();
+  try {
+    mkdirSync(join(repoDir, '.git'), { recursive: true });
+    writeFileSync(join(repoDir, '.git/config'), '[core]\n\trepositoryformatversion = 0\n');
+    expect(checkRepoLocalGitIdentity(repoDir)).toEqual({ configured: false, checked: true });
+    await expect(
+      checkAgentWorkflows({
+        rootDir: repoDir,
+        local: true,
+        env: {},
+        runCommand: () => ({ status: 0, stdout: 'Logged in', stderr: '' }),
+      }),
+    ).rejects.toThrow(/Repository-local git user\.name and user\.email/);
+
+    writeFileSync(
+      join(repoDir, '.git/config'),
+      '[core]\n\trepositoryformatversion = 0\n[user]\n\tname = Public Author\n\temail = public@example.invalid\n',
+    );
+    expect(checkRepoLocalGitIdentity(repoDir)).toEqual({ configured: true, checked: true });
+    await expect(
+      checkAgentWorkflows({
+        rootDir: repoDir,
+        local: true,
+        env: {},
+        runCommand: () => ({ status: 0, stdout: 'Logged in', stderr: '' }),
+      }),
+    ).resolves.toMatchObject({ mode: 'local', executor: 'local' });
+
+    // Linked worktree inherits repo-local identity from commondir/config.
+    const worktreeDir = mkdtempSync(join(tmpdir(), 'nodebraid-worktree-git-identity-'));
+    try {
+      const worktreeGitDir = join(repoDir, '.git/worktrees/sample');
+      mkdirSync(worktreeGitDir, { recursive: true });
+      writeFileSync(join(worktreeGitDir, 'commondir'), '../..\n');
+      writeFileSync(join(worktreeDir, '.git'), `gitdir: ${worktreeGitDir}\n`);
+      expect(checkRepoLocalGitIdentity(worktreeDir)).toEqual({ configured: true, checked: true });
+    } finally {
+      rmSync(worktreeDir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true });
   }
 });

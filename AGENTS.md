@@ -30,7 +30,7 @@ Issue 调查、自主交付和 PR 反馈修复由执行器无关的本地代理�
 - [agentic-workflows.md](docs/agents/agentic-workflows.md)：运行环境、`agents:run` 等命令契约和 GitHub 合并门禁。
 - [issue-tracker.md](docs/agents/issue-tracker.md)：Issue 约定、标签、`Refs #N`/`Fixes #N` 与关闭规则。
 - [pr-risk](.agents/skills/pr-risk/SKILL.md)：风险分级与合并路由；分级规则及执行权限变更本身属于 high。
-- [PR 证据](docs/agents/pr-evidence.md)：审查报告、界面证据与发布回执。
+- [PR 证据](docs/agents/pr-evidence.md)：审查报告、界面证据、隐私红线与发布回执。
 - 复盘：用户说 retro 或 reflect 时使用 `retro`（改进环境与工作流）或 `reflect`（把经验落到 skill），本仓库的落地规则见 local-agent.md 的 Workflow retrospective。
 - [legacy-recovery.md](docs/agents/legacy-recovery.md)：旧父子 Issue、叠加 PR 和旧 run，仅在恢复历史工作时读取。
 
@@ -39,7 +39,7 @@ Issue 调查、自主交付和 PR 反馈修复由执行器无关的本地代理�
 开发循环使用 `bun run check:affected`，定向通过不算完成交付；托管交付的全量 `bun run check` 只由 `agents:run verify` 执行，GitHub CI 另行全量检查。
 
 - `bun run agents:check`：检查本地工作流协议、skills 和残留的托管 API 执行入口；CI 在完整工程检查前执行。
-- `bun run agents:local-check [-- --executor local|antigravity|codex]`：执行本地执行器预检并拒绝付费 API-key 环境变量；模式与校验规则见 agentic-workflows.md。
+- `bun run agents:local-check [-- --executor local|antigravity|codex]`：执行本地执行器预检、校验仓库本地 Git 身份（避免回退全局 `~/.gitconfig`）并拒绝付费 API-key 环境变量；模式与校验规则见 agentic-workflows.md。
 - `bun run agents:scan [base-sha]`：在已 fetch 的干净 main worktree 记录固定 SHA 调查范围。
 - `bun run agents:run <mode> ...`：`archive-issue`、`normalize`、`reconcile`、`prepare`、`frontier`、`inspect`、`verify`、`publication`、`evaluate`；参数与输入契约见 agentic-workflows.md。
 - `bun run agents:discovery init|sync|finish <queue.json> [report.json]`：维护按公共 seam 保存的调查待办。
@@ -52,7 +52,7 @@ Issue 调查、自主交付和 PR 反馈修复由执行器无关的本地代理�
 - `bun test tests/pr-feedback.test.ts`：验证 PR 当前 head 的 CI／review 状态、反馈去重和交接校验。
 - `bun test tests/defect-scan.test.ts`：验证主动调查的固定 SHA 和成功运行基线。
 
-GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订阅登录文件或连接器凭据。修改本地工作流后格式化并执行 `agents:check` 及相关状态测试。GitHub 不保留 API Agent 或 gh-aw 编译入口。
+GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订阅登录文件或连接器凭据。公开证据、PR 正文、评论与提交严格遵守 [隐私与本地信息红线](docs/agents/pr-evidence.md#隐私与本地信息红线)，严禁发布本机路径、用户名、主机信息、本地 Agent/IDE 目录、真实邮箱或凭据，且不得绕过 `agents:publish-evidence` 手工推送未校验的证据。修改本地工作流后格式化并执行 `agents:check` 及相关状态测试。GitHub 不保留 API Agent 或 gh-aw 编译入口。
 
 ## 项目结构与模块组织
 

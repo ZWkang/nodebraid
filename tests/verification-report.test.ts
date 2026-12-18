@@ -362,3 +362,45 @@ test('behavior declarations cannot turn missing execution, unexplained red or co
     f.cleanup();
   }
 }, 30_000);
+
+test('the report sanitizes local paths and host profiles in public artifacts while failing closed on secrets or private emails', () => {
+  const f = fixture();
+  try {
+    const verificationPath = join(f.run, 'verification.json');
+    const verified = JSON.parse(readFileSync(verificationPath, 'utf8'));
+    const rawLog = [
+      `Checked ${f.directory}/packages/core/tests/index.test.ts:10:2`,
+      'Sibling: /Users/alice/.gemini/antigravity/worktrees/11111111-2222-3333-4444-555555555555/subagent/packages/kernel/src/index.ts:1:1',
+      '- **Host**: `darwin/arm64`, 12x Apple M4 Pro, 24.0 GiB RAM',
+    ].join('\n');
+    writeFileSync(verified.checks.log, rawLog);
+    verified.reviews.standards.report =
+      'Worktree: /Users/alice/.codex/worktrees/abc/repo\nVerified <WORKSPACE> changes.';
+    f.json(verificationPath, verified);
+
+    const sanitizedRun = f.report();
+    expect(sanitizedRun.status).toBe(0);
+    const publishedLog = readFileSync(join(f.output, 'logs/full-check.log'), 'utf8');
+    const publishedStandards = readFileSync(join(f.output, 'reviews/standards.md'), 'utf8');
+    const publishedReport = readFileSync(join(f.output, 'report.md'), 'utf8');
+    expect(publishedLog).toContain('<WORKSPACE>/packages/core/tests/index.test.ts:10:2');
+    expect(publishedLog).toContain('<WORKSPACE>/packages/kernel/src/index.ts:1:1');
+    expect(publishedLog).toContain('- **Host**: <REDACTED_HOST>');
+    expect(publishedLog).not.toContain('/Users/alice');
+    expect(publishedStandards).not.toContain('/Users/alice');
+    expect(publishedReport).not.toContain('/Users/alice');
+    // Original local run log stays intact.
+    expect(readFileSync(verified.checks.log, 'utf8')).toBe(rawLog);
+
+    // Non-placeholder email or credential must fail closed without writing any output files.
+    rmSync(f.output, { recursive: true, force: true });
+    writeFileSync(verified.checks.log, 'Leaked author: person@corp-internal.net\n');
+    const blocked = f.report();
+    expect(blocked.status).not.toBe(0);
+    expect(blocked.stderr).toMatch(/privacy red line/i);
+    expect(blocked.stderr).not.toContain('person@corp-internal.net');
+    expect(existsSync(f.output)).toBe(false);
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);
