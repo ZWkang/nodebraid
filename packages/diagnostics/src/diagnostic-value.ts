@@ -62,8 +62,9 @@ function copyAndFreezeDiagnosticValue(value: unknown, path: string, ancestors: M
     }
     ancestors.set(value, path);
     try {
-      const symbolKey = Object.getOwnPropertySymbols(value)[0];
-      if (symbolKey) {
+      const ownSymbols = Object.getOwnPropertySymbols(value);
+      if (ownSymbols.length > 0) {
+        const symbolKey = ownSymbols[0]!;
         throw new DiagnosticValueError(
           `Diagnostic value at ${path} must use string keys; received ${String(symbolKey)}.`,
           { path, issue: 'SYMBOL_KEY', receivedKey: String(symbolKey) },
