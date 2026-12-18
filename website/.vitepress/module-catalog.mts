@@ -46,6 +46,14 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
           en: 'Structured errors and Diagnostic Event contracts.',
         },
       },
+      {
+        name: '@nodebraid/spatial-index',
+        slug: 'spatial-index',
+        summary: {
+          zh: '零依赖增量 AABB 空间索引与确定性区域查询。',
+          en: 'Zero-dependency incremental AABB spatial index with deterministic range queries.',
+        },
+      },
     ],
   },
   {

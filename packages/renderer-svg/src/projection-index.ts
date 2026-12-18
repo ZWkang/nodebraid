@@ -1,0 +1,433 @@
+import type { NodeDragInteractionProjection } from '@nodebraid/interaction-api';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
+import type { NodePortSnapshot, PortSnapshot } from '@nodebraid/port-api';
+import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBounds } from '@nodebraid/spatial-index';
+
+import {
+  buildEdgeLaneMap,
+  computeRoutedEdgeBounds,
+  createDefaultEdgeRoute,
+  endpointPairKey,
+  isDefaultRoutedEdge,
+  routeBoundsToWorldBounds,
+  type EdgeGeometries,
+  type EdgeLaneInfo,
+  type EdgePresentations,
+} from './edge-geometry';
+import { buildPortsByNode, resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
+import { translateEdgeForDrag } from './svg-projection';
+
+export interface CommitDomDelta {
+  readonly addedNodes: ReadonlyMap<NodeId, SVGElement>;
+  readonly removedNodeIds: ReadonlySet<NodeId>;
+  readonly addedEdges: ReadonlyMap<EdgeId, SVGElement>;
+  readonly replacedEdges: ReadonlyMap<EdgeId, SVGElement>;
+  readonly removedEdgeIds: ReadonlySet<EdgeId>;
+  readonly updatedConnectionTargets: ReadonlyMap<NodeId, SVGCircleElement[]>;
+  readonly removedConnectionTargetNodeIds: ReadonlySet<NodeId>;
+}
+
+export interface CommitLanePlan {
+  readonly updatedGroups: ReadonlyMap<string, EdgeId[]>;
+  readonly updatedLanes: ReadonlyMap<EdgeId, EdgeLaneInfo>;
+  readonly removedEdgeIds: ReadonlySet<EdgeId>;
+  readonly affectedEdgeIds: ReadonlySet<EdgeId>;
+}
+
+/** Authoritative DOM element maps, graph adjacency, routing lanes, and AABB spatial indexes for one SVG Renderer. */
+export class SvgProjectionIndex {
+  nodeElements = new Map<NodeId, SVGElement>();
+  edgeElements = new Map<EdgeId, SVGElement>();
+  connectionTargetElements = new Map<NodeId, SVGCircleElement[]>();
+  edgeEndpointElements = new Map<string, SVGCircleElement>();
+  connectionPreviewElement: SVGElement | null = null;
+  boxSelectionElement: SVGRectElement | null = null;
+  transientOverlayElement: SVGGElement | null = null;
+  selectedNodeIds = new Set<NodeId>();
+  selectedEdgeIds = new Set<EdgeId>();
+  reconnectingEdgeId: EdgeId | null = null;
+
+  baselineNodes = new Map<NodeId, CanvasNode>();
+  baselineEdges = new Map<EdgeId, CanvasEdge>();
+  incidentEdges = new Map<NodeId, Set<EdgeId>>();
+  portsByNode = new Map<NodeId, NodePortSnapshot>();
+  laneGroups = new Map<string, EdgeId[]>();
+  laneInfo = new Map<EdgeId, EdgeLaneInfo>();
+  orthogonalAvoidEdgeIds = new Set<EdgeId>();
+  dragNodes = new Map<NodeId, CanvasNode>();
+  dragEdges = new Map<EdgeId, CanvasEdge>();
+
+  readonly nodeSpatial: SpatialIndex<NodeId> = createSpatialIndex<NodeId>();
+  readonly edgeSpatial: SpatialIndex<EdgeId> = createSpatialIndex<EdgeId>();
+
+  readonly getEffectiveNode = (id: NodeId): CanvasNode | undefined => {
+    return this.dragNodes.get(id) ?? this.baselineNodes.get(id);
+  };
+
+  readonly getEffectiveEdge = (id: EdgeId): CanvasEdge | undefined => {
+    return this.dragEdges.get(id) ?? this.baselineEdges.get(id);
+  };
+
+  reset(
+    snapshot: CanvasSnapshot,
+    ports: PortSnapshot,
+    dom: {
+      readonly nodeElements: Map<NodeId, SVGElement>;
+      readonly edgeElements: Map<EdgeId, SVGElement>;
+      readonly connectionTargetElements: Map<NodeId, SVGCircleElement[]>;
+    },
+    edgeGeometries?: EdgeGeometries,
+    edgePresentations?: EdgePresentations,
+    selectedNodeIds?: readonly NodeId[],
+    selectedEdgeIds?: readonly EdgeId[],
+    edgeEndpointElements?: Map<string, SVGCircleElement>,
+  ): void {
+    this.nodeElements = dom.nodeElements;
+    this.edgeElements = dom.edgeElements;
+    this.connectionTargetElements = dom.connectionTargetElements;
+    this.edgeEndpointElements = edgeEndpointElements ?? new Map();
+    this.connectionPreviewElement = null;
+    this.boxSelectionElement = null;
+    this.transientOverlayElement = null;
+    this.selectedNodeIds = new Set(selectedNodeIds ?? []);
+    this.selectedEdgeIds = new Set(selectedEdgeIds ?? []);
+    this.reconnectingEdgeId = null;
+    this.dragNodes.clear();
+    this.dragEdges.clear();
+
+    this.baselineNodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
+    this.baselineEdges = new Map(snapshot.edges.map((edge) => [edge.id, edge]));
+    this.incidentEdges = buildIncidentEdges(snapshot.edges);
+    this.portsByNode = buildPortsByNode(ports);
+    const laneMap = buildEdgeLaneMap(snapshot.edges);
+    this.laneGroups = laneMap.groups;
+    this.laneInfo = laneMap.lanes;
+    this.orthogonalAvoidEdgeIds.clear();
+    if (edgePresentations) {
+      for (const [edgeId, presentation] of edgePresentations) {
+        if (presentation.path === 'orthogonal-avoid') this.orthogonalAvoidEdgeIds.add(edgeId);
+      }
+    }
+
+    this.nodeSpatial.clear();
+    const nodeEntries: SpatialEntry<NodeId>[] = [];
+    for (const node of snapshot.nodes) {
+      if (node.size) nodeEntries.push({ id: node.id, bounds: computeNodeBounds(node) });
+    }
+    this.nodeSpatial.bulkLoad(nodeEntries);
+
+    this.edgeSpatial.clear();
+    const edgeEntries: SpatialEntry<EdgeId>[] = [];
+    for (const edge of snapshot.edges) {
+      const geometry = edgeGeometries?.get(edge.id);
+      edgeEntries.push({
+        id: edge.id,
+        bounds: geometry
+          ? computeRoutedEdgeBounds(geometry)
+          : computeStraightEdgeBounds(edge, this.getEffectiveNode, ports, this.portsByNode),
+      });
+    }
+    this.edgeSpatial.bulkLoad(edgeEntries);
+  }
+
+  applyDragDelta(
+    nextDrag: NodeDragInteractionProjection | null,
+    dirtyNodeIds: ReadonlySet<NodeId>,
+    dirtyEdgeIds: ReadonlySet<EdgeId>,
+    ports: PortSnapshot,
+    edgeGeometries?: EdgeGeometries,
+  ): void {
+    this.syncDragOverlay(nextDrag);
+    for (const nodeId of dirtyNodeIds) {
+      const node = this.getEffectiveNode(nodeId);
+      if (node?.size) this.nodeSpatial.update({ id: nodeId, bounds: computeNodeBounds(node) });
+      else this.nodeSpatial.remove(nodeId);
+    }
+    for (const edgeId of dirtyEdgeIds) {
+      const edge = this.getEffectiveEdge(edgeId);
+      if (!edge) continue;
+      const geometry = edgeGeometries?.get(edgeId);
+      const bounds = geometry
+        ? computeRoutedEdgeBounds(geometry)
+        : computeStraightEdgeBounds(edge, this.getEffectiveNode, ports, this.portsByNode);
+      this.edgeSpatial.update({ id: edgeId, bounds });
+    }
+  }
+
+  applyCommitDelta(
+    changes: readonly GraphChange[],
+    domDelta: CommitDomDelta,
+    lanePlan: CommitLanePlan,
+    nextPorts: PortSnapshot,
+    nextPortsByNode: Map<NodeId, NodePortSnapshot>,
+    nextDrag: NodeDragInteractionProjection | null,
+    dirtyNodeIds: ReadonlySet<NodeId>,
+    dirtyEdgeIds: ReadonlySet<EdgeId>,
+    edgeGeometries?: EdgeGeometries,
+    edgePresentations?: EdgePresentations,
+  ): void {
+    for (const id of domDelta.removedNodeIds) this.nodeElements.delete(id);
+    for (const [id, element] of domDelta.addedNodes) this.nodeElements.set(id, element);
+    for (const id of domDelta.removedEdgeIds) this.edgeElements.delete(id);
+    for (const [id, element] of domDelta.replacedEdges) this.edgeElements.set(id, element);
+    for (const [id, element] of domDelta.addedEdges) this.edgeElements.set(id, element);
+    for (const id of domDelta.removedConnectionTargetNodeIds) this.connectionTargetElements.delete(id);
+    for (const [id, circles] of domDelta.updatedConnectionTargets) this.connectionTargetElements.set(id, circles);
+
+    for (const change of changes) {
+      if (change.entity === 'node') {
+        if (change.after === null) {
+          this.baselineNodes.delete(change.id);
+          this.nodeSpatial.remove(change.id);
+        } else {
+          this.baselineNodes.set(change.id, change.after);
+        }
+      } else {
+        if (change.before !== null) unlinkIncidentEdge(this.incidentEdges, change.before);
+        if (change.after === null) {
+          this.baselineEdges.delete(change.id);
+          this.orthogonalAvoidEdgeIds.delete(change.id);
+          this.edgeSpatial.remove(change.id);
+        } else {
+          this.baselineEdges.set(change.id, change.after);
+          linkIncidentEdge(this.incidentEdges, change.after);
+          if (edgePresentations?.get(change.id)?.path === 'orthogonal-avoid') {
+            this.orthogonalAvoidEdgeIds.add(change.id);
+          } else {
+            this.orthogonalAvoidEdgeIds.delete(change.id);
+          }
+        }
+      }
+    }
+
+    for (const id of lanePlan.removedEdgeIds) this.laneInfo.delete(id);
+    for (const [key, group] of lanePlan.updatedGroups) {
+      if (group.length === 0) this.laneGroups.delete(key);
+      else this.laneGroups.set(key, group);
+    }
+    for (const [id, info] of lanePlan.updatedLanes) this.laneInfo.set(id, info);
+
+    this.portsByNode = nextPortsByNode;
+    this.syncDragOverlay(nextDrag);
+
+    for (const nodeId of dirtyNodeIds) {
+      const node = this.getEffectiveNode(nodeId);
+      if (node?.size) this.nodeSpatial.update({ id: nodeId, bounds: computeNodeBounds(node) });
+      else this.nodeSpatial.remove(nodeId);
+    }
+    for (const edgeId of dirtyEdgeIds) {
+      const edge = this.getEffectiveEdge(edgeId);
+      if (!edge) {
+        this.edgeSpatial.remove(edgeId);
+        continue;
+      }
+      const geometry = edgeGeometries?.get(edgeId);
+      const bounds = geometry
+        ? computeRoutedEdgeBounds(geometry)
+        : computeStraightEdgeBounds(edge, this.getEffectiveNode, nextPorts, nextPortsByNode);
+      this.edgeSpatial.update({ id: edgeId, bounds });
+    }
+  }
+
+  private syncDragOverlay(nextDrag: NodeDragInteractionProjection | null): void {
+    this.dragNodes.clear();
+    this.dragEdges.clear();
+    if (!nextDrag) return;
+    const candidates = new Map<NodeId, Readonly<{ basePosition: Point; position: Point }>>();
+    for (const candidate of nextDrag.nodes) {
+      candidates.set(candidate.nodeId, candidate);
+      const base = this.baselineNodes.get(candidate.nodeId);
+      if (base) this.dragNodes.set(candidate.nodeId, { ...base, position: candidate.position });
+    }
+    const candidateEdgeIds = collectIncidentEdgeIds(this.incidentEdges, candidates.keys());
+    for (const edgeId of candidateEdgeIds) {
+      const baseEdge = this.baselineEdges.get(edgeId);
+      if (!baseEdge || baseEdge.waypoints === undefined || baseEdge.waypoints.length === 0) continue;
+      const translated = translateEdgeForDrag(baseEdge, candidates);
+      if (translated !== baseEdge) this.dragEdges.set(edgeId, translated);
+    }
+  }
+
+  setSelection(nodeIds: readonly NodeId[], edgeIds: readonly EdgeId[]): void {
+    this.selectedNodeIds = new Set(nodeIds);
+    this.selectedEdgeIds = new Set(edgeIds);
+  }
+
+  firstTransientInteractionElement(interactionLayer: SVGGElement): Element | null {
+    for (const element of this.edgeEndpointElements.values()) {
+      if (element.parentNode === interactionLayer) return element;
+    }
+    return this.firstOverlayElement(interactionLayer);
+  }
+
+  firstOverlayElement(interactionLayer: SVGGElement): Element | null {
+    if (this.connectionPreviewElement?.parentNode === interactionLayer) return this.connectionPreviewElement;
+    if (this.boxSelectionElement?.parentNode === interactionLayer) return this.boxSelectionElement;
+    if (this.transientOverlayElement?.parentNode === interactionLayer) return this.transientOverlayElement;
+    return null;
+  }
+}
+
+export function planCommitLaneChanges(index: SvgProjectionIndex, changes: readonly GraphChange[]): CommitLanePlan {
+  const affectedGroupKeys = new Set<string>();
+  const removedEdgeIds = new Set<EdgeId>();
+  const removedByGroup = new Map<string, Set<EdgeId>>();
+  const addedByGroup = new Map<string, EdgeId[]>();
+
+  for (const change of changes) {
+    if (change.entity !== 'edge') continue;
+    const beforeKey = change.before ? endpointPairKey(change.before.source, change.before.target) : undefined;
+    const afterKey = change.after ? endpointPairKey(change.after.source, change.after.target) : undefined;
+    if (change.after === null) removedEdgeIds.add(change.id);
+    if (beforeKey === afterKey) continue;
+    if (beforeKey !== undefined) {
+      affectedGroupKeys.add(beforeKey);
+      let removed = removedByGroup.get(beforeKey);
+      if (!removed) {
+        removed = new Set();
+        removedByGroup.set(beforeKey, removed);
+      }
+      removed.add(change.id);
+    }
+    if (afterKey !== undefined) {
+      affectedGroupKeys.add(afterKey);
+      let added = addedByGroup.get(afterKey);
+      if (!added) {
+        added = [];
+        addedByGroup.set(afterKey, added);
+      }
+      added.push(change.id);
+    }
+  }
+
+  const updatedGroups = new Map<string, EdgeId[]>();
+  const updatedLanes = new Map<EdgeId, EdgeLaneInfo>();
+  const affectedEdgeIds = new Set<EdgeId>();
+
+  for (const key of affectedGroupKeys) {
+    const removed = removedByGroup.get(key);
+    const added = addedByGroup.get(key) ?? [];
+    const surviving = (index.laneGroups.get(key) ?? []).filter((id) => !removed?.has(id));
+    const nextGroup = [...surviving, ...added].sort(compareIds);
+    updatedGroups.set(key, nextGroup);
+    nextGroup.forEach((id, laneIndex) => {
+      updatedLanes.set(id, { groupKey: key, index: laneIndex, count: nextGroup.length });
+      affectedEdgeIds.add(id);
+    });
+  }
+
+  return { updatedGroups, updatedLanes, removedEdgeIds, affectedEdgeIds };
+}
+
+export function collectIncidentEdgeIds(
+  incidentEdges: ReadonlyMap<NodeId, ReadonlySet<EdgeId>>,
+  nodeIds: Iterable<NodeId>,
+): Set<EdgeId> {
+  const result = new Set<EdgeId>();
+  for (const nodeId of nodeIds) {
+    const incident = incidentEdges.get(nodeId);
+    if (!incident) continue;
+    for (const edgeId of incident) result.add(edgeId);
+  }
+  return result;
+}
+
+export function collectPortChangedNodeIds(
+  previous: ReadonlyMap<NodeId, NodePortSnapshot>,
+  next: ReadonlyMap<NodeId, NodePortSnapshot>,
+): Set<NodeId> {
+  const changed = new Set<NodeId>();
+  for (const [nodeId, prevSnapshot] of previous) {
+    const nextSnapshot = next.get(nodeId);
+    if (!nodePortSnapshotsEqual(prevSnapshot, nextSnapshot)) changed.add(nodeId);
+  }
+  for (const nodeId of next.keys()) {
+    if (!previous.has(nodeId)) changed.add(nodeId);
+  }
+  return changed;
+}
+
+export function computeNodeBounds(node: CanvasNode): WorldBounds {
+  const minX = clampFiniteCoordinate(node.position.x);
+  const minY = clampFiniteCoordinate(node.position.y);
+  const maxX = Math.max(minX, clampFiniteCoordinate(node.position.x + node.size!.width));
+  const maxY = Math.max(minY, clampFiniteCoordinate(node.position.y + node.size!.height));
+  return { minX, minY, maxX, maxY };
+}
+
+export function computeStraightEdgeBounds(
+  edge: CanvasEdge,
+  getNode: (id: NodeId) => CanvasNode | undefined,
+  ports: PortSnapshot,
+  portsByNode: PortsByNode,
+): WorldBounds {
+  if (isDefaultRoutedEdge(edge)) {
+    const route = createDefaultEdgeRoute(edge, getNode, ports, portsByNode);
+    return routeBoundsToWorldBounds(route.bounds, route.sourceHandle, route.targetHandle);
+  }
+  const source = resolveEdgeEndpointPoint(getNode, ports, edge.source, 'source', edge.id, false, portsByNode);
+  const target = resolveEdgeEndpointPoint(getNode, ports, edge.target, 'target', edge.id, false, portsByNode);
+  const sx = clampFiniteCoordinate(source.x);
+  const sy = clampFiniteCoordinate(source.y);
+  const tx = clampFiniteCoordinate(target.x);
+  const ty = clampFiniteCoordinate(target.y);
+  return {
+    minX: Math.min(sx, tx),
+    minY: Math.min(sy, ty),
+    maxX: Math.max(sx, tx),
+    maxY: Math.max(sy, ty),
+  };
+}
+
+function clampFiniteCoordinate(value: number): number {
+  if (Number.isFinite(value)) return value === 0 ? 0 : value;
+  if (value === Number.POSITIVE_INFINITY) return Number.MAX_VALUE;
+  if (value === Number.NEGATIVE_INFINITY) return -Number.MAX_VALUE;
+  return 0;
+}
+
+function buildIncidentEdges(edges: readonly CanvasEdge[]): Map<NodeId, Set<EdgeId>> {
+  const incident = new Map<NodeId, Set<EdgeId>>();
+  for (const edge of edges) linkIncidentEdge(incident, edge);
+  return incident;
+}
+
+function linkIncidentEdge(incident: Map<NodeId, Set<EdgeId>>, edge: CanvasEdge): void {
+  addIncident(incident, edge.source.nodeId, edge.id);
+  addIncident(incident, edge.target.nodeId, edge.id);
+}
+
+function unlinkIncidentEdge(incident: Map<NodeId, Set<EdgeId>>, edge: CanvasEdge): void {
+  removeIncident(incident, edge.source.nodeId, edge.id);
+  removeIncident(incident, edge.target.nodeId, edge.id);
+}
+
+function addIncident(incident: Map<NodeId, Set<EdgeId>>, nodeId: NodeId, edgeId: EdgeId): void {
+  let set = incident.get(nodeId);
+  if (!set) {
+    set = new Set();
+    incident.set(nodeId, set);
+  }
+  set.add(edgeId);
+}
+
+function removeIncident(incident: Map<NodeId, Set<EdgeId>>, nodeId: NodeId, edgeId: EdgeId): void {
+  const set = incident.get(nodeId);
+  if (!set) return;
+  set.delete(edgeId);
+  if (set.size === 0) incident.delete(nodeId);
+}
+
+function nodePortSnapshotsEqual(left: NodePortSnapshot, right: NodePortSnapshot | undefined): boolean {
+  if (!right || left.ports.length !== right.ports.length) return false;
+  for (let index = 0; index < left.ports.length; index += 1) {
+    const a = left.ports[index]!;
+    const b = right.ports[index]!;
+    if (a.id !== b.id || a.role !== b.role) return false;
+  }
+  return true;
+}
+
+function compareIds(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}

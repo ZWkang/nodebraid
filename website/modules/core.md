@@ -30,6 +30,7 @@ description: NodeBraid 当前已交付公共能力的统一 facade。
 `@nodebraid/core` 当前重导出：
 
 - `@nodebraid/diagnostics` 的结构化错误与 Diagnostic Event 契约；
+- `@nodebraid/spatial-index` 的零依赖增量 AABB 空间索引与 `WorldBounds` 契约；
 - `@nodebraid/kernel` 的纯图模型、Transaction、Canvas View、Canvas Query 与 Change Set；
 - `@nodebraid/document` 的完整图文本与应用 Data Codec；
 - `@nodebraid/canvas-fragment` 的纯内存 selected-Node 子图值；
@@ -84,6 +85,7 @@ Package 只有一个公开子路径：`@nodebraid/core`。代表性的公共入�
 | Clipboard    | `captureCanvasFragment`、`materializeCanvasFragment`、`createClipboardPlugin`、`createClipboardShortcutPlugin`、`copySelectionToClipboardCommand`、`pasteClipboardCommand`                                                                                                                                                                         |
 | Composition  | `createBasicCanvasPlugin`、`BasicCanvasPluginOptions`                                                                                                                                                                                                                                                                                              |
 | Diagnostics  | `NodeBraidError`、`diagnosticEvents`、`describeError`                                                                                                                                                                                                                                                                                              |
+| Spatial      | `createSpatialIndex`、`WorldBounds`、`SpatialEntry`、`SpatialIndex`                                                                                                                                                                                                                                                                                |
 
 完整导出等于 facade 源码中各 public package 的显式 `export *`；没有额外的隐藏子路径。
 

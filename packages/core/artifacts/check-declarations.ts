@@ -34,6 +34,7 @@ const portApiDist = fileURLToPath(new URL('../../port-api/dist/', import.meta.ur
 const rendererApiDist = fileURLToPath(new URL('../../renderer-api/dist/', import.meta.url));
 const runtimeDist = fileURLToPath(new URL('../../runtime-cordis/dist/', import.meta.url));
 const sessionApiDist = fileURLToPath(new URL('../../session-api/dist/', import.meta.url));
+const spatialIndexDist = fileURLToPath(new URL('../../spatial-index/dist/', import.meta.url));
 const validationApiDist = fileURLToPath(new URL('../../validation-api/dist/', import.meta.url));
 const coreDeclaration = await readFile(join(coreDist, 'index.d.ts'), 'utf8');
 const declarationFiles = await Promise.all([
@@ -63,6 +64,7 @@ const declarationFiles = await Promise.all([
   collectDeclarations(rendererApiDist),
   collectDeclarations(runtimeDist),
   collectDeclarations(sessionApiDist),
+  collectDeclarations(spatialIndexDist),
   collectDeclarations(validationApiDist),
 ]);
 
@@ -89,6 +91,7 @@ assert.match(coreDeclaration, /export \* from '@nodebraid\/port-api';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/renderer-api';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/runtime-cordis';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/session-api';/);
+assert.match(coreDeclaration, /export \* from '@nodebraid\/spatial-index';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/validation-api';/);
 assert.doesNotMatch(coreDeclaration, /@nodebraid\/layout-(?:dagre|elk)/);
 assert.doesNotMatch(coreDeclaration, /@nodebraid\/renderer-svg/);
@@ -180,6 +183,9 @@ assert.equal(corePackage.redoCommand.id, 'history.redo');
 assert.equal(typeof corePackage.createLayoutInput, 'function');
 assert.equal(typeof corePackage.defineLayoutEngine, 'function');
 assert.equal(typeof corePackage.createLayoutPlugin, 'function');
+const spatialIndex = corePackage.createSpatialIndex<string>();
+spatialIndex.insert({ id: 'node-a', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } });
+assert.deepEqual(spatialIndex.queryPoint({ x: 5, y: 5 }), ['node-a']);
 assert.equal(typeof corePackage.routeEdge, 'function');
 assert.equal(typeof corePackage.distanceToEdgeRoute, 'function');
 assert.equal(typeof corePackage.EdgeRoutingError, 'function');

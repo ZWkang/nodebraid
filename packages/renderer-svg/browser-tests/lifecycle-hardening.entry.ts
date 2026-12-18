@@ -765,13 +765,8 @@ async function commitPreflightAndReentrancy(): Promise<void> {
       getterResolveCalls = 0;
       disposeInGetter = true;
       const commit = kernel.transact((tx) => {
-        tx.nodes.replace(n1, {
-          id: n1,
-          type: 'task',
-          position: { x: 30, y: 20 },
-          size: { width: 80, height: 40 },
-          data: null,
-        });
+        tx.edges.replace(e1, { id: e1, type: 'flow', source: { nodeId: n1 }, target: { nodeId: n2 }, data: 'v2' });
+        tx.edges.replace(e2, { id: e2, type: 'flow', source: { nodeId: n2 }, target: { nodeId: n1 }, data: 'v2' });
       });
       check(commit, 'Expected commit.');
       const caught = thrownBy(() => rendererGetter.updateDocument({ type: 'commit', commit }));

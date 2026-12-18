@@ -55,6 +55,18 @@ test('keeps the public Kernel contract type-safe', () => {
     // @ts-expect-error Node IDs cannot be assigned from ordinary strings.
     const forgedId: NodeId = 'node';
     void forgedId;
+
+    const spatialHits = view.query.queryNodesInRect({ minX: 0, minY: 0, maxX: 100, maxY: 100 });
+    const unsizedHits = view.query.queryNodesInRect(
+      { minX: 0, minY: 0, maxX: 100, maxY: 100 },
+      { includeUnsized: true },
+    );
+    // @ts-expect-error Query results stay readonly.
+    spatialHits.push(node);
+    // @ts-expect-error Query option includeUnsized must be a boolean.
+    const invalidOption = view.query.queryNodesInRect({ minX: 0, minY: 0, maxX: 1, maxY: 1 }, { includeUnsized: 1 });
+    void unsizedHits;
+    void invalidOption;
   };
 
   void verifyTypes;

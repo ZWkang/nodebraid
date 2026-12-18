@@ -415,6 +415,7 @@ h1 {
   height: min(68vh, 640px);
   min-height: 440px;
   outline: none;
+  user-select: none;
 }
 
 @media (max-width: 900px) {

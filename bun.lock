@@ -66,7 +66,7 @@
         "react-dom": "^19.2.8",
       },
       "peerDependencies": {
-        "react": ">=19.0.0 <20.0.0",
+        "react": ">=18.0.0 <20.0.0",
       },
     },
     "packages/canvas-fragment": {
@@ -106,6 +106,7 @@
         "@nodebraid/renderer-api": "workspace:*",
         "@nodebraid/runtime-cordis": "workspace:*",
         "@nodebraid/session-api": "workspace:*",
+        "@nodebraid/spatial-index": "workspace:*",
         "@nodebraid/validation-api": "workspace:*",
       },
     },
@@ -139,6 +140,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/spatial-index": "workspace:*",
       },
     },
     "packages/layout-api": {
@@ -380,6 +382,7 @@
         "@nodebraid/port-api": "workspace:*",
         "@nodebraid/renderer-api": "workspace:*",
         "@nodebraid/session-api": "workspace:*",
+        "@nodebraid/spatial-index": "workspace:*",
       },
       "devDependencies": {
         "@nodebraid/plugin-history": "workspace:*",
@@ -401,6 +404,10 @@
       "dependencies": {
         "@nodebraid/kernel": "workspace:*",
       },
+    },
+    "packages/spatial-index": {
+      "name": "@nodebraid/spatial-index",
+      "version": "0.0.1",
     },
     "packages/validation-api": {
       "name": "@nodebraid/validation-api",
@@ -701,6 +708,8 @@
     "@nodebraid/runtime-cordis": ["@nodebraid/runtime-cordis@workspace:packages/runtime-cordis"],
 
     "@nodebraid/session-api": ["@nodebraid/session-api@workspace:packages/session-api"],
+
+    "@nodebraid/spatial-index": ["@nodebraid/spatial-index@workspace:packages/spatial-index"],
 
     "@nodebraid/validation-api": ["@nodebraid/validation-api@workspace:packages/validation-api"],
 

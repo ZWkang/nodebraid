@@ -11,13 +11,14 @@ Foundations is the common base for every other NodeBraid capability. It does not
 The current `@nodebraid/*` packages have not been publicly released under the NodeBraid project. Package names describe source module boundaries and do not mean they can be installed from npm.
 :::
 
-## Three modules, three boundaries
+## Four modules, four boundaries
 
 | Module                                                    | Responsible for                                                                         | Not responsible for                                                                          |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [`@nodebraid/core`](/en/modules/core)                     | Aggregating NodeBraid's current public API as the preferred facade for applications     | Creating new runtime semantics, installing capabilities automatically, or choosing Providers |
 | [`@nodebraid/runtime-cordis`](/en/modules/runtime-cordis) | Providing the NodeBraid-owned Plugin Host, Plugin, Service Token, and lifecycle         | Document, Command, Session, persistence, or any default Canvas capability                    |
 | [`@nodebraid/diagnostics`](/en/modules/diagnostics)       | Defining structured errors, immutable Diagnostic Events, and safe description functions | Console output, files, networking, retries, batching, or persistence                         |
+| [`@nodebraid/spatial-index`](/en/modules/spatial-index)   | Providing zero-dependency incremental AABB spatial indexing and canonical-order queries | Authoritative Document state, DOM/Renderer specifics, or curve geometry checks               |
 
 ## Dependency direction
 
@@ -39,6 +40,8 @@ Start with [`@nodebraid/core`](/en/modules/core) when application code needs the
 Use [`@nodebraid/runtime-cordis`](/en/modules/runtime-cordis) directly only when building runtime infrastructure or minimizing the dependency surface. It creates an empty Plugin Host; the application must still install every Canvas capability explicitly.
 
 Use [`@nodebraid/diagnostics`](/en/modules/diagnostics) directly only when building a NodeBraid package, a diagnostics Adapter, or a shared error boundary. It provides protocols and deterministic conversion, not a logging backend.
+
+Use [`@nodebraid/spatial-index`](/en/modules/spatial-index) directly when a Kernel, Renderer, or custom canvas utility needs a backend-neutral 2D AABB spatial index without Runtime dependencies.
 
 ## Composition principles
 

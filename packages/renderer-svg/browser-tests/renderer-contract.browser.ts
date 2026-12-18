@@ -120,6 +120,13 @@ try {
     'runtime-port-reset',
   ]);
   console.info('SVG custom Node content: public projection, update, rollback, ownership and legacy cases passed.');
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgLargeGraphIndexingCases()', [
+    'routed-large-graph-commit-drag-hit-test',
+    'straight-large-graph-drag-hit-test',
+    'routed-out-of-sync-commit-validation',
+    'extreme-finite-coordinates-and-viewport-hit-test',
+  ]);
+  console.info('SVG large graph indexing: 2,000-node / 4,000-edge commit, drag and Hit Test passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgTransientOverlayCases()', [
     'render-update-and-clear',
     'non-hittable',

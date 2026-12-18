@@ -77,7 +77,7 @@ _Avoid_: Canvas Snapshot, Canvas Fragment, History Backup
 _Avoid_: Generic JSON Codec, Kernel Serializer, Storage Provider
 
 **Canvas Query**:
-按实体与图关系读取状态的只读能力；Canvas View 中的 Query 绑定一个已提交 revision，Transaction 中的 Query 反映当前暂存状态。
+按实体、图关系与世界坐标矩形读取状态的只读能力；Canvas View 中的 Query 绑定一个已提交 revision，可在首次矩形查询时惰性构建 Node 空间索引（绝不索引 Edge，也不在 Draft 上预建）；Transaction 中的 Query 反映当前暂存状态。
 _Avoid_: Live Query, Mutable Store, Document Handle
 
 **Change Set**:
@@ -424,6 +424,14 @@ _Avoid_: Platform Command Key, Range Selection Modifier, Alt Modifier
 **World Rect**:
 世界坐标中的方向无关轴对齐矩形，以左上角位置和非负宽高表达，不携带 DOM、SVG 或其他 Renderer handle。
 _Avoid_: DOMRect, SVG Rect Element, Drag Bounds
+
+**World Bounds**:
+世界坐标中的轴对齐闭区间包围盒，以有限数值 `minX <= maxX`、`minY <= maxY` 表达，用作空间索引与区域查询的几何边界；它不包含 Renderer 或 DOM handle。
+_Avoid_: DOMRect, ClientRect, Viewport Bounds
+
+**Spatial Index**:
+位于 Document 权威状态之外、后端无关的增量 AABB 空间检索结构，按唯一 ID 索引 `WorldBounds` 并始终以规范 ID 升序返回与闭区间相交的候选集合；它只作为派生加速层，不改变权威图状态或命中语义。
+_Avoid_: Kernel Spatial Store, Scene Graph, Hit-Test Authority
 
 **Box Selection**:
 从空白 Canvas 开始、以瞬态 World Rect 表达候选范围，并在结束时选择与该范围相交 Node 的 Active Gesture；它不选择 Edge、Port 或 Connection Anchor。
