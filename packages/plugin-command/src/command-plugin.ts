@@ -114,15 +114,42 @@ export const commandPlugin = definePlugin({
         input: Input,
         options?: CommandExecutionOptions,
       ): Promise<Output> {
-        getActiveRegistration(command);
+        let activeRegistration = getActiveRegistration(command);
         const callerSignal = options?.signal;
-        // Caller-owned options can re-enter disposal before execution is admitted.
-        const activeRegistration = getActiveRegistration(command);
-        const commandId = activeRegistration.commandId;
+        // Caller-owned options and signal hooks can re-enter disposal before
+        // execution is admitted.
+        activeRegistration = getActiveRegistration(command);
         const controller = new AbortController();
         const abort = () => controller.abort(callerSignal?.reason);
-        callerSignal?.addEventListener('abort', abort, { once: true });
-        if (callerSignal?.aborted) abort();
+        let listenerAttached = false;
+        const detachCallerSignal = (): void => {
+          if (!listenerAttached) return;
+          listenerAttached = false;
+          try {
+            callerSignal?.removeEventListener('abort', abort);
+          } catch {
+            // Caller-owned signal cleanup must not prevent execution settlement
+            // or mask admission errors.
+          }
+        };
+        if (callerSignal) {
+          try {
+            callerSignal.addEventListener('abort', abort, { once: true });
+            listenerAttached = true;
+            activeRegistration = getActiveRegistration(command);
+            const callerAborted = callerSignal.aborted;
+            activeRegistration = getActiveRegistration(command);
+            if (callerAborted) {
+              abort();
+              detachCallerSignal();
+              activeRegistration = getActiveRegistration(command);
+            }
+          } catch (error) {
+            detachCallerSignal();
+            throw error;
+          }
+        }
+        const commandId = activeRegistration.commandId;
         let settleExecution!: () => void;
         const settled = new Promise<void>((resolve) => {
           settleExecution = resolve;
@@ -151,8 +178,11 @@ export const commandPlugin = definePlugin({
 
         function finishExecution(): void {
           activeRegistration.executions.delete(execution);
-          callerSignal?.removeEventListener('abort', abort);
-          settleExecution();
+          try {
+            detachCallerSignal();
+          } finally {
+            settleExecution();
+          }
         }
       },
     });
