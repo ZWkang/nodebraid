@@ -63,6 +63,7 @@ type RuleEntry = NodeRuleEntry | EdgeRuleEntry | GraphRuleEntry;
 interface SubscriptionRegistration {
   readonly listener: () => void;
   active: boolean;
+  notifiedSnapshot: ValidationSnapshot;
 }
 
 type PendingTrigger =
@@ -75,23 +76,27 @@ export function createValidationRuntime(
   kernel: KernelService,
   ports: PortService,
   diagnostics: PluginDiagnostics,
+  signal?: AbortSignal,
 ): {
   readonly service: ValidationService;
-  readonly close: () => void;
   readonly dispose: () => void;
 } {
   const entries = new Map<string, RuleEntry>();
   const subscriptions = new Set<SubscriptionRegistration>();
   const pendingTriggers: PendingTrigger[] = [];
   let ruleGeneration = 0;
-  let evaluatedView: CanvasView = kernel.read();
+  let evaluatedView!: CanvasView;
   let evaluatedPorts: PortSnapshot | undefined;
   let lastKnownPortGeneration = 0;
   let portResolutionFailed = false;
   let evaluating = false;
+  let notifying = false;
+  let pendingNotification = false;
   let disposed = false;
   let released = false;
   let snapshot!: ValidationSnapshot;
+  let stopKernel: (() => void) | undefined;
+  let stopPorts: (() => void) | undefined;
 
   const assertActive = (): void => {
     if (disposed) {
@@ -100,14 +105,28 @@ export function createValidationRuntime(
   };
 
   const notify = (): void => {
-    for (const registration of Array.from(subscriptions)) {
-      if (disposed) return;
-      if (!registration.active) continue;
-      try {
-        registration.listener();
-      } catch (error) {
-        diagnostics.reportFault(error, { name: validationDiagnosticEvents.subscriberFault });
+    pendingNotification = true;
+    if (notifying) return;
+    notifying = true;
+    try {
+      while (pendingNotification && !disposed) {
+        pendingNotification = false;
+        for (const registration of Array.from(subscriptions)) {
+          if (disposed) return;
+          if (!registration.active) continue;
+          const liveSnapshot = snapshot;
+          if (registration.notifiedSnapshot === liveSnapshot) continue;
+          registration.notifiedSnapshot = liveSnapshot;
+          try {
+            registration.listener();
+          } catch (error) {
+            diagnostics.reportFault(error, { name: validationDiagnosticEvents.subscriberFault });
+          }
+        }
       }
+    } finally {
+      pendingNotification = false;
+      notifying = false;
     }
   };
 
@@ -455,20 +474,24 @@ export function createValidationRuntime(
     return true;
   };
 
+  const drainPendingTriggers = (): boolean => {
+    let dirty = false;
+    while (pendingTriggers.length > 0 && !disposed) {
+      const trigger = pendingTriggers.shift()!;
+      if (trigger.kind === 'commit') dirty = applyCommit(trigger.commit) || dirty;
+      else if (trigger.kind === 'ports') dirty = applyPortsChange() || dirty;
+      else if (trigger.kind === 'rule-added') dirty = applyRuleAdded(trigger.entry) || dirty;
+      else dirty = true;
+    }
+    return dirty;
+  };
+
   const drain = (): void => {
     if (evaluating || disposed) return;
     const previousSnapshot = snapshot;
-    let dirty = false;
     evaluating = true;
     try {
-      while (pendingTriggers.length > 0 && !disposed) {
-        const trigger = pendingTriggers.shift()!;
-        if (trigger.kind === 'commit') dirty = applyCommit(trigger.commit) || dirty;
-        else if (trigger.kind === 'ports') dirty = applyPortsChange() || dirty;
-        else if (trigger.kind === 'rule-added') dirty = applyRuleAdded(trigger.entry) || dirty;
-        else dirty = true;
-      }
-      if (dirty && !disposed) rebuildSnapshot();
+      if (drainPendingTriggers() && !disposed) rebuildSnapshot();
     } finally {
       evaluating = false;
     }
@@ -483,26 +506,84 @@ export function createValidationRuntime(
     drain();
   };
 
-  evaluatedPorts = resolvePorts(evaluatedView);
-  rebuildSnapshot();
+  const close = (): void => {
+    if (disposed) return;
+    disposed = true;
+    pendingNotification = false;
+    pendingTriggers.length = 0;
+    for (const registration of subscriptions) {
+      registration.active = false;
+    }
+    subscriptions.clear();
+    for (const entry of entries.values()) {
+      entry.disposed = true;
+    }
+    entries.clear();
+    ruleGeneration += 1;
+  };
 
-  const stopKernel = kernel.observeCommits((commit) => {
-    enqueue({ kind: 'commit', commit });
-  });
-  let stopPorts: () => void;
-  try {
-    stopPorts = ports.subscribe(() => {
-      enqueue({ kind: 'ports' });
-    });
-  } catch (error) {
-    stopKernel();
-    throw error;
+  const dispose = (): void => {
+    close();
+    if (released) return;
+    released = true;
+    const cleanupErrors: unknown[] = [];
+    if (signal) {
+      try {
+        signal.removeEventListener('abort', close);
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+    }
+    for (const stop of [stopPorts, stopKernel]) {
+      if (!stop) continue;
+      try {
+        stop();
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+    }
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError(cleanupErrors, 'Validation Runtime subscription cleanup failed.');
+    }
+  };
+
+  if (signal?.aborted) {
+    close();
+  } else {
+    signal?.addEventListener('abort', close, { once: true });
+    evaluating = true;
+    try {
+      stopKernel = kernel.observeCommits((commit) => {
+        enqueue({ kind: 'commit', commit });
+      });
+      if (!disposed) {
+        stopPorts = ports.subscribe(() => {
+          enqueue({ kind: 'ports' });
+        });
+      }
+      if (!disposed) {
+        evaluatedView = kernel.read();
+        evaluatedPorts = resolvePorts(evaluatedView);
+        drainPendingTriggers();
+        if (!disposed) rebuildSnapshot();
+      }
+    } catch (error) {
+      try {
+        dispose();
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'Validation Runtime initialization and rollback failed.');
+      }
+      throw error;
+    } finally {
+      evaluating = false;
+    }
   }
 
   const service: ValidationService = Object.freeze({
     register(value: ValidationRuleContribution): ValidationRuleRegistration {
       assertActive();
       const contribution = acceptRuleContribution(value);
+      assertActive();
       if (entries.has(contribution.id)) {
         throw new ValidationError('RULE_ALREADY_REGISTERED', 'Validation Rule ID is already registered.', {
           ruleId: contribution.id,
@@ -537,7 +618,7 @@ export function createValidationRuntime(
       if (typeof listener !== 'function') {
         throw new ValidationError('INVALID_SUBSCRIBER', 'Validation subscriber must be a function.');
       }
-      const registration: SubscriptionRegistration = { listener, active: true };
+      const registration: SubscriptionRegistration = { listener, active: true, notifiedSnapshot: snapshot };
       subscriptions.add(registration);
       return (): void => {
         if (!registration.active) return;
@@ -547,40 +628,9 @@ export function createValidationRuntime(
     },
   });
 
-  const close = (): void => {
-    if (disposed) return;
-    disposed = true;
-    pendingTriggers.length = 0;
-    for (const registration of subscriptions) {
-      registration.active = false;
-    }
-    subscriptions.clear();
-    for (const entry of entries.values()) {
-      entry.disposed = true;
-    }
-    entries.clear();
-    ruleGeneration += 1;
-  };
-
   return {
     service,
-    close,
-    dispose(): void {
-      close();
-      if (released) return;
-      released = true;
-      const cleanupErrors: unknown[] = [];
-      for (const stop of [stopPorts, stopKernel]) {
-        try {
-          stop();
-        } catch (error) {
-          cleanupErrors.push(error);
-        }
-      }
-      if (cleanupErrors.length > 0) {
-        throw new AggregateError(cleanupErrors, 'Validation Runtime subscription cleanup failed.');
-      }
-    },
+    dispose,
   };
 }
 
