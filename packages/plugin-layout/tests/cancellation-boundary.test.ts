@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { nodeId } from '@nodebraid/kernel';
-import { defineLayoutEngine, type LayoutEngine } from '@nodebraid/layout-api';
+import { defineLayoutEngine, type LayoutEngine, type LayoutInput } from '@nodebraid/layout-api';
 import {
   commandPlugin,
   commandService,
@@ -174,6 +174,243 @@ test('cancellation during Proposal validation still prevents the commit', async 
         .execute(command, { mode: 'full', fixedNodeIds: [], config: {} }, { signal: controller.signal })
         .catch((error: unknown) => error),
     ).toBe(cancellation);
+    expect(kernel.read()).toBe(before);
+  });
+});
+
+test('synchronous abort during input, fixedNodeIds iteration, or capability reads preserves abort reason and skips compute', async () => {
+  let computeCalls = 0;
+  let computeGetterReads = 0;
+  let capabilitiesReads = 0;
+  let flagReads = { incremental: 0, fixedNodes: 0, selfLoops: 0 };
+  let capabilitiesMode: 'normal' | 'abort-object' | 'abort-flag' | 'abort-compute-getter' = 'normal';
+  let activeController = new AbortController();
+  let activeCapabilitiesReason = new Error('unused');
+  const engine: LayoutEngine<Config> = {
+    id: 'reentrant-input-abort',
+    get capabilities() {
+      capabilitiesReads += 1;
+      if (capabilitiesMode === 'abort-object') {
+        activeController.abort(activeCapabilitiesReason);
+        return { incremental: false, fixedNodes: false, selfLoops: false };
+      }
+      if (capabilitiesMode === 'abort-flag') {
+        return {
+          get incremental() {
+            flagReads.incremental += 1;
+            activeController.abort(activeCapabilitiesReason);
+            return false;
+          },
+          get fixedNodes() {
+            flagReads.fixedNodes += 1;
+            return false;
+          },
+          get selfLoops() {
+            flagReads.selfLoops += 1;
+            return false;
+          },
+        };
+      }
+      return { incremental: false, fixedNodes: false, selfLoops: false };
+    },
+    get compute() {
+      computeGetterReads += 1;
+      if (capabilitiesMode === 'abort-compute-getter') {
+        activeController.abort(activeCapabilitiesReason);
+      }
+      return async (input: LayoutInput) => {
+        computeCalls += 1;
+        return {
+          sourceRevision: input.revision,
+          positions: [{ id: taskId, position: { x: 100, y: 0 } }],
+        };
+      };
+    },
+  };
+
+  await withLayout(engine, async (kernel, commands, command) => {
+    const before = kernel.read();
+
+    // 1. Abort during input.mode getter does not touch fixedNodeIds or fail with INVALID_MODE / UNSUPPORTED_FEATURE.
+    let fixedReadsAfterModeAbort = 0;
+    const modeController = new AbortController();
+    const modeReason = new Error('cancel during mode read');
+    const modeResult = await commands
+      .execute(
+        command,
+        {
+          get mode() {
+            modeController.abort(modeReason);
+            return 'invalid' as never;
+          },
+          get fixedNodeIds(): never {
+            fixedReadsAfterModeAbort += 1;
+            throw new Error('must not read fixedNodeIds after mode abort');
+          },
+          config: {},
+        },
+        { signal: modeController.signal },
+      )
+      .catch((error: unknown) => error);
+    expect(modeResult).toBe(modeReason);
+    expect(fixedReadsAfterModeAbort).toBe(0);
+    expect(computeCalls).toBe(0);
+
+    // 2. Abort during input.fixedNodeIds getter skips [Symbol.iterator] read and INVALID_FIXED_NODES.
+    const fixedGetterController = new AbortController();
+    const fixedGetterReason = new Error('cancel during fixedNodeIds getter');
+    const fixedGetterResult = await commands
+      .execute(
+        command,
+        {
+          mode: 'full',
+          get fixedNodeIds() {
+            fixedGetterController.abort(fixedGetterReason);
+            return null as never;
+          },
+          config: {},
+        },
+        { signal: fixedGetterController.signal },
+      )
+      .catch((error: unknown) => error);
+    expect(fixedGetterResult).toBe(fixedGetterReason);
+    expect(computeCalls).toBe(0);
+
+    // 3. Abort during fixedNodeIds[Symbol.iterator] getter skips invocation.
+    const symGetterController = new AbortController();
+    const symGetterReason = new Error('cancel during Symbol.iterator getter');
+    const symGetterResult = await commands
+      .execute(
+        command,
+        {
+          mode: 'full',
+          fixedNodeIds: {
+            get [Symbol.iterator]() {
+              symGetterController.abort(symGetterReason);
+              return null as never;
+            },
+          } as never,
+          config: {},
+        },
+        { signal: symGetterController.signal },
+      )
+      .catch((error: unknown) => error);
+    expect(symGetterResult).toBe(symGetterReason);
+    expect(computeCalls).toBe(0);
+
+    // 4. Abort during fixedNodeIds[Symbol.iterator]() call and during iterator.next() stops iteration cleanly.
+    const symCallController = new AbortController();
+    const symCallReason = new Error('cancel during Symbol.iterator call');
+    const symCallResult = await commands
+      .execute(
+        command,
+        {
+          mode: 'full',
+          fixedNodeIds: {
+            [Symbol.iterator]() {
+              symCallController.abort(symCallReason);
+              return null;
+            },
+          } as never,
+          config: {},
+        },
+        { signal: symCallController.signal },
+      )
+      .catch((error: unknown) => error);
+    expect(symCallResult).toBe(symCallReason);
+
+    let nextCalls = 0;
+    const nextController = new AbortController();
+    const nextReason = new Error('cancel during fixedNodeIds next');
+    const nextResult = await commands
+      .execute(
+        command,
+        {
+          mode: 'full',
+          fixedNodeIds: {
+            [Symbol.iterator]() {
+              return {
+                next() {
+                  nextCalls += 1;
+                  nextController.abort(nextReason);
+                  return { done: false, value: nodeId('missing') };
+                },
+              };
+            },
+          } as never,
+          config: {},
+        },
+        { signal: nextController.signal },
+      )
+      .catch((error: unknown) => error);
+    expect(nextResult).toBe(nextReason);
+    expect(nextCalls).toBe(1);
+    expect(computeCalls).toBe(0);
+
+    // 5. Abort during input.config getter skips compute.
+    const configController = new AbortController();
+    const configReason = new Error('cancel during config read');
+    const configResult = await commands
+      .execute(
+        command,
+        {
+          mode: 'full',
+          fixedNodeIds: [],
+          get config() {
+            configController.abort(configReason);
+            return {};
+          },
+        },
+        { signal: configController.signal },
+      )
+      .catch((error: unknown) => error);
+    expect(configResult).toBe(configReason);
+    expect(computeCalls).toBe(0);
+
+    // 6. Abort during engine.capabilities getter on an unsupported incremental request preserves exact abort reason.
+    capabilitiesReads = 0;
+    activeController = new AbortController();
+    activeCapabilitiesReason = new Error('cancel during capabilities read');
+    capabilitiesMode = 'abort-object';
+    const capabilitiesResult = await commands
+      .execute(command, { mode: 'incremental', fixedNodeIds: [], config: {} }, { signal: activeController.signal })
+      .catch((error: unknown) => error);
+    capabilitiesMode = 'normal';
+    expect(capabilitiesResult).toBe(activeCapabilitiesReason);
+    expect(capabilitiesReads).toBe(1);
+    expect(computeCalls).toBe(0);
+
+    // 7. Abort inside capabilities.incremental flag getter (returning false) preserves abort reason instead of UNSUPPORTED_FEATURE.
+    capabilitiesReads = 0;
+    flagReads = { incremental: 0, fixedNodes: 0, selfLoops: 0 };
+    activeController = new AbortController();
+    activeCapabilitiesReason = new Error('cancel during capabilities.incremental read');
+    capabilitiesMode = 'abort-flag';
+    const flagResult = await commands
+      .execute(
+        command,
+        { mode: 'incremental', fixedNodeIds: [taskId], config: {} },
+        { signal: activeController.signal },
+      )
+      .catch((error: unknown) => error);
+    capabilitiesMode = 'normal';
+    expect(flagResult).toBe(activeCapabilitiesReason);
+    expect(capabilitiesReads).toBe(1);
+    expect(flagReads).toEqual({ incremental: 1, fixedNodes: 0, selfLoops: 0 });
+    expect(computeCalls).toBe(0);
+
+    // 8. Abort inside direct engine.compute getter skips invoking compute and preserves exact abort reason.
+    computeGetterReads = 0;
+    activeController = new AbortController();
+    activeCapabilitiesReason = new Error('cancel during compute getter read');
+    capabilitiesMode = 'abort-compute-getter';
+    const computeGetterResult = await commands
+      .execute(command, { mode: 'full', fixedNodeIds: [], config: {} }, { signal: activeController.signal })
+      .catch((error: unknown) => error);
+    capabilitiesMode = 'normal';
+    expect(computeGetterResult).toBe(activeCapabilitiesReason);
+    expect(computeGetterReads).toBe(1);
+    expect(computeCalls).toBe(0);
     expect(kernel.read()).toBe(before);
   });
 });
