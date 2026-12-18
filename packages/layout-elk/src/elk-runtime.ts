@@ -111,14 +111,19 @@ export async function runElkWithWorker(
     worker = workerFactory();
     signal.throwIfAborted();
     const activeWorker = worker;
-    elk = new ElkApi({ workerFactory: () => activeWorker as unknown as Worker });
+    let rejectCancelOrError!: (reason: unknown) => void;
     const cancelOrError = new Promise<never>((_resolve, reject) => {
+      rejectCancelOrError = reject;
       onAbort = () => {
         terminate();
         reject(signal.reason);
       };
       signal.addEventListener('abort', onAbort, { once: true });
-      if (typeof activeWorker.addEventListener === 'function') {
+      if (
+        typeof activeWorker === 'object' &&
+        activeWorker !== null &&
+        typeof activeWorker.addEventListener === 'function'
+      ) {
         onWorkerError = (event: unknown) => {
           terminate();
           reject(extractWorkerError(event));
@@ -128,6 +133,18 @@ export async function runElkWithWorker(
     });
     // Prevent unhandled rejections if the other branch settles first or errors synchronously.
     cancelOrError.catch(() => {});
+    signal.throwIfAborted();
+    if (terminated) {
+      return await cancelOrError;
+    }
+    const elkWorker =
+      typeof activeWorker === 'object' && activeWorker !== null && typeof activeWorker.postMessage === 'function'
+        ? createRegisterGuardedWorker(activeWorker, (error) => {
+            terminate();
+            rejectCancelOrError(error);
+          })
+        : activeWorker;
+    elk = new ElkApi({ workerFactory: () => elkWorker as unknown as Worker });
     signal.throwIfAborted();
     if (terminated) {
       return await cancelOrError;
@@ -149,6 +166,63 @@ export async function runElkWithWorker(
     }
     terminate();
   }
+}
+
+function createRegisterGuardedWorker(
+  worker: ElkWorkerLike,
+  onRegisterFailure: (error: unknown) => void,
+): ElkWorkerLike {
+  let elkOnMessage: ((event: { readonly data: unknown }) => void) | null = null;
+  let hasRegisterId = false;
+  let registerMessageId: unknown;
+
+  return {
+    get onmessage() {
+      return elkOnMessage;
+    },
+    set onmessage(handler: ((event: { readonly data: unknown }) => void) | null) {
+      elkOnMessage = handler;
+      worker.onmessage =
+        handler === null
+          ? null
+          : (event) => {
+              const data = event?.data as { readonly id?: unknown; readonly error?: unknown } | null | undefined;
+              if (hasRegisterId && typeof data === 'object' && data !== null && data.id === registerMessageId) {
+                hasRegisterId = false;
+                if (data.error) {
+                  onRegisterFailure(data.error);
+                  // Settle elkjs's unguarded constructor register promise (which uses .catch(console.err)).
+                  handler({ data: { id: registerMessageId, data: {} } });
+                  return;
+                }
+              }
+              handler(event);
+            };
+    },
+    postMessage(message: unknown) {
+      const msg =
+        typeof message === 'object' && message !== null
+          ? (message as { readonly cmd?: unknown; readonly id?: unknown })
+          : undefined;
+      if (msg?.cmd === 'register') {
+        registerMessageId = msg.id;
+        hasRegisterId = true;
+        try {
+          worker.postMessage(message);
+        } catch (error) {
+          hasRegisterId = false;
+          onRegisterFailure(error);
+          // Resolve elkjs's unguarded constructor register promise so it never leaks an unhandledRejection.
+          elkOnMessage?.({ data: { id: msg.id, data: {} } });
+        }
+        return;
+      }
+      worker.postMessage(message);
+    },
+    terminate() {
+      worker.terminate();
+    },
+  };
 }
 
 function extractWorkerError(event: unknown): unknown {
