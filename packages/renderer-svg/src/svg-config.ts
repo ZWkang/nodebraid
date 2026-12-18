@@ -7,6 +7,12 @@ import type {
 } from './contracts';
 import { SvgRendererError } from './svg-renderer-error';
 
+const DEFAULT_VIEWPORT_CULLING_OVERSCAN = 120;
+
+/** @internal */
+export type NormalizedViewportCullingConfig =
+  Readonly<{ readonly enabled: false }> | Readonly<{ readonly enabled: true; readonly overscan: number }>;
+
 /** @internal */
 export interface NormalizedInputPolicies {
   readonly pointer: Required<SvgDomEventPolicy>;
@@ -21,6 +27,7 @@ interface ValidatedSvgConfig {
   readonly connectionAnchorHitTolerance: number;
   readonly createNodeContent: SvgNodeContentFactory | undefined;
   readonly edges: SvgEdgeConfig | undefined;
+  readonly viewportCulling: NormalizedViewportCullingConfig;
 }
 
 /** @internal */
@@ -30,7 +37,15 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
   }
   assertKnownConfigKeys(
     config,
-    ['target', 'edgeHitTolerance', 'connectionAnchorHitTolerance', 'input', 'createNodeContent', 'edges'],
+    [
+      'target',
+      'edgeHitTolerance',
+      'connectionAnchorHitTolerance',
+      'input',
+      'createNodeContent',
+      'edges',
+      'viewportCulling',
+    ],
     '',
   );
   const target = (config as Readonly<{ target?: unknown }>).target;
@@ -86,13 +101,40 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
     }
     edges = Object.freeze({ resolve: resolve as SvgEdgeConfig['resolve'], previewPath });
   }
+  const viewportCulling = normalizeViewportCulling(config.viewportCulling);
   return {
     target: target as SVGSVGElement,
     edgeHitTolerance: edgeHitTolerance ?? 4,
     connectionAnchorHitTolerance: connectionAnchorHitTolerance ?? 8,
     createNodeContent,
     edges,
+    viewportCulling,
   };
+}
+
+function normalizeViewportCulling(value: unknown): NormalizedViewportCullingConfig {
+  if (value === undefined) return Object.freeze({ enabled: false });
+  if (!isRecord(value) || Array.isArray(value)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'viewportCulling must be an object.', {
+      field: 'viewportCulling',
+    });
+  }
+  assertKnownConfigKeys(value, ['enabled', 'overscan'], 'viewportCulling');
+  const enabled = value.enabled;
+  if (typeof enabled !== 'boolean') {
+    throw new SvgRendererError('INVALID_CONFIG', 'viewportCulling.enabled must be a boolean.', {
+      field: 'viewportCulling.enabled',
+    });
+  }
+  const overscan = value.overscan;
+  if (overscan !== undefined && (typeof overscan !== 'number' || !Number.isFinite(overscan) || overscan < 0)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'viewportCulling.overscan must be a finite non-negative number.', {
+      field: 'viewportCulling.overscan',
+    });
+  }
+  if (!enabled) return Object.freeze({ enabled: false });
+  const normalizedOverscan = overscan === undefined ? DEFAULT_VIEWPORT_CULLING_OVERSCAN : overscan === 0 ? 0 : overscan;
+  return Object.freeze({ enabled: true, overscan: normalizedOverscan });
 }
 
 /** @internal */

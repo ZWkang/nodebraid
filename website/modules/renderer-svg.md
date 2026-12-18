@@ -53,6 +53,7 @@ import {
   type SvgDomEventPolicy,
   type SvgInputPolicies,
   type SvgRendererConfig,
+  type SvgViewportCullingConfig,
   type SvgNodeContentContext,
   type SvgNodeContentFactory,
   type SvgEdgePath,
@@ -80,7 +81,7 @@ try {
 }
 ```
 
-Factory config 是不可变的 Provider-specific 值：`target` 必填；`edgeHitTolerance` 与 `connectionAnchorHitTolerance` 是非负 CSS pixel；`input` 分别控制 Pointer、Wheel、Keyboard 与 Context Menu policy。
+Factory config 是不可变的 Provider-specific 值：`target` 必填；`edgeHitTolerance` 与 `connectionAnchorHitTolerance` 是非负 CSS pixel；`input` 分别控制 Pointer、Wheel、Keyboard 与 Context Menu policy；可选 `viewportCulling` 控制是否开启视口裁剪与 CSS pixel 外扩余量（默认 `120`）。
 
 ## DOM 与样式 seam
 
@@ -127,14 +128,14 @@ Provider 写入 geometry、稳定 class 与 `data-nodebraid-*` 属性，但不�
 
 一个可用 Target 同时只允许一份 SVG Renderer Instance。Factory 会同步校验 config、Target 类型、连接状态、尺寸、坐标变换与占用状态；Target 从创建开始到异步 cleanup 完成前都保持 reservation，避免两个实例交错拥有同一 projection。
 
-| Code                        | 适用失败                                             |
-| --------------------------- | ---------------------------------------------------- |
-| `INVALID_CONFIG`            | 未知 config key、无效 tolerance 或 input policy      |
-| `INVALID_NODE_CONTENT`      | 非法、已挂载或重复拥有的 SVG 内容                    |
-| `INVALID_EDGE_PRESENTATION` | 应用返回非法路径或非文本标签                         |
-| `INVALID_TARGET`            | `target` 不是有效 `SVGSVGElement`                    |
-| `TARGET_OCCUPIED`           | Target 已被另一份活跃或仍在 cleanup 的 Instance 占用 |
-| `TARGET_UNAVAILABLE`        | Target 未连接、无可用尺寸或 screen-to-SVG 变换不可逆 |
+| Code                        | 适用失败                                                                |
+| --------------------------- | ----------------------------------------------------------------------- |
+| `INVALID_CONFIG`            | 未知 config key、无效 tolerance、input policy 或 `viewportCulling` 配置 |
+| `INVALID_NODE_CONTENT`      | 非法、已挂载或重复拥有的 SVG 内容                                       |
+| `INVALID_EDGE_PRESENTATION` | 应用返回非法路径或非文本标签                                            |
+| `INVALID_TARGET`            | `target` 不是有效 `SVGSVGElement`                                       |
+| `TARGET_OCCUPIED`           | Target 已被另一份活跃或仍在 cleanup 的 Instance 占用                    |
+| `TARGET_UNAVAILABLE`        | Target 未连接、无可用尺寸或 screen-to-SVG 变换不可逆                    |
 
 Document revision、Session、Input subscriber、Pointer 与 disposed-state 失败继续使用 `@nodebraid/renderer-api` 的 `RendererError`。Provider 不吞掉异常；结构验证发生在投影变更之前，无法安全回滚时会显式要求下一次 `reset` 重建 Baseline。
 
@@ -149,7 +150,7 @@ Document revision、Session、Input subscriber、Pointer 与 disposed-state 失�
 
 ## 验证依据
 
-类型测试锁定具名同步 Factory、Config 与错误入口；Bun 测试覆盖 config 和值语义；真实 Chromium 测试覆盖 SVG/Interaction projection、实时 Projection Snapshot 与 Overlay Geometry、DOM identity、连续 Commit、索引化增量更新与 2,000 节点 / 4,000 边大图拖拽/命中、Session、Hit Test、screen-to-SVG 坐标转换、ResizeObserver、原生输入 policy、Pointer Capture、lost capture、Focus、Runtime Plugin 组合、Target reservation、回滚与释放。声明产物检查同时保证公共入口不泄漏内部实现。
+类型测试锁定具名同步 Factory、Config 与错误入口；Bun 测试覆盖 config、视口裁剪包围盒和值语义；真实 Chromium 测试覆盖 SVG/Interaction projection、实时 Projection Snapshot 与 Overlay Geometry、DOM identity、连续 Commit、索引化增量更新与 2,000 节点 / 4,000 边大图拖拽/命中、可选 `viewportCulling`（平移/缩放/Resize 收敛、两端离屏跨视口边、惰性 `createNodeContent`、离屏预检与原子回滚）、Session、Hit Test、screen-to-SVG 坐标转换、ResizeObserver、原生输入 policy、Pointer Capture、lost capture、Focus、Runtime Plugin 组合、Target reservation、回滚与释放。声明产物检查同时保证公共入口不泄漏内部实现。
 
 ## 可读连线
 
@@ -189,3 +190,24 @@ Document 更新时捕获并验证应用结果；Session、Viewport、拖动与�
 所有候选内容先构造再修改 live DOM，子树替换也参与回滚。非法输出和原始构造失败显式暴露。Renderer 原子性不能撤销 Runtime 已收到的 Kernel Commit；应用的数据校验应发生在提交前。
 
 独立注册、释放 Port Contribution 或调用 `portService.invalidate()` 时，Runtime 会在同一 Document revision 发送 reset，该路径同样重建全部内容。普通增量中的 Port 几何变化与这种 Port-only reset 不同；现有 Renderer 协议保持不变。
+
+## 可选视口裁剪
+
+大规模流程图可在 `SvgRendererConfig` 中显式启用 `viewportCulling`（`SvgViewportCullingConfig`）：
+
+```ts
+const renderer = createSvgRenderer({
+  target,
+  viewportCulling: {
+    enabled: true,
+    overscan: 120, // 可选，Target 局部逻辑 CSS 像素，默认 120（非负有限数）
+  },
+});
+```
+
+省略或 `enabled: false` 时 100% 保留默认全量 SVG DOM 挂载、DOM 身份稳定与整图 SVG 导出行为。开启 `enabled: true` 后：
+
+- 仅挂载包围盒与有效裁剪世界矩形（可视世界矩形向四边外扩 `overscan / zoom`）相交的 Node、Edge（包含两端均离屏但路径穿越视口的 Edge）、可见 Node 的 Port / Connection Anchor 以及落入裁剪矩形内的已选 Edge 端点手柄，并保持各层规范 ID 升序；
+- 离屏 Node 的 `createNodeContent` 延迟到进入裁剪区域时惰性构造，离开后卸载释放；缺失 Node `size`、不可解析 Port、`edges.resolve` 失败或非有限几何仍于 Document / Interaction 预检阶段确定性失败；
+- 平移/缩放、实时 `viewport-pan` / `node-drag` 预览、Commit 与 `ResizeObserver` 尺寸变化中的可见挂载与卸载均通过内部 DOM 变更日志原子应用与回滚；
+- `hitTest()`、`getProjectionSnapshot()`（`visibleWorldRect` 不含 `overscan`）与 `resolveOverlayGeometry()` 继续基于完整已接受图与空间索引工作，语义与未裁剪模式一致。

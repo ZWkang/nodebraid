@@ -136,6 +136,17 @@ try {
     'extreme-finite-coordinates-and-viewport-hit-test',
   ]);
   console.info('SVG large graph indexing: 2,000-node / 4,000-edge commit, drag and Hit Test passed.');
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgViewportCullingCases()', [
+    'config-validation-and-default-parity',
+    'pan-zoom-resize-convergence-and-identity',
+    'cross-viewport-edges-and-endpoint-handles',
+    'lazy-custom-node-content-and-offscreen-preflight',
+    'live-interactions-drag-pan-connection-reconnection-and-runtime',
+    'atomic-dom-mutation-journal-rollback',
+  ]);
+  console.info(
+    'SVG viewport culling: config validation, pan/zoom/resize convergence, cross-viewport edges, lazy content, live interactions and atomic rollback passed.',
+  );
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgTransientOverlayCases()', [
     'render-update-and-clear',
     'non-hittable',

@@ -2,6 +2,7 @@ export type {
   SvgDomEventPolicy,
   SvgInputPolicies,
   SvgRendererConfig,
+  SvgViewportCullingConfig,
   SvgNodeContentContext,
   SvgNodeContentFactory,
   SvgEdgePath,

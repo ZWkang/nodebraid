@@ -13,6 +13,11 @@ export interface SvgInputPolicies {
   readonly contextMenu?: SvgDomEventPolicy;
 }
 
+export interface SvgViewportCullingConfig {
+  readonly enabled: boolean;
+  readonly overscan?: number;
+}
+
 export interface SvgRendererConfig {
   readonly target: SVGSVGElement;
   readonly edgeHitTolerance?: number;
@@ -20,6 +25,7 @@ export interface SvgRendererConfig {
   readonly input?: SvgInputPolicies;
   readonly createNodeContent?: SvgNodeContentFactory;
   readonly edges?: SvgEdgeConfig;
+  readonly viewportCulling?: SvgViewportCullingConfig;
 }
 
 export type SvgEdgePath = EdgeRoutingStrategy;

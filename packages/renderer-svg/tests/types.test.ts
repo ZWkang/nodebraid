@@ -8,6 +8,7 @@ import {
   SvgRendererError,
   type SvgRendererConfig,
   type SvgRendererErrorCode,
+  type SvgViewportCullingConfig,
   type SvgNodeContentContext,
   type SvgNodeContentFactory,
   type SvgEdgeConfig,
@@ -110,4 +111,26 @@ test('publishes synchronous Edge presentation with an explicit independent previ
   };
   void verifyTypes;
   expect('SvgEdgePresentation' in rendererSvgExports).toBeFalse();
+});
+
+test('publishes optional readonly viewportCulling configuration on SvgRendererConfig', () => {
+  const verifyTypes = (target: SVGSVGElement, culling: SvgViewportCullingConfig) => {
+    createSvgRenderer({ target, viewportCulling: { enabled: false } });
+    createSvgRenderer({ target, viewportCulling: { enabled: true } });
+    createSvgRenderer({ target, viewportCulling: { enabled: true, overscan: 160 } });
+    createSvgRenderer({ target, viewportCulling: culling });
+    // @ts-expect-error viewportCulling.enabled is required.
+    const missingEnabled: SvgViewportCullingConfig = { overscan: 120 };
+    // @ts-expect-error viewportCulling.enabled must be boolean.
+    const invalidEnabled: SvgViewportCullingConfig = { enabled: 'true' };
+    // @ts-expect-error viewportCulling.overscan must be numeric.
+    const invalidOverscan: SvgViewportCullingConfig = { enabled: true, overscan: '120px' };
+    // @ts-expect-error viewportCulling fields are readonly.
+    culling.enabled = false;
+    // @ts-expect-error viewportCulling fields are readonly.
+    culling.overscan = 0;
+    return [missingEnabled, invalidEnabled, invalidOverscan];
+  };
+  void verifyTypes;
+  expect('SvgViewportCullingConfig' in rendererSvgExports).toBeFalse();
 });
