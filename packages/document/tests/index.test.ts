@@ -44,7 +44,7 @@ test('round-trips a complete Document and opaque application data without persis
   const text = serializeCanvasDocument(original.snapshot, codec);
   const envelope = JSON.parse(text);
   expect(Object.keys(envelope).sort()).toEqual(['dataFormat', 'edges', 'nodes', 'type', 'version']);
-  expect(envelope).toMatchObject({ type: 'nodebraid/document', version: 1, dataFormat: 'test/bigint-map-v1' });
+  expect(envelope).toMatchObject({ type: 'nodebraid/document', version: 2, dataFormat: 'test/bigint-map-v1' });
   expect(envelope.nodes.map((node: { id: string }) => node.id)).toEqual(['a-child', 'z-parent']);
   expect(envelope.nodes.map((node: { data: string }) => node.data)).toEqual(['456', '123']);
   const restored = deserializeCanvasDocument(text, codec);
@@ -105,7 +105,22 @@ test('supports an empty Document and uses no codec calls when there are no entit
 
 test.each([
   ['wrong envelope type', { ...file(), type: 'nodebraid.canvas-fragment' }, 'INVALID_DOCUMENT'],
-  ['unknown version', { ...file(), version: 2 }, 'UNSUPPORTED_VERSION'],
+  ['unknown version', { ...file(), version: 3 }, 'UNSUPPORTED_VERSION'],
+  [
+    'waypoints on v1 document',
+    { ...file(), edges: [{ ...file().edges[0], waypoints: [{ x: 1, y: 2 }] }] },
+    'INVALID_DOCUMENT',
+  ],
+  [
+    'non-array waypoints on v2 document',
+    { ...file(), version: 2, edges: [{ ...file().edges[0], waypoints: {} }] },
+    'INVALID_DOCUMENT',
+  ],
+  [
+    'malformed waypoint on v2 document',
+    { ...file(), version: 2, edges: [{ ...file().edges[0], waypoints: [{ x: '1', y: 2 }] }] },
+    'INVALID_DOCUMENT',
+  ],
   ['wrong data format', { ...file(), dataFormat: 'another-application' }, 'DATA_FORMAT_MISMATCH'],
   ['non-object envelope', null, 'INVALID_DOCUMENT'],
   ['unknown envelope field', { ...file(), revision: 10 }, 'INVALID_DOCUMENT'],
@@ -171,6 +186,73 @@ test('rejects malformed JSON with structured CanvasDocumentError and rejects non
   expect((caught as Error).cause).toBeInstanceOf(SyntaxError);
   const text = JSON.stringify(file()).replace('"x":3', '"x":1e309');
   expect(() => deserializeCanvasDocument(text, textCodec)).toThrow(expect.objectContaining({ code: 'INVALID_GRAPH' }));
+  const v2NonFiniteWaypoint = JSON.stringify({
+    ...file(),
+    version: 2,
+    edges: [{ ...file().edges[0], waypoints: [{ x: 10, y: 20 }] }],
+  }).replace('"y":20', '"y":1e309');
+  expect(() => deserializeCanvasDocument(v2NonFiniteWaypoint, textCodec)).toThrow(
+    expect.objectContaining({ domain: 'kernel', code: 'INVALID_GRAPH' }),
+  );
+});
+
+test('round-trips v2 edge waypoints and remains backward-compatible with v1 documents', () => {
+  const v1Decoded = deserializeCanvasDocument(JSON.stringify(file()), textCodec);
+  expect(v1Decoded.edges[0]?.waypoints).toBeUndefined();
+
+  const kernel = createCanvasKernel();
+  kernel.transact(({ nodes, edges }) => {
+    nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: 'a' });
+    nodes.add({ id: nodeId('n2'), type: 'task', position: { x: 200, y: 0 }, data: 'b' });
+    edges.add({
+      id: edgeId('e1'),
+      type: 'flow',
+      source: { nodeId: nodeId('n1') },
+      target: { nodeId: nodeId('n2') },
+      waypoints: [
+        { x: 50, y: -40 },
+        { x: 150, y: 40 },
+      ],
+      data: 'routed',
+    });
+    edges.add({
+      id: edgeId('e2'),
+      type: 'flow',
+      source: { nodeId: nodeId('n1') },
+      target: { nodeId: nodeId('n2') },
+      waypoints: [],
+      data: 'empty-wp',
+    });
+  });
+
+  const serialized = serializeCanvasDocument(kernel.read().snapshot, textCodec);
+  const envelope = JSON.parse(serialized);
+  expect(envelope.version).toBe(2);
+  expect(envelope.edges[0].waypoints).toEqual([
+    { x: 50, y: -40 },
+    { x: 150, y: 40 },
+  ]);
+  expect('waypoints' in envelope.edges[1]).toBeFalse();
+
+  const restored = deserializeCanvasDocument(serialized, textCodec);
+  expect(restored.edges[0]!.waypoints).toEqual([
+    { x: 50, y: -40 },
+    { x: 150, y: 40 },
+  ]);
+  expect(Object.isFrozen(restored.edges[0]!.waypoints)).toBeTrue();
+  expect(Object.isFrozen(restored.edges[0]!.waypoints![0])).toBeTrue();
+  expect(restored.edges[1]!.waypoints).toBeUndefined();
+
+  // v2 empty waypoints array normalizes to omitted on deserialization
+  const v2EmptyWp = deserializeCanvasDocument(
+    JSON.stringify({
+      ...file(),
+      version: 2,
+      edges: [{ ...file().edges[0], waypoints: [] }],
+    }),
+    textCodec,
+  );
+  expect(v2EmptyWp.edges[0]!.waypoints).toBeUndefined();
 });
 
 test('preserves original application codec exceptions and rejects non-text encoding', () => {

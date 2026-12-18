@@ -586,6 +586,51 @@ async function documentUpdateSinglePass(): Promise<void> {
       'sparse reset snapshot.nodes',
     );
 
+    // 1b. Sparse or exotic-length edge.waypoints arrays must reject cleanly.
+    const sparseWaypoints: Array<{ readonly x: number; readonly y: number }> = [{ x: 140, y: 60 }];
+    delete sparseWaypoints[0];
+    const baseEdge = baseView.snapshot.edges[0]!;
+    expectRendererError(
+      () =>
+        renderer.updateDocument({
+          type: 'reset',
+          view: {
+            query: baseView.query,
+            snapshot: {
+              revision: baseView.snapshot.revision,
+              nodes: baseView.snapshot.nodes,
+              edges: [{ ...baseEdge, waypoints: sparseWaypoints }],
+            },
+          },
+        }),
+      'INVALID_DOCUMENT_UPDATE',
+      { issue: 'INVALID_DOCUMENT_SNAPSHOT', field: 'edges', reason: 'INVALID_ENTITY' },
+      'sparse reset edge.waypoints',
+    );
+    const negativeLengthWaypoints = new Proxy([] as Array<{ readonly x: number; readonly y: number }>, {
+      get(proxyTarget, prop, receiver) {
+        if (prop === 'length') return -1;
+        return Reflect.get(proxyTarget, prop, receiver);
+      },
+    });
+    expectRendererError(
+      () =>
+        renderer.updateDocument({
+          type: 'reset',
+          view: {
+            query: baseView.query,
+            snapshot: {
+              revision: baseView.snapshot.revision,
+              nodes: baseView.snapshot.nodes,
+              edges: [{ ...baseEdge, waypoints: negativeLengthWaypoints }],
+            },
+          },
+        }),
+      'INVALID_DOCUMENT_UPDATE',
+      { issue: 'INVALID_DOCUMENT_SNAPSHOT', field: 'edges', reason: 'INVALID_ENTITY' },
+      'negative-length proxy reset edge.waypoints',
+    );
+
     // 2. Single-read getters & anti-.map/iterator hooks on reset.
     const opaqueData = { marker: Symbol('opaque') };
     const reads = {

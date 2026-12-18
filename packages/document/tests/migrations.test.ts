@@ -42,7 +42,7 @@ function validV1Document(overrides: Record<string, unknown> = {}) {
 }
 
 describe('@nodebraid/document codec context and migrations', () => {
-  test('passes frozen entity context to codec.encode and codec.decode while preserving v1 wire format', () => {
+  test('passes frozen entity context to codec.encode and codec.decode while preserving v2 wire format and waypoints', () => {
     const encodeContexts: CanvasDocumentCodecContext[] = [];
     const decodeContexts: CanvasDocumentCodecContext[] = [];
     const contextCodec: CanvasDocumentDataCodec = {
@@ -72,13 +72,15 @@ describe('@nodebraid/document codec context and migrations', () => {
         type: 'flow',
         source: { nodeId: nodeId('a-node') },
         target: { nodeId: nodeId('z-node') },
+        waypoints: [{ x: 12, y: 34 }],
         data: 'E',
       });
     });
 
     const text = serializeCanvasDocument(kernel.read().snapshot, contextCodec);
     const parsed = JSON.parse(text);
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(2);
+    expect(parsed.edges[0].waypoints).toEqual([{ x: 12, y: 34 }]);
     expect(encodeContexts).toEqual([
       { entity: 'node', id: nodeId('a-node'), type: 'task' },
       { entity: 'node', id: nodeId('z-node'), type: 'group' },
@@ -90,6 +92,7 @@ describe('@nodebraid/document codec context and migrations', () => {
     expect(decoded.nodes[0]!.data).toEqual({ entity: 'node', id: nodeId('a-node'), value: 'A' });
     expect(decoded.nodes[1]!.data).toEqual({ entity: 'node', id: nodeId('z-node'), value: 'Z' });
     expect(decoded.edges[0]!.data).toEqual({ entity: 'edge', id: edgeId('edge-1'), value: 'E' });
+    expect(decoded.edges[0]!.waypoints).toEqual([{ x: 12, y: 34 }]);
   });
 
   test('chains ascending multi-hop migrations from legacy envelopes to version 1 before strict validation and decoding', () => {
@@ -156,6 +159,77 @@ describe('@nodebraid/document codec context and migrations', () => {
       }).nodes,
     ).toHaveLength(1);
     expect(called).toBe(false);
+  });
+
+  test('chains migrations up to version 2 with waypoints, supports opt-in v1->v2, and skips migrations on v2', () => {
+    const steps: number[] = [];
+    const migratedToV2 = deserializeCanvasDocument(JSON.stringify({ ...validV1Document(), version: 0 }), baseCodec, {
+      migrations: {
+        0(envelope) {
+          steps.push(0);
+          return { ...envelope, version: 1 };
+        },
+        1(envelope) {
+          steps.push(1);
+          const edges = (envelope.edges as Record<string, unknown>[]).map((edge) => ({
+            ...edge,
+            waypoints: [{ x: 40, y: 80 }],
+          }));
+          return { ...envelope, version: 2, edges };
+        },
+      },
+    });
+    expect(steps).toEqual([0, 1]);
+    expect(migratedToV2.edges[0]?.waypoints).toEqual([{ x: 40, y: 80 }]);
+
+    // Opt-in 1 -> 2 migration runs when migrations[1] is supplied.
+    let ran1To2 = false;
+    const upgradedV1 = deserializeCanvasDocument(JSON.stringify(validV1Document()), baseCodec, {
+      migrations: {
+        1(envelope) {
+          ran1To2 = true;
+          const edges = (envelope.edges as Record<string, unknown>[]).map((edge) => ({
+            ...edge,
+            waypoints: [{ x: 15, y: 25 }],
+          }));
+          return { ...envelope, version: 2, edges };
+        },
+      },
+    });
+    expect(ran1To2).toBe(true);
+    expect(upgradedV1.edges[0]?.waypoints).toEqual([{ x: 15, y: 25 }]);
+
+    // Native v2 documents bypass all migration handlers (including migrations[1] and migrations[2]).
+    let calledOnV2 = false;
+    const v2 = deserializeCanvasDocument(JSON.stringify({ ...validV1Document(), version: 2 }), baseCodec, {
+      migrations: {
+        1(doc) {
+          calledOnV2 = true;
+          return { ...doc, version: 2 };
+        },
+        2(doc) {
+          calledOnV2 = true;
+          return { ...doc, version: 3 };
+        },
+      },
+    });
+    expect(calledOnV2).toBe(false);
+    expect(v2.nodes).toHaveLength(1);
+
+    // Stopping at v1 still enforces v1 schema (rejects waypoints in v1 envelope).
+    expect(() =>
+      deserializeCanvasDocument(JSON.stringify({ ...validV1Document(), version: 0 }), baseCodec, {
+        migrations: {
+          0(envelope) {
+            const edges = (envelope.edges as Record<string, unknown>[]).map((edge) => ({
+              ...edge,
+              waypoints: [{ x: 1, y: 2 }],
+            }));
+            return { ...envelope, version: 1, edges };
+          },
+        },
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'document', code: 'INVALID_DOCUMENT' }));
   });
 
   test('rejects missing migration steps with UNSUPPORTED_VERSION before calling codec.decode', () => {
@@ -229,10 +303,10 @@ describe('@nodebraid/document codec context and migrations', () => {
     );
     expect(cycleSteps).toEqual([-2, -1]);
 
-    // Overshooting current supported version (0 -> 2)
+    // Overshooting current supported version (0 -> 3)
     expect(() =>
       deserializeCanvasDocument(JSON.stringify({ ...validV1Document(), version: 0 }), baseCodec, {
-        migrations: { 0: (doc) => ({ ...doc, version: 2 }) },
+        migrations: { 0: (doc) => ({ ...doc, version: 3 }) },
       }),
     ).toThrow(
       expect.objectContaining({
@@ -242,14 +316,14 @@ describe('@nodebraid/document codec context and migrations', () => {
       }),
     );
 
-    // Ascending handler starting above supported version (2 -> 3) is rejected immediately without running step 3
-    let ranStep3 = false;
+    // Ascending handler starting above supported version (3 -> 4) is rejected immediately without running step 4
+    let ranStep4 = false;
     expect(() =>
-      deserializeCanvasDocument(JSON.stringify({ ...validV1Document(), version: 2 }), baseCodec, {
+      deserializeCanvasDocument(JSON.stringify({ ...validV1Document(), version: 3 }), baseCodec, {
         migrations: {
-          2: (doc) => ({ ...doc, version: 3 }),
-          3: (doc) => {
-            ranStep3 = true;
+          3: (doc) => ({ ...doc, version: 4 }),
+          4: (doc) => {
+            ranStep4 = true;
             return { ...doc, version: 2 };
           },
         },
@@ -261,7 +335,7 @@ describe('@nodebraid/document codec context and migrations', () => {
         message: expect.stringMatching(/exceeds supported version/i),
       }),
     );
-    expect(ranStep3).toBe(false);
+    expect(ranStep4).toBe(false);
 
     // Unreadable migration envelopes (throwing ownKeys or revoked Proxy) wrap the cause in INVALID_MIGRATION
     const ownKeysFailure = new Error('ownKeys failed');

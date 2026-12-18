@@ -1,46 +1,51 @@
-import { useEffect, useId, useState, type MouseEvent } from 'react';
+import { useId, useMemo, useSyncExternalStore, type MouseEvent } from 'react';
 
-import { useKernelView, useSessionSnapshot } from '@nodebraid/adapter-react';
-import type { Size } from '@nodebraid/core';
+import { useKernelView, useRendererProjection, useSessionSnapshot } from '@nodebraid/adapter-react';
 
 import type { ExampleRuntime } from '@/example-runtime/create-example-runtime';
-import {
-  centerViewportOnWorldPoint,
-  computeMinimapLayout,
-  defaultMinimapSize,
-  resolveTargetSize,
-} from '@/example-runtime/minimap';
+import { centerViewportOnWorldPoint, computeMinimapLayout, defaultMinimapSize } from '@/example-runtime/minimap';
 
 export interface CanvasMinimapProps {
   readonly runtime: ExampleRuntime;
-  readonly target: SVGSVGElement;
   readonly lang: 'en' | 'zh';
 }
 
 const minRenderedNodeSize = 2;
 
-export function CanvasMinimap({ runtime, target, lang }: CanvasMinimapProps) {
+export function CanvasMinimap({ runtime, lang }: CanvasMinimapProps) {
   const titleId = useId();
   const view = useKernelView(runtime.kernel);
   const session = useSessionSnapshot(runtime.session);
-  const [targetSize, setTargetSize] = useState<Size>(() => measureTargetSize(target));
-
-  useEffect(() => {
-    const update = () => {
-      const next = measureTargetSize(target);
-      setTargetSize((current) => (current.width === next.width && current.height === next.height ? current : next));
+  const projection = useRendererProjection(runtime.renderer);
+  const interactiveStore = useMemo(() => {
+    let tick = 0;
+    return {
+      subscribe(listener: () => void) {
+        return runtime.renderer.subscribeProjection(() => {
+          if (runtime.renderer.getProjectionSnapshot().interactive) {
+            tick += 1;
+            listener();
+          }
+        });
+      },
+      getSnapshot() {
+        return tick;
+      },
     };
-    update();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(update);
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [target]);
+  }, [runtime.renderer]);
+  useSyncExternalStore(interactiveStore.subscribe, interactiveStore.getSnapshot);
+
+  const effectiveNodes = projection.interactive
+    ? view.snapshot.nodes.map((node) => {
+        const geometry = runtime.renderer.resolveOverlayGeometry({ type: 'node', nodeId: node.id });
+        return geometry ? { ...node, position: { x: geometry.worldRect.x, y: geometry.worldRect.y } } : node;
+      })
+    : view.snapshot.nodes;
 
   const layout = computeMinimapLayout(
-    view.snapshot.nodes,
-    session.viewport,
-    targetSize,
+    effectiveNodes,
+    projection.viewport,
+    projection.targetSize,
     defaultMinimapSize,
     session.selection.nodeIds,
   );
@@ -54,8 +59,8 @@ export function CanvasMinimap({ runtime, target, lang }: CanvasMinimapProps) {
       y: ((event.clientY - bounds.top) / bounds.height) * defaultMinimapSize.height,
     };
     const worldPoint = layout.worldPointFromMinimapPoint(minimapPoint);
-    const currentViewport = runtime.session.getSnapshot().viewport;
-    runtime.session.setViewport(centerViewportOnWorldPoint(worldPoint, currentViewport, measureTargetSize(target)));
+    const { viewport, targetSize } = runtime.renderer.getProjectionSnapshot();
+    runtime.session.setViewport(centerViewportOnWorldPoint(worldPoint, viewport, targetSize));
   };
 
   return (
@@ -121,11 +126,6 @@ export function CanvasMinimap({ runtime, target, lang }: CanvasMinimapProps) {
       </svg>
     </section>
   );
-}
-
-function measureTargetSize(target: SVGSVGElement): Size {
-  const bounds = target.getBoundingClientRect();
-  return resolveTargetSize({ width: bounds.width, height: bounds.height });
 }
 
 const translations = {

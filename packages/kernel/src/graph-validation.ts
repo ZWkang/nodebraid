@@ -68,7 +68,7 @@ export function validateGraph(
 
   for (const id of touchedEdgeIds) {
     const edge = draftEdges.get(id);
-    if (edge !== undefined) validateEdgeEndpoints(edge, draftNodes, issues);
+    if (edge !== undefined) validateEdge(edge, draftNodes, issues);
   }
   if (affectedUntouchedEdges !== null) {
     for (const edge of affectedUntouchedEdges) {
@@ -125,6 +125,16 @@ export function describeGraphIssues(issues: readonly GraphIssue[]): readonly Dia
               ? { value: issue.value }
               : { receivedNumber: describeNonFiniteNumber(issue.value) }),
         };
+      case 'INVALID_WAYPOINT':
+        return {
+          code: issue.code,
+          edgeId: issue.edgeId,
+          index: issue.index,
+          coordinate: issue.coordinate,
+          ...(typeof issue.value === 'number'
+            ? { receivedNumber: describeNonFiniteNumber(issue.value) }
+            : { receivedType: describeValueType(issue.value) }),
+        };
     }
   });
 }
@@ -146,6 +156,21 @@ function validateNode(node: CanvasNode, nodes: ReadonlyMap<NodeId, CanvasNode>, 
   }
   if (node.parentId !== undefined && !nodes.has(node.parentId)) {
     issues.push(Object.freeze({ code: 'MISSING_PARENT', nodeId: node.id, parentId: node.parentId }));
+  }
+}
+
+function validateEdge(edge: CanvasEdge, nodes: ReadonlyMap<NodeId, CanvasNode>, issues: GraphIssue[]): void {
+  validateEdgeEndpoints(edge, nodes, issues);
+  if (edge.waypoints !== undefined) {
+    for (let index = 0; index < edge.waypoints.length; index += 1) {
+      const waypoint = edge.waypoints[index]!;
+      for (const coordinate of ['x', 'y'] as const) {
+        const value = waypoint[coordinate];
+        if (!Number.isFinite(value)) {
+          issues.push(Object.freeze({ code: 'INVALID_WAYPOINT', edgeId: edge.id, index, coordinate, value }));
+        }
+      }
+    }
   }
 }
 
@@ -208,6 +233,13 @@ function compareGraphIssues(left: GraphIssue, right: GraphIssue): number {
         compareIds(left.nodeId, right.nodeId) ||
         sizeDimensionOrder[left.dimension] - sizeDimensionOrder[right.dimension]
       );
+    case 'INVALID_WAYPOINT':
+      if (right.code !== left.code) return 0;
+      return (
+        compareIds(left.edgeId, right.edgeId) ||
+        left.index - right.index ||
+        compareIds(left.coordinate, right.coordinate)
+      );
   }
 }
 
@@ -217,6 +249,7 @@ const graphIssueOrder: Readonly<Record<GraphIssue['code'], number>> = Object.fre
   PARENT_CYCLE: 2,
   INVALID_POSITION: 3,
   INVALID_SIZE: 4,
+  INVALID_WAYPOINT: 5,
 });
 
 const sizeDimensionOrder = Object.freeze({ width: 0, height: 1 });

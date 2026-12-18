@@ -32,8 +32,21 @@ export interface InvalidSizeIssue {
   readonly value: number;
 }
 
+export interface InvalidWaypointIssue {
+  readonly code: 'INVALID_WAYPOINT';
+  readonly edgeId: EdgeId;
+  readonly index: number;
+  readonly coordinate: 'x' | 'y';
+  readonly value: number;
+}
+
 export type GraphIssue =
-  InvalidPositionIssue | MissingEdgeEndpointIssue | MissingParentIssue | ParentCycleIssue | InvalidSizeIssue;
+  | InvalidPositionIssue
+  | MissingEdgeEndpointIssue
+  | MissingParentIssue
+  | ParentCycleIssue
+  | InvalidSizeIssue
+  | InvalidWaypointIssue;
 
 export interface Point {
   readonly x: number;
@@ -66,6 +79,8 @@ export interface CanvasEdge {
   readonly type: string;
   readonly source: EdgeEndpoint;
   readonly target: EdgeEndpoint;
+  /** Optional intermediate route points in absolute world coordinates. Empty arrays normalize to omitted. */
+  readonly waypoints?: readonly Point[];
   readonly data: unknown;
 }
 

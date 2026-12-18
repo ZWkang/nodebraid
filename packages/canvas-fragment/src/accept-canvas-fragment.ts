@@ -82,15 +82,29 @@ function acceptNode(value: unknown): CanvasNode {
 }
 
 function acceptEdge(value: unknown): CanvasEdge {
-  const record = requireRecord(value, ['id', 'type', 'source', 'target', 'data']);
+  const record = requireRecord(
+    value,
+    ['id', 'type', 'source', 'target', 'waypoints', 'data'],
+    ['id', 'type', 'source', 'target', 'data'],
+  );
   const id = requireId(read(record, 'id'), 'Edge');
   const type = read(record, 'type');
   if (typeof type !== 'string') throwInvalid('Canvas Fragment Edge type must be a string.');
+  const waypointsValue = readOptional(record, 'waypoints');
+  const waypoints =
+    waypointsValue === undefined
+      ? undefined
+      : (() => {
+          const rawWaypoints = requireArray(waypointsValue, 'Canvas Fragment Edge waypoints must be an array.');
+          const points = mapArrayValues(rawWaypoints, acceptPoint);
+          return points.length === 0 ? undefined : Object.freeze(points);
+        })();
   return Object.freeze({
     id: id as EdgeId,
     type,
     source: acceptEndpoint(read(record, 'source')),
     target: acceptEndpoint(read(record, 'target')),
+    ...(waypoints === undefined ? {} : { waypoints }),
     data: read(record, 'data'),
   });
 }

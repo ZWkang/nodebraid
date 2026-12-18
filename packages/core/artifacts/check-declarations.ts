@@ -12,6 +12,7 @@ const coreDist = fileURLToPath(new URL('../dist/', import.meta.url));
 const canvasFragmentDist = fileURLToPath(new URL('../../canvas-fragment/dist/', import.meta.url));
 const documentDist = fileURLToPath(new URL('../../document/dist/', import.meta.url));
 const diagnosticsDist = fileURLToPath(new URL('../../diagnostics/dist/', import.meta.url));
+const edgeRoutingDist = fileURLToPath(new URL('../../edge-routing/dist/', import.meta.url));
 const interactionApiDist = fileURLToPath(new URL('../../interaction-api/dist/', import.meta.url));
 const kernelDist = fileURLToPath(new URL('../../kernel/dist/', import.meta.url));
 const layoutApiDist = fileURLToPath(new URL('../../layout-api/dist/', import.meta.url));
@@ -40,6 +41,7 @@ const declarationFiles = await Promise.all([
   collectDeclarations(canvasFragmentDist),
   collectDeclarations(diagnosticsDist),
   collectDeclarations(documentDist),
+  collectDeclarations(edgeRoutingDist),
   collectDeclarations(interactionApiDist),
   collectDeclarations(kernelDist),
   collectDeclarations(layoutApiDist),
@@ -66,6 +68,7 @@ const declarationFiles = await Promise.all([
 
 assert.match(coreDeclaration, /export \* from '@nodebraid\/canvas-fragment';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/diagnostics';/);
+assert.match(coreDeclaration, /export \* from '@nodebraid\/edge-routing';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/interaction-api';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/kernel';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/layout-api';/);
@@ -172,6 +175,10 @@ assert.equal(typeof corePackage.fitViewport, 'function');
 assert.equal(typeof corePackage.RendererError, 'function');
 assert.equal(typeof corePackage.createRendererPlugin, 'function');
 assert.ok(corePackage.rendererService);
+assert.equal(
+  corePackage.rendererDiagnosticEvents.projectionListenerFault,
+  'nodebraid.plugin.renderer.projection-listener.fault',
+);
 assert.equal(corePackage.defineCommand('artifact.command').id, 'artifact.command');
 assert.ok(corePackage.historyGroupService);
 assert.ok(corePackage.historyPlugin);
@@ -191,3 +198,6 @@ assert.equal(corePackage.redoCommand.id, 'history.redo');
 assert.equal(typeof corePackage.createLayoutInput, 'function');
 assert.equal(typeof corePackage.defineLayoutEngine, 'function');
 assert.equal(typeof corePackage.createLayoutPlugin, 'function');
+assert.equal(typeof corePackage.routeEdge, 'function');
+assert.equal(typeof corePackage.distanceToEdgeRoute, 'function');
+assert.equal(typeof corePackage.EdgeRoutingError, 'function');

@@ -6,6 +6,7 @@ import {
   type CanvasNode,
   type CanvasSnapshot,
   type EdgeEndpoint,
+  type Point,
 } from '@nodebraid/kernel';
 
 import type {
@@ -17,7 +18,11 @@ import type {
 } from './contracts';
 import { CanvasDocumentError } from './document-error';
 
-const CURRENT_DOCUMENT_VERSION = 1;
+const CURRENT_DOCUMENT_VERSION = 2;
+
+function isSupportedDocumentVersion(version: unknown): version is 1 | 2 {
+  return version === 1 || version === 2;
+}
 
 /** Captures the complete graph before invoking the application-owned codec. */
 export function serializeCanvasDocument(snapshot: CanvasSnapshot, codec: CanvasDocumentDataCodec): string {
@@ -25,7 +30,7 @@ export function serializeCanvasDocument(snapshot: CanvasSnapshot, codec: CanvasD
   const source = requireRecord(snapshot);
   const nodes = source.nodes;
   const edges = source.edges;
-  const graph = captureGraph(nodes, edges, false);
+  const graph = captureGraph(nodes, edges, false, true);
   const encode = (data: unknown, context: CanvasDocumentCodecContext): string => {
     const text = capturedCodec.encode(data, context);
     if (typeof text !== 'string') {
@@ -68,7 +73,7 @@ export function deserializeCanvasDocument(
   if (envelope.dataFormat !== capturedCodec.format) {
     throw new CanvasDocumentError('DATA_FORMAT_MISMATCH', 'Serialized Document data format does not match the codec.');
   }
-  const graph = captureGraph(envelope.nodes, envelope.edges, true);
+  const graph = captureGraph(envelope.nodes, envelope.edges, true, envelope.version === 2);
   // Only opaque data changes after Kernel validation; the graph's owned shells remain frozen.
   return Object.freeze({
     nodes: Object.freeze(
@@ -174,14 +179,15 @@ function migrateEnvelope(
   const initialVersion = current.version;
   if (initialVersion === CURRENT_DOCUMENT_VERSION) return current;
   if (typeof initialVersion !== 'number' || !Number.isSafeInteger(initialVersion)) {
-    throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1.');
+    throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1 or 2.');
   }
   let currentVersion: number = initialVersion;
   const visitedVersions = new Set<number>();
   while (currentVersion !== CURRENT_DOCUMENT_VERSION) {
     const migrate = migrations.get(currentVersion);
     if (migrate === undefined) {
-      throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1.', {
+      if (isSupportedDocumentVersion(currentVersion)) return current;
+      throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1 or 2.', {
         version: currentVersion,
       });
     }
@@ -301,9 +307,14 @@ function migrateEnvelope(
   return current;
 }
 
-function captureGraph(nodesValue: unknown, edgesValue: unknown, encoded: boolean): DecodedCanvasDocument {
+function captureGraph(
+  nodesValue: unknown,
+  edgesValue: unknown,
+  encoded: boolean,
+  allowWaypoints: boolean,
+): DecodedCanvasDocument {
   const nodes = captureArray(nodesValue, (value) => captureNode(value, encoded));
-  const edges = captureArray(edgesValue, (value) => captureEdge(value, encoded));
+  const edges = captureArray(edgesValue, (value) => captureEdge(value, encoded, allowWaypoints));
   const kernel = createCanvasKernel();
   kernel.transact((transaction) => {
     for (const node of nodes) transaction.nodes.add(node);
@@ -338,14 +349,32 @@ function captureNode(value: unknown, encoded: boolean): CanvasNode {
   };
 }
 
-function captureEdge(value: unknown, encoded: boolean): CanvasEdge {
-  const edge = captureRecord(value, ['id', 'type', 'source', 'target', 'data'], undefined, encoded);
+function captureEdge(value: unknown, encoded: boolean, allowWaypoints: boolean): CanvasEdge {
+  const edge = captureRecord(
+    value,
+    allowWaypoints
+      ? ['id', 'type', 'source', 'target', 'waypoints', 'data']
+      : ['id', 'type', 'source', 'target', 'data'],
+    ['id', 'type', 'source', 'target', 'data'],
+    encoded,
+  );
+  const waypoints =
+    edge.waypoints === undefined ? undefined : captureArray(edge.waypoints, (point) => captureWaypoint(point, encoded));
   return {
     id: edgeId(requireId(edge.id)),
     type: requireString(edge.type, 'Edge type'),
     source: captureEndpoint(edge.source, encoded),
     target: captureEndpoint(edge.target, encoded),
+    ...(waypoints === undefined ? {} : { waypoints }),
     data: encoded ? requireString(edge.data, 'Encoded Edge data') : edge.data,
+  };
+}
+
+function captureWaypoint(value: unknown, encoded: boolean): Point {
+  const point = captureRecord(value, ['x', 'y'], undefined, encoded);
+  return {
+    x: requireNumber(point.x, 'Edge waypoint x'),
+    y: requireNumber(point.y, 'Edge waypoint y'),
   };
 }
 

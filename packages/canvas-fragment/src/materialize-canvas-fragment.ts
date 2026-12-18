@@ -51,8 +51,16 @@ export function materializeCanvasFragment(
     })
     .sort((left, right) => compareIds(left.id, right.id));
   const edges = fragment.edges
-    .map((edge): CanvasEdge =>
-      Object.freeze({
+    .map((edge): CanvasEdge => {
+      const waypoints =
+        edge.waypoints === undefined || edge.waypoints.length === 0
+          ? undefined
+          : Object.freeze(
+              edge.waypoints.map((point) =>
+                Object.freeze({ x: point.x + acceptedOffset.x, y: point.y + acceptedOffset.y }),
+              ),
+            );
+      return Object.freeze({
         id: requireMappedId(edgeIds, edge.id, 'Edge'),
         type: edge.type,
         source: Object.freeze({
@@ -63,9 +71,10 @@ export function materializeCanvasFragment(
           nodeId: requireMappedId(nodeIds, edge.target.nodeId, 'Node'),
           ...(edge.target.portId === undefined ? {} : { portId: edge.target.portId }),
         }),
+        ...(waypoints === undefined ? {} : { waypoints }),
         data: edge.data,
-      }),
-    )
+      });
+    })
     .sort((left, right) => compareIds(left.id, right.id));
   return Object.freeze({
     nodes: Object.freeze(nodes),

@@ -17,8 +17,16 @@ Document 中可由 Edge 引用的图实体，其位置表示 Node 边界左上�
 _Avoid_: Shape, Component, Renderer Node
 
 **Edge**:
-Document 中连接两个 Endpoint 的图实体。
+Document 中连接两个 Endpoint 的图实体，可包含可选的绝对世界坐标中间折点（`waypoints`）与不透明领域数据。
 _Avoid_: Renderer Line, Connection Object
+
+**Waypoint**:
+Edge 上可选的绝对世界坐标中间路径约束点；空数组归一化为省略，由 Kernel 校验有限数值，并随双端平移、复制粘贴同步偏移，在改接边或全量自动布局时原子清空。
+_Avoid_: Control Handle, Screen Anchor, Renderer Control Point
+
+**Edge Routing**:
+渲染后端无关的确定性连线几何计算能力（`@nodebraid/edge-routing`），根据路由策略（`straight`、`orthogonal`、`bezier`、`orthogonal-avoid`）、端口出射法向、折点约束、障碍物与自环关系统一产出 `segments`、`arrow`、`sourceHandle`、`targetHandle`、`labelPoint` 与 `bounds`，供渲染与命中测试共享。
+_Avoid_: SVG Path Builder, Layout Engine, Renderer Hit Heuristic
 
 **Endpoint**:
 Edge 的一端，引用一个 Node，并可以带有由上层领域能力解释的 Port 标识。
@@ -216,6 +224,10 @@ _Avoid_: Screen Point, Client Point, Device Point
 World Point 经 Viewport 变换后得到的 Renderer Target-local 逻辑屏幕位置；浏览器中以 Target 可视区域左上角为原点并使用 CSS pixel，而不是 SVG user unit 或设备物理像素。
 _Avoid_: World Point, Device Point, Backing-store Point
 
+**Screen Rect**:
+Renderer Target-local 逻辑屏幕坐标系中的轴对齐矩形，以左上角 Screen Point 和非负宽高表示，不携带 DOMRect、SVG 或后端图形句柄。
+_Avoid_: DOMRect, Client Rect, Device-pixel Rect
+
 **Renderer**:
 将 Document 与 Session 的 Canvas 语义投影为可显示输出，并把后端输入标准化为 NodeBraid 值的角色；它不拥有 Document、Session 或 Command 写权。
 _Avoid_: Drawing API, Scene Store, Canvas Controller
@@ -321,7 +333,7 @@ _Avoid_: Native Target, Event Target, Renderer Object
 _Avoid_: Renderer Provider, Canvas Renderer, Preset
 
 **Renderer Service**:
-Renderer Runtime Plugin 向 Interaction 提供的窄 Runtime Service，只暴露输入观察、命中与 NodeBraid-owned 输入控制，不暴露渲染状态更新或释放权。
+Renderer Runtime Plugin 向 Interaction 与只读投影消费者提供的窄 Runtime Service，暴露只读 Projection Snapshot、Projection 订阅、Overlay Geometry 查询、输入观察、命中与 NodeBraid-owned 输入控制，不暴露渲染状态更新或释放权。
 _Avoid_: Canvas Renderer Service, Renderer Host, Mutable Renderer
 
 **Interaction**:
@@ -386,8 +398,20 @@ Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用�
 _Avoid_: Source Revision, Renderer Baseline, Full Session Snapshot
 
 **Effective Renderer State**:
-Renderer 当前已接受的 Document、Session 与最新 Interaction Projection 合成的语义状态，用于显示、命中与输入坐标转换。
+Renderer 当前已接受的 Document、Session 与最新 Interaction Projection 合成的语义状态，用于显示、命中、输入坐标转换、Renderer Projection Snapshot 与 Overlay Geometry 计算。
 _Avoid_: Renderer Snapshot, Document State, Gesture State
+
+**Renderer Projection Snapshot**:
+Effective Renderer State 在某一时刻的不可变、引用稳定读取表示，包含当前有效 Viewport、Target 逻辑尺寸、可见 World Rect、Document revision 与是否处于活跃交互预览的 `interactive` 标志，不携带后端 DOM 或场景句柄。
+_Avoid_: Session Snapshot, DOM Bounds, Render Frame State
+
+**Overlay Anchor Target**:
+用于查询外部浮层锚点几何的后端无关语义目标，按 `node`、`edge-label` 或 `port` 标识实体，不引用后端元素或图形对象。
+_Avoid_: DOM Element Target, Scene Node Handle, Overlay Anchor Element
+
+**Overlay Geometry**:
+Renderer 按当前 Effective Renderer State 为一个 Overlay Anchor Target 计算出的不可变定位结果，包含世界坐标与 Target-local 逻辑屏幕坐标下的边界矩形、锚点位置以及与当前可见视口相交的 `visible` 标志。
+_Avoid_: Bounding Client Rect, DOM Layout Box, Renderer Widget Bounds
 
 **Renderer Sync Failure**:
 Renderer Runtime 在一次状态同步失败及其唯一完整恢复也失败后进入的终态；该 Activation 不再发布 Input 或接受交互控制。

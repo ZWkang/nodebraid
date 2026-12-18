@@ -55,6 +55,7 @@
   },
   "dependencies": {
     "@nodebraid/diagnostics": "workspace:*",
+    "@nodebraid/edge-routing": "workspace:*",
     "@nodebraid/interaction-api": "workspace:*",
     "@nodebraid/kernel": "workspace:*",
     "@nodebraid/port-api": "workspace:*",

@@ -1,3 +1,4 @@
+import { distanceToEdgeRoute, type EdgeRouteBounds } from '@nodebraid/edge-routing';
 import type { CanvasSnapshot } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import { RendererError, type HitResult, type ScreenPoint } from '@nodebraid/renderer-api';
@@ -5,7 +6,13 @@ import type { SessionSnapshot } from '@nodebraid/session-api';
 
 import { readTargetMatrix } from './target-mapping';
 import { getNodePortGeometries, resolveEdgeEndpointPoint } from './port-geometry';
-import { distanceToEdge, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
+import {
+  createDefaultEdgeRoute,
+  distanceToEdge,
+  isDefaultRoutedEdge,
+  resolveEdgeEndpointHandles,
+  type EdgeGeometries,
+} from './edge-geometry';
 
 /** @internal */
 export function hitTestProjection(
@@ -105,6 +112,7 @@ export function hitTestProjection(
       return { type: 'node', nodeId: node.id, worldPoint };
     }
   }
+  const worldTolerance = viewport.zoom > 0 ? edgeHitTolerance / viewport.zoom + 1e-6 : Number.POSITIVE_INFINITY;
   if (edgeGeometries) {
     let nearest: HitResult | undefined;
     let nearestDistance = Number.POSITIVE_INFINITY;
@@ -112,6 +120,7 @@ export function hitTestProjection(
       const edge = documentSnapshot.edges[index]!;
       const geometry = edgeGeometries.get(edge.id);
       if (!geometry) throw new Error('Accepted Edge Geometry is missing.');
+      if (!pointWithinExpandedBounds(worldPoint, geometry.bounds, worldTolerance)) continue;
       const distance = distanceToEdge(worldPoint, geometry) * viewport.zoom;
       if (distance <= edgeHitTolerance && distance < nearestDistance) {
         nearestDistance = distance;
@@ -124,6 +133,14 @@ export function hitTestProjection(
   for (let index = documentSnapshot.edges.length - 1; index >= 0; index -= 1) {
     const edge = documentSnapshot.edges[index];
     if (!edge) continue;
+    if (isDefaultRoutedEdge(edge)) {
+      const route = createDefaultEdgeRoute(edge, nodesById, portSnapshot);
+      if (!pointWithinExpandedBounds(worldPoint, route.bounds, worldTolerance)) continue;
+      if (distanceToEdgeRoute(worldPoint, route) * viewport.zoom <= edgeHitTolerance) {
+        return { type: 'edge', edgeId: edge.id, worldPoint };
+      }
+      continue;
+    }
     const source = resolveEdgeEndpointPoint(nodesById, portSnapshot, edge.source, 'source', edge.id);
     const destination = resolveEdgeEndpointPoint(nodesById, portSnapshot, edge.target, 'target', edge.id);
     const sourceScreen = {
@@ -139,6 +156,19 @@ export function hitTestProjection(
     }
   }
   return { type: 'canvas', worldPoint };
+}
+
+function pointWithinExpandedBounds(
+  point: Readonly<{ x: number; y: number }>,
+  bounds: EdgeRouteBounds,
+  padding: number,
+): boolean {
+  return (
+    point.x >= bounds.x - padding &&
+    point.x <= bounds.x + bounds.width + padding &&
+    point.y >= bounds.y - padding &&
+    point.y <= bounds.y + bounds.height + padding
+  );
 }
 
 function captureScreenPoint(point: ScreenPoint): Readonly<{ x: number; y: number }> {

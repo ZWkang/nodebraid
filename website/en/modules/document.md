@@ -15,8 +15,8 @@ This name describes the source module. Use a source checkout through [Quick Star
 `deserializeCanvasDocument(text, codec, options?)` returns a complete, valid `DecodedCanvasDocument`.
 Both are pure functions: they do not access files or a Runtime or mutate the current Canvas.
 
-The version-1 envelope is `{ type: 'nodebraid/document', version: 1, dataFormat, nodes, edges }`.
-It preserves Node/Edge IDs, types, positions, sizes, parent relationships and Endpoint port IDs, including empty graphs.
+Serialization writes the version-2 envelope `{ type: 'nodebraid/document', version: 2, dataFormat, nodes, edges }`, while deserialization remains backward-compatible with both `version: 1` and `version: 2`.
+It preserves Node/Edge IDs, types, positions, sizes, parent relationships, Endpoint port IDs, and optional Edge `waypoints`, including empty graphs.
 It excludes local revision, Selection, Viewport, History and derived Port Snapshots.
 It is distinct from the in-memory subgraph contract of [Canvas Fragment](/en/modules/canvas-fragment).
 
@@ -44,7 +44,7 @@ Each entity's file `data` is the string returned by the codec. Both `encode(data
 existing 1-argument codecs remain 100% compatible. The application may encode dates,
 special values or domain objects; the framework does not apply generic JSON conversion to `unknown`.
 The application's format identifier and codec own business-format evolution, and optional `options.migrations`
-upcast older envelope versions in strictly ascending order to `version: 1`. An incompatible
+upcast older envelope versions in strictly ascending order up to `version: 2` (or stop at `version: 1` when no `migrations[1]` handler is registered). An incompatible
 `dataFormat` or unmigrated file version fails before calling the decoder. Codec exceptions preserve their identity.
 
 ## Atomic restore and fresh History
@@ -75,7 +75,7 @@ missing selected IDs and retains IDs that still exist.
 
 The file layer validates migration options and JSON syntax first (wrapping malformed JSON as
 `CanvasDocumentError('INVALID_DOCUMENT', ...)` with the original `SyntaxError` as `cause`), runs optional
-ascending version migrations, then validates the v1 envelope, fields, data types and `dataFormat`, and delegates
+ascending version migrations, then validates the supported envelope, fields, data types and `dataFormat`, and delegates
 complete-graph invariants to an independent Kernel's public Transaction, including duplicate IDs, geometry,
 Endpoint/parent references and parent cycles. These failures occur before changing the active Canvas.
 `CanvasDocumentError` represents file, migration (`INVALID_MIGRATION`, preserving failure `cause`), and

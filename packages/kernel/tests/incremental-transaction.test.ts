@@ -615,7 +615,59 @@ describe('@nodebraid/kernel incremental transactions', () => {
       }),
     );
 
-    // 5. Canonical ordering invariant still holds across all 5,000 nodes and 10,000 edges.
+    // 5. Incremental dirty-entity validation still rejects invalid waypoints on added and replaced edges.
+    const viewBeforeInvalidWaypoint = kernel.read();
+    const edgeWithWaypoints = edgeIds[1]!;
+    const existingWaypointEdge = viewBeforeInvalidWaypoint.query.getEdge(edgeWithWaypoints)!;
+    expect(() =>
+      kernel.transact((tx) => {
+        tx.edges.replace(edgeWithWaypoints, {
+          ...existingWaypointEdge,
+          waypoints: [{ x: 10, y: Number.NaN }],
+        });
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        domain: 'kernel',
+        code: 'INVALID_GRAPH',
+        details: {
+          issues: [
+            { code: 'INVALID_WAYPOINT', edgeId: edgeWithWaypoints, index: 0, coordinate: 'y', receivedNumber: 'nan' },
+          ],
+        },
+      }),
+    );
+    expect(() =>
+      kernel.transact((tx) => {
+        tx.edges.add({
+          id: edgeId('invalid-wp-add'),
+          type: 'flow',
+          source: { nodeId: ids[0]! },
+          target: { nodeId: ids[1]! },
+          waypoints: [{ x: Number.POSITIVE_INFINITY, y: 0 }],
+          data: null,
+        });
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        domain: 'kernel',
+        code: 'INVALID_GRAPH',
+        details: {
+          issues: [
+            {
+              code: 'INVALID_WAYPOINT',
+              edgeId: edgeId('invalid-wp-add'),
+              index: 0,
+              coordinate: 'x',
+              receivedNumber: 'positive-infinity',
+            },
+          ],
+        },
+      }),
+    );
+    expect(kernel.read()).toBe(viewBeforeInvalidWaypoint);
+
+    // 6. Canonical ordering invariant still holds across all 5,000 nodes and 10,000 edges.
     const finalSnapshot = kernel.read().snapshot;
     for (let index = 1; index < finalSnapshot.nodes.length; index += 1) {
       expect(finalSnapshot.nodes[index - 1]!.id < finalSnapshot.nodes[index]!.id).toBe(true);

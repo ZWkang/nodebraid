@@ -2,8 +2,8 @@
 
 Pure complete-Document text serialization for NodeBraid. The package preserves
 Node and Edge IDs, types, positions, sizes, nested parents, port-qualified
-Endpoints and application business data in canonical ID order. Empty Documents
-are supported.
+Endpoints, optional Edge waypoints, and application business data in canonical
+ID order. Empty Documents are supported.
 
 ## Application data codec
 
@@ -26,8 +26,10 @@ const text = serializeCanvasDocument(kernel.read().snapshot, codec);
 const document = deserializeCanvasDocument(text, codec);
 ```
 
-The outer JSON envelope contains `type: 'nodebraid/document'`, `version: 1`,
-`dataFormat: codec.format`, `nodes` and `edges`. Every entity's `data` field is a
+The outer JSON envelope contains `type: 'nodebraid/document'`, `version: 2`,
+`dataFormat: codec.format`, `nodes` and `edges` (with optional `waypoints` on
+edges when non-empty). Deserialization natively accepts both `version: 1`
+(without `waypoints`) and `version: 2`. Every entity's `data` field is a
 string produced by the application codec. Each `encode(data, context?)` and
 `decode(text, context?)` call also receives a frozen `CanvasDocumentCodecContext`
 (`{ entity: 'node', id: NodeId, type }` or `{ entity: 'edge', id: EdgeId, type }`);
@@ -38,7 +40,8 @@ keep their receiver and thrown values propagate unchanged.
 `deserializeCanvasDocument(text, codec, options?)` accepts optional
 `DeserializeCanvasDocumentOptions` (`{ migrations?: Readonly<Record<number, CanvasDocumentMigration>> }`)
 to upcast older envelope versions in strictly ascending order until reaching
-`version: 1`, before running strict v1 envelope, `dataFormat`, and independent
+`version: 2` (or stopping at `version: 1` when no `migrations[1]` handler is
+registered), before running strict envelope, `dataFormat`, and independent
 Kernel complete-graph validation. Options and migration handlers are captured
 and validated in a single pass before parsing JSON.
 
@@ -64,8 +67,8 @@ decoded Nodes and Edges in its one synchronous Transaction.
 - `INVALID_DOCUMENT`: malformed JSON syntax (preserving the original
   `SyntaxError` as `cause`), malformed graph-owned fields, missing fields,
   unknown file fields, empty entity IDs or encoded data that is not text.
-- `UNSUPPORTED_VERSION`: the envelope version is not `1` and no registered
-  migration step covers it.
+- `UNSUPPORTED_VERSION`: the envelope version is neither `1` nor `2` and no
+  registered migration step covers it.
 - `DATA_FORMAT_MISMATCH`: the envelope's data format differs from the codec.
 - `INVALID_CODEC`: missing codec format/functions or an encoding result that is
   not text.

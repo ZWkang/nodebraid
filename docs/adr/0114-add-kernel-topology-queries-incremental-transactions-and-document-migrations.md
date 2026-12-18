@@ -28,11 +28,11 @@ status: accepted
 3. **Document 结构化 JSON 错包、实体上下文与版本迁移（修订 ADR-0084）**：
    - `CanvasDocumentError` 新增 `INVALID_MIGRATION` 错误码，并支持与 `KernelError` 一致的可选 `details` 和 `{ cause }` 构造参数。
    - `deserializeCanvasDocument` 将 `JSON.parse` 失败统一包装为 `CanvasDocumentError('INVALID_DOCUMENT', ...)`，并保留原始 `SyntaxError` 作为 `cause`（不再直接抛出裸 `SyntaxError`）。
-   - 新增判别联合 `CanvasDocumentCodecContext`（`{ readonly entity: 'node'; readonly id: NodeId; readonly type: string } | { readonly entity: 'edge'; readonly id: EdgeId; readonly type: string }`），作为 `codec.encode(data, context?)` 与 `codec.decode(text, context?)` 的可选第二参数传递冻结上下文对象；既有单参 codec 与直接单参调用保持 100% 向后兼容，`serializeCanvasDocument` 保持 `version: 1` 线格式不变。
+   - 新增判别联合 `CanvasDocumentCodecContext`（`{ readonly entity: 'node'; readonly id: NodeId; readonly type: string } | { readonly entity: 'edge'; readonly id: EdgeId; readonly type: string }`），作为 `codec.encode(data, context?)` 与 `codec.decode(text, context?)` 的可选第二参数传递冻结上下文对象；既有单参 codec 与直接单参调用保持 100% 向后兼容，`serializeCanvasDocument` 保持 [ADR-0099](./0099-add-edge-waypoints-and-renderer-agnostic-edge-routing.md) 的 `version: 2` 线格式（含可选 `waypoints`）不变，反序列化原生兼容 `version: 1` 与 `version: 2`。
    - `deserializeCanvasDocument(text, codec, options?)` 新增可选 `DeserializeCanvasDocumentOptions`（`{ readonly migrations?: Readonly<Record<number, CanvasDocumentMigration>> }`）：
      - 在解析文本前对 `options`、`migrations`、规范安全整数版本键与处理函数执行单次捕获与严格校验，非法配置或未知选项键抛出 `INVALID_MIGRATION`。
-     - 当解析出的 envelope 版本非 `1` 时，按版本号严格递增链式执行对应迁移（每次迁移输出均单次捕获自有键并保持 receiver），直至达到 `version: 1` 后再执行严格的 v1 envelope、应用 `dataFormat` 与独立 Kernel 完整图校验，最后才调用 `codec.decode`。
+     - 当解析出的 envelope 版本尚未达到当前最新受支持版本（`version: 2`）时，按版本号严格递增链式执行对应迁移（每次迁移输出均单次捕获自有键并保持 receiver），直至达到 `version: 2`（或在 `version: 1` 且未注册 `migrations[1]` 时保持原生 v1 兼容），随后再执行严格的 envelope、应用 `dataFormat` 与独立 Kernel 完整图校验，最后才调用 `codec.decode`。
      - 缺失迁移步骤仍抛出 `UNSUPPORTED_VERSION`；非递增、回退／环路、非法返回值或迁移回调异常均抛出 `CanvasDocumentError('INVALID_MIGRATION', ...)` 并保留原始异常作为 `cause`。
 
 4. **显式非目标**：
-   - 本决定不在 `CanvasSnapshot` 或序列化格式中新增 Document 级 `extensions` 字段，也不新增增量 `ChangeSet` 线协议；两者留待后续独立决策，避免破坏当前 `CanvasSnapshot` 契约与 `version: 1` 文件格式。
+   - 本决定不在 `CanvasSnapshot` 或序列化格式中新增 Document 级 `extensions` 字段，也不新增增量 `ChangeSet` 线协议；两者留待后续独立决策，避免破坏当前 `CanvasSnapshot` 契约与现有 Document 文件格式。

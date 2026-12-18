@@ -1,3 +1,5 @@
+import type { Size } from '@nodebraid/kernel';
+
 import { SvgRendererError } from './svg-renderer-error';
 
 /** @internal */
@@ -11,10 +13,16 @@ export interface AffineMatrix {
 }
 
 /** @internal */
-export function readTargetMatrix(
+export interface TargetMetrics {
+  readonly matrix: AffineMatrix;
+  readonly size: Size;
+}
+
+/** @internal */
+export function readTargetMetrics(
   target: SVGSVGElement,
   code: Extract<ConstructorParameters<typeof SvgRendererError>[0], 'INVALID_TARGET' | 'TARGET_UNAVAILABLE'>,
-): AffineMatrix {
+): TargetMetrics {
   const bounds = target.getBoundingClientRect();
   const matrix = target.getScreenCTM();
   const determinant = matrix ? matrix.a * matrix.d - matrix.b * matrix.c : Number.NaN;
@@ -46,8 +54,21 @@ export function readTargetMatrix(
     e: inverse.a * bounds.left + inverse.c * bounds.top + inverse.e,
     f: inverse.b * bounds.left + inverse.d * bounds.top + inverse.f,
   };
-  if (Object.values(localToUser).every(Number.isFinite)) return localToUser;
+  if (Object.values(localToUser).every(Number.isFinite)) {
+    return {
+      matrix: localToUser,
+      size: Object.freeze({ width: bounds.width, height: bounds.height }),
+    };
+  }
   throw new SvgRendererError(code, 'SVG Renderer Target coordinate mapping must be finite.');
+}
+
+/** @internal */
+export function readTargetMatrix(
+  target: SVGSVGElement,
+  code: Extract<ConstructorParameters<typeof SvgRendererError>[0], 'INVALID_TARGET' | 'TARGET_UNAVAILABLE'>,
+): AffineMatrix {
+  return readTargetMetrics(target, code).matrix;
 }
 
 /** @internal */
