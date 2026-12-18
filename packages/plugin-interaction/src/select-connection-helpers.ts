@@ -17,6 +17,7 @@ import { interactionDiagnosticEvents } from './diagnostic-events';
 import { InteractionError } from './interaction-error';
 import { moveNodesCommand } from './move-nodes-command';
 import { reconnectEdgeCommand, reconnectionFailures } from './reconnect-edge-command';
+import { selectAllCommand } from './select-all-command';
 
 /** @internal */
 export interface ConnectionGesture {
@@ -302,6 +303,21 @@ export function executeDeleteSelection(
     diagnostics.reportFault(error, {
       name: interactionDiagnosticEvents.commandFault,
       attributes: { commandId: deleteSelectionCommand.id },
+    });
+  });
+}
+
+/** @internal */
+export function executeSelectAll(
+  commands: CommandService,
+  diagnostics: PluginDiagnostics,
+  isClosing: () => boolean,
+): void {
+  void commands.execute(selectAllCommand, undefined).catch((error) => {
+    if (isClosing()) return;
+    diagnostics.reportFault(error, {
+      name: interactionDiagnosticEvents.commandFault,
+      attributes: { commandId: selectAllCommand.id },
     });
   });
 }

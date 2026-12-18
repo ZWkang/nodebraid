@@ -23,22 +23,32 @@ export interface EdgeGeometry {
   readonly labelPoint: Point;
 }
 
-export function resolveEdgePresentations(snapshot: CanvasSnapshot, config: SvgEdgeConfig): EdgePresentations {
+export function resolveEdgePresentations(
+  snapshot: CanvasSnapshot,
+  config: SvgEdgeConfig,
+  assertActive?: () => void,
+): EdgePresentations {
   return new Map(
     snapshot.edges.map((edge) => {
+      assertActive?.();
       const input = Object.freeze({
         ...edge,
         source: Object.freeze({ ...edge.source }),
         target: Object.freeze({ ...edge.target }),
       });
       const value: unknown = config.resolve(input);
+      assertActive?.();
       if (typeof value !== 'object' || value === null || Array.isArray(value)) invalidPresentation(edge.id);
       const path: unknown = Reflect.get(value, 'path');
+      assertActive?.();
       const label: unknown = Reflect.get(value, 'label');
+      assertActive?.();
+      const keys = Reflect.ownKeys(value);
+      assertActive?.();
       if (
         (path !== 'orthogonal' && path !== 'bezier') ||
         (label !== undefined && typeof label !== 'string') ||
-        Reflect.ownKeys(value).some((key) => key !== 'path' && key !== 'label')
+        keys.some((key) => key !== 'path' && key !== 'label')
       )
         invalidPresentation(edge.id);
       return [edge.id, Object.freeze({ path, ...(label === undefined ? {} : { label }) })] as const;
@@ -54,10 +64,13 @@ function invalidPresentation(edgeId: EdgeId): never {
   );
 }
 
+export type EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE' | 'INVALID_INTERACTION_PROJECTION';
+
 export function createEdgeGeometries(
   snapshot: CanvasSnapshot,
   ports: PortSnapshot,
   presentations: EdgePresentations,
+  errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): EdgeGeometries {
   const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
   const groups = new Map<string, EdgeId[]>();
@@ -85,7 +98,7 @@ export function createEdgeGeometries(
     const presentation = presentations.get(edge.id);
     if (!presentation) throw new Error('Accepted Edge presentation is missing.');
     const top = Math.min(nodes.get(edge.source.nodeId)!.position.y, nodes.get(edge.target.nodeId)!.position.y);
-    result.set(edge.id, createEdgeGeometry(source, target, presentation, lane.index, lane.count, top));
+    result.set(edge.id, createEdgeGeometry(source, target, presentation, lane.index, lane.count, top, errorCode));
   }
   return result;
 }
@@ -104,6 +117,7 @@ export function createEdgeGeometry(
   laneIndex = 0,
   laneCount = 1,
   top = Math.min(source.y, target.y),
+  errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): EdgeGeometry {
   const stub = 24;
   const separateTurns = presentation.path === 'orthogonal' && laneCount > 1 && target.x - source.x <= stub * 2;
@@ -144,7 +158,7 @@ export function createEdgeGeometry(
       (point) => Number.isFinite(point.x) && Number.isFinite(point.y),
     )
   ) {
-    throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Edge Geometry must be finite.', {
+    throw new RendererError(errorCode, 'SVG Edge Geometry must be finite.', {
       issue: 'NON_FINITE_EDGE_GEOMETRY',
     });
   }

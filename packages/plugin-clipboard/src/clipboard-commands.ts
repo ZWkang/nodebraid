@@ -45,7 +45,7 @@ export function createCopySelectionToClipboardHandler(
     try {
       await options.transport.writeText(text, execution.signal);
     } catch (error) {
-      if (execution.signal.aborted && error === execution.signal.reason) throw error;
+      if (execution.signal.aborted && Object.is(error, execution.signal.reason)) throw error;
       throw new ClipboardError(
         'TRANSPORT_WRITE_FAILED',
         'Clipboard transport could not write text.',
@@ -71,7 +71,7 @@ export function createPasteClipboardHandler(
     try {
       text = await options.transport.readText(execution.signal);
     } catch (error) {
-      if (execution.signal.aborted && error === execution.signal.reason) throw error;
+      if (execution.signal.aborted && Object.is(error, execution.signal.reason)) throw error;
       throw new ClipboardError(
         'TRANSPORT_READ_FAILED',
         'Clipboard transport could not read text.',

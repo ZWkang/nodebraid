@@ -1,3 +1,4 @@
+import { describeNonFiniteNumber, type DiagnosticAttributes } from '@nodebraid/diagnostics';
 import {
   RendererError,
   type InputModifiers,
@@ -138,7 +139,13 @@ function normalizeInputModifiers(event: MouseEvent | KeyboardEvent): InputModifi
 /** @internal */
 export function assertActivePointer(pointerId: number, activePointerIds: ReadonlySet<number>): void {
   if (Number.isSafeInteger(pointerId) && pointerId >= 0 && activePointerIds.has(pointerId)) return;
-  throw new RendererError('INVALID_POINTER', 'SVG Renderer Pointer must be active.', { pointerId });
+  const details: DiagnosticAttributes =
+    typeof pointerId === 'number'
+      ? Number.isFinite(pointerId)
+        ? { pointerId }
+        : { receivedNumber: describeNonFiniteNumber(pointerId) }
+      : { receivedType: pointerId === null ? 'null' : typeof pointerId };
+  throw new RendererError('INVALID_POINTER', 'SVG Renderer Pointer must be active.', details);
 }
 
 /** @internal */

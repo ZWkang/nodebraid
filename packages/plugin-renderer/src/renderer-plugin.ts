@@ -69,16 +69,56 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         context.diagnostics.reportFault(error, { name: rendererDiagnosticEvents.syncFault });
       };
 
+      const deliverSession = (snapshot: SessionSnapshot): void => {
+        renderer.updateSession(snapshot);
+        deliveredSession = snapshot;
+      };
+
+      const bridgeSessionForView = (targetView: CanvasView): void => {
+        if (!deliveredSession || isSessionResolvable(deliveredSession, targetView)) return;
+        const bridgedSession: SessionSnapshot = Object.freeze({
+          selection: Object.freeze({
+            nodeIds: Object.freeze(
+              deliveredSession.selection.nodeIds.filter((id) => targetView.query.getNode(id) !== undefined),
+            ),
+            edgeIds: Object.freeze(
+              deliveredSession.selection.edgeIds.filter((id) => targetView.query.getEdge(id) !== undefined),
+            ),
+          }),
+          viewport: deliveredSession.viewport,
+        });
+        deliverSession(bridgedSession);
+      };
+
+      const hasQueuedSessionDroppingRemovedEntities = (
+        currentSession: SessionSnapshot,
+        targetView: CanvasView,
+      ): boolean =>
+        pendingUpdates.some(
+          (update) =>
+            update.type === 'session' &&
+            currentSession.selection.nodeIds.every(
+              (id) => targetView.query.getNode(id) !== undefined || !update.snapshot.selection.nodeIds.includes(id),
+            ) &&
+            currentSession.selection.edgeIds.every(
+              (id) => targetView.query.getEdge(id) !== undefined || !update.snapshot.selection.edgeIds.includes(id),
+            ),
+        );
+
       const resetToCurrentState = (subsumesQueuedCommits = false): void => {
         const view = kernel.read();
         const snapshot = session.getSnapshot();
         assertSessionResolvable(snapshot, view);
-        renderer.updateDocument({ type: 'reset', view, ports: ports.snapshot(view.snapshot) });
-        renderer.updateSession(snapshot);
+        const portSnapshot = ports.snapshot(view.snapshot);
+        bridgeSessionForView(view);
+        renderer.updateDocument({ type: 'reset', view, ports: portSnapshot });
+        deliverSession(snapshot);
         deliveredView = view;
-        deliveredSession = snapshot;
         resetThroughRevision = subsumesQueuedCommits ? view.snapshot.revision : undefined;
       };
+
+      const isCommitSubsumed = (commit: CanvasCommit): boolean =>
+        resetThroughRevision !== undefined && commit.after.snapshot.revision <= resetThroughRevision;
 
       const deliverCommit = (commit: CanvasCommit): void => {
         const currentView = deliveredView;
@@ -99,36 +139,31 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         deliveredView = commit.after;
       };
 
-      const deliverSession = (snapshot: SessionSnapshot): void => {
-        renderer.updateSession(snapshot);
-        deliveredSession = snapshot;
-      };
-
-      const findSessionBeforeNextCommit = (): number => {
+      const findResolvableSessionForBlockedCommit = (): number => {
         // A deleting Commit waits until Selection no longer references the entity it removes.
+        // Multiple Commits may queue ahead of Session reconciliation during reentrant listeners.
         const view = deliveredView;
         if (!view) return -1;
         for (let index = 1; index < pendingUpdates.length; index += 1) {
           const update = pendingUpdates[index]!;
-          if (update.type === 'ports') continue;
-          if (update.type === 'commit') return -1;
+          if (update.type !== 'session') continue;
           if (isSessionResolvable(update.snapshot, view)) return index;
         }
         return -1;
       };
 
-      const findCommitForPendingSession = (): number => {
-        // Selection of a newly added entity waits until that entity's Commit reaches Renderer.
-        const currentSession = deliveredSession;
-        if (!currentSession) return -1;
+      const findFirstQueuedCommit = (): number => {
         for (let index = 1; index < pendingUpdates.length; index += 1) {
-          const update = pendingUpdates[index]!;
-          if (update.type === 'ports') continue;
-          if (update.type !== 'commit') continue;
-          return isSessionResolvable(currentSession, update.commit.after) ? index : -1;
+          if (pendingUpdates[index]?.type === 'commit') return index;
         }
         return -1;
       };
+
+      const isSupersededSession = (currentView: CanvasView): boolean =>
+        pendingUpdates.some(
+          (update, index) =>
+            index > 0 && update.type === 'session' && isSessionResolvable(update.snapshot, currentView),
+        );
 
       const deliverNextUpdate = (): boolean => {
         const currentView = deliveredView;
@@ -137,7 +172,10 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         if (!first || !currentView || !currentSession) return false;
 
         if (first.type === 'ports') {
-          pendingUpdates.shift();
+          if (!isSessionResolvable(session.getSnapshot(), kernel.read())) {
+            return false;
+          }
+          pendingUpdates.length = 0;
           resetToCurrentState(true);
           return true;
         }
@@ -148,11 +186,34 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
             deliverSession(first.snapshot);
             return true;
           }
-          const commitIndex = findCommitForPendingSession();
-          if (commitIndex < 0) return false;
-          const [commitUpdate] = pendingUpdates.splice(commitIndex, 1);
-          if (!commitUpdate || commitUpdate.type !== 'commit') return false;
-          deliverCommit(commitUpdate.commit);
+          const commitIndex = findFirstQueuedCommit();
+          const queuedCommit = commitIndex >= 0 ? pendingUpdates[commitIndex] : undefined;
+          if (
+            queuedCommit?.type === 'commit' &&
+            (isCommitSubsumed(queuedCommit.commit) || isSessionResolvable(currentSession, queuedCommit.commit.after))
+          ) {
+            pendingUpdates.splice(commitIndex, 1);
+            deliverCommit(queuedCommit.commit);
+            return true;
+          }
+          if (isSupersededSession(currentView)) {
+            pendingUpdates.shift();
+            return true;
+          }
+          if (
+            queuedCommit?.type === 'commit' &&
+            hasQueuedSessionDroppingRemovedEntities(currentSession, queuedCommit.commit.after)
+          ) {
+            bridgeSessionForView(queuedCommit.commit.after);
+            pendingUpdates.splice(commitIndex, 1);
+            deliverCommit(queuedCommit.commit);
+            return true;
+          }
+          return false;
+        }
+
+        if (isCommitSubsumed(first.commit)) {
+          pendingUpdates.shift();
           return true;
         }
 
@@ -161,12 +222,25 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
           deliverCommit(first.commit);
           return true;
         }
-        const sessionIndex = findSessionBeforeNextCommit();
-        if (sessionIndex < 0) return false;
-        const [sessionUpdate] = pendingUpdates.splice(sessionIndex, 1);
-        if (!sessionUpdate || sessionUpdate.type !== 'session') return false;
-        deliverSession(sessionUpdate.snapshot);
-        return true;
+        const sessionIndex = findResolvableSessionForBlockedCommit();
+        if (sessionIndex >= 0) {
+          const [sessionUpdate] = pendingUpdates.splice(sessionIndex, 1);
+          if (!sessionUpdate || sessionUpdate.type !== 'session') return false;
+          for (let index = sessionIndex - 1; index >= 0; index -= 1) {
+            if (pendingUpdates[index]?.type === 'session') {
+              pendingUpdates.splice(index, 1);
+            }
+          }
+          deliverSession(sessionUpdate.snapshot);
+          return true;
+        }
+        if (hasQueuedSessionDroppingRemovedEntities(currentSession, first.commit.after)) {
+          bridgeSessionForView(first.commit.after);
+          pendingUpdates.shift();
+          deliverCommit(first.commit);
+          return true;
+        }
+        return false;
       };
 
       const drainUpdates = (): void => {
@@ -216,6 +290,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       context.own(() => {
         if (disposed) return;
         disposed = true;
+        interactionBindingActive = false;
         pendingUpdates.length = 0;
         const cleanupErrors: unknown[] = [];
         for (const stop of [stopPorts, stopSession, stopKernel, ...inputSubscriptions, ...projectionSubscriptions]) {
@@ -259,6 +334,10 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
             dispose(): void {
               if (bindingDisposed) return;
               bindingDisposed = true;
+              if (disposed || syncFailure) {
+                interactionBindingActive = false;
+                return;
+              }
               renderer.updateInteraction(null);
               interactionBindingActive = false;
             },
@@ -311,6 +390,15 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
               receivedType: describeReceivedType(listener),
             });
           }
+          if (decideDisposition !== undefined && typeof decideDisposition !== 'function') {
+            throw new RendererError(
+              'INVALID_INPUT_SUBSCRIBER',
+              'Renderer Input disposition listener must be a function.',
+              {
+                receivedType: describeReceivedType(decideDisposition),
+              },
+            );
+          }
           let active = true;
           const stopRenderer = renderer.subscribeInput(
             (input) => {
@@ -328,7 +416,15 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
               ? undefined
               : (input) => {
                   if (!active || disposed || syncFailure) return;
-                  return decideDisposition(input);
+                  try {
+                    return decideDisposition(input);
+                  } catch (error) {
+                    context.diagnostics.reportFault(error, {
+                      name: rendererDiagnosticEvents.inputListenerFault,
+                      attributes: { inputType: input.type },
+                    });
+                    return undefined;
+                  }
                 },
           );
           const stop = (): void => {

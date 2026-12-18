@@ -7,6 +7,7 @@ import {
   useOverlayGeometry,
   useRendererProjection,
   useRuntimeMount,
+  useServiceSnapshot,
   useSessionSnapshot,
 } from '../src';
 
@@ -15,6 +16,7 @@ test('exports the React Adapter hooks and viewport transform helper through its 
   expect(useKernelView).toBeFunction();
   expect(useSessionSnapshot).toBeFunction();
   expect(useHistorySnapshot).toBeFunction();
+  expect(useServiceSnapshot).toBeFunction();
   expect(useRendererProjection).toBeFunction();
   expect(useOverlayGeometry).toBeFunction();
   expect(formatViewportCssTransform).toBeFunction();

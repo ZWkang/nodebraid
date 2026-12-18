@@ -7,6 +7,8 @@ const configFields = new Set([
   'wheelZoomSensitivity',
   'minZoom',
   'maxZoom',
+  'wheelMode',
+  'touchGestures',
   'connection',
   'connectionRule',
   'gridSnap',
@@ -33,11 +35,15 @@ export function resolveInteractionConfig(
   }
 
   const gridSnapInput = config?.gridSnap;
+  const wheelModeInput = config?.wheelMode;
+  const touchGesturesInput = config?.touchGestures;
   const resolved = {
     dragThreshold: config?.dragThreshold ?? 4,
     wheelZoomSensitivity: config?.wheelZoomSensitivity ?? 0.002,
     minZoom: config?.minZoom ?? 0.1,
     maxZoom: config?.maxZoom ?? 8,
+    wheelMode: wheelModeInput === undefined ? 'zoom' : wheelModeInput,
+    touchGestures: touchGesturesInput === undefined ? false : touchGesturesInput,
     connectionRule,
     connection: config?.connection,
     gridSnap: disabledGridSnap,
@@ -56,6 +62,12 @@ export function resolveInteractionConfig(
   }
   if (resolved.minZoom > resolved.maxZoom) {
     throw new InteractionError('INVALID_CONFIG', 'Interaction minZoom must not exceed maxZoom.');
+  }
+  if (resolved.wheelMode !== 'zoom' && resolved.wheelMode !== 'pan-and-pinch') {
+    throw new InteractionError('INVALID_CONFIG', "Interaction wheelMode must be 'zoom' or 'pan-and-pinch'.");
+  }
+  if (typeof resolved.touchGestures !== 'boolean') {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction touchGestures must be a boolean.');
   }
   if (resolved.connectionRule !== undefined && typeof resolved.connectionRule !== 'function')
     throw new InteractionError('INVALID_CONFIG', 'Expected a synchronous connection rule function.');

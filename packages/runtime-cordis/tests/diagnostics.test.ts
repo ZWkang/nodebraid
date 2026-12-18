@@ -771,6 +771,110 @@ test('dependency cleanup records one Error-level Event across Consumer and Provi
   await host.dispose();
 });
 
+test('cooperative setup() cancellation emits the disposal or dependency-lost activation end reason', async () => {
+  for (const mode of ['dispose', 'dependency-lost'] as const) {
+    const events: DiagnosticEvent[] = [];
+    const dep = defineService<string>(`cancel-reason.${mode}`);
+    let releaseSetup!: () => void;
+    let cleanedUp = false;
+    const host = createPluginHost({
+      diagnostics: {
+        hostId: `cancel-${mode}`,
+        sink: (event) => events.push(event),
+      },
+    });
+    const provider =
+      mode === 'dependency-lost'
+        ? host.install(
+            definePlugin({
+              name: 'cancel-provider',
+              provides: { dep },
+              setup() {
+                return { dep: 'ready' };
+              },
+            }),
+          )
+        : undefined;
+    try {
+      if (provider) await provider.whenActive();
+      const installation = host.install(
+        definePlugin({
+          name: 'cancel-target',
+          requires: mode === 'dependency-lost' ? { dep } : {},
+          async setup(context) {
+            context.own(() => {
+              cleanedUp = true;
+            });
+            await new Promise<void>((resolve) => {
+              releaseSetup = resolve;
+            });
+            context.signal.throwIfAborted();
+          },
+        }),
+      );
+      await Promise.resolve();
+      const trigger = mode === 'dispose' ? installation.dispose() : provider!.dispose();
+      releaseSetup();
+      await trigger;
+
+      expect(cleanedUp).toBe(true);
+      expect(installation.getSnapshot()).toEqual(
+        mode === 'dispose' ? { status: 'disposed' } : { status: 'pending', missing: [dep] },
+      );
+      expect(
+        events
+          .filter(
+            (event) =>
+              event.name === runtimeDiagnosticEvents.activationEnded && event.scope.pluginName === 'cancel-target',
+          )
+          .map((event) => event.attributes),
+      ).toEqual([{ reason: mode === 'dispose' ? 'installation-disposed' : 'dependency-lost' }]);
+    } finally {
+      await host.dispose();
+    }
+  }
+});
+
+test('non-cancellation setup() failures still emit setup-failed and retain deferred cleanup errors', async () => {
+  const setupError = new Error('business setup failed');
+  const cleanupError = new Error('rollback cleanup failed');
+  const events: DiagnosticEvent[] = [];
+  const host = createPluginHost({
+    diagnostics: {
+      hostId: 'setup-failed-reason',
+      sink: (event) => events.push(event),
+    },
+  });
+  const installation = host.install(
+    definePlugin({
+      name: 'failing-setup',
+      setup(context) {
+        context.own(() => {
+          throw cleanupError;
+        });
+        throw setupError;
+      },
+    }),
+  );
+
+  try {
+    await expect(installation.whenActive()).rejects.toBe(setupError);
+    expect(
+      events
+        .filter(
+          (event) =>
+            event.name === runtimeDiagnosticEvents.activationEnded && event.scope.pluginName === 'failing-setup',
+        )
+        .map((event) => event.attributes),
+    ).toEqual([{ reason: 'setup-failed' }]);
+
+    const disposalError = await installation.dispose().catch((error: unknown) => error);
+    expect(errorTreeContains(disposalError, cleanupError)).toBe(true);
+  } finally {
+    await host.dispose();
+  }
+});
+
 function errorTreeContains(error: unknown, expected: unknown): boolean {
   if (error === expected) return true;
   return (

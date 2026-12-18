@@ -28,38 +28,28 @@ export class PluginActivation<Config, Requires extends ServiceBindings, Provides
         context.get(getServiceName(token)),
       ]),
     ) as BoundServices<Requires>;
-    try {
-      const result = await this.definition.setup(
-        {
-          diagnostics: this.diagnostics,
-          signal: this.controller.signal,
-          services: Object.freeze(services),
-          own: (dispose) => {
-            this.#assertActive();
-            this.resources.push(dispose);
-          },
-          install: (plugin, ...args) => {
-            this.#assertActive();
-            // A Child uses the Host installer, so it joins the same Plugin
-            // Graph, while this resource entry binds it to the parent lifetime.
-            const child = this.installChild(plugin, args, () => this.#assertActive());
-            this.resources.push(() => child.dispose());
-            return child;
-          },
+    const result = await this.definition.setup(
+      {
+        diagnostics: this.diagnostics,
+        signal: this.controller.signal,
+        services: Object.freeze(services),
+        own: (dispose) => {
+          this.#assertActive();
+          this.resources.push(dispose);
         },
-        this.config,
-      );
-      // definePlugin() captures a Provided Binding record even when none was declared.
-      return validateProvidedServices<Provides>(this.definition.name, this.definition.provides!, result);
-    } catch (error) {
-      try {
-        await this.dispose('setup-failed');
-      } catch {
-        // Preserve the setup error here; Installation.dispose() exposes the
-        // cached cleanup AggregateError without asking Cordis to retain it.
-      }
-      throw error;
-    }
+        install: (plugin, ...args) => {
+          this.#assertInstallable();
+          // A Child uses the Host installer, so it joins the same Plugin
+          // Graph, while this resource entry binds it to the parent lifetime.
+          const child = this.installChild(plugin, args, () => this.#assertInstallable());
+          this.resources.push(() => child.dispose());
+          return child;
+        },
+      },
+      this.config,
+    );
+    // definePlugin() captures a Provided Binding record even when none was declared.
+    return validateProvidedServices<Provides>(this.definition.name, this.definition.provides!, result);
   }
 
   end(): void {
@@ -103,6 +93,12 @@ export class PluginActivation<Config, Requires extends ServiceBindings, Provides
 
   #assertActive(): void {
     if (this.#ended) {
+      throw new PluginHostError('INSTALLATION_DISPOSED', 'Plugin Activation has ended.');
+    }
+  }
+
+  #assertInstallable(): void {
+    if (this.#ended || this.controller.signal.aborted) {
       throw new PluginHostError('INSTALLATION_DISPOSED', 'Plugin Activation has ended.');
     }
   }

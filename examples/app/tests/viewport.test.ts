@@ -56,3 +56,33 @@ test('Fit View retains the minimum zoom even when the graph is larger than the T
 
   expect(fitViewport([node], { width: 400, height: 300 })).toEqual({ x: -50, y: 25, zoom: 0.25 });
 });
+
+test('Fit View clamps padding for narrow targets and returns null for collapsed or overflowing bounds', () => {
+  const node: CanvasNode = {
+    id: nodeId('narrow'),
+    type: 'step',
+    position: { x: 0, y: 0 },
+    size: { width: 120, height: 60 },
+    data: null,
+  };
+
+  const narrow96 = fitViewport([node], { width: 96, height: 400 });
+  expect(narrow96).not.toBeNull();
+  expect(Number.isFinite(narrow96!.x)).toBe(true);
+  expect(Number.isFinite(narrow96!.y)).toBe(true);
+  expect(narrow96!.zoom).toBeGreaterThanOrEqual(0.25);
+
+  const tiny = fitViewport([node], { width: 1, height: 1 });
+  expect(tiny).not.toBeNull();
+  expect(Number.isFinite(tiny!.x)).toBe(true);
+
+  expect(fitViewport([node], { width: 0, height: 400 })).toBeNull();
+  expect(fitViewport([node], { width: 400, height: 0 })).toBeNull();
+  expect(fitViewport([node], { width: Number.NaN, height: 400 })).toBeNull();
+
+  const overflowing: readonly CanvasNode[] = [
+    { id: nodeId('a'), type: 'step', position: { x: -1e308, y: 0 }, size: { width: 10, height: 10 }, data: null },
+    { id: nodeId('b'), type: 'step', position: { x: 1e308, y: 0 }, size: { width: 10, height: 10 }, data: null },
+  ];
+  expect(fitViewport(overflowing, { width: 400, height: 300 })).toBeNull();
+});

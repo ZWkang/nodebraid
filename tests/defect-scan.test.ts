@@ -59,3 +59,56 @@ test('the CLI pins a clean main snapshot and rejects uncommitted source changes'
     rmSync(directory, { recursive: true });
   }
 });
+
+test('the CLI preserves both sides of renames and raw non-ASCII paths regardless of git quoting or rename detection', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'nodebraid-scan-paths-'));
+  const script = resolve('scripts/prepare-defect-scan.ts');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
+  const commit = (message: string) => {
+    git('add', '-A');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      '-c',
+      'core.hooksPath=.git/hooks',
+      'commit',
+      '-qm',
+      message,
+    );
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  try {
+    git('init', '-q');
+    git('config', 'core.quotepath', 'true');
+    git('config', 'diff.renames', 'true');
+    writeFileSync(join(directory, '.gitignore'), '.tmp/\n');
+    writeFileSync(join(directory, 'old.ts'), 'export const moved = 1;\n');
+    writeFileSync(join(directory, '中文.ts'), 'export const utf8 = 1;\n');
+    commit('baseline');
+
+    const base = git('rev-parse', 'HEAD');
+    const snapshot = spawnSync(process.execPath, [script], { cwd: directory, encoding: 'utf8' });
+    expect(snapshot.status).toBe(0);
+    expect(JSON.parse(readFileSync(join(directory, '.tmp/agent-defect-scan.json'), 'utf8')).files).toEqual([
+      '.gitignore',
+      'old.ts',
+      '中文.ts',
+    ]);
+
+    git('mv', 'old.ts', 'new.ts');
+    writeFileSync(join(directory, '新增测试.ts'), 'export const added = 2;\n');
+    commit('rename and non-ascii');
+
+    const changes = spawnSync(process.execPath, [script, base], { cwd: directory, encoding: 'utf8' });
+    expect(changes.status).toBe(0);
+    expect(JSON.parse(readFileSync(join(directory, '.tmp/agent-defect-scan.json'), 'utf8')).files).toEqual([
+      'new.ts',
+      'old.ts',
+      '新增测试.ts',
+    ]);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});

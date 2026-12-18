@@ -1,8 +1,23 @@
 import { runBoundaryCaptureCases } from './boundary-capture.entry';
+import { runLifecycleHardeningCases } from './lifecycle-hardening.entry';
 import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
 import { runOverlayProjectionCases } from './overlay-projection.entry';
 import { runTransientOverlayCases } from './transient-overlay.entry';
+import {
+  cleanupSelectAllBrowserScenario,
+  readSelectAllBrowserScenario,
+  registerCustomSelectAllShortcut,
+  resetSelectAllBrowserScenario,
+  setupSelectAllBrowserScenario,
+} from './select-all.entry';
+import {
+  setupTouchAndWheelScenario,
+  readTouchAndWheelScenario,
+  selectTouchAndWheelEdge,
+  disposeTouchAndWheelInteraction,
+  teardownTouchAndWheelScenario,
+} from './touch-and-wheel.entry';
 import {
   runInteractionGeometryValueCases,
   runInteractionGeometryArrayCases,
@@ -17,16 +32,38 @@ import {
 
 declare global {
   var __nodebraidRendererSvgBoundaryCaptureCases: typeof runBoundaryCaptureCases;
+  var __nodebraidRendererSvgLifecycleHardeningCases: typeof runLifecycleHardeningCases;
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
   var __nodebraidRendererSvgOverlayProjectionCases: typeof runOverlayProjectionCases;
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
+  var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
+  var __nodebraidSelectAllReset: typeof resetSelectAllBrowserScenario;
+  var __nodebraidSelectAllRegisterCustom: typeof registerCustomSelectAllShortcut;
+  var __nodebraidSelectAllRead: typeof readSelectAllBrowserScenario;
+  var __nodebraidSelectAllCleanup: typeof cleanupSelectAllBrowserScenario;
+  var __nodebraidTouchWheelSetup: typeof setupTouchAndWheelScenario;
+  var __nodebraidTouchWheelRead: typeof readTouchAndWheelScenario;
+  var __nodebraidTouchWheelSelectEdge: typeof selectTouchAndWheelEdge;
+  var __nodebraidTouchWheelDisposeInteraction: typeof disposeTouchAndWheelInteraction;
+  var __nodebraidTouchWheelTeardown: typeof teardownTouchAndWheelScenario;
 }
 globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
+globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardeningCases;
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
 globalThis.__nodebraidRendererSvgOverlayProjectionCases = runOverlayProjectionCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
+globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;
+globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;
+globalThis.__nodebraidSelectAllRegisterCustom = registerCustomSelectAllShortcut;
+globalThis.__nodebraidSelectAllRead = readSelectAllBrowserScenario;
+globalThis.__nodebraidSelectAllCleanup = cleanupSelectAllBrowserScenario;
+globalThis.__nodebraidTouchWheelSetup = setupTouchAndWheelScenario;
+globalThis.__nodebraidTouchWheelRead = readTouchAndWheelScenario;
+globalThis.__nodebraidTouchWheelSelectEdge = selectTouchAndWheelEdge;
+globalThis.__nodebraidTouchWheelDisposeInteraction = disposeTouchAndWheelInteraction;
+globalThis.__nodebraidTouchWheelTeardown = teardownTouchAndWheelScenario;
 // Public-seam browser scenarios for the complete SVG Renderer contract.
 import { createCanvasKernel, edgeId, nodeId, type EdgeEndpoint } from '@nodebraid/kernel';
 import type { DiagnosticEvent, DiagnosticFault } from '@nodebraid/diagnostics';

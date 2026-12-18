@@ -56,6 +56,29 @@ test('Interaction accepts explicit disabled or positive-step gridSnap config', a
   }
 });
 
+test('Interaction accepts explicit wheelMode and touchGestures config', async () => {
+  for (const config of [
+    { wheelMode: 'zoom' as const },
+    { wheelMode: 'pan-and-pinch' as const },
+    { touchGestures: false },
+    { touchGestures: true },
+    { wheelMode: 'pan-and-pinch' as const, touchGestures: true },
+  ]) {
+    const host = createPluginHost();
+    const installations = [
+      host.install(kernelPlugin),
+      host.install(portPlugin),
+      host.install(commandPlugin),
+      host.install(sessionPlugin),
+      host.install(createRendererPlugin(() => new ConfigRenderer())),
+    ];
+    const interaction = host.install(interactionPlugin, config);
+    await Promise.all([...installations, interaction].map((installation) => installation.whenActive()));
+    expect(interaction.getSnapshot()).toEqual({ status: 'active' });
+    await host.dispose();
+  }
+});
+
 test('Interaction rejects unknown config fields through Plugin installation', async () => {
   const host = createPluginHost();
   const installations = [
@@ -96,6 +119,12 @@ test('Interaction rejects malformed numeric config without coercion', async () =
     { maxZoom: Number.POSITIVE_INFINITY },
     { minZoom: 2, maxZoom: 1 },
     { dragThreshold: '4' },
+    { wheelMode: null },
+    { wheelMode: 'pan' },
+    { wheelMode: 1 },
+    { touchGestures: null },
+    { touchGestures: 'true' },
+    { touchGestures: 1 },
     { connection: null },
     { connection: {} },
     { connection: { materializeEdge: 'not-a-function' } },

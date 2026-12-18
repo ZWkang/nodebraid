@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   loadEvidenceBundle,
   renderEvidenceBlock,
@@ -339,4 +339,36 @@ test('preserving a previous report requires its original artifact bytes to match
   } finally {
     await server.stop(true);
   }
+});
+
+test('publish-pr-evidence rejects non-canonical, non-positive, or unsafe PR numbers in prepare and direct publish modes', () => {
+  const { directory } = fixture();
+  const script = resolve('scripts/publish-pr-evidence.ts');
+  for (const badPr of ['0', '-5', '', '042', ' 42 ', '42.5', 'abc', '9007199254740992']) {
+    const rejected = Bun.spawnSync([process.execPath, script, 'prepare', directory, 'ZWkang/nodebraid', badPr, head]);
+    expect(rejected.exitCode).not.toBe(0);
+    expect(rejected.stderr.toString()).toContain('PR number must be a canonical positive integer');
+  }
+  for (const badPr of ['', '0', '-5', '042', '9007199254740992']) {
+    const rejectedDirect = Bun.spawnSync([process.execPath, script, directory, badPr, head], {
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: 'ZWkang/nodebraid',
+        GITHUB_TOKEN: 'test-token',
+        GITHUB_EVENT_PATH: join(directory, 'missing-event.json'),
+      },
+    });
+    expect(rejectedDirect.exitCode).not.toBe(0);
+    expect(rejectedDirect.stderr.toString()).toContain('PR number must be a canonical positive integer');
+  }
+  const ok = Bun.spawnSync([process.execPath, script, 'prepare', directory, 'ZWkang/nodebraid', '42', head]);
+  expect(ok.exitCode).toBe(0);
+  const plan = JSON.parse(readFileSync(join(directory, 'publication-input.json'), 'utf8')) as {
+    pr: number;
+    prefix: string;
+    block: string;
+  };
+  expect(plan.pr).toBe(42);
+  expect(plan.prefix).toBe(`pr-42/${head}`);
+  expect(plan.block).toContain(`pr-42/${head}/`);
 });

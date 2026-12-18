@@ -85,6 +85,113 @@ describe('@nodebraid/plugin-kernel', () => {
     await host.dispose();
   });
 
+  test('tracks each observeCommits subscription independently with idempotent unsubscribe', async () => {
+    const { host, service } = await activateKernelService();
+
+    try {
+      const seenRevisions: number[] = [];
+      const observer = (commit: CanvasCommit) => {
+        seenRevisions.push(commit.changeSet.revision);
+      };
+
+      // Stale unsubscribe handle must never cancel a later re-subscription of the same callback.
+      const unsubscribeFirst = service.observeCommits(observer);
+      unsubscribeFirst();
+      const unsubscribeResubscribed = service.observeCommits(observer);
+      unsubscribeFirst();
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('resubscribed'),
+          type: 'task',
+          position: { x: 0, y: 0 },
+          data: null,
+        });
+      });
+      expect(seenRevisions).toEqual([1]);
+
+      // Concurrent subscriptions of the same callback stay independent.
+      const unsubscribeDuplicate = service.observeCommits(observer);
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('concurrent-2'),
+          type: 'task',
+          position: { x: 10, y: 0 },
+          data: null,
+        });
+      });
+      expect(seenRevisions).toEqual([1, 2, 2]);
+
+      unsubscribeResubscribed();
+      unsubscribeResubscribed();
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('concurrent-3'),
+          type: 'task',
+          position: { x: 20, y: 0 },
+          data: null,
+        });
+      });
+      expect(seenRevisions).toEqual([1, 2, 2, 3]);
+
+      unsubscribeDuplicate();
+      unsubscribeDuplicate();
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('concurrent-4'),
+          type: 'task',
+          position: { x: 30, y: 0 },
+          data: null,
+        });
+      });
+      expect(seenRevisions).toEqual([1, 2, 2, 3]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('handles unsubscribing inside an observer callback without skipping sibling observers', async () => {
+    const { host, service } = await activateKernelService();
+
+    try {
+      const deliveries: string[] = [];
+      let unsubscribeFirst!: () => void;
+      let unsubscribeSecond!: () => void;
+
+      unsubscribeFirst = service.observeCommits((commit) => {
+        deliveries.push(`first:${commit.changeSet.revision}`);
+        unsubscribeFirst();
+        unsubscribeSecond();
+      });
+      unsubscribeSecond = service.observeCommits((commit) => {
+        deliveries.push(`second:${commit.changeSet.revision}`);
+      });
+      service.observeCommits((commit) => {
+        deliveries.push(`third:${commit.changeSet.revision}`);
+      });
+
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('mid-dispatch-unsub'),
+          type: 'task',
+          position: { x: 0, y: 0 },
+          data: null,
+        });
+      });
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('mid-dispatch-unsub-2'),
+          type: 'task',
+          position: { x: 5, y: 5 },
+          data: null,
+        });
+      });
+
+      expect(deliveries).toEqual(['first:1', 'third:1', 'third:2']);
+    } finally {
+      await host.dispose();
+    }
+  });
+
   test('reports Observer errors without rolling back or blocking later Observers', async () => {
     const observerError = new Error('Observer failed');
     const events: DiagnosticEvent[] = [];

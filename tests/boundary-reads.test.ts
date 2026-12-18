@@ -8,6 +8,13 @@ import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@
 import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
+import {
+  computeGroupBounds,
+  groupingPlugin,
+  groupNodesCommand,
+  reparentNodesCommand,
+  ungroupNodeCommand,
+} from '@nodebraid/plugin-grouping';
 import { historyPlugin } from '@nodebraid/plugin-history';
 import {
   defineInteractionShortcut,
@@ -175,6 +182,32 @@ async function activateInteraction(
     await Promise.all(installations.map((installation) => installation.whenActive()));
     if (!gridSnap || !tools) throw new Error('Expected gridSnap and tools services.');
     use?.({ gridSnap, tools, emit: renderer.emit });
+  } finally {
+    await host.dispose();
+  }
+}
+
+async function activateGrouping(use: (kernel: KernelService, commands: CommandService) => Promise<void>) {
+  const host = createPluginHost();
+  let kernel!: KernelService;
+  let commands!: CommandService;
+  const installs = [
+    host.install(kernelPlugin),
+    host.install(commandPlugin),
+    host.install(groupingPlugin),
+    host.install(
+      definePlugin({
+        requires: { kernel: kernelService, commands: commandService },
+        setup({ services }) {
+          kernel = services.kernel;
+          commands = services.commands;
+        },
+      }),
+    ),
+  ];
+  try {
+    await Promise.all(installs.map((installation) => installation.whenActive()));
+    await use(kernel, commands);
   } finally {
     await host.dispose();
   }
@@ -690,6 +723,99 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         await host.dispose();
       }
     },
+  ],
+  [
+    'computeGroupBounds',
+    (t) =>
+      computeGroupBounds(t([node(a), node(b)], 'nodes'), t({ top: 32, right: 16, bottom: 16, left: 16 }, 'padding')),
+  ],
+  [
+    'groupNodesCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          groupNodesCommand,
+          t(
+            {
+              groupNode: {
+                id: nodeId('group'),
+                type: 'group',
+                position: { x: 0, y: 0 },
+                size: { width: 200, height: 120 },
+                data: { label: 'g' },
+              },
+              nodeIds: [a, b],
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'group',
+          ),
+        );
+      }),
+  ],
+  [
+    'ungroupNodeCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        const groupId = nodeId('group');
+        kernel.transact((tx) => {
+          tx.nodes.add({ ...node(groupId), type: 'group' });
+          tx.nodes.add({ ...node(a), parentId: groupId });
+          tx.nodes.add(node(b));
+          tx.edges.add({ id: ab, type: 'flow', source: { nodeId: groupId }, target: { nodeId: b }, data: null });
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          ungroupNodeCommand,
+          t(
+            {
+              groupNodeId: groupId,
+              removeIncidentEdges: true,
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'ungroup',
+          ),
+        );
+      }),
+  ],
+  [
+    'reparentNodesCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        const groupId = nodeId('group');
+        kernel.transact((tx) => {
+          tx.nodes.add({ ...node(groupId), type: 'group' });
+          tx.nodes.add(node(a));
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          reparentNodesCommand,
+          t(
+            {
+              nodeIds: [a],
+              parentId: groupId,
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'reparent',
+          ),
+        );
+      }),
   ],
 ];
 

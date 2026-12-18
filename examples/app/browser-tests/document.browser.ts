@@ -252,6 +252,52 @@ try {
       }),
       message: /Example data/,
     },
+    {
+      name: 'missing-size',
+      text: JSON.stringify({
+        ...fixture,
+        nodes: [{ id: 'unsized-node', type: 'step', position: { x: 0, y: 0 }, data: 'null' }],
+        edges: [],
+      }),
+      message: /explicit size/,
+    },
+    {
+      name: 'self-loop',
+      text: JSON.stringify({
+        ...fixture,
+        nodes: [node('loop-node', 0, 0, null)],
+        edges: [
+          {
+            id: 'loop-edge',
+            type: 'sequence',
+            source: { nodeId: 'loop-node', portId: 'output' },
+            target: { nodeId: 'loop-node', portId: 'input' },
+            data: 'null',
+          },
+        ],
+      }),
+      message: /itself/,
+    },
+    {
+      name: 'unsupported-note-port',
+      text: JSON.stringify({
+        ...fixture,
+        nodes: [
+          { id: 'note-node', type: 'note', position: { x: 0, y: 0 }, size: { width: 160, height: 88 }, data: 'null' },
+          node('step-node', 240, 0, null),
+        ],
+        edges: [
+          {
+            id: 'bad-port-edge',
+            type: 'flow',
+            source: { nodeId: 'note-node', portId: 'output' },
+            target: { nodeId: 'step-node', portId: 'input' },
+            data: 'null',
+          },
+        ],
+      }),
+      message: /unsupported source port/,
+    },
   ];
   for (const invalid of invalidFiles) {
     const path = resolve(evidence, `${invalid.name}.json`);
@@ -384,6 +430,146 @@ try {
   await browser(['reload']);
   await waitForMetrics({ nodes: '3', edges: '1', history: '— / —' });
   assert.equal((await download('refresh-after-explicit-reset')).text, resetDraft);
+
+  // Stale async import and toolbar settlements after Reset example must not corrupt or surface errors
+  const nestedNoEdgesFixture = {
+    type: 'nodebraid/document',
+    version: 1,
+    dataFormat: 'nodebraid.examples/data-v1',
+    nodes: [
+      node('example-discover', 80, 100, businessData),
+      { ...node('example-nested-child', 360, 260, null), parentId: 'example-discover' },
+    ].sort((left, right) => left.id.localeCompare(right.id)),
+    edges: [],
+  };
+  const nestedNoEdgesPath = resolve(evidence, 'nested-no-edges.json');
+  await Bun.write(nestedNoEdgesPath, JSON.stringify(nestedNoEdgesFixture));
+
+  const waitForCondition = async (expression: string, message: string) => {
+    await evaluate(`new Promise((resolve, reject) => {
+      const deadline = Date.now() + 5000;
+      const poll = () => {
+        if (${expression}) return resolve(true);
+        if (Date.now() > deadline) return reject(new Error(${JSON.stringify(message)}));
+        setTimeout(poll, 20);
+      };
+      poll();
+    })`);
+  };
+
+  await evaluate(`(() => {
+    window.__staleErrors = [];
+    const record = (text) => {
+      window.__staleErrors.push(text);
+    };
+    window.addEventListener('error', (event) => record(String(event.message || event.error)));
+    window.addEventListener('unhandledrejection', (event) => record(String(event.reason)));
+    window.__originalFileText = File.prototype.text;
+    window.__pendingImport = null;
+  })()`);
+
+  // Positive control: prove Auto layout on nestedNoEdgesFixture genuinely rejects via CanvasToolbar.run -> reportFailure
+  await browser(['upload', '[aria-label="Document file"]', nestedNoEdgesPath]);
+  await waitForMetrics({ nodes: '2', edges: '0', history: '— / —' });
+  await evaluate(`(() => {
+    window.__staleErrors = [];
+    document.querySelector('[aria-label="Auto layout"]').click();
+  })()`);
+  await waitForCondition(
+    `document.querySelector('.error-card')?.textContent?.includes('not supported') === true`,
+    'Expected active Auto layout rejection to surface error-card',
+  );
+  await waitForCondition(
+    `window.__staleErrors.some((entry) => /not supported/i.test(entry))`,
+    'Expected active Auto layout rejection to propagate uncaught LayoutError',
+  );
+  await browser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+
+  // Case 1: pending import resolving after Reset example must not overwrite reset canvas or surface errors
+  await browser(['upload', '[aria-label="Document file"]', nestedNoEdgesPath]);
+  await waitForMetrics({ nodes: '2', edges: '0', history: '— / —' });
+  await evaluate(`(() => {
+    window.__staleErrors = [];
+    window.__pendingImport = null;
+    File.prototype.text = function () {
+      return new Promise((resolve, reject) => {
+        window.__pendingImport = { resolve, reject };
+      });
+    };
+  })()`);
+  await browser(['upload', '[aria-label="Document file"]', fixturePath]);
+  await waitForCondition(
+    `Boolean(window.__pendingImport && document.querySelector('[aria-label="Import document"]')?.disabled)`,
+    'Expected pending import promise',
+  );
+  await browser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+  await waitForCondition(
+    `Boolean(document.querySelector('[aria-label="Import document"]') && !document.querySelector('[aria-label="Import document"]').disabled)`,
+    'Expected fresh toolbar after reset',
+  );
+  await evaluate(`(() => {
+    const pending = window.__pendingImport;
+    window.__pendingImport = null;
+    pending.resolve(${JSON.stringify(JSON.stringify(fixture))});
+  })()`);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+  assert.equal(await evaluate(`document.querySelector('.error-card') === null`), true);
+  assert.deepEqual(await evaluate<string[]>(`window.__staleErrors`), []);
+
+  // Case 2: pending import rejecting after Reset example must not surface error-card or uncaught errors
+  await evaluate(`(() => {
+    File.prototype.text = window.__originalFileText;
+  })()`);
+  await browser(['upload', '[aria-label="Document file"]', nestedNoEdgesPath]);
+  await waitForMetrics({ nodes: '2', edges: '0', history: '— / —' });
+  await evaluate(`(() => {
+    window.__staleErrors = [];
+    window.__pendingImport = null;
+    File.prototype.text = function () {
+      return new Promise((resolve, reject) => {
+        window.__pendingImport = { resolve, reject };
+      });
+    };
+  })()`);
+  await browser(['upload', '[aria-label="Document file"]', fixturePath]);
+  await waitForCondition(
+    `Boolean(window.__pendingImport && document.querySelector('[aria-label="Import document"]')?.disabled)`,
+    'Expected pending import promise for rejection case',
+  );
+  await browser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+  await waitForCondition(
+    `Boolean(document.querySelector('[aria-label="Import document"]') && !document.querySelector('[aria-label="Import document"]').disabled)`,
+    'Expected fresh toolbar after second reset',
+  );
+  await evaluate(`(() => {
+    const pending = window.__pendingImport;
+    window.__pendingImport = null;
+    pending.reject(new Error('late stale read failure'));
+  })()`);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(await evaluate(`document.querySelector('.error-card') === null`), true);
+  assert.deepEqual(await evaluate<string[]>(`window.__staleErrors`), []);
+
+  // Case 3: genuinely rejecting Auto layout command racing Reset example must be suppressed completely
+  await evaluate(`(() => {
+    File.prototype.text = window.__originalFileText;
+  })()`);
+  await browser(['upload', '[aria-label="Document file"]', nestedNoEdgesPath]);
+  await waitForMetrics({ nodes: '2', edges: '0', history: '— / —' });
+  await evaluate(`(() => {
+    window.__staleErrors = [];
+    document.querySelector('[aria-label="Auto layout"]').click();
+    document.querySelector('[aria-label="Reset example"]').click();
+  })()`);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', history: 'Undo / —' });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(await evaluate(`document.querySelector('.error-card') === null`), true);
+  assert.deepEqual(await evaluate<string[]>(`window.__staleErrors`), []);
+
   console.log(`Document file workflow passed; evidence: ${evidence}`);
 } catch (error) {
   await browser(['screenshot', resolve(evidence, 'failure.png')]);
