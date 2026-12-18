@@ -1099,6 +1099,92 @@ test('ELK worker error events, synchronous layout throws, and setup-time errors 
     // 6. Explicit null engine id is rejected instead of coerced to 'elk'.
     expect(() => createElkLayoutEngine({ id: null as never })).toThrow(TypeError);
 
+    // 7. Synchronous worker.postMessage throw during register rejects, terminates once, and leaks no unhandledRejection.
+    let registerThrowTerminated = 0;
+    let registerThrowLayoutCalls = 0;
+    const registerThrowError = new Error('worker postMessage boom');
+    const registerThrowEngine = createElkLayoutEngine({
+      id: 'elk-register-throw',
+      workerFactory: (): ElkWorkerLike => ({
+        onmessage: null,
+        postMessage(message: unknown) {
+          const msg = message as { cmd?: string };
+          if (msg.cmd === 'layout') registerThrowLayoutCalls += 1;
+          throw registerThrowError;
+        },
+        terminate() {
+          registerThrowTerminated += 1;
+        },
+      }),
+    });
+    await expect(registerThrowEngine.compute(input, {}, { signal: new AbortController().signal })).rejects.toBe(
+      registerThrowError,
+    );
+    expect(registerThrowTerminated).toBe(1);
+    expect(registerThrowLayoutCalls).toBe(0);
+
+    // 8. Worker error reply to register rejects promptly (does not hang), terminates once, and leaks no unhandledRejection.
+    let registerReplyTerminated = 0;
+    const registerReplyError = new Error('worker register rejected');
+    const registerReplyEngine = createElkLayoutEngine({
+      id: 'elk-register-reply-error',
+      workerFactory: (): ElkWorkerLike => {
+        const worker: MockElkWorker = {
+          onmessage: null,
+          postMessage(message: unknown) {
+            const msg = message as { id: number; cmd?: string };
+            if (msg.cmd === 'register') {
+              queueMicrotask(() => {
+                worker.onmessage?.({ data: { id: msg.id, error: registerReplyError } });
+              });
+            }
+          },
+          terminate() {
+            registerReplyTerminated += 1;
+          },
+        };
+        return worker;
+      },
+    });
+    const registerReplyOutcome = await Promise.race([
+      registerReplyEngine.compute(input, {}, { signal: new AbortController().signal }).then(
+        () => 'resolved' as const,
+        (err: unknown) => err,
+      ),
+      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 250)),
+    ]);
+    expect(registerReplyOutcome).toBe(registerReplyError);
+    expect(registerReplyTerminated).toBe(1);
+
+    // 9. Synchronous worker error reply inside register postMessage rejects promptly without posting layout.
+    let syncRegisterTerminated = 0;
+    let syncRegisterLayoutCalls = 0;
+    const syncRegisterError = new Error('sync worker register rejected');
+    const syncRegisterEngine = createElkLayoutEngine({
+      id: 'elk-sync-register-error',
+      workerFactory: (): ElkWorkerLike => {
+        const worker: MockElkWorker = {
+          onmessage: null,
+          postMessage(message: unknown) {
+            const msg = message as { id: number; cmd?: string };
+            if (msg.cmd === 'layout') syncRegisterLayoutCalls += 1;
+            if (msg.cmd === 'register') {
+              worker.onmessage?.({ data: { id: msg.id, error: syncRegisterError } });
+            }
+          },
+          terminate() {
+            syncRegisterTerminated += 1;
+          },
+        };
+        return worker;
+      },
+    });
+    await expect(syncRegisterEngine.compute(input, {}, { signal: new AbortController().signal })).rejects.toBe(
+      syncRegisterError,
+    );
+    expect(syncRegisterTerminated).toBe(1);
+    expect(syncRegisterLayoutCalls).toBe(0);
+
     // Flush microtasks/timers to surface any stray unhandledRejection.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(unhandled).toEqual([]);

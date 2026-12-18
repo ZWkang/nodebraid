@@ -19,13 +19,13 @@ NodeBraid 处于早期实现阶段，但已经形成一条可运行的 headless 
 - 通用节点创建与按精确源值保护的 Node/Edge 数据编辑（`createNodeCommand`、`updateNodeDataCommand`、`updateEdgeDataCommand`）；
 - Activation-scoped History（`undoCommand`、`redoCommand`、原子 `establishHistoryBaselineCommand`），以及可选 `HistoryConfig`（`maxEntries`、`shouldCoalesce`、`now`）与显式分组/封口 `historyGroupService`；
 - 纯内存 `@nodebraid/canvas-fragment`，以及应用拥有 codec/transport 的显式 Clipboard Copy/Paste Behavior；
-- 参考级 `@nodebraid/renderer-svg` Provider，以及真实 Chromium 中的 SVG projection、可读连线（正交/贝塞尔路径、方向箭头、标签、改接手柄）、自定义节点内容、输入、Hit Test 与 lifecycle 验证；
+- 参考级 `@nodebraid/renderer-svg` 与零依赖原生 HTML5 `@nodebraid/renderer-canvas2d` 两个官方 Renderer Provider，以及真实 Chromium 中的 SVG / Canvas 2D projection、可读连线（正交/贝塞尔路径、方向箭头、标签、改接手柄）、自定义节点内容、HiDPI、context loss/restore、输入、Hit Test、lifecycle 与跨后端交互对等验证；
 - Layout Input/Engine/Proposal contract 与 Runtime Command integration；Dagre、ELK 均接受普通与 Port-qualified Edge 混合的 Node 拓扑，保留端口连接并支持单步 History，无需 Port Plugin；
 - Dagre full Layout Provider；
 - ELK full、incremental 与 Fixed Node Layout Provider；
 - 后端无关的 `@nodebraid/preset-basic` Basic Canvas Composition，以及真实 SVG canonical example；
 - 公开 `@nodebraid/adapter-react` Runtime Mount 与稳定 Snapshot Hooks，以及真实 Chromium lifecycle 验证；
-- 私有 `@nodebraid/examples` React/TanStack Router Examples Application；Basic SVG 提供 Dagre `LR`/`TB` 手动整图布局（保留 Selection、Viewport 与原 Port 连接）、网格吸附开关、多节点对齐与分布、缩略图 Minimap、节点标题搜索定位、SVG 独立导出、双击内联节点标题编辑、连线标签编辑面板、方向键微调（Arrow/Shift+Arrow）、`localStorage` 草稿保存与恢复及手动 JSON 文件导出/导入，并通过真实 UI + Canvas Chromium 验收；
+- 私有 `@nodebraid/examples` React/TanStack Router Examples Application；提供 `/basic-svg`（SVG Renderer）与 `/canvas2d`（Canvas 2D Renderer，复用同一套 Runtime/Plugin/交互组件，仅替换 `RendererFactory`），包含 Dagre `LR`/`TB` 手动整图布局（保留 Selection、Viewport 与原 Port 连接）、网格吸附开关、多节点对齐与分布、缩略图 Minimap、节点标题搜索定位、SVG 独立导出（SVG 路由）、双击内联节点标题编辑、连线标签编辑面板、方向键微调（Arrow/Shift+Arrow）、`localStorage` 草稿保存与恢复及手动 JSON 文件导出/导入，并通过真实 UI + Canvas Chromium 验收；
 - 纯 [`@nodebraid/document`](/modules/document) 完整图文本格式与应用 Data Codec、原子 History Baseline；
 - 通过 `@nodebraid/core` 聚合的公共 facade。
 
@@ -34,7 +34,7 @@ NodeBraid 处于早期实现阶段，但已经形成一条可运行的 headless 
 ## 当前缺口
 
 ::: warning 尚无产品级编辑器外壳
-当前分支已经交付 Basic Canvas Composition、Duplicate/Delete Selection、显式 Clipboard Copy/Paste、Port Capability、Port-aware/Node-level Edge Connection 与 Edge Reconnection、网格吸附（`gridSnapService`）、可扩展 Interaction Tool Host（`interactionToolService`）、SVG Renderer 闭环、React Adapter 与开发者参考 Examples Application，但仍没有 Vue 或其他 framework adapter，也没有产品级编辑器外壳。当前不包含自动/云端 Persistence、跨版本 Clipboard 格式、Edge/Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 与 `TransientPathOverlayProjection` 组合实现）、对象/辅助线对齐吸附、pinch/touch 工具，以及核心/渲染器内置的任意 HTML/React 组件节点与画布内文本编辑（Basic SVG 示例仅在应用层演示双击标题浮层）。
+当前分支已经交付 Basic Canvas Composition、Duplicate/Delete Selection、显式 Clipboard Copy/Paste、Port Capability、Port-aware/Node-level Edge Connection 与 Edge Reconnection、网格吸附（`gridSnapService`）、可扩展 Interaction Tool Host（`interactionToolService`）、SVG 与 Canvas 2D 两个官方 Renderer Provider 闭环、React Adapter 与开发者参考 Examples Application，但仍没有 Vue 或其他 framework adapter，也没有产品级编辑器外壳。当前不包含自动/云端 Persistence、跨版本 Clipboard 格式、Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 与 `TransientPathOverlayProjection` 组合实现）、对象/辅助线对齐吸附、pinch/touch 工具，以及核心/渲染器内置的任意 HTML/React 组件节点与画布内文本编辑（Basic SVG 与 Canvas 2D 示例仅在应用层演示双击标题浮层）。
 :::
 
 完整 Document 的版本化序列化、Example 手动文件导出/导入与示例级 `localStorage` 草稿已提供；当前没有框架内置自动/云端 Persistence、Collaboration 或远程同步能力。目标架构中出现某个名称，不代表它已经成为公共 package。

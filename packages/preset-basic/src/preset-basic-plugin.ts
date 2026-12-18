@@ -1,6 +1,11 @@
 import { commandPlugin } from '@nodebraid/plugin-command';
 import { historyPlugin, type HistoryConfig } from '@nodebraid/plugin-history';
-import { interactionPlugin, type InteractionConfig } from '@nodebraid/plugin-interaction';
+import {
+  interactionPlugin,
+  type AutoPanConfig,
+  type BoxSelectionConfig,
+  type InteractionConfig,
+} from '@nodebraid/plugin-interaction';
 import { kernelPlugin } from '@nodebraid/plugin-kernel';
 import { nodeEditingPlugin } from '@nodebraid/plugin-node-editing';
 import { portPlugin } from '@nodebraid/plugin-port';
@@ -193,6 +198,8 @@ const interactionConfigFieldMap = {
   connectionRule: true,
   gridSnap: true,
   mode: true,
+  autoPan: true,
+  boxSelection: true,
 } as const satisfies Record<keyof InteractionConfig, true>;
 
 const interactionConfigFields = new Set<PropertyKey>(Object.keys(interactionConfigFieldMap));
@@ -210,6 +217,8 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
   const dragThreshold = Reflect.get(input, 'dragThreshold') as InteractionConfig['dragThreshold'];
   const gridSnap = Reflect.get(input, 'gridSnap') as InteractionConfig['gridSnap'];
   const mode = Reflect.get(input, 'mode') as InteractionConfig['mode'];
+  const autoPan = Reflect.get(input, 'autoPan') as InteractionConfig['autoPan'];
+  const boxSelection = Reflect.get(input, 'boxSelection') as InteractionConfig['boxSelection'];
   const wheelZoomSensitivity = Reflect.get(input, 'wheelZoomSensitivity') as InteractionConfig['wheelZoomSensitivity'];
   const minZoom = Reflect.get(input, 'minZoom') as InteractionConfig['minZoom'];
   const maxZoom = Reflect.get(input, 'maxZoom') as InteractionConfig['maxZoom'];
@@ -226,6 +235,8 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
     mode,
     connection: snapshotConnectionConfig(connection),
     gridSnap: snapshotGridSnap(gridSnap),
+    autoPan: snapshotAutoPanConfig(autoPan),
+    boxSelection: snapshotBoxSelectionConfig(boxSelection),
   });
 }
 
@@ -261,4 +272,40 @@ function snapshotGridSnap(gridSnap: InteractionConfig['gridSnap']): InteractionC
   }
   const step: unknown = Reflect.get(input, 'step');
   return Object.freeze({ enabled: true, step }) as unknown as InteractionConfig['gridSnap'];
+}
+
+function snapshotAutoPanConfig(autoPan: InteractionConfig['autoPan']): InteractionConfig['autoPan'] {
+  const input: unknown = autoPan;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return autoPan;
+  for (const key of Reflect.ownKeys(input)) {
+    if (key !== 'enabled' && key !== 'edgeMargin' && key !== 'maxSpeed') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['autoPan'];
+    }
+  }
+  const enabled: unknown = Reflect.get(input, 'enabled');
+  const edgeMargin: unknown = Reflect.get(input, 'edgeMargin');
+  const maxSpeed: unknown = Reflect.get(input, 'maxSpeed');
+  return Object.freeze({
+    enabled: enabled as AutoPanConfig['enabled'],
+    edgeMargin: edgeMargin as AutoPanConfig['edgeMargin'],
+    maxSpeed: maxSpeed as AutoPanConfig['maxSpeed'],
+  });
+}
+
+function snapshotBoxSelectionConfig(
+  boxSelection: InteractionConfig['boxSelection'],
+): InteractionConfig['boxSelection'] {
+  const input: unknown = boxSelection;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return boxSelection;
+  for (const key of Reflect.ownKeys(input)) {
+    if (key !== 'mode' && key !== 'includeEdges') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['boxSelection'];
+    }
+  }
+  const mode: unknown = Reflect.get(input, 'mode');
+  const includeEdges: unknown = Reflect.get(input, 'includeEdges');
+  return Object.freeze({
+    mode: mode as BoxSelectionConfig['mode'],
+    includeEdges: includeEdges as BoxSelectionConfig['includeEdges'],
+  });
 }

@@ -122,7 +122,7 @@ The Provider writes geometry, stable classes, and `data-nodebraid-*` attributes,
 }
 ```
 
-These attributes are stable seams for CSS, tests, and light DOM integration, not a business-component API. Semantic Node and Edge Hit Testing follows the Provider's Geometry model rather than the browser paint target.
+These attributes are stable seams for CSS, tests, and light DOM integration, not a business-component API. Mounted Nodes emit `data-nodebraid-depth` and, when `parentId` is set, `data-nodebraid-parent-id`. Flat graphs without `parentId` retain the existing 3-layer DOM (`edges -> nodes -> interaction`) and canonical ascending ID order unchanged. When nesting is present, container Nodes mount in `.nodebraid-renderer-svg__containers` below `edgesLayer` and leaf Nodes mount in `.nodebraid-renderer-svg__nodes` above it, ordered by `(ancestryDepth asc, canonical id asc)` per layer and paired with depth-aware semantic Hit Testing (Ports/Anchors/Handles → leaf Nodes → Edges → container Nodes → Canvas). Semantic Node and Edge Hit Testing follows the Provider's Geometry model rather than the browser paint target.
 
 ## Lifecycle and error semantics
 

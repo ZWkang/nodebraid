@@ -25,6 +25,7 @@ export interface ConnectionGesture {
   readonly type: 'connection';
   readonly pointerId: number;
   readonly source: ConnectionAnchorIdentity;
+  currentScreenPoint: Point;
   pointerWorldPoint: Point;
   target: ConnectionFeedbackTarget;
 }
@@ -39,6 +40,7 @@ export interface EdgeReconnectionGesture {
   readonly baseTarget: EdgeEndpoint;
   readonly fixedAnchor: ConnectionAnchorIdentity;
   readonly originalMovingAnchor: ConnectionAnchorIdentity;
+  currentScreenPoint: Point;
   pointerWorldPoint: Point;
   target: ConnectionFeedbackTarget;
 }

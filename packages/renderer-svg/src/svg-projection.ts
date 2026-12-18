@@ -7,7 +7,7 @@ import type {
   TransientPathOverlayProjection,
 } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
-import type { PortSnapshot } from '@nodebraid/port-api';
+import type { PortRole, PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 import type { WorldBounds } from '@nodebraid/spatial-index';
@@ -22,8 +22,18 @@ import {
   type EdgeGeometry,
   type EdgeGeometryErrorCode,
 } from './edge-geometry';
-import { appendEdgeVisuals, createRoutedEdgeElement } from './edge-projection';
+import { appendEdgeVisuals, createRoutedEdgeElement, updateRoutedEdgeElement } from './edge-projection';
 import type { NodeContentBuilder } from './node-content';
+import {
+  compareNodeRenderOrder,
+  getNodeDepth,
+  getNodeLayer,
+  insertNodeElementsInRenderOrder,
+  isContainerNode,
+  partitionNodeElementsByHierarchy,
+  syncContainersLayerMount,
+  type NodeHierarchy,
+} from './node-hierarchy';
 import {
   getNodePortGeometries,
   oppositePortSide,
@@ -33,7 +43,7 @@ import {
   type ResolvedEndpointGeometry,
 } from './port-geometry';
 import type { CommitDomDelta, SvgProjectionIndex } from './projection-index';
-import { validateSessionSnapshot, type CapturedCanvasCommit } from './renderer-state';
+import { validateSessionSnapshot, type CapturedCanvasCommit, type ReadonlyEntityLookup } from './renderer-state';
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
@@ -47,11 +57,14 @@ export interface ResetDomResult {
 export function renderReset(
   snapshot: CanvasSnapshot,
   document: Document,
+  projection: SVGGElement,
+  containersLayer: SVGGElement,
   edgesLayer: SVGGElement,
   nodesLayer: SVGGElement,
   interactionLayer: SVGGElement,
   ports: PortSnapshot,
   portsByNode: PortsByNode,
+  hierarchy: NodeHierarchy,
   journal: DomMutationJournal,
   nodeContent?: NodeContentBuilder,
   edgeGeometries?: EdgeGeometries,
@@ -59,14 +72,13 @@ export function renderReset(
   const nodeElements = new Map<NodeId, SVGElement>();
   const edgeElements = new Map<EdgeId, SVGElement>();
   const connectionTargetElements = new Map<NodeId, SVGCircleElement[]>();
-  const nodes: SVGElement[] = [];
   const nodesById = new Map<NodeId, CanvasNode>();
   for (const node of snapshot.nodes) {
     nodesById.set(node.id, node);
-    const element = createNodeElement(document, node, nodeContent);
+    const element = createNodeElement(document, node, getNodeDepth(hierarchy, node.id), nodeContent);
     nodeElements.set(node.id, element);
-    nodes.push(element);
   }
+  const { containers, leaves: nodes } = partitionNodeElementsByHierarchy(nodeElements, hierarchy);
   const edges: SVGElement[] = [];
   for (const edge of snapshot.edges) {
     const element = edgeGeometries
@@ -83,9 +95,12 @@ export function renderReset(
       for (const circle of circles) targets.push(circle);
     }
   }
+  journal.captureLayer(containersLayer);
   journal.captureLayer(edgesLayer);
   journal.captureLayer(nodesLayer);
   journal.captureLayer(interactionLayer);
+  syncContainersLayerMount(projection, containersLayer, edgesLayer, hierarchy.hasNesting, journal);
+  containersLayer.replaceChildren(...containers);
   edgesLayer.replaceChildren(...edges);
   nodesLayer.replaceChildren(...nodes);
   interactionLayer.replaceChildren(...targets);
@@ -95,12 +110,16 @@ export function renderReset(
 export interface CommitProjectionInput {
   readonly commit: CapturedCanvasCommit;
   readonly document: Document;
+  readonly projection: SVGGElement;
+  readonly containersLayer: SVGGElement;
   readonly edgesLayer: SVGGElement;
   readonly nodesLayer: SVGGElement;
   readonly interactionLayer: SVGGElement;
   readonly ports: PortSnapshot;
   readonly portsByNode: PortsByNode;
   readonly projectionIndex: SvgProjectionIndex;
+  readonly nextHierarchy: NodeHierarchy;
+  readonly hierarchyChanged: boolean;
   readonly nodeContent: NodeContentBuilder | undefined;
   readonly dirtyEdgeGeometries: ReadonlyMap<EdgeId, EdgeGeometry> | undefined;
   readonly dirtyEdgeIds: ReadonlySet<EdgeId>;
@@ -116,8 +135,8 @@ export function validateCommitAgainstBaseline(
   commit: CapturedCanvasCommit,
   baselineSnapshot: CanvasSnapshot | undefined,
   acceptedSession: SessionSnapshot | undefined,
-  afterNodesById: ReadonlyMap<NodeId, CanvasNode>,
-  afterEdgesById: ReadonlyMap<EdgeId, CanvasEdge>,
+  afterNodesById: ReadonlyEntityLookup<NodeId, CanvasNode>,
+  afterEdgesById: ReadonlyEntityLookup<EdgeId, CanvasEdge>,
 ): void {
   const baselineRevision = baselineSnapshot?.revision;
   const beforeRevision = commit.before.revision;
@@ -150,12 +169,16 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
   const {
     commit,
     document,
+    projection,
+    containersLayer,
     edgesLayer,
     nodesLayer,
     interactionLayer,
     ports,
     portsByNode,
     projectionIndex,
+    nextHierarchy,
+    hierarchyChanged,
     nodeContent,
     dirtyEdgeGeometries,
     dirtyEdgeIds,
@@ -166,12 +189,13 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
     completeProjection,
   } = input;
 
+  const previousHierarchy = projectionIndex.hierarchy;
   const addedNodes = new Map<NodeId, SVGElement>();
   const removedNodeIds = new Set<NodeId>();
   const replacedNodeChanges: Array<{
     readonly id: NodeId;
     readonly after: CanvasNode;
-    readonly validated: SVGElement;
+    readonly replacementContent: SVGElement | undefined;
   }> = [];
   const addedEdges = new Map<EdgeId, SVGElement>();
   const replacedEdges = new Map<EdgeId, SVGElement>();
@@ -180,22 +204,39 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
   // Pre-validate all changed entities and dirty edges before touching live DOM.
   for (const change of commit.changeSet.changes) {
     if (change.entity === 'node') {
-      const existing = lookupLiveEntityElement(projectionIndex.nodeElements, nodesLayer, change.id);
+      const existingLayer = getNodeLayer(previousHierarchy, change.id, containersLayer, nodesLayer);
+      const existing = lookupLiveEntityElement(projectionIndex.nodeElements, existingLayer, change.id);
       if (change.before === null && change.after !== null) {
         if (existing) throwBaselineEntityConflict('node', change.id, 'missing', 'present');
         const effective = effectiveAfterNode(change.id) ?? change.after;
-        addedNodes.set(change.id, createNodeElement(document, effective, nodeContent));
+        addedNodes.set(
+          change.id,
+          createNodeElement(document, effective, getNodeDepth(nextHierarchy, change.id), nodeContent),
+        );
       } else if (change.before !== null && change.after === null) {
         if (!existing) throwBaselineEntityConflict('node', change.id, 'present', 'missing');
         removedNodeIds.add(change.id);
       } else {
         if (!existing || change.after === null) throwBaselineEntityConflict('node', change.id, 'present', 'missing');
         const effective = effectiveAfterNode(change.id) ?? change.after;
+        if (!effective.size) {
+          throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Node projection requires an explicit Size.', {
+            issue: 'MISSING_NODE_SIZE',
+            nodeId: effective.id,
+          });
+        }
         const previous = projectionIndex.baselineNodes.get(change.id);
+        const needsContentRebuild =
+          nodeContent !== undefined &&
+          (!previous ||
+            previous.type !== effective.type ||
+            previous.size?.width !== effective.size.width ||
+            previous.size.height !== effective.size.height ||
+            !Object.is(previous.data, effective.data));
         replacedNodeChanges.push({
           id: change.id,
           after: effective,
-          validated: createNodeElement(document, effective, nodeContent, previous),
+          replacementContent: needsContentRebuild ? nodeContent(effective, effective.size, document) : undefined,
         });
       }
     } else {
@@ -218,32 +259,41 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
     }
   }
 
-  const validatedDirtyEdges = new Map<EdgeId, SVGElement>();
+  const dirtyRoutedEdges: Array<{ readonly edgeId: EdgeId; readonly geometry: EdgeGeometry }> = [];
+  const dirtyStraightEdges: Array<{ readonly edgeId: EdgeId; readonly prepared: PreparedStraightEdge }> = [];
   for (const edgeId of dirtyEdgeIds) {
     if (removedEdgeIds.has(edgeId) || addedEdges.has(edgeId)) continue;
     const edge = effectiveAfterEdge(edgeId);
     if (!edge) continue;
     const existing = lookupLiveEntityElement(projectionIndex.edgeElements, edgesLayer, edgeId);
     if (!existing) throwBaselineEntityConflict('edge', edgeId, 'present', 'missing');
-    validatedDirtyEdges.set(
-      edgeId,
-      dirtyEdgeGeometries
-        ? createRoutedEdgeElement(document, edgeId, requireMapValue(dirtyEdgeGeometries, edgeId))
-        : createEdgeElement(document, edge, effectiveAfterNode, ports, portsByNode),
+    if (dirtyEdgeGeometries) {
+      dirtyRoutedEdges.push({ edgeId, geometry: requireMapValue(dirtyEdgeGeometries, edgeId) });
+    } else {
+      dirtyStraightEdges.push({
+        edgeId,
+        prepared: prepareStraightEdge(edge, effectiveAfterNode, ports, portsByNode),
+      });
+    }
+  }
+
+  if (hierarchyChanged) {
+    assertMountedNodesInExpectedLayers(
+      projectionIndex.nodeElements,
+      removedNodeIds,
+      previousHierarchy,
+      containersLayer,
+      nodesLayer,
     );
   }
 
   const journal = new DomMutationJournal();
   try {
-    if (addedNodes.size > 0 || removedNodeIds.size > 0) journal.captureLayer(nodesLayer);
-    for (const id of removedNodeIds) {
-      projectionIndex.nodeElements.get(id)!.remove();
-    }
     for (const entry of replacedNodeChanges) {
       const existing = projectionIndex.nodeElements.get(entry.id)!;
-      updateNodeElement(existing, entry.after, journal);
-      if (existing.localName === 'g' && entry.validated.firstChild) {
-        journal.replaceChildren(existing, [...entry.validated.childNodes]);
+      updateNodeElement(existing, entry.after, getNodeDepth(nextHierarchy, entry.id), journal);
+      if (existing.localName === 'g' && entry.replacementContent !== undefined) {
+        journal.replaceChildren(existing, [entry.replacementContent]);
       }
     }
     for (const id of restoredDragNodeIds) {
@@ -252,17 +302,50 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
       const effective = effectiveAfterNode(id);
       if (existing && effective) updateNodePosition(existing, effective.position, journal);
     }
-    if (addedNodes.size > 0) {
-      insertAddedInCanonicalOrder(nodesLayer, commit.after.nodes, addedNodes, projectionIndex.nodeElements);
+    if (hierarchyChanged) {
+      reconcileMountedNodeLayers({
+        projection,
+        containersLayer,
+        edgesLayer,
+        nodesLayer,
+        existingElements: projectionIndex.nodeElements,
+        removedNodeIds,
+        addedNodes,
+        getAfterNode: effectiveAfterNode,
+        nextHierarchy,
+        journal,
+      });
+    } else {
+      if (addedNodes.size > 0 || removedNodeIds.size > 0) journal.captureLayer(nodesLayer);
+      for (const id of removedNodeIds) {
+        projectionIndex.nodeElements.get(id)!.remove();
+      }
+      if (addedNodes.size > 0) {
+        if (!nextHierarchy.hasNesting) {
+          insertAddedInCanonicalOrder(nodesLayer, commit.after.nodes, addedNodes, projectionIndex.nodeElements);
+        } else {
+          insertNodeElementsInRenderOrder(nodesLayer, addedNodes, nextHierarchy);
+        }
+      }
     }
 
     if (addedEdges.size > 0 || removedEdgeIds.size > 0) journal.captureLayer(edgesLayer);
     for (const id of removedEdgeIds) {
       projectionIndex.edgeElements.get(id)!.remove();
     }
-    for (const [edgeId, validated] of validatedDirtyEdges) {
+    for (const { edgeId, geometry } of dirtyRoutedEdges) {
       const existing = projectionIndex.edgeElements.get(edgeId)!;
-      const nextElement = copyEdgeProjection(validated, existing, edgesLayer, journal);
+      if (existing.localName === 'g') {
+        updateRoutedEdgeElement(existing, geometry, document, journal);
+      } else {
+        const replacement = createRoutedEdgeElement(document, edgeId, geometry);
+        const nextElement = replaceEdgeElement(replacement, existing, edgesLayer, journal);
+        replacedEdges.set(edgeId, nextElement);
+      }
+    }
+    for (const { edgeId, prepared } of dirtyStraightEdges) {
+      const existing = projectionIndex.edgeElements.get(edgeId)!;
+      const nextElement = applyPreparedStraightEdge(prepared, existing, edgesLayer, document, journal);
       if (nextElement !== existing) replacedEdges.set(edgeId, nextElement);
     }
     if (addedEdges.size > 0) {
@@ -382,8 +465,6 @@ export type ConnectionTargetReconcileResult =
   | Readonly<{ readonly kind: 'removed' }>
   | Readonly<{ readonly kind: 'structural'; readonly circles: SVGCircleElement[] }>;
 
-const CONNECTION_TARGET_GEOMETRY_ATTRS = ['cx', 'cy', 'data-nodebraid-port-side', 'data-nodebraid-port-label'] as const;
-
 /** @internal Reconciles one mounted node's Port/Connection Anchor circles in place or returns structural replacements. */
 export function reconcileNodeConnectionTargets(
   node: CanvasNode | undefined,
@@ -402,25 +483,25 @@ export function reconcileNodeConnectionTargets(
     }
     return { kind: 'unchanged' };
   }
-  const candidates = createConnectionTargetElements(document, node, ports, portsByNode);
-  if (existing.length === candidates.length && sameConnectionTargetKeys(existing, candidates)) {
+  const descriptors = describeConnectionTargets(node, ports, portsByNode);
+  if (existing.length === descriptors.length && connectionTargetsMatchDescriptors(existing, descriptors)) {
     for (let index = 0; index < existing.length; index += 1) {
-      copyGeometryAttributes(candidates[index]!, existing[index]!, CONNECTION_TARGET_GEOMETRY_ATTRS, journal);
+      applyConnectionTargetDescriptorAttributes(existing[index]!, descriptors[index]!, journal);
     }
     return { kind: 'unchanged' };
   }
   journal.captureLayer(interactionLayer);
   const existingByKey = new Map(existing.map((element) => [connectionTargetKey(element), element]));
   const nextCircles: SVGCircleElement[] = [];
-  for (const candidate of candidates) {
-    const key = connectionTargetKey(candidate);
+  for (const descriptor of descriptors) {
+    const key = descriptorKey(descriptor);
     const reused = existingByKey.get(key);
     if (reused) {
-      copyGeometryAttributes(candidate, reused, CONNECTION_TARGET_GEOMETRY_ATTRS, journal);
+      applyConnectionTargetDescriptorAttributes(reused, descriptor, journal);
       nextCircles.push(reused);
       existingByKey.delete(key);
     } else {
-      nextCircles.push(candidate);
+      nextCircles.push(createConnectionTargetElement(document, descriptor));
     }
   }
   for (const obsolete of existingByKey.values()) obsolete.remove();
@@ -431,7 +512,6 @@ export function reconcileNodeConnectionTargets(
 export function updateDirtyDragConnectionTargets(
   dirtyNodeIds: ReadonlySet<NodeId>,
   getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
-  document: Document,
   ports: PortSnapshot,
   portsByNode: PortsByNode,
   existingTargetsByNode: ReadonlyMap<NodeId, SVGCircleElement[]>,
@@ -441,9 +521,25 @@ export function updateDirtyDragConnectionTargets(
     const node = getEffectiveNode(nodeId);
     const existing = existingTargetsByNode.get(nodeId);
     if (!node || !existing || existing.length === 0) continue;
-    const candidates = createConnectionTargetElements(document, node, ports, portsByNode);
-    for (let index = 0; index < existing.length && index < candidates.length; index += 1) {
-      copyGeometryAttributes(candidates[index]!, existing[index]!, ['cx', 'cy'], journal);
+    const size = node.size;
+    if (!size || size.width <= 0 || size.height <= 0) continue;
+    const portGeometries = getNodePortGeometries(node, ports, portsByNode);
+    if (portGeometries.length > 0) {
+      for (let index = 0; index < existing.length && index < portGeometries.length; index += 1) {
+        const point = portGeometries[index]!.worldPoint;
+        setElementAttribute(existing[index]!, 'cx', String(point.x), journal);
+        setElementAttribute(existing[index]!, 'cy', String(point.y), journal);
+      }
+      continue;
+    }
+    const cy = String(node.position.y + size.height / 2);
+    if (existing.length >= 1) {
+      setElementAttribute(existing[0]!, 'cx', String(node.position.x), journal);
+      setElementAttribute(existing[0]!, 'cy', cy, journal);
+    }
+    if (existing.length >= 2) {
+      setElementAttribute(existing[1]!, 'cx', String(node.position.x + size.width), journal);
+      setElementAttribute(existing[1]!, 'cy', cy, journal);
     }
   }
 }
@@ -586,6 +682,75 @@ function selectEndpointCandidateEdgeIds(
   return visibleEdgeIds.toSortedIds().filter((edgeId) => selectedSet.has(edgeId));
 }
 
+type ConnectionTargetDescriptor =
+  | {
+      readonly kind: 'port';
+      readonly nodeId: NodeId;
+      readonly portId: string;
+      readonly role: PortRole;
+      readonly side: PortSide;
+      readonly label: string | undefined;
+      readonly cx: string;
+      readonly cy: string;
+    }
+  | {
+      readonly kind: 'anchor';
+      readonly nodeId: NodeId;
+      readonly role: 'target' | 'source';
+      readonly cx: string;
+      readonly cy: string;
+    };
+
+function describeConnectionTargets(
+  node: CanvasNode,
+  ports: PortSnapshot,
+  portsByNode: PortsByNode,
+): readonly ConnectionTargetDescriptor[] {
+  const size = node.size;
+  if (!size || size.width <= 0 || size.height <= 0) return [];
+  const portGeometries = getNodePortGeometries(node, ports, portsByNode);
+  if (portGeometries.length > 0) {
+    return portGeometries.map((geometry) => ({
+      kind: 'port' as const,
+      nodeId: node.id,
+      portId: geometry.portId,
+      role: geometry.role,
+      side: geometry.side,
+      label: geometry.label,
+      cx: String(geometry.worldPoint.x),
+      cy: String(geometry.worldPoint.y),
+    }));
+  }
+  const cy = String(node.position.y + size.height / 2);
+  return [
+    { kind: 'anchor', nodeId: node.id, role: 'target', cx: String(node.position.x), cy },
+    { kind: 'anchor', nodeId: node.id, role: 'source', cx: String(node.position.x + size.width), cy },
+  ];
+}
+
+function createConnectionTargetElement(document: Document, descriptor: ConnectionTargetDescriptor): SVGCircleElement {
+  const element = createSvgElement(document, 'circle');
+  if (descriptor.kind === 'port') {
+    element.setAttribute('class', 'nodebraid-renderer-svg__port');
+    element.setAttribute('data-nodebraid-port-node-id', descriptor.nodeId);
+    element.setAttribute('data-nodebraid-port-id', descriptor.portId);
+    element.setAttribute('data-nodebraid-port-role', descriptor.role);
+    element.setAttribute('data-nodebraid-port-side', descriptor.side);
+    element.setAttribute('cx', descriptor.cx);
+    element.setAttribute('cy', descriptor.cy);
+    if (descriptor.label !== undefined) {
+      element.setAttribute('data-nodebraid-port-label', descriptor.label);
+    }
+    return element;
+  }
+  element.setAttribute('class', 'nodebraid-renderer-svg__connection-anchor');
+  element.setAttribute('data-nodebraid-connection-anchor-node-id', descriptor.nodeId);
+  element.setAttribute('data-nodebraid-connection-anchor-role', descriptor.role);
+  element.setAttribute('cx', descriptor.cx);
+  element.setAttribute('cy', descriptor.cy);
+  return element;
+}
+
 /** @internal */
 export function createConnectionTargetElements(
   document: Document,
@@ -593,34 +758,59 @@ export function createConnectionTargetElements(
   ports: PortSnapshot,
   portsByNode: PortsByNode,
 ): readonly SVGCircleElement[] {
-  const size = node.size;
-  if (!size || size.width <= 0 || size.height <= 0) return [];
-  const portGeometries = getNodePortGeometries(node, ports, portsByNode);
-  if (portGeometries.length > 0) {
-    return portGeometries.map((geometry) => {
-      const element = createSvgElement(document, 'circle');
-      element.setAttribute('class', 'nodebraid-renderer-svg__port');
-      element.setAttribute('data-nodebraid-port-node-id', node.id);
-      element.setAttribute('data-nodebraid-port-id', geometry.portId);
-      element.setAttribute('data-nodebraid-port-role', geometry.role);
-      element.setAttribute('data-nodebraid-port-side', geometry.side);
-      element.setAttribute('cx', String(geometry.worldPoint.x));
-      element.setAttribute('cy', String(geometry.worldPoint.y));
-      if (geometry.label !== undefined) {
-        element.setAttribute('data-nodebraid-port-label', geometry.label);
+  return describeConnectionTargets(node, ports, portsByNode).map((descriptor) =>
+    createConnectionTargetElement(document, descriptor),
+  );
+}
+
+function connectionTargetsMatchDescriptors(
+  existing: readonly SVGCircleElement[],
+  descriptors: readonly ConnectionTargetDescriptor[],
+): boolean {
+  for (let index = 0; index < existing.length; index += 1) {
+    const element = existing[index]!;
+    const descriptor = descriptors[index]!;
+    if (descriptor.kind === 'port') {
+      if (
+        element.getAttribute('data-nodebraid-port-node-id') !== descriptor.nodeId ||
+        element.getAttribute('data-nodebraid-port-id') !== descriptor.portId ||
+        element.getAttribute('data-nodebraid-port-role') !== descriptor.role
+      ) {
+        return false;
       }
-      return element;
-    });
+    } else if (
+      element.getAttribute('data-nodebraid-port-node-id') !== null ||
+      element.getAttribute('data-nodebraid-connection-anchor-node-id') !== descriptor.nodeId ||
+      element.getAttribute('data-nodebraid-connection-anchor-role') !== descriptor.role
+    ) {
+      return false;
+    }
   }
-  return (['target', 'source'] as const).map((role) => {
-    const element = createSvgElement(document, 'circle');
-    element.setAttribute('class', 'nodebraid-renderer-svg__connection-anchor');
-    element.setAttribute('data-nodebraid-connection-anchor-node-id', node.id);
-    element.setAttribute('data-nodebraid-connection-anchor-role', role);
-    element.setAttribute('cx', String(role === 'source' ? node.position.x + size.width : node.position.x));
-    element.setAttribute('cy', String(node.position.y + size.height / 2));
-    return element;
-  });
+  return true;
+}
+
+function applyConnectionTargetDescriptorAttributes(
+  target: SVGCircleElement,
+  descriptor: ConnectionTargetDescriptor,
+  journal?: DomMutationJournal,
+): void {
+  setElementAttribute(target, 'cx', descriptor.cx, journal);
+  setElementAttribute(target, 'cy', descriptor.cy, journal);
+  if (descriptor.kind === 'port') {
+    setElementAttribute(target, 'data-nodebraid-port-side', descriptor.side, journal);
+    if (descriptor.label === undefined) removeElementAttribute(target, 'data-nodebraid-port-label', journal);
+    else setElementAttribute(target, 'data-nodebraid-port-label', descriptor.label, journal);
+  } else {
+    removeElementAttribute(target, 'data-nodebraid-port-side', journal);
+    removeElementAttribute(target, 'data-nodebraid-port-label', journal);
+  }
+}
+
+function descriptorKey(descriptor: ConnectionTargetDescriptor): string {
+  if (descriptor.kind === 'port') {
+    return JSON.stringify(['port', descriptor.nodeId, descriptor.portId, descriptor.role]);
+  }
+  return JSON.stringify(['anchor', descriptor.nodeId, descriptor.role]);
 }
 
 function connectionTargetKey(element: SVGElement): string {
@@ -640,21 +830,11 @@ function connectionTargetKey(element: SVGElement): string {
   ]);
 }
 
-function sameConnectionTargetKeys(
-  existing: readonly SVGCircleElement[],
-  candidates: readonly SVGCircleElement[],
-): boolean {
-  for (let index = 0; index < existing.length; index += 1) {
-    if (connectionTargetKey(existing[index]!) !== connectionTargetKey(candidates[index]!)) return false;
-  }
-  return true;
-}
-
 /** @internal */
 export function applyConnectionPreview(
   preview: ConnectionPreviewInteractionProjection,
   snapshot: CanvasSnapshot,
-  nodesById: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode>,
   ports: PortSnapshot,
   portsByNode: PortsByNode,
   interactionLayer: SVGGElement,
@@ -690,7 +870,7 @@ export function applyConnectionPreview(
 export function applyEdgeReconnectionPreview(
   preview: EdgeReconnectionInteractionProjection,
   snapshot: CanvasSnapshot,
-  nodesById: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode>,
   ports: PortSnapshot,
   portsByNode: PortsByNode,
   interactionLayer: SVGGElement,
@@ -934,8 +1114,8 @@ export function applyDirtyNodeDragProjection(
     const edge = getEdge(edgeId);
     const existing = edgeElements.get(edgeId);
     if (!edge || !existing) throwBaselineEntityConflict('edge', edgeId, 'present', 'missing');
-    const validated = createEdgeElement(document, edge, getEffectiveNode, ports, portsByNode, errorCode);
-    const nextElement = copyEdgeProjection(validated, existing, edgesLayer, journal);
+    const prepared = prepareStraightEdge(edge, getEffectiveNode, ports, portsByNode, errorCode);
+    const nextElement = applyPreparedStraightEdge(prepared, existing, edgesLayer, document, journal);
     if (nextElement !== existing) replacedEdges.set(edgeId, nextElement);
   }
   return replacedEdges;
@@ -1001,25 +1181,112 @@ export function lookupLiveEntityElement<Id extends string>(
 }
 
 /** @internal */
-export function copyEdgeProjection(
-  source: SVGElement,
+export type PreparedStraightEdge =
+  | {
+      readonly kind: 'path';
+      readonly id: EdgeId;
+      readonly strategy: string;
+      readonly d: string;
+    }
+  | {
+      readonly kind: 'line';
+      readonly id: EdgeId;
+      readonly x1: string;
+      readonly y1: string;
+      readonly x2: string;
+      readonly y2: string;
+    };
+
+/** @internal */
+export function prepareStraightEdge(
+  edge: CanvasEdge,
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  ports: PortSnapshot,
+  portsByNode: PortsByNode,
+  errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
+): PreparedStraightEdge {
+  if (isDefaultRoutedEdge(edge)) {
+    const route = createDefaultEdgeRoute(edge, nodesById, ports, portsByNode, errorCode);
+    return {
+      kind: 'path',
+      id: edge.id,
+      strategy: route.strategy,
+      d: formatEdgeRouteSvgPath(route.segments),
+    };
+  }
+  const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id, false, portsByNode);
+  const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id, false, portsByNode);
+  return {
+    kind: 'line',
+    id: edge.id,
+    x1: String(source.x),
+    y1: String(source.y),
+    x2: String(target.x),
+    y2: String(target.y),
+  };
+}
+
+function createPreparedStraightEdgeElement(
+  document: Document,
+  prepared: PreparedStraightEdge,
+): SVGLineElement | SVGPathElement {
+  if (prepared.kind === 'path') {
+    const element = createSvgElement(document, 'path');
+    element.setAttribute('class', 'nodebraid-renderer-svg__edge');
+    element.setAttribute('data-nodebraid-edge-id', prepared.id);
+    element.setAttribute('data-nodebraid-edge-path', prepared.strategy);
+    element.setAttribute('d', prepared.d);
+    element.setAttribute('fill', 'none');
+    return element;
+  }
+  const element = createSvgElement(document, 'line');
+  element.setAttribute('class', 'nodebraid-renderer-svg__edge');
+  element.setAttribute('data-nodebraid-edge-id', prepared.id);
+  element.setAttribute('x1', prepared.x1);
+  element.setAttribute('y1', prepared.y1);
+  element.setAttribute('x2', prepared.x2);
+  element.setAttribute('y2', prepared.y2);
+  return element;
+}
+
+function replaceEdgeElement(
+  replacement: SVGElement,
   target: SVGElement,
   edgesLayer: SVGGElement,
   journal: DomMutationJournal,
 ): SVGElement {
-  if (source.localName !== target.localName) {
-    journal.captureLayer(edgesLayer);
-    for (const attr of ['data-nodebraid-selected', 'data-nodebraid-reconnecting'] as const) {
-      const value = target.getAttribute(attr);
-      if (value !== null) source.setAttribute(attr, value);
-    }
-    target.replaceWith(source);
-    return source;
+  journal.captureLayer(edgesLayer);
+  for (const attr of ['data-nodebraid-selected', 'data-nodebraid-reconnecting'] as const) {
+    const value = target.getAttribute(attr);
+    if (value !== null) replacement.setAttribute(attr, value);
   }
-  if (source.localName === 'g') journal.replaceChildren(target, [...source.childNodes]);
-  else if (source.localName === 'path')
-    copyGeometryAttributes(source, target, ['d', 'data-nodebraid-edge-path'], journal);
-  else copyGeometryAttributes(source, target, ['x1', 'y1', 'x2', 'y2'], journal);
+  target.replaceWith(replacement);
+  return replacement;
+}
+
+/** @internal */
+export function applyPreparedStraightEdge(
+  prepared: PreparedStraightEdge,
+  target: SVGElement,
+  edgesLayer: SVGGElement,
+  document: Document,
+  journal: DomMutationJournal,
+): SVGElement {
+  if (prepared.kind === 'path') {
+    if (target.localName !== 'path') {
+      return replaceEdgeElement(createPreparedStraightEdgeElement(document, prepared), target, edgesLayer, journal);
+    }
+    setElementAttribute(target, 'd', prepared.d, journal);
+    setElementAttribute(target, 'data-nodebraid-edge-path', prepared.strategy, journal);
+    return target;
+  }
+  if (target.localName !== 'line') {
+    return replaceEdgeElement(createPreparedStraightEdgeElement(document, prepared), target, edgesLayer, journal);
+  }
+  setElementAttribute(target, 'x1', prepared.x1, journal);
+  setElementAttribute(target, 'y1', prepared.y1, journal);
+  setElementAttribute(target, 'x2', prepared.x2, journal);
+  setElementAttribute(target, 'y2', prepared.y2, journal);
   return target;
 }
 
@@ -1037,6 +1304,7 @@ export function validateNodeGeometry(node: CanvasNode): void {
 export function createNodeElement(
   document: Document,
   node: CanvasNode,
+  depth = 0,
   nodeContent?: NodeContentBuilder,
   previous?: CanvasNode,
 ): SVGElement {
@@ -1044,7 +1312,7 @@ export function createNodeElement(
   const element = nodeContent ? createSvgElement(document, 'g') : createSvgElement(document, 'rect');
   element.setAttribute('class', 'nodebraid-renderer-svg__node');
   element.setAttribute('data-nodebraid-node-id', node.id);
-  updateNodeElement(element, node);
+  updateNodeElement(element, node, depth);
   if (
     nodeContent &&
     (!previous ||
@@ -1059,13 +1327,107 @@ export function createNodeElement(
 }
 
 /** @internal */
-export function updateNodeElement(element: SVGElement, node: CanvasNode, journal?: DomMutationJournal): void {
+export function updateNodeElement(
+  element: SVGElement,
+  node: CanvasNode,
+  depth: number,
+  journal?: DomMutationJournal,
+): void {
   validateNodeGeometry(node);
   updateNodePosition(element, node.position, journal);
   if (element.localName === 'rect') {
     setElementAttribute(element, 'width', String(node.size!.width), journal);
     setElementAttribute(element, 'height', String(node.size!.height), journal);
   }
+  updateNodeHierarchyAttributes(element, node.parentId, depth, journal);
+}
+
+/** @internal */
+export function updateNodeHierarchyAttributes(
+  element: SVGElement,
+  parentId: NodeId | undefined,
+  depth: number,
+  journal?: DomMutationJournal,
+): void {
+  setElementAttribute(element, 'data-nodebraid-depth', String(depth), journal);
+  if (parentId === undefined) removeElementAttribute(element, 'data-nodebraid-parent-id', journal);
+  else setElementAttribute(element, 'data-nodebraid-parent-id', parentId, journal);
+}
+
+/** @internal */
+export function assertMountedNodesInExpectedLayers(
+  nodeElements: ReadonlyMap<NodeId, SVGElement>,
+  removedNodeIds: ReadonlySet<NodeId>,
+  previousHierarchy: NodeHierarchy,
+  containersLayer: SVGGElement,
+  nodesLayer: SVGGElement,
+): void {
+  for (const id of nodeElements.keys()) {
+    if (removedNodeIds.has(id)) continue;
+    const expectedLayer = getNodeLayer(previousHierarchy, id, containersLayer, nodesLayer);
+    if (!lookupLiveEntityElement(nodeElements, expectedLayer, id)) {
+      throwBaselineEntityConflict('node', id, 'present', 'missing');
+    }
+  }
+}
+
+/** @internal */
+export function reconcileMountedNodeLayers(input: {
+  readonly projection: SVGGElement;
+  readonly containersLayer: SVGGElement;
+  readonly edgesLayer: SVGGElement;
+  readonly nodesLayer: SVGGElement;
+  readonly existingElements: ReadonlyMap<NodeId, SVGElement>;
+  readonly removedNodeIds: ReadonlySet<NodeId>;
+  readonly addedNodes: ReadonlyMap<NodeId, SVGElement>;
+  readonly getAfterNode: (id: NodeId) => CanvasNode | undefined;
+  readonly nextHierarchy: NodeHierarchy;
+  readonly journal: DomMutationJournal;
+}): void {
+  const {
+    projection,
+    containersLayer,
+    edgesLayer,
+    nodesLayer,
+    existingElements,
+    removedNodeIds,
+    addedNodes,
+    getAfterNode,
+    nextHierarchy,
+    journal,
+  } = input;
+
+  const containerIds: NodeId[] = [];
+  const leafIds: NodeId[] = [];
+  const mountedById = new Map<NodeId, SVGElement>();
+
+  for (const [id, element] of existingElements) {
+    if (removedNodeIds.has(id)) continue;
+    const node = getAfterNode(id);
+    if (!node) continue;
+    updateNodeHierarchyAttributes(element, node.parentId, getNodeDepth(nextHierarchy, id), journal);
+    mountedById.set(id, element);
+    if (isContainerNode(nextHierarchy, id)) containerIds.push(id);
+    else leafIds.push(id);
+  }
+  for (const [id, element] of addedNodes) {
+    mountedById.set(id, element);
+    if (isContainerNode(nextHierarchy, id)) containerIds.push(id);
+    else leafIds.push(id);
+  }
+
+  containerIds.sort((left, right) => compareNodeRenderOrder(left, right, nextHierarchy));
+  leafIds.sort((left, right) => compareNodeRenderOrder(left, right, nextHierarchy));
+  const nextContainers = containerIds.map((id) => mountedById.get(id)!);
+  const nextLeaves = leafIds.map((id) => mountedById.get(id)!);
+
+  const containersNeedUpdate = !elementsAlreadyInOrder(Array.from(containersLayer.children), nextContainers);
+  const leavesNeedUpdate = !elementsAlreadyInOrder(Array.from(nodesLayer.children), nextLeaves);
+  if (containersNeedUpdate) journal.captureLayer(containersLayer);
+  if (leavesNeedUpdate) journal.captureLayer(nodesLayer);
+  syncContainersLayerMount(projection, containersLayer, edgesLayer, nextHierarchy.hasNesting, journal);
+  if (containersNeedUpdate) containersLayer.replaceChildren(...nextContainers);
+  if (leavesNeedUpdate) nodesLayer.replaceChildren(...nextLeaves);
 }
 
 /** @internal */
@@ -1086,31 +1448,15 @@ export function updateNodePosition(
 export function createEdgeElement(
   document: Document,
   edge: CanvasEdge,
-  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
   portsByNode: PortsByNode,
   errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): SVGLineElement | SVGPathElement {
-  if (isDefaultRoutedEdge(edge)) {
-    const route = createDefaultEdgeRoute(edge, nodesById, ports, portsByNode, errorCode);
-    const element = createSvgElement(document, 'path');
-    element.setAttribute('class', 'nodebraid-renderer-svg__edge');
-    element.setAttribute('data-nodebraid-edge-id', edge.id);
-    element.setAttribute('data-nodebraid-edge-path', route.strategy);
-    element.setAttribute('d', formatEdgeRouteSvgPath(route.segments));
-    element.setAttribute('fill', 'none');
-    return element;
-  }
-  const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id, false, portsByNode);
-  const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id, false, portsByNode);
-  const element = createSvgElement(document, 'line');
-  element.setAttribute('class', 'nodebraid-renderer-svg__edge');
-  element.setAttribute('data-nodebraid-edge-id', edge.id);
-  element.setAttribute('x1', String(source.x));
-  element.setAttribute('y1', String(source.y));
-  element.setAttribute('x2', String(target.x));
-  element.setAttribute('y2', String(target.y));
-  return element;
+  return createPreparedStraightEdgeElement(
+    document,
+    prepareStraightEdge(edge, nodesById, ports, portsByNode, errorCode),
+  );
 }
 
 function toNodeBounds(node: CanvasNode | undefined): EdgeRouteBounds | undefined {
@@ -1160,19 +1506,6 @@ function requireMapValue<Key, Value>(map: Readonly<{ get(key: Key): Value | unde
   return value;
 }
 
-function copyGeometryAttributes(
-  source: SVGElement,
-  target: SVGElement,
-  attributes: readonly string[],
-  journal?: DomMutationJournal,
-): void {
-  for (const attribute of attributes) {
-    const value = source.getAttribute(attribute);
-    if (value === null) removeElementAttribute(target, attribute, journal);
-    else setElementAttribute(target, attribute, value, journal);
-  }
-}
-
 /** @internal */
 export function throwBaselineEntityConflict(
   entity: 'node' | 'edge',
@@ -1214,6 +1547,15 @@ export class DomMutationJournal {
     if (previous === null) return;
     this.#undos.push(() => element.setAttribute(name, previous));
     element.removeAttribute(name);
+  }
+
+  setTextContent(element: SVGElement, value: string): void {
+    const previous = element.textContent;
+    if (previous === value) return;
+    this.#undos.push(() => {
+      element.textContent = previous;
+    });
+    element.textContent = value;
   }
 
   replaceChildren(element: SVGElement, children: readonly Node[]): void {
@@ -1266,6 +1608,7 @@ function removeElementAttribute(element: SVGElement, name: string, journal?: Dom
 }
 
 function canvasSnapshotsEqual(left: CanvasSnapshot | undefined, right: CanvasSnapshot): boolean {
+  if (left === right) return true;
   if (!left || left.revision !== right.revision) return false;
   if (left.nodes.length !== right.nodes.length || left.edges.length !== right.edges.length) return false;
   return (
@@ -1339,27 +1682,68 @@ function validateChangeSetConsistency(commit: CapturedCanvasCommit): void {
 
 function collectGraphChanges(before: CanvasSnapshot, after: CanvasSnapshot): GraphChange[] {
   const changes: GraphChange[] = [];
-  const beforeNodes = new Map(before.nodes.map((node) => [node.id, node]));
-  const afterNodes = new Map(after.nodes.map((node) => [node.id, node]));
-  for (const id of [...new Set([...beforeNodes.keys(), ...afterNodes.keys()])].sort()) {
-    const previous = beforeNodes.get(id) ?? null;
-    const next = afterNodes.get(id) ?? null;
-    if (previous === null && next !== null) changes.push({ entity: 'node', id, before: null, after: next });
-    else if (previous !== null && next === null) changes.push({ entity: 'node', id, before: previous, after: null });
-    else if (previous !== null && next !== null && !canvasNodesEqual(previous, next)) {
-      changes.push({ entity: 'node', id, before: previous, after: next });
+  const beforeNodes = before.nodes;
+  const afterNodes = after.nodes;
+  let bi = 0;
+  let ai = 0;
+  while (bi < beforeNodes.length && ai < afterNodes.length) {
+    const previous = beforeNodes[bi]!;
+    const next = afterNodes[ai]!;
+    if (previous.id === next.id) {
+      if (previous !== next && !canvasNodesEqual(previous, next)) {
+        changes.push({ entity: 'node', id: previous.id, before: previous, after: next });
+      }
+      bi += 1;
+      ai += 1;
+    } else if (previous.id < next.id) {
+      changes.push({ entity: 'node', id: previous.id, before: previous, after: null });
+      bi += 1;
+    } else {
+      changes.push({ entity: 'node', id: next.id, before: null, after: next });
+      ai += 1;
     }
   }
-  const beforeEdges = new Map(before.edges.map((edge) => [edge.id, edge]));
-  const afterEdges = new Map(after.edges.map((edge) => [edge.id, edge]));
-  for (const id of [...new Set([...beforeEdges.keys(), ...afterEdges.keys()])].sort()) {
-    const previous = beforeEdges.get(id) ?? null;
-    const next = afterEdges.get(id) ?? null;
-    if (previous === null && next !== null) changes.push({ entity: 'edge', id, before: null, after: next });
-    else if (previous !== null && next === null) changes.push({ entity: 'edge', id, before: previous, after: null });
-    else if (previous !== null && next !== null && !canvasEdgesEqual(previous, next)) {
-      changes.push({ entity: 'edge', id, before: previous, after: next });
+  while (bi < beforeNodes.length) {
+    const previous = beforeNodes[bi]!;
+    changes.push({ entity: 'node', id: previous.id, before: previous, after: null });
+    bi += 1;
+  }
+  while (ai < afterNodes.length) {
+    const next = afterNodes[ai]!;
+    changes.push({ entity: 'node', id: next.id, before: null, after: next });
+    ai += 1;
+  }
+
+  const beforeEdges = before.edges;
+  const afterEdges = after.edges;
+  bi = 0;
+  ai = 0;
+  while (bi < beforeEdges.length && ai < afterEdges.length) {
+    const previous = beforeEdges[bi]!;
+    const next = afterEdges[ai]!;
+    if (previous.id === next.id) {
+      if (previous !== next && !canvasEdgesEqual(previous, next)) {
+        changes.push({ entity: 'edge', id: previous.id, before: previous, after: next });
+      }
+      bi += 1;
+      ai += 1;
+    } else if (previous.id < next.id) {
+      changes.push({ entity: 'edge', id: previous.id, before: previous, after: null });
+      bi += 1;
+    } else {
+      changes.push({ entity: 'edge', id: next.id, before: null, after: next });
+      ai += 1;
     }
+  }
+  while (bi < beforeEdges.length) {
+    const previous = beforeEdges[bi]!;
+    changes.push({ entity: 'edge', id: previous.id, before: previous, after: null });
+    bi += 1;
+  }
+  while (ai < afterEdges.length) {
+    const next = afterEdges[ai]!;
+    changes.push({ entity: 'edge', id: next.id, before: null, after: next });
+    ai += 1;
   }
   return changes;
 }

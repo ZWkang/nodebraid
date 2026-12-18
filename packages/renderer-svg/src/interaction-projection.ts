@@ -20,15 +20,16 @@ import {
   type NodeId,
   type Point,
 } from '@nodebraid/kernel';
-import { isConnectionTargetDefined, type NodePortSnapshot, type PortSnapshot } from '@nodebraid/port-api';
+import { isConnectionTargetDefined, type PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
-import { captureIndexedArray } from './renderer-state';
+import type { PortsByNode } from './port-geometry';
+import { captureIndexedArray, type ReadonlyEntityLookup } from './renderer-state';
 
 export interface InteractionValidationLookup {
-  readonly nodesById?: ReadonlyMap<NodeId, CanvasNode>;
-  readonly edgesById?: ReadonlyMap<EdgeId, CanvasEdge>;
-  readonly portsByNode?: ReadonlyMap<NodeId, NodePortSnapshot>;
+  readonly nodesById?: ReadonlyEntityLookup<NodeId, CanvasNode>;
+  readonly edgesById?: ReadonlyEntityLookup<EdgeId, CanvasEdge>;
+  readonly portsByNode?: PortsByNode;
 }
 
 export function acceptInteractionProjection(
@@ -101,7 +102,7 @@ export function isInteractionCompatibleWithDocument(
 function acceptNodeDrag(
   value: Record<string, unknown>,
   document: CanvasSnapshot,
-  nodesById?: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById?: ReadonlyEntityLookup<NodeId, CanvasNode>,
 ): NodeDragInteractionProjection {
   const rawNodes = value.nodes;
   if (!Array.isArray(rawNodes)) throwInvalidProjectionStructure('nodes');

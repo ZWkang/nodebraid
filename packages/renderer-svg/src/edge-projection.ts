@@ -14,6 +14,10 @@ export function createRoutedEdgeElement(document: Document, id: EdgeId, geometry
 
 export function appendEdgeVisuals(element: SVGGElement, geometry: EdgeGeometry): void {
   const document = element.ownerDocument;
+  element.append(...createEdgeVisualNodes(document, geometry));
+}
+
+function createEdgeVisualNodes(document: Document, geometry: EdgeGeometry): SVGElement[] {
   const path = document.createElementNS(SVG_NAMESPACE, 'path');
   path.setAttribute('class', 'nodebraid-renderer-svg__edge-path');
   path.setAttribute('data-nodebraid-edge-path', geometry.path);
@@ -23,7 +27,7 @@ export function appendEdgeVisuals(element: SVGGElement, geometry: EdgeGeometry):
   arrow.setAttribute('class', 'nodebraid-renderer-svg__edge-arrow');
   arrow.setAttribute('data-nodebraid-edge-arrow', '');
   arrow.setAttribute('d', geometry.arrowData);
-  element.append(path, arrow);
+  const visuals: SVGElement[] = [path, arrow];
   if (geometry.label !== undefined) {
     const label = document.createElementNS(SVG_NAMESPACE, 'text');
     label.setAttribute('class', 'nodebraid-renderer-svg__edge-label');
@@ -32,25 +36,65 @@ export function appendEdgeVisuals(element: SVGGElement, geometry: EdgeGeometry):
     label.setAttribute('y', String(geometry.labelPoint.y));
     label.setAttribute('text-anchor', 'middle');
     label.textContent = geometry.label;
-    element.append(label);
+    visuals.push(label);
   }
+  return visuals;
 }
 
-export function prepareRoutedEdgeElements(
+function isSvgChildElement(
+  node: ChildNode | undefined,
+  localName: string,
+  requiredAttribute: string,
+): node is SVGElement {
+  if (node === undefined || node.nodeType !== 1) return false;
+  const element = node as Element;
+  return (
+    element.namespaceURI === SVG_NAMESPACE && element.localName === localName && element.hasAttribute(requiredAttribute)
+  );
+}
+
+export function updateRoutedEdgeElement(
+  existing: SVGElement,
+  geometry: EdgeGeometry,
   document: Document,
-  geometries: ReadonlyMap<EdgeId, EdgeGeometry>,
-): ReadonlyMap<EdgeId, SVGGElement> {
-  return new Map(Array.from(geometries, ([id, geometry]) => [id, createRoutedEdgeElement(document, id, geometry)]));
-}
-
-export function applyRoutedEdgeElements(
-  candidates: ReadonlyMap<EdgeId, SVGGElement>,
-  edgeElements: ReadonlyMap<EdgeId, SVGElement>,
   journal: DomMutationJournal,
 ): void {
-  for (const [id, candidate] of candidates) {
-    const existing = edgeElements.get(id);
-    if (!existing) throw new Error('Accepted Edge element is missing.');
-    journal.replaceChildren(existing, [...candidate.childNodes]);
+  const hasLabel = geometry.label !== undefined;
+  const expectedCount = hasLabel ? 3 : 2;
+  if (existing.localName === 'g' && existing.childNodes.length === expectedCount) {
+    const path = existing.childNodes[0];
+    const arrow = existing.childNodes[1];
+    const label = hasLabel ? existing.childNodes[2] : undefined;
+    if (
+      isSvgChildElement(path, 'path', 'data-nodebraid-edge-path') &&
+      isSvgChildElement(arrow, 'path', 'data-nodebraid-edge-arrow') &&
+      (!hasLabel || isSvgChildElement(label, 'text', 'data-nodebraid-edge-label'))
+    ) {
+      journal.setAttribute(path, 'data-nodebraid-edge-path', geometry.path);
+      journal.setAttribute(path, 'd', geometry.pathData);
+      journal.setAttribute(arrow, 'd', geometry.arrowData);
+      if (hasLabel && label !== undefined) {
+        const labelElement = label as SVGElement;
+        journal.setAttribute(labelElement, 'x', String(geometry.labelPoint.x));
+        journal.setAttribute(labelElement, 'y', String(geometry.labelPoint.y));
+        journal.setTextContent(labelElement, geometry.label!);
+      }
+      return;
+    }
+  }
+  journal.replaceChildren(existing, createEdgeVisualNodes(document, geometry));
+}
+
+export function applyRoutedEdgeGeometries(
+  geometries: ReadonlyMap<EdgeId, EdgeGeometry>,
+  edgeElements: ReadonlyMap<EdgeId, SVGElement>,
+  document: Document,
+  journal: DomMutationJournal,
+): void {
+  for (const id of geometries.keys()) {
+    if (!edgeElements.has(id)) throw new Error('Accepted Edge element is missing.');
+  }
+  for (const [id, geometry] of geometries) {
+    updateRoutedEdgeElement(edgeElements.get(id)!, geometry, document, journal);
   }
 }

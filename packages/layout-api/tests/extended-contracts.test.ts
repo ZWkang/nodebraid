@@ -712,3 +712,130 @@ test('validateLayoutProposal rejects malformed iterables and array entries in si
   });
   expect(closed).toBeTrue();
 });
+
+test('validateLayoutProposal rejects malformed proposal, positions iterable, and position entries as structured LayoutError without leaking objects', () => {
+  const a = nodeId('a');
+  const kernel = createCanvasKernel();
+  kernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: { width: 80, height: 40 }, data: null });
+  });
+  const input = createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [] });
+  const secretObject = {
+    privateValue: 'must-not-escape',
+    toString() {
+      return 'must-not-escape';
+    },
+  };
+
+  for (const [value, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['proposal', 'string'],
+    [[], 'array'],
+  ] as const) {
+    const error = captureError(() => validateLayoutProposal(input, value as never));
+    expect(error).toMatchObject({
+      name: 'LayoutError',
+      domain: 'layout',
+      code: 'INVALID_PROPOSAL',
+      details: { issue: 'INVALID_PROPOSAL', receivedType },
+    });
+  }
+
+  for (const [value, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['abc', 'string'],
+    [secretObject, 'object'],
+  ] as const) {
+    const error = captureError(() =>
+      validateLayoutProposal(input, {
+        sourceRevision: input.revision,
+        positions: value as never,
+      }),
+    );
+    expect(error).toMatchObject({
+      name: 'LayoutError',
+      domain: 'layout',
+      code: 'INVALID_PROPOSAL',
+      details: { issue: 'INVALID_POSITIONS', receivedType },
+    });
+    expect(JSON.stringify(error)).not.toContain('must-not-escape');
+  }
+
+  for (const [value, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['entry', 'string'],
+    [[], 'array'],
+  ] as const) {
+    const error = captureError(() =>
+      validateLayoutProposal(input, {
+        sourceRevision: input.revision,
+        positions: [value as never],
+      }),
+    );
+    expect(error).toMatchObject({
+      name: 'LayoutError',
+      domain: 'layout',
+      code: 'INVALID_PROPOSAL',
+      details: { issue: 'INVALID_POSITION', receivedType },
+    });
+  }
+
+  for (const [value, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['point', 'string'],
+    [[], 'array'],
+  ] as const) {
+    const error = captureError(() =>
+      validateLayoutProposal(input, {
+        sourceRevision: input.revision,
+        positions: [{ id: a, position: value as never }],
+      }),
+    );
+    expect(error).toMatchObject({
+      name: 'LayoutError',
+      domain: 'layout',
+      code: 'INVALID_PROPOSAL',
+      details: { issue: 'INVALID_POSITION', nodeId: a, receivedType },
+    });
+  }
+
+  // Early positions validation failure closes custom iterators without masking LayoutError.
+  let closed = false;
+  const closingPositions = {
+    [Symbol.iterator]() {
+      let emitted = false;
+      return {
+        next() {
+          if (emitted) return { done: true as const, value: undefined };
+          emitted = true;
+          return { done: false as const, value: { id: nodeId('missing'), position: { x: 0, y: 0 } } };
+        },
+        return() {
+          closed = true;
+          throw new Error('return failure must not mask LayoutError');
+        },
+      };
+    },
+  };
+  expect(
+    captureError(() =>
+      validateLayoutProposal(input, {
+        sourceRevision: input.revision,
+        positions: closingPositions as never,
+      }),
+    ),
+  ).toMatchObject({
+    name: 'LayoutError',
+    code: 'INVALID_PROPOSAL',
+    details: { issue: 'UNKNOWN_NODE', nodeId: nodeId('missing') },
+  });
+  expect(closed).toBeTrue();
+});

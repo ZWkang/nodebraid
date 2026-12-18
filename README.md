@@ -20,16 +20,16 @@ keep your application's node types, data, and UI under your control.
 
 ## What you can build with it
 
-| Capability         | Available today                                                                                                                                                                           |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Graph state        | Nodes and Edges, atomic Transactions, revision-bound queries, reversible Change Sets, and pure geometry/Viewport helpers.                                                                 |
-| Canvas interaction | Selection, Box Selection, multi-Node Drag with optional grid snapping, Pan, Wheel Zoom, Port-aware or node-level Edge Connection/Reconnection with feedback, and an extensible Tool Host. |
-| Editing            | Node creation and one-shot placement, source-guarded Node/Edge data editing, Delete Selection, Duplicate Selection, Clipboard Copy/Paste, and bounded/coalescing Undo/Redo.               |
-| Rendering          | An SVG Renderer Provider with custom SVG node content, readable orthogonal/Bezier Edges (arrows, labels, reconnection handles), transient overlays, and normalized input.                 |
-| Layout             | Dagre full layout; ELK full and incremental layout with Fixed Node support.                                                                                                               |
-| Document files     | Versioned complete-graph serialization with application-owned data codecs and atomic History baseline restoration; local drafts and manual export/import in the example.                  |
-| React integration  | React 18/19 Runtime mount/disposal, SSR-compatible Snapshot Hooks with fine-grained selectors, and generic `useServiceSnapshot`.                                                          |
-| Extensibility      | Typed Commands and Runtime Services, Plugin lifecycle ownership, and structured diagnostics.                                                                                              |
+| Capability         | Available today                                                                                                                                                                                                                                                                                                                                     |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Graph state        | Nodes and Edges, atomic Transactions, revision-bound queries, reversible Change Sets, and pure geometry/Viewport helpers.                                                                                                                                                                                                                           |
+| Canvas interaction | Selection, Box Selection, multi-Node Drag with optional grid snapping, Pan, Wheel Zoom, Port-aware or node-level Edge Connection/Reconnection with feedback, and an extensible Tool Host.                                                                                                                                                           |
+| Editing            | Node creation and one-shot placement, source-guarded Node/Edge data editing, Delete Selection, Duplicate Selection, Clipboard Copy/Paste, and bounded/coalescing Undo/Redo.                                                                                                                                                                         |
+| Rendering          | Official SVG (`@nodebraid/renderer-svg`) and zero-dependency native HTML5 Canvas 2D (`@nodebraid/renderer-canvas2d`) Renderer Providers with custom node rendering, readable orthogonal/Bezier Edges (arrows, labels, reconnection handles), spatial-indexed culling/hit-testing, HiDPI/context recovery, transient overlays, and normalized input. |
+| Layout             | Dagre full layout; ELK full and incremental layout with Fixed Node support.                                                                                                                                                                                                                                                                         |
+| Document files     | Versioned complete-graph serialization with application-owned data codecs and atomic History baseline restoration; local drafts and manual export/import in the example.                                                                                                                                                                            |
+| React integration  | React 18/19 Runtime mount/disposal, SSR-compatible Snapshot Hooks with fine-grained selectors, and generic `useServiceSnapshot`.                                                                                                                                                                                                                    |
+| Extensibility      | Typed Commands and Runtime Services, Plugin lifecycle ownership, and structured diagnostics.                                                                                                                                                                                                                                                        |
 
 Layout arranges Nodes while preserving Port connections; Port geometry does not
 participate in the layout algorithms. Custom SVG content retains rectangular
@@ -49,7 +49,7 @@ bun install
 bun run example:dev
 ```
 
-Open the address printed by the dev server and navigate to `/basic-svg`. The
+Open the address printed by the dev server and navigate to `/basic-svg` (SVG backend) or `/canvas2d` (Canvas 2D backend). The
 Examples Application builds its workspace dependencies automatically and lets you
 try node/edge creation and editing (including double-click inline node titles),
 selection, grid-snapped dragging, arrow-key nudging, multi-node align/distribute,
@@ -94,7 +94,7 @@ Use `@nodebraid/core` as the public entry point for backend-neutral APIs:
 import { createPluginHost, createBasicCanvasPlugin } from '@nodebraid/core';
 ```
 
-Concrete Providers such as `@nodebraid/renderer-svg`, `@nodebraid/layout-dagre`, and
+Concrete Providers such as `@nodebraid/renderer-svg`, `@nodebraid/renderer-canvas2d`, `@nodebraid/layout-dagre`, and
 `@nodebraid/layout-elk`, plus `@nodebraid/adapter-react`, have their own imports.
 Core does not select or re-export a default Renderer or Layout Provider.
 
@@ -107,7 +107,7 @@ Core does not select or re-export a default Renderer or Layout Provider.
 | [Interaction](./packages/plugin-interaction/README.md) · [Port](./packages/plugin-port/README.md)                                                                                                  | Gestures, grid snap, Tool Host, shortcuts, and Port definitions.      |
 | [Validation API](./packages/validation-api/README.md) · [Validation Plugin](./packages/plugin-validation/README.md)                                                                                | Incremental renderer-independent graph validation rules.              |
 | [Node Editing](./packages/plugin-node-editing/README.md) · [Duplicate Selection](./packages/plugin-duplicate-selection/README.md) · [Clipboard](./packages/plugin-clipboard/README.md)             | Node/Edge editing behaviors and application-owned inputs.             |
-| [Renderer API](./packages/renderer-api/README.md) · [SVG Renderer](./packages/renderer-svg/README.md)                                                                                              | Backend-neutral rendering contracts and the SVG implementation.       |
+| [Renderer API](./packages/renderer-api/README.md) · [SVG Renderer](./packages/renderer-svg/README.md) · [Canvas 2D Renderer](./packages/renderer-canvas2d/README.md)                               | Backend-neutral rendering contracts, SVG, and Canvas 2D providers.    |
 | [Layout API](./packages/layout-api/README.md) · [Layout Plugin](./packages/plugin-layout/README.md) · [Dagre](./packages/layout-dagre/README.md) · [ELK](./packages/layout-elk/README.md)          | Layout computation and atomic application of results.                 |
 | [React Adapter](./packages/adapter-react/README.md) · [Example source](./examples/app/src/)                                                                                                        | React 18/19 lifecycle, selector/SSR hooks, and reference application. |
 

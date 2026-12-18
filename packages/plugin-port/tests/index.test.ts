@@ -819,6 +819,93 @@ test('PortService.snapshot does not serve stale cached ports for mutable-then-fr
   }
 });
 
+test('PortService reuses unchanged immutable node port entries across revisions within the same generation', async () => {
+  const host = createPluginHost();
+  host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+
+  const kernel = createCanvasKernel();
+  const nodeA = nodeId('a');
+  const nodeB = nodeId('b');
+  const nodeEmpty = nodeId('c');
+  kernel.transact((transaction) => {
+    transaction.nodes.add({ id: nodeA, type: 'with-ports', position: { x: 0, y: 0 }, data: 'a1' });
+    transaction.nodes.add({ id: nodeB, type: 'with-ports', position: { x: 100, y: 0 }, data: 'b1' });
+    transaction.nodes.add({ id: nodeEmpty, type: 'no-ports', position: { x: 200, y: 0 }, data: null });
+  });
+
+  const evalsByNode = new Map<string, number>();
+  let side: 'right' | 'bottom' = 'right';
+  const registration = ports.register({
+    id: 'per-node-cache',
+    definePorts(node) {
+      evalsByNode.set(node.id, (evalsByNode.get(node.id) ?? 0) + 1);
+      if (node.type === 'no-ports') return [];
+      return [{ id: `out-${String(node.data)}`, role: 'source', side }];
+    },
+  });
+
+  try {
+    const snap1 = ports.snapshot(kernel.read().snapshot);
+    expect(evalsByNode.get(nodeA)).toBe(1);
+    expect(evalsByNode.get(nodeB)).toBe(1);
+    expect(evalsByNode.get(nodeEmpty)).toBe(1);
+    expect(snap1.nodes.map((entry) => entry.nodeId)).toEqual([nodeA, nodeB]);
+
+    // Modifying only nodeA re-evaluates nodeA while reusing frozen entries for nodeB and nodeEmpty.
+    kernel.transact((transaction) => {
+      const current = transaction.query.getNode(nodeA)!;
+      transaction.nodes.replace(nodeA, { ...current, position: { x: 20, y: 10 }, data: 'a2' });
+    });
+    const snap2 = ports.snapshot(kernel.read().snapshot);
+    expect(snap2).not.toBe(snap1);
+    expect(snap2.documentRevision).toBe(2);
+    expect(evalsByNode.get(nodeA)).toBe(2);
+    expect(evalsByNode.get(nodeB)).toBe(1);
+    expect(evalsByNode.get(nodeEmpty)).toBe(1);
+    expect(snap2.nodes[0]?.ports).toEqual([{ id: 'out-a2', role: 'source', side: 'right' }]);
+    expect(snap2.nodes[1]).toBe(snap1.nodes[1]);
+
+    // invalidate() clears per-node cache and re-evaluates all nodes under the next generation.
+    side = 'bottom';
+    ports.invalidate();
+    const snap3 = ports.snapshot(kernel.read().snapshot);
+    expect(snap3.generation).toBe(snap2.generation + 1);
+    expect(evalsByNode.get(nodeA)).toBe(3);
+    expect(evalsByNode.get(nodeB)).toBe(2);
+    expect(evalsByNode.get(nodeEmpty)).toBe(2);
+    expect(snap3.nodes[1]?.ports).toEqual([{ id: 'out-b1', role: 'source', side: 'bottom' }]);
+
+    // Prototype-inherited id must not be treated as immutable or cached.
+    const proto = { id: nodeId('proto-node'), type: 'with-ports', data: 'p1' };
+    const inheritedNode = Object.freeze(Object.create(proto));
+    const inheritedDoc = Object.freeze({
+      revision: 10,
+      nodes: Object.freeze([inheritedNode]),
+      edges: Object.freeze([]),
+    });
+    expect(ports.snapshot(inheritedDoc as never).nodes[0]?.ports).toEqual([
+      { id: 'out-p1', role: 'source', side: 'bottom' },
+    ]);
+    proto.data = 'p2';
+    expect(ports.snapshot(inheritedDoc as never).nodes[0]?.ports).toEqual([
+      { id: 'out-p2', role: 'source', side: 'bottom' },
+    ]);
+  } finally {
+    registration.dispose();
+    await host.dispose();
+  }
+});
+
 test('resolveNodePorts enforces bounded own-index capture without invoking Symbol.iterator', async () => {
   const host = createPluginHost();
   host.install(portPlugin);

@@ -14,7 +14,7 @@ export function NodeSearch({
   target,
   lang,
   onError,
-}: Readonly<{ runtime: ExampleRuntime; target: SVGSVGElement; lang: Language; onError: (error: unknown) => void }>) {
+}: Readonly<{ runtime: ExampleRuntime; target: Element; lang: Language; onError: (error: unknown) => void }>) {
   const copy = translations[lang];
   const [query, setQuery] = useState('');
   const view = useKernelView(runtime.kernel);

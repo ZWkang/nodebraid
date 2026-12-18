@@ -244,6 +244,10 @@ _Avoid_: Default Renderer, Renderer Plugin, Backend Registry Entry
 NodeBraid 用 SVG 投影通用 Canvas 语义的参考级官方 Renderer Provider；它不解释产品 Node type 或 data，也不是默认 Renderer。
 _Avoid_: Default Renderer, Product Node Renderer, SVG Node System
 
+**Canvas 2D Renderer Provider**:
+NodeBraid 用原生 HTML5 Canvas 2D 位图表面投影通用 Canvas 语义的零第三方依赖官方 Renderer Provider（`@nodebraid/renderer-canvas2d`）；它在应用容器内管理自有 `<canvas>` 的 HiDPI 物理缓冲区、可选 `requestAnimationFrame` 帧合批与非致命上下文丢失恢复，不解释产品 Node type 或 data，也不是默认 Renderer。
+_Avoid_: Default Renderer, Konva Renderer, WebGL Renderer, Canvas Element Target
+
 **Renderer Factory**:
 Renderer Provider 用类型化配置和可选后端目标创建一份新 Renderer 的入口。
 _Avoid_: Renderer Registry, Global Renderer, Universal Mount
@@ -409,8 +413,20 @@ _Avoid_: Session Mode, Document Lock, Canvas Readonly Flag
 `plugin-interaction` 提供的 Activation-scoped Runtime Service（`interactionModeService`），提供 `getSnapshot()`、`subscribe(listener)` 与 `set(next)`，用于读取与切换当前 Interaction Mode，不改变 `SessionSnapshot`；从 `'edit'` 切换为 `'read-only'` 时同步取消进行中的编辑手势与待放置态、清空投影并释放指针，同时保留进行中的平移与框选。
 _Avoid_: Global Readonly Store, Session Mode Service, Kernel Lock Service
 
+**Auto-Pan**:
+`plugin-interaction` 的可选配置能力（`InteractionConfig.autoPan`，默认禁用），在活跃 `node-drag`、`box-selection`、`connection` 与 `edge-reconnection` 手势期间，当指针进入 `renderer.getProjectionSnapshot().targetSize` 的边缘触发区时按接近边缘程度平滑驱动 `session.setViewport` 增量平移，并按更新后的视口同步刷新手势世界坐标与投影；在 `pointer.up`、`pointer.cancel`、`Escape`、`focus.lost`、切 `'read-only'`、切工具或释放时立即停止并清理调度帧。
+_Avoid_: Viewport Auto-Scroll, Native Edge Scroll, Renderer Pan Loop
+
+**Axis Lock**:
+活跃 `node-drag` 手势期间按住 `Shift`（实时响应 `pointer.move` 与拖拽中途 `ShiftLeft`/`ShiftRight` 按键变化）将节点拖拽位移约束到主轴（`|dx| >= |dy|` 锁 Y 轴位移为 `0`，否则锁 X 轴位移为 `0`）的交互语义；与 `gridSnap` 兼容，被锁定轴保持精确 `basePosition` 不漂移。
+_Avoid_: Snap Lock, Orthogonal Mode, Grid Constraint
+
+**Box Selection Mode**:
+`InteractionConfig.boxSelection` 配置的框选匹配模式（`'intersect' | 'contain' | 'directional'`，默认 `'intersect'`）与可选边框选开关（`includeEdges`，默认 `false`）；`'directional'` 按左向右拖拽为 `'contain'`、右向左拖拽为 `'intersect'` 切换，`includeEdges: true` 时基于当前 Kernel View 的节点中心与 `edge.waypoints` 折线同步匹配连线。
+_Avoid_: Marquee Filter, Renderer Region Query, Preselection Mode
+
 **Projection Baseline**:
-Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport，Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。
+Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport（启用 Auto-Pan 时 Box Selection 仅随自身自动平移同步推进视口基线，外部 Viewport 变化仍判定 stale），Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。
 _Avoid_: Source Revision, Renderer Baseline, Full Session Snapshot
 
 **Effective Renderer State**:
@@ -458,7 +474,7 @@ _Avoid_: Document Filtering, Virtual Graph, Spatial Query Mode
 _Avoid_: Lasso, Marquee State, Preselection
 
 **Node Drag**:
-为一个或多个已选 Node 产生绝对候选 World position，并以稳定 Document 结果或取消结束的 Active Gesture。
+为一个或多个已选 Node（交互拖拽启动时自动展开并去重包含其全部传递子孙闭包，而 `moveNodesCommand` 编程调用保持显式）产生绝对候选 World position，并以稳定 Document 结果或取消结束的 Active Gesture。
 _Avoid_: Node Transaction, Renderer Drag, Position Stream
 
 **Viewport Pan**:
@@ -518,11 +534,11 @@ _Avoid_: Rewire Patch, Edge Recreate, Delete-and-Create
 _Avoid_: Port Entity Store, Generic Registry, Tool Registry
 
 **Delete Selection Command**:
-将一份 Selection 中显式选中的 Edge，以及显式选中 Node 与其全部 incident Edge，作为一个原子、可撤销的 Document 变化提交。
+将一份 Selection 中显式选中的 Edge，以及显式选中 Node、其全部传递子孙 Node 闭包与对应全部 incident Edge，作为一个原子、可撤销的 Document 变化提交。
 _Avoid_: Direct Delete, Soft Delete, Cascade Tool
 
 **Stale Selection**:
-Delete Selection Command 的目标实体或 incident Edge 闭包已不再与发起删除时的证据一致，因而不能把原意图安全应用到当前 Document。
+Delete Selection Command 的目标实体、传递子孙闭包或 incident Edge 闭包已不再与发起删除时的证据一致，因而不能把原意图安全应用到当前 Document。
 _Avoid_: Stale Gesture, Global Revision Conflict, Missing Selection
 
 **Duplicate Selection**:

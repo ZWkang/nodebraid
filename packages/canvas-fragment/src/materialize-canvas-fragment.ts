@@ -43,7 +43,7 @@ export function materializeCanvasFragment(
       return Object.freeze({
         id,
         type: node.type,
-        position: Object.freeze({ x: node.position.x + acceptedOffset.x, y: node.position.y + acceptedOffset.y }),
+        position: translatePoint(node.position, acceptedOffset, 'Node position'),
         ...(node.size === undefined ? {} : { size: Object.freeze({ ...node.size }) }),
         ...(parentId === undefined ? {} : { parentId }),
         data: node.data,
@@ -55,11 +55,7 @@ export function materializeCanvasFragment(
       const waypoints =
         edge.waypoints === undefined || edge.waypoints.length === 0
           ? undefined
-          : Object.freeze(
-              edge.waypoints.map((point) =>
-                Object.freeze({ x: point.x + acceptedOffset.x, y: point.y + acceptedOffset.y }),
-              ),
-            );
+          : Object.freeze(edge.waypoints.map((point) => translatePoint(point, acceptedOffset, 'Edge waypoint')));
       return Object.freeze({
         id: requireMappedId(edgeIds, edge.id, 'Edge'),
         type: edge.type,
@@ -88,6 +84,15 @@ export function materializeCanvasFragment(
       ),
     }),
   });
+}
+
+function translatePoint(point: Point, offset: Point, label: string): Point {
+  const x = point.x + offset.x;
+  const y = point.y + offset.y;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throwInvalid(`Canvas Fragment materialized ${label} must be finite.`);
+  }
+  return Object.freeze({ x, y });
 }
 
 function acceptOffset(value: unknown): Point {

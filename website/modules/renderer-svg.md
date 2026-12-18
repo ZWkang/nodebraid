@@ -122,7 +122,7 @@ Provider 写入 geometry、稳定 class 与 `data-nodebraid-*` 属性，但不�
 }
 ```
 
-这些属性是 CSS、测试与轻量 DOM integration 的稳定 seam，不是业务组件 API。Node 与 Edge 的语义命中由 Provider 的 Geometry 模型决定，而不是依赖浏览器 paint target。
+这些属性是 CSS、测试与轻量 DOM integration 的稳定 seam，不是业务组件 API。所有已挂载 Node 均输出 `data-nodebraid-depth`，含 `parentId` 时同步输出 `data-nodebraid-parent-id`。无 `parentId` 的扁平图保持原有三层结构（`edges -> nodes -> interaction`）与规范 ID 升序 100% 不变；当图存在嵌套层级时，容器节点挂载于 `edgesLayer` 下方的 `.nodebraid-renderer-svg__containers` 层，叶节点挂载于 `edgesLayer` 上方的 `.nodebraid-renderer-svg__nodes` 层，层内按 `(ancestryDepth asc, canonical id asc)` 排列，并与深度感知的语义 Hit Test（Port/Anchor/手柄 → 叶节点 → Edge → 容器节点 → Canvas）严格一致。Node 与 Edge 的语义命中由 Provider 的 Geometry 模型决定，而不是依赖浏览器 paint target。
 
 ## 生命周期与错误语义
 

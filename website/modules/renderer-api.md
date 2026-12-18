@@ -42,7 +42,7 @@ Document update 调用返回时，Renderer 的逻辑状态必须已经接受更�
 
 该 package 依赖 `@nodebraid/kernel` 的 Canvas View/Commit 与实体 identity、`@nodebraid/session-api` 的共享 Session Snapshot、`@nodebraid/interaction-api` 的 Projection 值、`@nodebraid/port-api` 的 Port Snapshot，以及 `@nodebraid/diagnostics` 的结构化错误。它不依赖 Runtime、Plugin Host、具体后端、框架或 `@nodebraid/core`。
 
-Provider package 应只依赖本 contract，自行导出具名 Factory 与具体 Config。当前 [`@nodebraid/renderer-svg`](/modules/renderer-svg) 就是这条边界的官方实现；应用可再通过 [`@nodebraid/plugin-renderer`](/modules/plugin-renderer) 把 Factory 接入 Runtime。
+Provider package 应只依赖本 contract，自行导出具名 Factory 与具体 Config。当前 [`@nodebraid/renderer-svg`](/modules/renderer-svg) 与 [`@nodebraid/renderer-canvas2d`](/modules/renderer-canvas2d) 都是这条边界的官方实现；应用可再通过 [`@nodebraid/plugin-renderer`](/modules/plugin-renderer) 把 Factory 接入 Runtime。
 
 ## 公共入口
 
@@ -102,7 +102,7 @@ Renderer Input Subscription 先同步运行 Disposition 控制 listener，再把
 
 ## 限制与非目标
 
-- 当前只交付一个参考级 SVG Provider，不包含其他后端或默认选择策略；
+- 当前官方交付 SVG（`@nodebraid/renderer-svg`）与原生 HTML5 Canvas 2D（`@nodebraid/renderer-canvas2d`）两个 Provider，不包含默认选择策略；
 - 不提供默认 Provider、Factory Registry、通用 Config schema 或配置合并；
 - 不定义 DOM、SVG、Canvas、WebGL 或 framework 类型；
 - 不暴露 Document/Session 写权、Command execution 或 native event；Interaction update 只接受瞬态语义 Projection；
@@ -111,4 +111,4 @@ Renderer Input Subscription 先同步运行 Disposition 控制 listener，再把
 
 ## 验证依据
 
-package 类型测试锁定 Factory config、Document/Session update 类型、无 universal mount 与无后端类型泄漏；运行测试锁定标准化 Input 值和 `RendererError` 的 domain/code/details。accepted Renderer ADR 进一步定义连续 Commit、Target ownership、输入顺序和 disposal contract；SVG Provider 的真实 Chromium 测试证明该 contract 已被实际浏览器后端完整消费。
+package 类型测试锁定 Factory config、Document/Session update 类型、无 universal mount 与无后端类型泄漏；运行测试锁定标准化 Input 值和 `RendererError` 的 domain/code/details。accepted Renderer ADR 进一步定义连续 Commit、Target ownership、输入顺序和 disposal contract；SVG 与 Canvas 2D 两个 Provider 的真实 Chromium 测试与跨后端对等套件证明该 contract 已被多后端完整消费。

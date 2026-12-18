@@ -1,4 +1,7 @@
 export type {
+  AutoPanConfig,
+  BoxSelectionConfig,
+  BoxSelectionMode,
   ConnectionRuleContext,
   ConnectionRuleReason,
   ConnectionDecision,

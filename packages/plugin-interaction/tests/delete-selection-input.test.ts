@@ -606,9 +606,9 @@ test('Delete rejects active Box Selection, Node Drag, Viewport Pan, and Connecti
   }
 });
 
-test('Delete Transaction failure preserves state and reports the original diagnostic identity exactly once', async () => {
+test('Delete key atomically cascade-deletes a selected parent Node and its child without faults', async () => {
   const faults: DiagnosticFault[] = [];
-  const { host, kernel, renderer, session } = await activateInputRuntime({
+  const { history, host, kernel, renderer, session } = await activateInputRuntime({
     host: { diagnostics: { faultReporter: (fault) => faults.push(fault) } },
   });
   const parentId = nodeId('input-parent');
@@ -618,20 +618,46 @@ test('Delete Transaction failure preserves state and reports the original diagno
     transaction.nodes.add({ id: childId, type: 'task', position: { x: 10, y: 10 }, parentId, data: null });
   });
   session.setSelection({ nodeIds: [parentId], edgeIds: [] });
-  const before = kernel.read();
+  const historyBefore = history.getSnapshot();
 
   renderer.emit(keyInput('Delete', 'Delete', false));
   await nextTask();
 
+  expect(kernel.read().snapshot.nodes).toEqual([]);
+  expect(session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+  expect(history.getSnapshot().undoCount).toBe(historyBefore.undoCount + 1);
+  expect(faults).toEqual([]);
+  await host.dispose();
+});
+
+test('Delete Transaction failure preserves state and reports the original diagnostic identity exactly once', async () => {
+  const faults: DiagnosticFault[] = [];
+  const { history, host, kernel, renderer, session } = await activateInputRuntime({
+    host: { diagnostics: { faultReporter: (fault) => faults.push(fault) } },
+  });
+  const targetId = nodeId('input-reentrant-target');
+  kernel.transact((transaction) => {
+    transaction.nodes.add({ id: targetId, type: 'task', position: { x: 0, y: 0 }, data: null });
+  });
+  session.setSelection({ nodeIds: [targetId], edgeIds: [] });
+  const before = kernel.read();
+  const historyBefore = history.getSnapshot();
+
+  kernel.transact(() => {
+    renderer.emit(keyInput('Delete', 'Delete', false));
+  });
+  await nextTask();
+
   expect(kernel.read()).toBe(before);
-  expect(session.getSnapshot().selection).toEqual({ nodeIds: [parentId], edgeIds: [] });
+  expect(session.getSnapshot().selection).toEqual({ nodeIds: [targetId], edgeIds: [] });
+  expect(history.getSnapshot()).toBe(historyBefore);
   expect(faults).toHaveLength(1);
   expect(faults[0]).toMatchObject({
     event: {
       name: 'nodebraid.plugin.interaction.command.fault',
       attributes: { commandId: 'interaction.selection.delete' },
     },
-    error: { domain: 'kernel', code: 'INVALID_GRAPH' },
+    error: { domain: 'kernel', code: 'TRANSACTION_REENTRANT' },
   });
   await host.dispose();
 });

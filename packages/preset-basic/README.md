@@ -5,7 +5,7 @@
 Backend-neutral Basic Canvas Composition for NodeBraid. Applications explicitly
 create a Plugin Host, select a Renderer Factory, and install the returned Plugin
 with Provider-specific configuration. Optional `BasicCanvasPluginOptions` pass
-through `interaction`, `history`, and `session` configuration, and can opt into
+through `interaction` (including `autoPan`, `boxSelection`, `gridSnap`, `mode`, `wheelMode`, `touchGestures`, and connection policies), `history`, and `session` configuration, and can opt into
 focused History shortcuts (`Mod+Z`, `Mod+Shift+Z`, optional `Mod+Y`) via
 `historyShortcuts` (default `false`) or by installing the standalone
 `createHistoryShortcutPlugin()` directly while keeping `@nodebraid/plugin-history`

@@ -23,6 +23,7 @@ import { RendererError } from '@nodebraid/renderer-api';
 import type { WorldBounds } from '@nodebraid/spatial-index';
 
 import type { SvgEdgeConfig, SvgEdgePath, SvgEdgePresentation } from './contracts';
+import type { ReadonlyEntityLookup } from './renderer-state';
 import { resolveEdgeEndpointGeometry, type PortsByNode, type ResolvedEndpointGeometry } from './port-geometry';
 import { SvgRendererError } from './svg-renderer-error';
 
@@ -390,7 +391,7 @@ export function isDefaultRoutedEdge(edge: CanvasEdge): boolean {
 
 export function createDefaultEdgeRoute(
   edge: CanvasEdge,
-  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
   portsByNode?: PortsByNode,
   errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
@@ -427,7 +428,7 @@ export function createDefaultEdgeRoute(
 
 export function resolveEdgeEndpointHandles(
   edge: CanvasEdge,
-  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
   edgeGeometries?: EdgeGeometries,
   portsByNode?: PortsByNode,

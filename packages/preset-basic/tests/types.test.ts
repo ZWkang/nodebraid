@@ -24,6 +24,8 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
   const options: BasicCanvasPluginOptions = {
     interaction: {
       mode: 'read-only',
+      autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 720 },
+      boxSelection: { mode: 'directional', includeEdges: true },
     },
     history: {
       maxEntries: 100,
@@ -59,6 +61,14 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
     createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
       // @ts-expect-error Invalid interaction mode option type is rejected.
       interaction: { mode: 'readonly' },
+    });
+    createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
+      // @ts-expect-error Invalid interaction autoPan option type is rejected.
+      interaction: { autoPan: { enabled: 'yes' } },
+    });
+    createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
+      // @ts-expect-error Invalid interaction boxSelection option type is rejected.
+      interaction: { boxSelection: { mode: 'overlap' } },
     });
     createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
       // @ts-expect-error Invalid historyShortcuts option type is rejected.

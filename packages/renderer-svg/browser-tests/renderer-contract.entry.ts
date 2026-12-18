@@ -9,6 +9,14 @@ import { runTransientOverlayCases } from './transient-overlay.entry';
 import { runSemanticInputCursorCases } from './semantic-input-cursor.entry';
 import { runViewportCullingCases } from './viewport-culling.entry';
 import {
+  readLiveNestedInteraction,
+  redoLiveNestedInteraction,
+  runNestedHierarchyCases,
+  setupLiveNestedInteraction,
+  teardownLiveNestedInteraction,
+  undoLiveNestedInteraction,
+} from './nested-hierarchy.entry';
+import {
   cleanupSelectAllBrowserScenario,
   readSelectAllBrowserScenario,
   registerCustomSelectAllShortcut,
@@ -33,6 +41,14 @@ import {
   teardownTouchAndWheelScenario,
 } from './touch-and-wheel.entry';
 import {
+  setupAutoPanAxisLockBoxSelectionScenario,
+  readAutoPanAxisLockBoxSelectionScenario,
+  setAutoPanScenarioMode,
+  waitForAutoPanViewportX,
+  waitAnimationFrames,
+  teardownAutoPanAxisLockBoxSelectionScenario,
+} from './auto-pan-axis-lock-box-selection.entry';
+import {
   runInteractionGeometryValueCases,
   runInteractionGeometryArrayCases,
   runInteractionGeometryMetadataCases,
@@ -55,6 +71,12 @@ declare global {
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
   var __nodebraidRendererSvgSemanticInputCursorCases: typeof runSemanticInputCursorCases;
   var __nodebraidRendererSvgViewportCullingCases: typeof runViewportCullingCases;
+  var __nodebraidRendererSvgNestedHierarchyCases: typeof runNestedHierarchyCases;
+  var __nodebraidNestedLiveSetup: typeof setupLiveNestedInteraction;
+  var __nodebraidNestedLiveRead: typeof readLiveNestedInteraction;
+  var __nodebraidNestedLiveUndo: typeof undoLiveNestedInteraction;
+  var __nodebraidNestedLiveRedo: typeof redoLiveNestedInteraction;
+  var __nodebraidNestedLiveTeardown: typeof teardownLiveNestedInteraction;
   var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
   var __nodebraidSelectAllReset: typeof resetSelectAllBrowserScenario;
   var __nodebraidSelectAllRegisterCustom: typeof registerCustomSelectAllShortcut;
@@ -73,6 +95,12 @@ declare global {
   var __nodebraidTouchWheelSelectEdge: typeof selectTouchAndWheelEdge;
   var __nodebraidTouchWheelDisposeInteraction: typeof disposeTouchAndWheelInteraction;
   var __nodebraidTouchWheelTeardown: typeof teardownTouchAndWheelScenario;
+  var __nodebraidAutoPanSetup: typeof setupAutoPanAxisLockBoxSelectionScenario;
+  var __nodebraidAutoPanRead: typeof readAutoPanAxisLockBoxSelectionScenario;
+  var __nodebraidAutoPanSetMode: typeof setAutoPanScenarioMode;
+  var __nodebraidAutoPanWait: typeof waitForAutoPanViewportX;
+  var __nodebraidAutoPanWaitFrames: typeof waitAnimationFrames;
+  var __nodebraidAutoPanTeardown: typeof teardownAutoPanAxisLockBoxSelectionScenario;
 }
 globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
 globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardeningCases;
@@ -84,6 +112,12 @@ globalThis.__nodebraidRendererSvgPortPlacementCases = runPortPlacementCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
 globalThis.__nodebraidRendererSvgSemanticInputCursorCases = runSemanticInputCursorCases;
 globalThis.__nodebraidRendererSvgViewportCullingCases = runViewportCullingCases;
+globalThis.__nodebraidRendererSvgNestedHierarchyCases = runNestedHierarchyCases;
+globalThis.__nodebraidNestedLiveSetup = setupLiveNestedInteraction;
+globalThis.__nodebraidNestedLiveRead = readLiveNestedInteraction;
+globalThis.__nodebraidNestedLiveUndo = undoLiveNestedInteraction;
+globalThis.__nodebraidNestedLiveRedo = redoLiveNestedInteraction;
+globalThis.__nodebraidNestedLiveTeardown = teardownLiveNestedInteraction;
 globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllRegisterCustom = registerCustomSelectAllShortcut;
@@ -102,6 +136,12 @@ globalThis.__nodebraidTouchWheelRead = readTouchAndWheelScenario;
 globalThis.__nodebraidTouchWheelSelectEdge = selectTouchAndWheelEdge;
 globalThis.__nodebraidTouchWheelDisposeInteraction = disposeTouchAndWheelInteraction;
 globalThis.__nodebraidTouchWheelTeardown = teardownTouchAndWheelScenario;
+globalThis.__nodebraidAutoPanSetup = setupAutoPanAxisLockBoxSelectionScenario;
+globalThis.__nodebraidAutoPanRead = readAutoPanAxisLockBoxSelectionScenario;
+globalThis.__nodebraidAutoPanSetMode = setAutoPanScenarioMode;
+globalThis.__nodebraidAutoPanWait = waitForAutoPanViewportX;
+globalThis.__nodebraidAutoPanWaitFrames = waitAnimationFrames;
+globalThis.__nodebraidAutoPanTeardown = teardownAutoPanAxisLockBoxSelectionScenario;
 // Public-seam browser scenarios for the complete SVG Renderer contract.
 import { createCanvasKernel, edgeId, nodeId, type EdgeEndpoint } from '@nodebraid/kernel';
 import type { DiagnosticEvent, DiagnosticFault } from '@nodebraid/diagnostics';

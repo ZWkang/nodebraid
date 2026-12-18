@@ -645,15 +645,311 @@ async function extremeFiniteCoordinatesAndViewportHitTest(): Promise<void> {
   }
 }
 
+async function inPlaceDomUpdatesAndImmutableBaselineGuards(): Promise<void> {
+  const target = createTarget();
+  const kernel = createCanvasKernel();
+  const parentNode = nodeId('g-parent');
+  const childNode = nodeId('g-child');
+  const peerNode = nodeId('g-peer');
+  const routedEdge = edgeId('g-edge');
+  kernel.transact((tx) => {
+    tx.nodes.add({
+      id: parentNode,
+      type: 'group',
+      position: { x: 20, y: 20 },
+      size: { width: 220, height: 140 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: childNode,
+      type: 'task',
+      parentId: parentNode,
+      position: { x: 40, y: 50 },
+      size: { width: 100, height: 50 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: peerNode,
+      type: 'task',
+      position: { x: 320, y: 50 },
+      size: { width: 100, height: 50 },
+      data: null,
+    });
+    tx.edges.add({
+      id: routedEdge,
+      type: 'flow',
+      source: { nodeId: childNode },
+      target: { nodeId: peerNode },
+      data: 'Label v1',
+    });
+  });
+
+  let renderer: CanvasRenderer | undefined;
+  try {
+    renderer = createSvgRenderer({
+      target,
+      edges: {
+        previewPath: 'orthogonal',
+        resolve: (edge: Readonly<CanvasEdge>) => ({
+          path: 'orthogonal',
+          label: String(edge.data),
+        }),
+      },
+    });
+    renderer.updateDocument({ type: 'reset', view: kernel.read() });
+    renderer.updateSession({ selection: { nodeIds: [], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+
+    const { edgesLayer, interactionLayer } = getLayers(target);
+    const edgeGroup = edgesLayer.querySelector<SVGGElement>(`[data-nodebraid-edge-id="${routedEdge}"]`);
+    const edgePathBefore = edgeGroup?.querySelector<SVGPathElement>('[data-nodebraid-edge-path]');
+    const edgeArrowBefore = edgeGroup?.querySelector<SVGPathElement>('[data-nodebraid-edge-arrow]');
+    const edgeLabelBefore = edgeGroup?.querySelector<SVGTextElement>('[data-nodebraid-edge-label]');
+    const childAnchorsBefore = Array.from(
+      interactionLayer.querySelectorAll<SVGCircleElement>(`[data-nodebraid-connection-anchor-node-id="${childNode}"]`),
+    );
+    check(
+      edgeGroup && edgePathBefore && edgeArrowBefore && edgeLabelBefore && childAnchorsBefore.length === 2,
+      'Expected routed edge visuals and connection anchor circles before drag.',
+    );
+
+    // 1. Multi-frame drag must update routed edge visuals and connection targets in place with zero childList churn.
+    const edgeObserver = new MutationObserver(() => undefined);
+    const interactionObserver = new MutationObserver(() => undefined);
+    edgeObserver.observe(edgesLayer, { childList: true, attributes: true, subtree: true });
+    interactionObserver.observe(interactionLayer, { childList: true, attributes: true, subtree: true });
+
+    for (const dx of [15, 30, 45]) {
+      renderer.updateInteraction({
+        type: 'node-drag',
+        nodes: [{ nodeId: childNode, basePosition: { x: 40, y: 50 }, position: { x: 40 + dx, y: 50 + dx } }],
+      });
+    }
+    const dragEdgeRecords = edgeObserver.takeRecords();
+    const dragInteractionRecords = interactionObserver.takeRecords();
+    check(
+      dragEdgeRecords.length > 0 && dragEdgeRecords.every((record) => record.type === 'attributes'),
+      'Routed edge drag frames must update attributes in place with zero childList mutations.',
+    );
+    check(
+      dragInteractionRecords.length > 0 && dragInteractionRecords.every((record) => record.type === 'attributes'),
+      'Connection target drag frames must update attributes in place with zero childList mutations.',
+    );
+    check(
+      edgeGroup.querySelector('[data-nodebraid-edge-path]') === edgePathBefore &&
+        edgeGroup.querySelector('[data-nodebraid-edge-arrow]') === edgeArrowBefore &&
+        edgeGroup.querySelector('[data-nodebraid-edge-label]') === edgeLabelBefore,
+      'Routed edge child path/arrow/label elements must preserve DOM identity across drag frames.',
+    );
+
+    // 2. Commit after drag must preserve routed edge children and anchor identity with zero childList churn.
+    const moveCommit = kernel.transact((tx) => {
+      const node = tx.query.getNode(childNode)!;
+      tx.nodes.replace(childNode, { ...node, position: { x: 85, y: 95 } });
+      const edge = tx.query.getEdge(routedEdge)!;
+      tx.edges.replace(routedEdge, { ...edge, data: 'Label v2' });
+    });
+    check(moveCommit !== null, 'Expected move+label commit.');
+    renderer.updateInteraction(null);
+    edgeObserver.takeRecords();
+    interactionObserver.takeRecords();
+
+    renderer.updateDocument({ type: 'commit', commit: moveCommit });
+    const commitEdgeRecords = edgeObserver.takeRecords();
+    const commitInteractionRecords = interactionObserver.takeRecords();
+    edgeObserver.disconnect();
+    interactionObserver.disconnect();
+    check(
+      commitEdgeRecords.every((record) => record.type !== 'childList' || record.target === edgeLabelBefore),
+      'In-place routed edge commit must not recreate path/arrow/label elements.',
+    );
+    check(
+      commitInteractionRecords.every((record) => record.type === 'attributes'),
+      'In-place connection target commit must not recreate anchor circles.',
+    );
+    check(
+      edgeGroup.querySelector('[data-nodebraid-edge-path]') === edgePathBefore &&
+        edgeGroup.querySelector('[data-nodebraid-edge-arrow]') === edgeArrowBefore &&
+        edgeGroup.querySelector('[data-nodebraid-edge-label]') === edgeLabelBefore &&
+        edgeLabelBefore.textContent === 'Label v2',
+      'In-place routed edge commit must preserve child element identity and update label text.',
+    );
+    const childAnchorsAfter = Array.from(
+      interactionLayer.querySelectorAll<SVGCircleElement>(`[data-nodebraid-connection-anchor-node-id="${childNode}"]`),
+    );
+    check(
+      childAnchorsAfter.length === 2 &&
+        childAnchorsAfter[0] === childAnchorsBefore[0] &&
+        childAnchorsAfter[1] === childAnchorsBefore[1],
+      'Connection target circles must retain DOM identity across position commits.',
+    );
+
+    // 3. Rollback of in-place label textContent update when a later DOM mutation fails.
+    const labelFailCommit = kernel.transact((tx) => {
+      const edge = tx.query.getEdge(routedEdge)!;
+      tx.edges.replace(routedEdge, { ...edge, data: 'Label v3 (should rollback)' });
+      const node = tx.query.getNode(peerNode)!;
+      tx.nodes.replace(peerNode, { ...node, position: { x: 350, y: 80 } });
+    });
+    check(labelFailCommit !== null, 'Expected rollback test commit.');
+    const beforeRollbackHtml = target.innerHTML;
+    const textDescriptor = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!;
+    const injectedError = new Error('injected-textContent-rollback');
+    Object.defineProperty(edgeLabelBefore, 'textContent', {
+      configurable: true,
+      get() {
+        return textDescriptor.get!.call(this);
+      },
+      set(value: string) {
+        if (value === 'Label v3 (should rollback)') throw injectedError;
+        textDescriptor.set!.call(this, value);
+      },
+    });
+    let rollbackCaught: unknown;
+    try {
+      renderer.updateDocument({ type: 'commit', commit: labelFailCommit });
+    } catch (error) {
+      rollbackCaught = error;
+    } finally {
+      delete (edgeLabelBefore as unknown as Record<string, unknown>).textContent;
+    }
+    check(rollbackCaught === injectedError, 'Injected textContent failure must propagate original error.');
+    check(
+      target.innerHTML === beforeRollbackHtml && edgeLabelBefore.textContent === 'Label v2',
+      'Failed in-place routed edge update must roll back DOM attributes and textContent cleanly.',
+    );
+    // Retrying the same commit after rollback succeeds cleanly.
+    renderer.updateDocument({ type: 'commit', commit: labelFailCommit });
+    check(
+      edgeGroup.querySelector('[data-nodebraid-edge-label]') === edgeLabelBefore &&
+        String(edgeLabelBefore.textContent) === 'Label v3 (should rollback)',
+      'Retry after rollback must apply cleanly.',
+    );
+
+    // 4. Immutable baseline fast path must still reject tampered commits (missing parent, cycle, dangling edge).
+    const currentView = kernel.read();
+    const currentHtml = target.innerHTML;
+    const baseSnapshot = currentView.snapshot;
+    const orphanAfterNodes = Object.freeze(baseSnapshot.nodes.filter((node) => node.id !== parentNode));
+    const orphanAfterSnapshot = Object.freeze({
+      revision: baseSnapshot.revision + 1,
+      nodes: orphanAfterNodes,
+      edges: baseSnapshot.edges,
+    });
+    let missingParentErr: unknown;
+    try {
+      renderer.updateDocument({
+        type: 'commit',
+        commit: {
+          before: currentView,
+          after: { query: currentView.query, snapshot: orphanAfterSnapshot },
+          changeSet: {
+            beforeRevision: baseSnapshot.revision,
+            revision: baseSnapshot.revision + 1,
+            changes: [{ entity: 'node', id: parentNode, before: baseSnapshot.nodes[1]!, after: null }],
+          },
+        },
+      });
+    } catch (error) {
+      missingParentErr = error;
+    }
+    check(
+      missingParentErr instanceof RendererError &&
+        missingParentErr.code === 'INVALID_DOCUMENT_UPDATE' &&
+        missingParentErr.details.reason === 'MISSING_PARENT',
+      `Expected MISSING_PARENT on tampered parent removal, got ${String(missingParentErr)}.`,
+    );
+
+    const cyclicParent = Object.freeze({ ...currentView.query.getNode(parentNode)!, parentId: childNode });
+    const cyclicAfterNodes = Object.freeze(
+      baseSnapshot.nodes.map((node) => (node.id === parentNode ? cyclicParent : node)),
+    );
+    let cycleErr: unknown;
+    try {
+      renderer.updateDocument({
+        type: 'commit',
+        commit: {
+          before: currentView,
+          after: {
+            query: currentView.query,
+            snapshot: Object.freeze({
+              revision: baseSnapshot.revision + 1,
+              nodes: cyclicAfterNodes,
+              edges: baseSnapshot.edges,
+            }),
+          },
+          changeSet: {
+            beforeRevision: baseSnapshot.revision,
+            revision: baseSnapshot.revision + 1,
+            changes: [
+              {
+                entity: 'node',
+                id: parentNode,
+                before: currentView.query.getNode(parentNode)!,
+                after: cyclicParent,
+              },
+            ],
+          },
+        },
+      });
+    } catch (error) {
+      cycleErr = error;
+    }
+    check(
+      cycleErr instanceof RendererError &&
+        cycleErr.code === 'INVALID_DOCUMENT_UPDATE' &&
+        cycleErr.details.reason === 'PARENT_CYCLE',
+      `Expected PARENT_CYCLE on tampered cyclic parentId, got ${String(cycleErr)}.`,
+    );
+
+    const danglingAfterNodes = Object.freeze(baseSnapshot.nodes.filter((node) => node.id !== peerNode));
+    let danglingErr: unknown;
+    try {
+      renderer.updateDocument({
+        type: 'commit',
+        commit: {
+          before: currentView,
+          after: {
+            query: currentView.query,
+            snapshot: Object.freeze({
+              revision: baseSnapshot.revision + 1,
+              nodes: danglingAfterNodes,
+              edges: baseSnapshot.edges,
+            }),
+          },
+          changeSet: {
+            beforeRevision: baseSnapshot.revision,
+            revision: baseSnapshot.revision + 1,
+            changes: [{ entity: 'node', id: peerNode, before: currentView.query.getNode(peerNode)!, after: null }],
+          },
+        },
+      });
+    } catch (error) {
+      danglingErr = error;
+    }
+    check(
+      danglingErr instanceof RendererError &&
+        danglingErr.code === 'INVALID_DOCUMENT_UPDATE' &&
+        danglingErr.details.reason === 'MISSING_EDGE_ENDPOINT',
+      `Expected MISSING_EDGE_ENDPOINT on tampered node removal, got ${String(danglingErr)}.`,
+    );
+    check(target.innerHTML === currentHtml, 'Rejected tampered commits must preserve accepted DOM.');
+  } finally {
+    await renderer?.dispose();
+    target.remove();
+  }
+}
+
 export async function runLargeGraphIndexingCases(): Promise<readonly string[]> {
   await routedLargeGraphCommitDragAndHitTest();
   await straightEdgeLargeGraphDragAndHitTest();
   await routedOutOfSyncCommitValidation();
   await extremeFiniteCoordinatesAndViewportHitTest();
+  await inPlaceDomUpdatesAndImmutableBaselineGuards();
   return [
     'routed-large-graph-commit-drag-hit-test',
     'straight-large-graph-drag-hit-test',
     'routed-out-of-sync-commit-validation',
     'extreme-finite-coordinates-and-viewport-hit-test',
+    'in-place-dom-and-immutable-baseline-guards',
   ];
 }

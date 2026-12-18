@@ -363,7 +363,7 @@ test('Delete Selection rejects same-value ABA replacement of selected Nodes and 
   }
 });
 
-test('Delete Selection keeps Selection and History unchanged when the Kernel rejects the Transaction', async () => {
+test('Delete Selection atomically cascade-deletes a selected parent Node and its child as one undoable Commit', async () => {
   const runtime = await activateDeleteCommandRuntime();
   const parentId = nodeId('parent');
   const childId = nodeId('child');
@@ -381,15 +381,48 @@ test('Delete Selection keeps Selection and History unchanged when the Kernel rej
   const before = runtime.kernel.read();
   const historyBefore = runtime.history.getSnapshot();
 
-  await expect(
-    runtime.commands.execute(deleteSelectionCommand, {
+  const commit = await runtime.commands.execute(deleteSelectionCommand, {
+    selection: runtime.session.getSnapshot().selection,
+    evidence: before.snapshot,
+  });
+
+  expect(commit?.changeSet).toMatchObject({
+    origin: 'interaction',
+    commandId: deleteSelectionCommand.id,
+  });
+  expect(runtime.kernel.read().snapshot.nodes).toEqual([]);
+  expect(runtime.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+  expect(runtime.history.getSnapshot().undoCount).toBe(historyBefore.undoCount + 1);
+
+  await runtime.commands.execute(undoCommand, undefined);
+  expect(runtime.kernel.read().snapshot.nodes).toEqual(before.snapshot.nodes);
+  await runtime.commands.execute(redoCommand, undefined);
+  expect(runtime.kernel.read().snapshot.nodes).toEqual([]);
+  await runtime.host.dispose();
+});
+
+test('Delete Selection keeps Selection and History unchanged when the Kernel rejects the Transaction', async () => {
+  const runtime = await activateDeleteCommandRuntime();
+  const targetId = nodeId('reentrant-target');
+  runtime.kernel.transact((transaction) => {
+    transaction.nodes.add({ id: targetId, type: 'task', position: { x: 0, y: 0 }, data: null });
+  });
+  runtime.session.setSelection({ nodeIds: [targetId], edgeIds: [] });
+  const before = runtime.kernel.read();
+  const historyBefore = runtime.history.getSnapshot();
+
+  let pendingDelete: Promise<unknown> | undefined;
+  runtime.kernel.transact(() => {
+    pendingDelete = runtime.commands.execute(deleteSelectionCommand, {
       selection: runtime.session.getSnapshot().selection,
       evidence: before.snapshot,
-    }),
-  ).rejects.toMatchObject({ domain: 'kernel', code: 'INVALID_GRAPH' });
+    });
+  });
+  if (!pendingDelete) throw new Error('Expected Delete Selection execution inside active Kernel Transaction.');
 
+  await expect(pendingDelete).rejects.toMatchObject({ domain: 'kernel', code: 'TRANSACTION_REENTRANT' });
   expect(runtime.kernel.read()).toBe(before);
-  expect(runtime.session.getSnapshot().selection).toEqual({ nodeIds: [parentId], edgeIds: [] });
+  expect(runtime.session.getSnapshot().selection).toEqual({ nodeIds: [targetId], edgeIds: [] });
   expect(runtime.history.getSnapshot()).toBe(historyBefore);
   await runtime.host.dispose();
 });
@@ -1662,3 +1695,67 @@ for (const field of ['nodes', 'edges'] as const) {
     }
   });
 }
+
+test('Delete Selection handles multi-node batch with self-loops, unsorted evidence edges, and stale incident detection', async () => {
+  const runtime = await activateDeleteCommandRuntime();
+  try {
+    const nodeIds = Array.from({ length: 40 }, (_, index) => nodeId(`batch-${String(index).padStart(2, '0')}`));
+    runtime.kernel.transact((transaction) => {
+      for (const [index, id] of nodeIds.entries()) {
+        transaction.nodes.add({ id, type: 'task', position: { x: index * 100, y: 0 }, data: null });
+      }
+      // Internal chain edges, external boundary edges, and self-loops on selected nodes.
+      for (let index = 0; index < nodeIds.length - 1; index += 1) {
+        transaction.edges.add({
+          id: edgeId(`chain-${String(index).padStart(2, '0')}`),
+          type: 'flow',
+          source: { nodeId: nodeIds[index]! },
+          target: { nodeId: nodeIds[index + 1]! },
+          data: null,
+        });
+      }
+      for (const index of [0, 5, 19]) {
+        transaction.edges.add({
+          id: edgeId(`self-${String(index).padStart(2, '0')}`),
+          type: 'loop',
+          source: { nodeId: nodeIds[index]! },
+          target: { nodeId: nodeIds[index]! },
+          data: null,
+        });
+      }
+    });
+
+    const selectedIds = nodeIds.slice(0, 20);
+    const snapshot = runtime.kernel.read().snapshot;
+
+    // 1. Stale evidence missing one incident edge must reject without mutating the graph.
+    const staleEvidence = {
+      ...snapshot,
+      edges: snapshot.edges.filter((edge) => edge.id !== edgeId('self-05')),
+    };
+    await expect(
+      runtime.commands.execute(deleteSelectionCommand, {
+        selection: { nodeIds: selectedIds, edgeIds: [] },
+        evidence: staleEvidence,
+      }),
+    ).rejects.toMatchObject({ domain: 'interaction', code: 'STALE_SELECTION' });
+    expect(runtime.kernel.read().snapshot.nodes.length).toBe(40);
+
+    // 2. Unsorted evidence edges with self-loops must delete exact target nodes and incident edges.
+    const reversedEvidence = {
+      ...snapshot,
+      edges: [...snapshot.edges].reverse(),
+    };
+    const commit = await runtime.commands.execute(deleteSelectionCommand, {
+      selection: { nodeIds: selectedIds, edgeIds: [] },
+      evidence: reversedEvidence,
+    });
+    expect(commit).not.toBeNull();
+    expect(runtime.kernel.read().snapshot.nodes.map((node) => node.id)).toEqual(nodeIds.slice(20));
+    expect(runtime.kernel.read().snapshot.edges.map((edge) => edge.id)).toEqual(
+      Array.from({ length: 19 }, (_, index) => edgeId(`chain-${String(index + 20).padStart(2, '0')}`)),
+    );
+  } finally {
+    await runtime.host.dispose();
+  }
+});

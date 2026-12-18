@@ -26,13 +26,20 @@ physical `Delete` or `Backspace` keydown executes `interaction.selection.delete`
 (when not composing, not repeating, and not in `'read-only'` mode). Applications
 may override `Delete` or `Backspace` by registering a custom shortcut through
 `interactionShortcutService`. The Command removes explicitly selected Edges plus
-every incident Edge of selected Nodes before removing the Nodes, all in one
-synchronous Transaction. Selection and source Canvas Snapshot identity evidence
-rejects competing target changes, including same-value ABA replacement, without
+every incident Edge of selected Nodes and their transitive `parentId`
+descendants before removing the full deduplicated Node closure, all in one
+synchronous Transaction (preserving children remains the job of
+`ungroupNodeCommand`). Selection and source Canvas Snapshot identity evidence
+validates every deleted Node, descendant closure, direct children, and incident
+Edge against competing changes (including same-value ABA replacement) without
 blocking unrelated Commits. Empty Selection is a no-op; modified `Delete`/
-`Backspace` inputs do not trigger built-in deletion. Unmodified `Space` keydown
-synchronously requests `{ defaultAction: 'prevent' }` to prevent page scrolling
-during Space-assisted Pan. Shortcut bindings registered via
+`Backspace` inputs do not trigger built-in deletion. Interactive Node Drag on
+`pointer.down` likewise expands selected Nodes to their deduplicated,
+canonically sorted transitive descendant closure (while programmatic
+`moveNodesCommand` stays explicit) and cancels as stale if an external Commit
+alters any dragged Node's position or `parentId` membership. Unmodified `Space`
+keydown synchronously requests `{ defaultAction: 'prevent' }` to prevent page
+scrolling during Space-assisted Pan. Shortcut bindings registered via
 `interactionShortcutService` reject repeated keydown events by default unless
 `allowRepeat: true` is declared.
 
@@ -103,7 +110,11 @@ bun run --filter '@nodebraid/plugin-interaction' build
 
 Optional `connectionRule` validates both candidate previews and public Create/Reconnect Edge commands. Dragging an `edge-endpoint` Hit Result starts an `edge-reconnection` preview without requiring `materializeEdge`, passes `reconnectingEdgeId` to `connectionRule`, and commits `reconnectEdgeCommand` (`interaction.edge.reconnect`) in one Kernel Transaction preserving Edge ID, type, opaque data, and the untouched endpoint. Read live and rejected candidate snapshots from the bound `connectionFeedbackService`. See the Interaction module guide for decision, lifecycle and failure contracts.
 
-Optional `gridSnap` config and the live `gridSnapService` snap Node Drag candidates in world coordinates using the dragged Node as the anchor, preserving relative positions across multi-selection; `Escape` or `pointer.cancel` cancels an active Node Drag without committing.
+Optional `gridSnap` config and the live `gridSnapService` snap Node Drag candidates in world coordinates using the dragged Node as the anchor, preserving relative positions across multi-selection; holding `Shift` during an active Node Drag (updating live on `pointer.move` and `ShiftLeft`/`ShiftRight` `key.down`/`key.up`) locks movement to the dominant axis (`|dx| >= |dy|` locks Y, otherwise locks X) while keeping exact `basePosition` without snapping drift on the locked axis. `Escape` or `pointer.cancel` cancels an active Node Drag without committing.
+
+Optional `autoPan` (`AutoPanConfig`: `{ enabled, edgeMargin?, maxSpeed? }`, default disabled with `edgeMargin: 36` and `maxSpeed: 640`) smoothly pans the viewport via `session.setViewport` (respecting `SessionConfig.translateExtent` and clamping frame `dt` to `50ms`) when an active `node-drag`, `box-selection`, `connection`, or `edge-reconnection` pointer enters the edge margin of `renderer.getProjectionSnapshot().targetSize`, recomputing world coordinates and projections continuously without falsely cancelling `box-selection` as stale (external viewport changes still cancel as stale) and stopping immediately on `pointer.up`, `pointer.cancel`, `Escape`, `focus.lost`, mode switch to `'read-only'`, tool switch, or `dispose()`.
+
+Optional `boxSelection` (`BoxSelectionConfig`: `{ mode?: 'intersect' | 'contain' | 'directional', includeEdges?: boolean }`, default `{ mode: 'intersect', includeEdges: false }` for 100% ADR-0071 backward compatibility) selects sized Nodes by intersection, full containment, or drag direction (`endX >= startX` uses `'contain'`, `endX < startX` uses `'intersect'`), and optionally matches Edges along their node-center / `edge.waypoints` polyline in canonical sorted order (merging canonically on additive `Shift` box selection).
 
 ## Extensible Interaction Tools and Hover
 

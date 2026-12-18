@@ -44,7 +44,7 @@ If you are building an internal NodeBraid package or need only one narrow low-le
 - the backend-neutral Basic Canvas Composition from `@nodebraid/preset-basic`;
 - the generic Layout API and Layout Runtime Plugin.
 
-Concrete Layout Providers stay separate: `dagreLayoutEngine` and `elkLayoutEngine` are not part of the facade. `@nodebraid/renderer-svg` is now delivered as a concrete Renderer Provider, but core still neither chooses nor re-exports it.
+Concrete Layout Providers stay separate: `dagreLayoutEngine` and `elkLayoutEngine` are not part of the facade. `@nodebraid/renderer-svg` and `@nodebraid/renderer-canvas2d` are delivered as concrete Renderer Providers, but core still neither chooses nor re-exports them.
 
 ## Dependencies and composition
 
@@ -106,7 +106,7 @@ Facade tests exercise the types and behavior of these objects through `@nodebrai
 - Does not install the Kernel, Command, Session, History, Interaction, Layout, or Renderer Plugin automatically.
 - Does not install the Basic Canvas Composition implicitly and does not select a default Renderer.
 - Does not re-export concrete Layout Providers such as Dagre or ELK.
-- Does not select or re-export concrete Renderer Providers such as `@nodebraid/renderer-svg`.
+- Does not select or re-export concrete Renderer Providers such as `@nodebraid/renderer-svg` or `@nodebraid/renderer-canvas2d`.
 - Does not provide framework Adapters, UI components, automatic/cloud persistence, or collaboration.
 - Does not expose Cordis types to applications.
 - Cannot currently be installed from npm as a NodeBraid package.

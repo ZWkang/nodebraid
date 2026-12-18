@@ -26,10 +26,16 @@ interface SubscriberEntry {
 interface CachedPortSnapshot {
   readonly revision: number;
   readonly generation: number;
-  readonly nodes: readonly CapturedCanvasNode[];
-  readonly immutableDocument?: CanvasSnapshot;
+  readonly nodes: readonly CanvasNode[];
+  readonly nodeIds: readonly NodeId[];
+  readonly resolvedByIndex: readonly (NodePortSnapshot | null)[] | undefined;
+  immutableDocument: CanvasSnapshot | undefined;
   readonly snapshot: PortSnapshot;
 }
+
+// Once a CanvasNode passes isImmutableCanvasNode (frozen plain-data object with frozen position/size
+// and a valid non-empty string id), its own properties cannot mutate or become accessors.
+const verifiedImmutableNodes = new WeakMap<CanvasNode, NodeId>();
 
 export function createPortRuntime(diagnostics: PluginDiagnostics): {
   readonly service: PortService;
@@ -41,7 +47,23 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
   let notifying = false;
   let generation = 0;
   let cachedSnapshot: CachedPortSnapshot | undefined;
+  let sortedContributions: readonly PortContribution[] | undefined;
+  let nodePortCache = new WeakMap<CanvasNode, NodePortSnapshot | null>();
   let disposed = false;
+
+  const resetGenerationCache = (): void => {
+    cachedSnapshot = undefined;
+    nodePortCache = new WeakMap<CanvasNode, NodePortSnapshot | null>();
+  };
+
+  const getSortedContributions = (): readonly PortContribution[] => {
+    if (sortedContributions === undefined) {
+      sortedContributions = Array.from(entries.values(), (entry) => entry.contribution).sort((left, right) =>
+        compareIds(left.id, right.id),
+      );
+    }
+    return sortedContributions;
+  };
 
   const assertActive = (): void => {
     if (disposed) throw new PortError('SERVICE_DISPOSED', 'Port Service has been disposed.');
@@ -83,8 +105,9 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       }
       const entry: ContributionEntry = { contribution, disposed: false };
       entries.set(contribution.id, entry);
+      sortedContributions = undefined;
       generation += 1;
-      cachedSnapshot = undefined;
+      resetGenerationCache();
       notify();
       return Object.freeze({
         dispose(): void {
@@ -92,8 +115,9 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
           entry.disposed = true;
           if (entries.get(contribution.id) !== entry) return;
           entries.delete(contribution.id);
+          sortedContributions = undefined;
           generation += 1;
-          cachedSnapshot = undefined;
+          resetGenerationCache();
           if (!disposed) notify();
         },
       });
@@ -101,7 +125,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     invalidate(): void {
       assertActive();
       generation += 1;
-      cachedSnapshot = undefined;
+      resetGenerationCache();
       notify();
     },
     snapshot(document: CanvasSnapshot): PortSnapshot {
@@ -123,32 +147,85 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
         cachedSnapshot !== undefined &&
         cachedSnapshot.revision === captured.revision &&
         cachedSnapshot.generation === snapshotGeneration &&
-        sameCapturedNodes(cachedSnapshot.nodes, captured.nodes)
+        sameCapturedNodes(cachedSnapshot.nodes, cachedSnapshot.nodeIds, captured.nodes, captured.nodeIds)
       ) {
+        if (cachedSnapshot.immutableDocument === undefined && isImmutableCanvasSnapshotShell(document, captured)) {
+          cachedSnapshot.immutableDocument = document;
+        }
         return cachedSnapshot.snapshot;
       }
-      const allNodesImmutable = captured.nodes.every(({ node }) => isImmutableCanvasNode(node));
-      const contributions = Array.from(entries.values(), (entry) => entry.contribution).sort((left, right) =>
-        compareIds(left.id, right.id),
-      );
+      let allNodesImmutable = true;
+      for (let i = 0; i < captured.unknownImmutableIndices.length; i += 1) {
+        const index = captured.unknownImmutableIndices[i]!;
+        const node = captured.nodes[index]!;
+        if (isImmutableCanvasNode(node)) {
+          verifiedImmutableNodes.set(node, captured.nodeIds[index]!);
+        } else {
+          allNodesImmutable = false;
+        }
+      }
       const nodes: NodePortSnapshot[] = [];
-      for (const { nodeId, node } of captured.nodes) {
-        const ports = resolveNodePorts(node, contributions);
-        if (ports.length > 0) nodes.push(Object.freeze({ nodeId, ports }));
+      const pendingNodeCache: Array<readonly [CanvasNode, NodePortSnapshot | null]> = [];
+      let resolvedByIndex: (NodePortSnapshot | null)[] | undefined;
+      if (entries.size > 0) {
+        const contributions = getSortedContributions();
+        const prev =
+          cachedSnapshot !== undefined &&
+          cachedSnapshot.generation === snapshotGeneration &&
+          cachedSnapshot.resolvedByIndex !== undefined
+            ? cachedSnapshot
+            : undefined;
+        const prevNodes = prev?.nodes;
+        const prevResolved = prev?.resolvedByIndex;
+        const prevLen = prevNodes?.length ?? 0;
+        if (allNodesImmutable) resolvedByIndex = [];
+        for (let index = 0; index < captured.nodes.length; index += 1) {
+          const node = captured.nodes[index]!;
+          if (index < prevLen && node === prevNodes![index]) {
+            const reused = prevResolved![index]!;
+            if (reused !== null) nodes.push(reused);
+            if (resolvedByIndex !== undefined) resolvedByIndex.push(reused);
+            continue;
+          }
+          const immutable = allNodesImmutable || verifiedImmutableNodes.has(node);
+          if (immutable) {
+            const cachedNodePorts = nodePortCache.get(node);
+            if (cachedNodePorts !== undefined) {
+              if (cachedNodePorts !== null) nodes.push(cachedNodePorts);
+              if (resolvedByIndex !== undefined) resolvedByIndex.push(cachedNodePorts);
+              continue;
+            }
+          }
+          const nodeId = captured.nodeIds[index]!;
+          const ports = resolveNodePorts(node, contributions);
+          const nodeSnapshot = ports.length > 0 ? Object.freeze({ nodeId, ports }) : null;
+          if (nodeSnapshot !== null) nodes.push(nodeSnapshot);
+          if (resolvedByIndex !== undefined) resolvedByIndex.push(nodeSnapshot);
+          if (immutable) {
+            pendingNodeCache.push([node, nodeSnapshot]);
+          }
+        }
       }
       const resolved = Object.freeze({
         documentRevision: captured.revision,
         generation: snapshotGeneration,
         nodes: Object.freeze(nodes),
       });
-      if (!disposed && generation === snapshotGeneration && allNodesImmutable) {
-        cachedSnapshot = {
-          revision: captured.revision,
-          generation: snapshotGeneration,
-          nodes: captured.nodes,
-          immutableDocument: isImmutableCanvasSnapshotShell(document, captured) ? document : undefined,
-          snapshot: resolved,
-        };
+      if (!disposed && generation === snapshotGeneration) {
+        for (const [node, nodeSnapshot] of pendingNodeCache) {
+          nodePortCache.set(node, nodeSnapshot);
+        }
+        if (allNodesImmutable) {
+          cachedSnapshot = {
+            revision: captured.revision,
+            generation: snapshotGeneration,
+            nodes: captured.nodes,
+            nodeIds: captured.nodeIds,
+            resolvedByIndex,
+            immutableDocument: undefined,
+            snapshot: resolved,
+          };
+        }
       }
       return resolved;
     },
@@ -174,10 +251,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       const role = target.role;
       assertActive();
       if (role !== 'source' && role !== 'target') return false;
-      const contributions = Array.from(entries.values(), (entry) => entry.contribution).sort((left, right) =>
-        compareIds(left.id, right.id),
-      );
-      const definitions = resolveNodePorts(node, contributions);
+      const definitions = entries.size > 0 ? resolveNodePorts(node, getSortedContributions()) : [];
       if (portId === undefined) return definitions.length === 0;
       const definition = definitions.find((candidate) => candidate.id === portId);
       return definition !== undefined && definition.role === role;
@@ -211,7 +285,8 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       }
       subscribers.clear();
       entries.clear();
-      cachedSnapshot = undefined;
+      sortedContributions = undefined;
+      resetGenerationCache();
       generation += 1;
     },
   };
@@ -320,15 +395,12 @@ function acceptPortDefinition(value: unknown, contributionId: string): PortDefin
   });
 }
 
-interface CapturedCanvasNode {
-  readonly nodeId: NodeId;
-  readonly node: CanvasNode;
-}
-
 interface CapturedCanvasSnapshot {
   readonly revision: number;
   readonly rawNodes: readonly CanvasNode[];
-  readonly nodes: readonly CapturedCanvasNode[];
+  readonly nodes: readonly CanvasNode[];
+  readonly nodeIds: readonly NodeId[];
+  readonly unknownImmutableIndices: readonly number[];
 }
 
 function captureCanvasSnapshot(value: CanvasSnapshot): CapturedCanvasSnapshot | null {
@@ -343,28 +415,43 @@ function captureCanvasSnapshot(value: CanvasSnapshot): CapturedCanvasSnapshot | 
   if (typeof nodeCount !== 'number' || !Number.isInteger(nodeCount) || nodeCount < 0 || nodeCount > 0xffff_ffff) {
     return null;
   }
-  const nodes: CapturedCanvasNode[] = [];
+  const nodes: CanvasNode[] = [];
+  const nodeIds: NodeId[] = [];
+  const unknownImmutableIndices: number[] = [];
   for (let index = 0; index < nodeCount; index += 1) {
     if (!Object.hasOwn(rawNodes, index)) return null;
     const node = rawNodes[index] as unknown;
     if (typeof node !== 'object' || node === null) return null;
+    const knownId = verifiedImmutableNodes.get(node as CanvasNode);
+    if (knownId !== undefined) {
+      nodes.push(node as CanvasNode);
+      nodeIds.push(knownId);
+      continue;
+    }
     const id = Reflect.get(node, 'id');
     if (typeof id !== 'string' || id.length === 0) return null;
-    nodes.push({ nodeId: id as NodeId, node: node as CanvasNode });
+    nodes.push(node as CanvasNode);
+    nodeIds.push(id as NodeId);
+    unknownImmutableIndices.push(index);
   }
   return {
     revision: revision === 0 ? 0 : revision,
     rawNodes,
     nodes,
+    nodeIds,
+    unknownImmutableIndices,
   };
 }
 
-function sameCapturedNodes(left: readonly CapturedCanvasNode[], right: readonly CapturedCanvasNode[]): boolean {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1) {
-    const a = left[index]!;
-    const b = right[index]!;
-    if (a.nodeId !== b.nodeId || a.node !== b.node) return false;
+function sameCapturedNodes(
+  leftNodes: readonly CanvasNode[],
+  leftIds: readonly NodeId[],
+  rightNodes: readonly CanvasNode[],
+  rightIds: readonly NodeId[],
+): boolean {
+  if (leftNodes.length !== rightNodes.length) return false;
+  for (let index = 0; index < leftNodes.length; index += 1) {
+    if (leftNodes[index] !== rightNodes[index] || leftIds[index] !== rightIds[index]) return false;
   }
   return true;
 }
@@ -376,6 +463,8 @@ function hasOwnDataProperty(value: object, key: PropertyKey): boolean {
 
 function isFrozenPlainDataObject(value: unknown): value is object {
   if (typeof value !== 'object' || value === null || !Object.isFrozen(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
   for (const key of Reflect.ownKeys(value)) {
     if (!hasOwnDataProperty(value, key)) return false;
   }
@@ -383,7 +472,7 @@ function isFrozenPlainDataObject(value: unknown): value is object {
 }
 
 function isImmutableCanvasNode(node: CanvasNode): boolean {
-  if (!isFrozenPlainDataObject(node)) return false;
+  if (!isFrozenPlainDataObject(node) || !hasOwnDataProperty(node, 'id')) return false;
   const position = Object.getOwnPropertyDescriptor(node, 'position')?.value;
   if (position !== undefined && !isFrozenPlainDataObject(position)) return false;
   const size = Object.getOwnPropertyDescriptor(node, 'size')?.value;
