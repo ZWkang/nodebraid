@@ -7,6 +7,7 @@ import {
   KernelError,
   RendererError,
   centerViewportOnPoint,
+  clampViewport,
   commandPlugin,
   commandService,
   computeGroupBounds,
@@ -79,12 +80,16 @@ import {
   type InteractionToolRegistration,
   type InteractionToolSnapshot,
   type ScreenPoint,
+  type SessionConfig,
   type SessionService,
   type TransientPathOverlayProjection,
   type PortDefinition,
   type UpdateEdgeDataInput,
   type UpdateEdgeDataResult,
   type ValidationSnapshot,
+  type ViewportConstraints,
+  type ViewportTransitionOptions,
+  type ViewportTranslateExtent,
   type WorldRect,
   type ZoomLimits,
 } from '../src';
@@ -418,7 +423,15 @@ describe('@nodebraid/core', () => {
     const rect: WorldRect = createWorldRect({ x: 0, y: 0 }, { x: 100, y: 50 });
     const screen: ScreenPoint = worldToScreen({ x: 10, y: 20 }, { x: 5, y: -5, zoom: 2 });
     const limits: ZoomLimits = { minZoom: 0.25, maxZoom: 4 };
+    const translateExtent: ViewportTranslateExtent = { minX: -200, minY: -200, maxX: 200, maxY: 200 };
+    const constraints: ViewportConstraints = { zoomLimits: limits, translateExtent };
+    const sessionConfig: SessionConfig = { initialViewport: { x: 0, y: 0, zoom: 1 }, ...constraints };
+    const transitionOptions: ViewportTransitionOptions = { durationMs: 0 };
+    void sessionConfig;
+    void transitionOptions;
     const options: FitViewportOptions = { ...limits, padding: 10 };
+
+    expect(clampViewport({ x: 400, y: -400, zoom: 8 }, constraints)).toEqual({ x: 200, y: -200, zoom: 4 });
 
     expect(screenToWorld(screen, { x: 5, y: -5, zoom: 2 })).toEqual({ x: 10, y: 20 });
     expect(getVisibleWorldRect({ x: 0, y: 0, zoom: 2 }, { width: 200, height: 100 })).toEqual({

@@ -401,8 +401,14 @@ function createSnapshotSources(): SnapshotSources {
       return () => sessionListeners.delete(listener);
     },
     setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
     clearSelection() {},
     setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
   } satisfies SessionService;
   const history = {
     getSnapshot: () => historySnapshot,
@@ -544,8 +550,14 @@ async function runSelectorScenario() {
   const panSession: SessionService = {
     ...panSessionSource.service,
     setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
     clearSelection() {},
     setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
   };
 
   let selectionRenders = 0;

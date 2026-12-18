@@ -227,8 +227,14 @@ function createFakeSessionService() {
       };
     },
     setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
     clearSelection() {},
     setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
   };
   return {
     service,
