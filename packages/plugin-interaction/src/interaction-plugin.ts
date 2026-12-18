@@ -10,6 +10,7 @@ import type { InteractionConfig } from './contracts';
 import { gridSnapService } from './grid-snap';
 import { interactionHoverService } from './hover-service';
 import { resolveInteractionConfig } from './interaction-config';
+import { interactionModeService } from './interaction-mode';
 import { activateInteractionRuntime } from './interaction-runtime';
 import { interactionShortcutService } from './shortcut-service';
 import { nodePlacementService } from './node-placement';
@@ -38,6 +39,7 @@ export const interactionPlugin = definePlugin({
     placement: nodePlacementService,
     gridSnap: gridSnapService,
     hover: interactionHoverService,
+    mode: interactionModeService,
     tools: interactionToolService,
   },
   captureConfig(config: InteractionConfig | undefined): InteractionConfig {

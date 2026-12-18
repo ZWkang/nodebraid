@@ -4,6 +4,7 @@ import type { InputDisposition, KeyboardInput } from '@nodebraid/renderer-api';
 
 import { interactionDiagnosticEvents } from './diagnostic-events';
 import { InteractionError } from './interaction-error';
+import type { InteractionMode } from './interaction-mode';
 import type {
   InteractionShortcutBinding,
   InteractionShortcutRegistration,
@@ -19,6 +20,7 @@ interface RunningShortcut {
 interface ShortcutEntry {
   readonly binding: InteractionShortcutBinding;
   readonly commandId: string;
+  readonly allowInReadOnly: boolean;
   readonly keys: ReadonlySet<string>;
   readonly executions: Set<RunningShortcut>;
   disposePromise?: Promise<void>;
@@ -30,6 +32,7 @@ export function createShortcutRuntime(options: {
   readonly commands: CommandService;
   readonly diagnostics: PluginDiagnostics;
   readonly getActiveGestureType: () => string | undefined;
+  readonly getMode: () => InteractionMode;
 }): {
   readonly service: InteractionShortcutService;
   readonly decideDisposition: (input: KeyboardInput) => InputDisposition | undefined;
@@ -76,6 +79,7 @@ export function createShortcutRuntime(options: {
       const entry: ShortcutEntry = {
         binding: accepted.binding as InteractionShortcutBinding,
         commandId: accepted.commandId,
+        allowInReadOnly: accepted.allowInReadOnly,
         keys,
         executions: new Set(),
       };
@@ -90,6 +94,18 @@ export function createShortcutRuntime(options: {
     const entry = entriesByKey.get(bindingKey(input.code, input.modifiers));
     if (!entry) return undefined;
     if (entry.disposePromise) return preventDefaultDisposition;
+    if (options.getMode() === 'read-only' && !entry.allowInReadOnly) {
+      options.diagnostics.emit({
+        name: interactionDiagnosticEvents.inputRejected,
+        level: 'info',
+        attributes: {
+          inputType: input.type,
+          commandId: entry.commandId,
+          reason: 'read-only',
+        },
+      });
+      return preventDefaultDisposition;
+    }
     const gestureType = options.getActiveGestureType();
     if (input.repeat || gestureType) {
       options.diagnostics.emit({
@@ -176,6 +192,7 @@ export function createShortcutRuntime(options: {
 function acceptBinding<Output>(binding: InteractionShortcutBinding<Output>): {
   readonly binding: InteractionShortcutBinding<Output>;
   readonly commandId: string;
+  readonly allowInReadOnly: boolean;
 } {
   if (typeof binding !== 'object' || binding === null) {
     throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding is malformed.');
@@ -188,8 +205,17 @@ function acceptBinding<Output>(binding: InteractionShortcutBinding<Output>): {
   if (typeof commandId !== 'string' || commandId.length === 0) {
     throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding is malformed.');
   }
+  const allowInReadOnlyInput: unknown = binding.allowInReadOnly;
+  if (allowInReadOnlyInput !== undefined && typeof allowInReadOnlyInput !== 'boolean') {
+    throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding allowInReadOnly must be a boolean.');
+  }
+  const allowInReadOnly = allowInReadOnlyInput ?? false;
   const shortcut = defineInteractionShortcut(binding.shortcut);
-  return { binding: Object.freeze({ shortcut, command }), commandId };
+  return {
+    binding: Object.freeze({ shortcut, command, ...(allowInReadOnlyInput === undefined ? {} : { allowInReadOnly }) }),
+    commandId,
+    allowInReadOnly,
+  };
 }
 
 function bindingKey(code: string, modifiers: KeyboardInput['modifiers']): string {

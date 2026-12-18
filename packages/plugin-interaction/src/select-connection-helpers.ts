@@ -15,6 +15,7 @@ import { createEdgeCommand, creationFailures } from './create-edge-command';
 import { deleteSelectionCommand } from './delete-selection-command';
 import { interactionDiagnosticEvents } from './diagnostic-events';
 import { InteractionError } from './interaction-error';
+import type { InteractionMode } from './interaction-mode';
 import { moveNodesCommand } from './move-nodes-command';
 import { reconnectEdgeCommand, reconnectionFailures } from './reconnect-edge-command';
 import { selectAllCommand } from './select-all-command';
@@ -47,7 +48,7 @@ export type ConnectionLikeGesture = ConnectionGesture | EdgeReconnectionGesture;
 
 /** @internal */
 export type SelectGestureCancellationReason =
-  'lifecycle' | 'pointer-cancel' | 'stale' | 'escape' | 'invalid-target' | 'cancelled' | 'replaced';
+  'lifecycle' | 'pointer-cancel' | 'stale' | 'escape' | 'invalid-target' | 'cancelled' | 'replaced' | 'read-only';
 
 /** @internal */
 export function updateConnectionGesture(
@@ -217,6 +218,7 @@ export function executeCreateEdge(
   materializeEdge: ConnectionMaterializer,
   gesture: ConnectionGesture,
   isClosing: () => boolean,
+  getMode: () => InteractionMode,
   rejected: (target: ConnectionAnchorIdentity, error: RejectedConnection) => void,
 ): void {
   if (gesture.target.type !== 'valid') return;
@@ -237,6 +239,11 @@ export function executeCreateEdge(
       name: interactionDiagnosticEvents.connectionMaterializerFault,
       attributes: { gestureType: 'connection' },
     });
+    return;
+  }
+  if (isClosing()) return;
+  if (getMode() === 'read-only') {
+    emitGestureCancellation(diagnostics, 'connection', 'read-only');
     return;
   }
   const input = { edge, source: gesture.source, target: targetAnchor };

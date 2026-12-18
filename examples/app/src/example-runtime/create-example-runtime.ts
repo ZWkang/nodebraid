@@ -16,6 +16,7 @@ import {
   edgeId,
   gridSnapService,
   historyService,
+  interactionModeService,
   kernelService,
   nodeId,
   nodePlacementService,
@@ -26,6 +27,7 @@ import {
   type CommandService,
   type CanvasNode,
   type GridSnapService,
+  type InteractionModeService,
   type NodePlacementService,
   type Point,
   type HistoryService,
@@ -66,6 +68,7 @@ export interface ExampleRuntime {
   readonly renderer: RendererService;
   readonly feedback: ConnectionFeedbackService;
   readonly gridSnap: GridSnapService;
+  readonly interactionMode: InteractionModeService;
   readonly commands: CommandService;
   readonly history: HistoryService;
   readonly kernel: KernelService;
@@ -114,6 +117,7 @@ export async function createExampleRuntime(
   let renderer: RendererService | undefined;
   let feedback: ConnectionFeedbackService | undefined;
   let gridSnap: GridSnapService | undefined;
+  let interactionMode: InteractionModeService | undefined;
   let commands: CommandService | undefined;
   let history: HistoryService | undefined;
   let kernel: KernelService | undefined;
@@ -179,6 +183,7 @@ export async function createExampleRuntime(
       placement: nodePlacementService,
       feedback: connectionFeedbackService,
       gridSnap: gridSnapService,
+      interactionMode: interactionModeService,
     },
     setup(context) {
       commands = context.services.commands;
@@ -188,6 +193,7 @@ export async function createExampleRuntime(
       placement = context.services.placement;
       feedback = context.services.feedback;
       gridSnap = context.services.gridSnap;
+      interactionMode = context.services.interactionMode;
       renderer = context.services.renderer;
     },
   });
@@ -227,7 +233,17 @@ export async function createExampleRuntime(
       arrowNudge.whenActive(),
       application.whenActive(),
     ]);
-    if (!commands || !history || !kernel || !session || !placement || !feedback || !gridSnap || !renderer) {
+    if (
+      !commands ||
+      !history ||
+      !kernel ||
+      !session ||
+      !placement ||
+      !feedback ||
+      !gridSnap ||
+      !interactionMode ||
+      !renderer
+    ) {
       throw new Error('Expected all Basic SVG Example Runtime Services.');
     }
 
@@ -276,6 +292,7 @@ export async function createExampleRuntime(
       placement,
       feedback,
       gridSnap,
+      interactionMode,
       renderer,
       materializeNode(type: ExampleNodeType, position: Point, label: string): CanvasNode {
         return {

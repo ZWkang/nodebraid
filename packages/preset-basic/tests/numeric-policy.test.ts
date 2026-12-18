@@ -2,9 +2,12 @@ import { expect, test } from 'bun:test';
 import {
   gridSnapService,
   InteractionError,
+  interactionModeService,
   type GridSnap,
   type GridSnapService,
   type InteractionConfig,
+  type InteractionMode,
+  type InteractionModeService,
 } from '@nodebraid/plugin-interaction';
 import type { SessionSnapshot } from '@nodebraid/plugin-session';
 import type { RendererInput, RendererInputListener } from '@nodebraid/renderer-api';
@@ -384,10 +387,11 @@ test.each([...propertyKinds])(
   },
 );
 
-test.each([...propertyKinds])('Composition preserves invalid %s wheelMode and touchGestures', async (kind) => {
+test.each([...propertyKinds])('Composition preserves invalid %s wheelMode, touchGestures, and mode', async (kind) => {
   for (const [field, invalid] of [
     ['wheelMode', 'invalid-mode'],
     ['touchGestures', 'yes'],
+    ['mode', 'readonly'],
   ] as const) {
     const properties = { [field]: { get: () => invalid, enumerable: kind === 'enumerable' } };
     const interaction: InteractionConfig =
@@ -406,6 +410,52 @@ test.each([...propertyKinds])('Composition preserves invalid %s wheelMode and to
     }
   }
 });
+
+test.each([...propertyKinds])(
+  'Composition captures %s interaction mode once across mutation and exposes interactionModeService snapshot',
+  async (kind) => {
+    let currentMode: InteractionMode = 'read-only';
+    let reads = 0;
+    const descriptor = {
+      enumerable: kind === 'enumerable',
+      get() {
+        reads += 1;
+        return currentMode;
+      },
+    };
+    const interaction: InteractionConfig =
+      kind === 'inherited'
+        ? Object.create(Object.defineProperty({}, 'mode', descriptor))
+        : Object.defineProperty({}, 'mode', descriptor);
+
+    const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction });
+    expect(reads).toBe(1);
+    currentMode = 'edit';
+
+    for (let generation = 0; generation < 2; generation += 1) {
+      const host = createPluginHost();
+      let modeService!: InteractionModeService;
+      const composition = host.install(plugin);
+      const consumer = host.install(
+        definePlugin({
+          requires: { mode: interactionModeService },
+          setup(context) {
+            modeService = context.services.mode;
+          },
+        }),
+      );
+      try {
+        await Promise.all([composition.whenActive(), consumer.whenActive()]);
+        expect(modeService.getSnapshot()).toBe('read-only');
+        modeService.set('edit');
+        expect(modeService.getSnapshot()).toBe('edit');
+      } finally {
+        await host.dispose();
+      }
+    }
+    expect(reads).toBe(1);
+  },
+);
 
 class PolicyRenderer extends TestCanvasRenderer {
   snapshot?: SessionSnapshot;

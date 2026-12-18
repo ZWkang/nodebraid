@@ -11,6 +11,8 @@ import {
   History as HistoryIcon,
   ImageDown,
   KeyboardOff,
+  Lock,
+  LockOpen,
   Maximize2,
   Minus,
   Network,
@@ -90,6 +92,9 @@ function ConnectionStatus({ runtime }: { runtime: ExampleRuntime }) {
   );
 }
 
+const noopSubscribe = () => () => undefined;
+const defaultInteractionMode = () => 'edit' as const;
+
 function BasicSvgExample() {
   const { lang } = Route.useSearch();
   const [generation, setGeneration] = useState(0);
@@ -151,6 +156,10 @@ function BasicSvgExample() {
   );
   const mount = useRuntimeMount(runtimeFactory, reportMountFailure);
   const ready = mount.snapshot.status === 'ready' ? mount.snapshot : undefined;
+  const interactionMode = useSyncExternalStore(
+    ready ? ready.runtime.interactionMode.subscribe : noopSubscribe,
+    ready ? ready.runtime.interactionMode.getSnapshot : defaultInteractionMode,
+  );
   const status = mount.snapshot.status === 'pending' ? 'loading' : mount.snapshot.status;
   const copy = translations[lang];
   const displayedError =
@@ -159,7 +168,12 @@ function BasicSvgExample() {
     draftFailure && `${copy.draftFailure[draftFailure.operation]} ${describeExampleError(draftFailure.cause)}`;
 
   return (
-    <main className="basic-svg-page" data-example-status={status} data-node-placement={placing}>
+    <main
+      className="basic-svg-page"
+      data-example-status={status}
+      data-node-placement={placing}
+      data-interaction-mode={interactionMode}
+    >
       <section className="example-introduction">
         <p className="eyebrow">Interactive Example</p>
         <h1>{copy.title}</h1>
@@ -279,6 +293,8 @@ function CanvasToolbar({
   const view = useKernelView(runtime.kernel);
   const history = useHistorySnapshot(runtime.history);
   const gridSnap = useSyncExternalStore(runtime.gridSnap.subscribe, runtime.gridSnap.getSnapshot);
+  const interactionMode = useSyncExternalStore(runtime.interactionMode.subscribe, runtime.interactionMode.getSnapshot);
+  const isReadOnly = interactionMode === 'read-only';
   const hasNodes = canExportSvg(view.snapshot.nodes);
 
   useEffect(() => {
@@ -336,6 +352,13 @@ function CanvasToolbar({
         onClick={() =>
           runtime.gridSnap.set(gridSnap.enabled ? { enabled: false } : { enabled: true, step: exampleGridSnapStep })
         }
+      />
+      <ToolbarButton
+        label={copy.readOnlyMode}
+        icon={isReadOnly ? <Lock /> : <LockOpen />}
+        variant={isReadOnly ? 'default' : 'outline'}
+        aria-pressed={isReadOnly}
+        onClick={() => runtime.interactionMode.set(isReadOnly ? 'edit' : 'read-only')}
       />
       <Separator orientation="vertical" className="toolbar-separator" />
       <SelectionArrange
@@ -589,6 +612,7 @@ interface Copy {
   readonly redo: string;
   readonly autoLayout: string;
   readonly snapToGrid: string;
+  readonly readOnlyMode: string;
   readonly zoomIn: string;
   readonly zoomOut: string;
   readonly fitView: string;
@@ -631,6 +655,7 @@ const translations: Readonly<Record<Language, Copy>> = {
     redo: 'Redo',
     autoLayout: 'Auto layout',
     snapToGrid: 'Snap to grid',
+    readOnlyMode: 'Read-only mode',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     fitView: 'Fit view',
@@ -671,6 +696,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       'Press Ctrl/Cmd+D while the canvas is focused to duplicate the Selection.',
       'Press Delete while the canvas is focused to remove the Selection.',
       'Drag a selected node, or enable Snap to grid to align dragged nodes to the 16-unit world grid.',
+      'Toggle Read-only mode to keep pan, zoom, selection, Ctrl/Cmd+A, and Ctrl/Cmd+C while blocking canvas edits.',
       'Press Arrow keys while the canvas is focused to nudge selected nodes by 8 world units (Shift+Arrow for 16).',
       'Choose Left to right or Top to bottom, then use Auto layout to arrange nodes; Undo restores their previous positions.',
       'Drag from a source anchor to a target anchor.',
@@ -689,6 +715,7 @@ const translations: Readonly<Record<Language, Copy>> = {
     redo: '重做',
     autoLayout: '自动布局',
     snapToGrid: '网格吸附',
+    readOnlyMode: '只读模式',
     zoomIn: '放大',
     zoomOut: '缩小',
     fitView: '适应画布',
@@ -729,6 +756,7 @@ const translations: Readonly<Record<Language, Copy>> = {
       '画布获得焦点后按 Ctrl/Cmd+D，复制当前 Selection。',
       '画布获得焦点后按 Delete，删除当前 Selection。',
       '拖动已选择的 Node，或开启网格吸附按 16 世界坐标步长对齐。',
+      '切换只读模式以保留平移、缩放、选择、Ctrl/Cmd+A 与 Ctrl/Cmd+C，同时阻断画布编辑。',
       '画布获得焦点后按方向键按 8 世界坐标步长微调选中节点（按住 Shift 为 16）。',
       '选择从左到右或从上到下布局方向，再点击自动布局排列 Node；撤销可恢复布局前的位置。',
       '从 source anchor 拖向 target anchor。',

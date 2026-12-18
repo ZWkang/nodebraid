@@ -1,6 +1,7 @@
 import type { EffectiveInteractionConfig, InteractionConfig } from './contracts';
 import { captureGridSnap, disabledGridSnap } from './grid-snap';
 import { InteractionError } from './interaction-error';
+import { captureInteractionMode, defaultInteractionMode } from './interaction-mode';
 
 const configFields = new Set([
   'dragThreshold',
@@ -12,6 +13,7 @@ const configFields = new Set([
   'connection',
   'connectionRule',
   'gridSnap',
+  'mode',
 ]);
 
 export function resolveInteractionConfig(
@@ -37,6 +39,7 @@ export function resolveInteractionConfig(
   const gridSnapInput = config?.gridSnap;
   const wheelModeInput = config?.wheelMode;
   const touchGesturesInput = config?.touchGestures;
+  const modeInput = config?.mode;
   const resolved = {
     dragThreshold: config?.dragThreshold ?? 4,
     wheelZoomSensitivity: config?.wheelZoomSensitivity ?? 0.002,
@@ -47,6 +50,7 @@ export function resolveInteractionConfig(
     connectionRule,
     connection: config?.connection,
     gridSnap: disabledGridSnap,
+    mode: modeInput === undefined ? defaultInteractionMode : modeInput,
   };
   if (!Number.isFinite(resolved.dragThreshold) || resolved.dragThreshold < 0) {
     throw new InteractionError('INVALID_CONFIG', 'Interaction dragThreshold must be a finite non-negative number.');
@@ -89,6 +93,7 @@ export function resolveInteractionConfig(
   if (gridSnapInput !== undefined) {
     resolved.gridSnap = captureGridSnap(gridSnapInput, 'INVALID_CONFIG');
   }
+  resolved.mode = captureInteractionMode(resolved.mode, 'INVALID_CONFIG');
   return Object.freeze(resolved);
 }
 

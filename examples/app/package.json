@@ -37,7 +37,7 @@
     "test": "bun run build && bun run test:self && bun run test:browser:self",
     "test:self": "bun test tests",
     "test:browser": "bun run build && bun run test:browser:self",
-    "test:browser:self": "bun run ./browser-tests/basic-svg.browser.ts && bun run ./browser-tests/clipboard.browser.ts && bun run ./browser-tests/document.browser.ts && bun run ./browser-tests/node-authoring.browser.ts && bun run ./browser-tests/layout-direction.browser.ts && bun run ./browser-tests/align-distribute.browser.ts && bun run ./browser-tests/node-search.browser.ts && bun run ./browser-tests/minimap.browser.ts && bun run ./browser-tests/svg-export.browser.ts && bun run ./browser-tests/arrow-nudge.browser.ts",
+    "test:browser:self": "bun run ./browser-tests/basic-svg.browser.ts && bun run ./browser-tests/clipboard.browser.ts && bun run ./browser-tests/document.browser.ts && bun run ./browser-tests/node-authoring.browser.ts && bun run ./browser-tests/layout-direction.browser.ts && bun run ./browser-tests/align-distribute.browser.ts && bun run ./browser-tests/node-search.browser.ts && bun run ./browser-tests/minimap.browser.ts && bun run ./browser-tests/svg-export.browser.ts && bun run ./browser-tests/arrow-nudge.browser.ts && bun run ./browser-tests/interaction-mode.browser.ts",
     "typecheck": "bun run build:dependencies && bun run typecheck:self",
     "typecheck:self": "tsgo --noEmit -p tsconfig.json"
   }

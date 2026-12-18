@@ -9,6 +9,7 @@ import {
   deleteSelectionCommand,
   gridSnapService,
   interactionHoverService,
+  interactionModeService,
   interactionPlugin,
   interactionShortcutService,
   interactionToolService,
@@ -24,7 +25,11 @@ import {
   type GridSnapService,
   type HoverSnapshot,
   type InteractionConfig,
+  type InteractionErrorCode,
   type InteractionHoverService,
+  type InteractionMode,
+  type InteractionModeService,
+  type InteractionShortcutBinding,
   type InteractionShortcutService,
   type InteractionTool,
   type InteractionToolCancelReason,
@@ -89,6 +94,23 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
   };
   const toolToken: typeof interactionToolService = interactionToolService;
   const hoverToken: typeof interactionHoverService = interactionHoverService;
+  const modeToken: typeof interactionModeService = interactionModeService;
+  const verifyModeService = (service: InteractionModeService, next: InteractionMode): InteractionMode => {
+    const unsubscribe: () => void = service.subscribe(() => {});
+    service.set(next);
+    unsubscribe();
+    return service.getSnapshot();
+  };
+  const modeErrorCodes: readonly InteractionErrorCode[] = [
+    'INVALID_INTERACTION_MODE',
+    'INTERACTION_MODE_DISPOSED',
+    'READ_ONLY',
+  ];
+  const verifyShortcutBinding = (binding: InteractionShortcutBinding): boolean | undefined => binding.allowInReadOnly;
+  void modeToken;
+  void verifyModeService;
+  void modeErrorCodes;
+  void verifyShortcutBinding;
   const verifyHoverService = (service: InteractionHoverService): HoverSnapshot => {
     const unsubscribe: () => void = service.subscribe(() => {});
     unsubscribe();
@@ -110,9 +132,10 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
     });
     void reason;
   };
-  const verifyConfig = (wheelMode: InteractionWheelMode): InteractionConfig => ({
+  const verifyConfig = (wheelMode: InteractionWheelMode, mode: InteractionMode): InteractionConfig => ({
     wheelMode,
     touchGestures: true,
+    mode,
   });
   void verifyConfig;
   void placementToken;

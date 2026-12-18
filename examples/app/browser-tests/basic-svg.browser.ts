@@ -112,6 +112,7 @@ try {
       'Redo',
       'Auto layout',
       'Snap to grid',
+      'Read-only mode',
       'Align left',
       'Align top',
       'Distribute horizontally',
@@ -177,6 +178,10 @@ try {
   assert.equal(await evaluateBrowserScenario(`document.querySelector('[aria-label="自动布局"]') !== null`), true);
   assert.equal(
     await evaluateBrowserScenario(`document.querySelector('[aria-label="网格吸附"]')?.getAttribute('aria-pressed')`),
+    'false',
+  );
+  assert.equal(
+    await evaluateBrowserScenario(`document.querySelector('[aria-label="只读模式"]')?.getAttribute('aria-pressed')`),
     'false',
   );
   assert.equal(await evaluateBrowserScenario(`document.querySelector('[aria-label="导出 SVG 图片"]') !== null`), true);

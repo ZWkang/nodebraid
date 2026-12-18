@@ -57,7 +57,9 @@ import {
   historyPlugin,
   historyService,
   interactionDiagnosticEvents,
+  InteractionError,
   interactionHoverService,
+  interactionModeService,
   interactionPlugin,
   interactionToolService,
   kernelPlugin,
@@ -95,7 +97,12 @@ import {
   type DoubleClickInput,
   type FitViewportOptions,
   type HoverSnapshot,
+  type InteractionConfig,
+  type InteractionErrorCode,
   type InteractionHoverService,
+  type InteractionMode,
+  type InteractionModeService,
+  type InteractionShortcutBinding,
   type KernelService,
   type PluginInstallation,
   type PointerLeaveInput,
@@ -460,6 +467,30 @@ describe('@nodebraid/core', () => {
     void hover;
     void verifyHover;
     expect(interactionHoverService).toBeDefined();
+  });
+
+  test('publishes Interaction Mode service, config, shortcut flag, and error codes through the public facade', () => {
+    const mode: InteractionMode = 'read-only';
+    const config: InteractionConfig = { mode };
+    const verifyMode = (service: InteractionModeService): InteractionMode => {
+      service.set('edit');
+      return service.getSnapshot();
+    };
+    const verifyBinding = (binding: InteractionShortcutBinding): boolean | undefined => binding.allowInReadOnly;
+    const errorCodes: readonly InteractionErrorCode[] = [
+      'INVALID_INTERACTION_MODE',
+      'INTERACTION_MODE_DISPOSED',
+      'READ_ONLY',
+    ];
+    void config;
+    void verifyMode;
+    void verifyBinding;
+    void errorCodes;
+    expect(interactionModeService).toBeDefined();
+    expect(interactionDiagnosticEvents.modeFault).toBe('nodebraid.plugin.interaction.mode.fault');
+    const error = new InteractionError('READ_ONLY', 'Canvas is read-only.');
+    expect(error).toBeInstanceOf(NodeBraidError);
+    expect(error.code).toBe('READ_ONLY');
   });
 
   test('publishes Node and Edge data editing seams through the public facade', () => {
