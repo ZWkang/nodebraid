@@ -4,7 +4,7 @@ import type { DiagnosticFault } from '@nodebraid/diagnostics';
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import { nodeId, type CanvasView } from '@nodebraid/kernel';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
-import { portPlugin } from '@nodebraid/plugin-port';
+import { portPlugin, portService } from '@nodebraid/plugin-port';
 import {
   RendererError,
   type CanvasRenderer,
@@ -261,7 +261,11 @@ describe('@nodebraid/plugin-renderer', () => {
     expect(() => runtime.renderer.capturePointer(7)).toThrow(terminalError);
     expect(() => runtime.renderer.releasePointer(7)).toThrow(terminalError);
     expect(() => binding.update(null)).toThrow(terminalError);
-    binding.dispose();
+    const interactionsBeforeDispose = recording.interactions.length;
+    recording.rejectNextInteractionWith = new Error('should not clear interaction after SYNC_FAILED');
+    expect(() => binding.dispose()).not.toThrow();
+    expect(recording.interactions).toHaveLength(interactionsBeforeDispose);
+    recording.rejectNextInteractionWith = undefined;
 
     await runtime.host.dispose();
   });
@@ -322,6 +326,560 @@ describe('@nodebraid/plugin-renderer', () => {
 
     await host.dispose();
   });
+
+  test('does not deadlock when a session subscriber commits twice after deleting a selected node', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    const runtime = await activateRenderer(
+      createRendererPlugin(() => recording),
+      undefined,
+      faults,
+    );
+    const a = nodeId('a');
+    const b = nodeId('b');
+    const d = nodeId('d');
+
+    try {
+      runtime.kernel.transact((transaction) => {
+        transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+        transaction.nodes.add({ id: b, type: 'task', position: { x: 40, y: 0 }, data: null });
+      });
+      runtime.session.setSelection({ nodeIds: [a], edgeIds: [] });
+      recording.deliveries.length = 0;
+
+      let triggered = false;
+      runtime.session.subscribe(() => {
+        if (triggered) return;
+        triggered = true;
+        runtime.kernel.transact((transaction) => {
+          transaction.nodes.remove(a);
+        });
+        runtime.kernel.transact((transaction) => {
+          transaction.nodes.remove(b);
+        });
+      });
+
+      runtime.session.setViewport({ x: 1, y: 0, zoom: 1 });
+      runtime.kernel.transact((transaction) => {
+        transaction.nodes.add({ id: d, type: 'task', position: { x: 80, y: 0 }, data: null });
+      });
+      runtime.session.setViewport({ x: 99, y: 0, zoom: 1 });
+
+      expect(faults).toEqual([]);
+      expect(recording.sessionIsResolvable).toBeTrue();
+      expect(recording.deliveries).toContain('document:commit:2');
+      expect(recording.deliveries).toContain('document:commit:3');
+      expect(recording.deliveries).toContain('document:commit:4');
+      expect(recording.deliveries.at(-1)).toBe('session:0:99:1');
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
+
+  test('drops subsumed commits after a reset even when new selection does not exist in older revisions', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    let kernel: KernelService | undefined;
+    let session: SessionService | undefined;
+    let renderer: RendererService | undefined;
+    const n1 = nodeId('n1');
+    const n2 = nodeId('n2');
+    const n3 = nodeId('n3');
+
+    const earlierObserver = definePlugin({
+      requires: { kernel: kernelService, ports: portService, session: sessionService },
+      setup(context) {
+        kernel = context.services.kernel;
+        session = context.services.session;
+        let triggered = false;
+        context.own(
+          context.services.kernel.observeCommits((commit) => {
+            if (triggered || commit.changeSet.revision !== 1) return;
+            triggered = true;
+            context.services.kernel.transact((transaction) => {
+              transaction.nodes.add({ id: n2, type: 'task', position: { x: 20, y: 0 }, data: null });
+            });
+            context.services.ports.register({ id: 'jump-reset', definePorts: () => [] });
+            context.services.session.setSelection({ nodeIds: [n2], edgeIds: [] });
+          }),
+        );
+      },
+    });
+    const consumer = definePlugin({
+      requires: { renderer: rendererService },
+      setup(context) {
+        renderer = context.services.renderer;
+      },
+    });
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const kInst = host.install(kernelPlugin);
+    const pInst = host.install(portPlugin);
+    const sInst = host.install(sessionPlugin);
+    const eInst = host.install(earlierObserver);
+    await Promise.all([kInst.whenActive(), pInst.whenActive(), sInst.whenActive(), eInst.whenActive()]);
+    const rInst = host.install(createRendererPlugin(() => recording));
+    const cInst = host.install(consumer);
+    await Promise.all([rInst.whenActive(), cInst.whenActive()]);
+
+    try {
+      kernel!.transact((transaction) => {
+        transaction.nodes.add({ id: n1, type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+      kernel!.transact((transaction) => {
+        transaction.nodes.add({ id: n3, type: 'task', position: { x: 40, y: 0 }, data: null });
+      });
+      session!.setViewport({ x: 42, y: 0, zoom: 1 });
+
+      expect(faults).toEqual([]);
+      expect(recording.sessionIsResolvable).toBeTrue();
+      expect(recording.deliveries).toContain('document:reset:2');
+      expect(recording.deliveries).not.toContain('document:commit:1');
+      expect(recording.deliveries).not.toContain('document:commit:2');
+      expect(recording.deliveries).toContain('document:commit:3');
+      expect(recording.deliveries.at(-1)).toBe('session:1:42:1');
+      renderer!.focus();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('drops superseded intermediate session snapshots when a deleting commit was already delivered', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    const runtime = await activateRenderer(
+      createRendererPlugin(() => recording),
+      undefined,
+      faults,
+    );
+    const a = nodeId('superseded-a');
+
+    try {
+      runtime.kernel.transact((transaction) => {
+        transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+      recording.deliveries.length = 0;
+
+      let triggered = false;
+      runtime.session.subscribe(() => {
+        if (triggered) return;
+        triggered = true;
+        runtime.session.setSelection({ nodeIds: [a], edgeIds: [] });
+        runtime.kernel.transact((transaction) => {
+          transaction.nodes.remove(a);
+        });
+      });
+
+      runtime.session.setViewport({ x: 5, y: 0, zoom: 1 });
+      runtime.session.setViewport({ x: 77, y: 0, zoom: 1 });
+
+      expect(faults).toEqual([]);
+      expect(recording.sessionIsResolvable).toBeTrue();
+      expect(recording.deliveries).toContain('document:commit:2');
+      expect(recording.deliveries.at(-1)).toBe('session:0:77:1');
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
+
+  test('bridges unresolvable deliveredSession before document reset for strict ADR-0036 providers', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    recording.enforceStrictResetSession = true;
+    let kernel: KernelService | undefined;
+    let session: SessionService | undefined;
+    let renderer: RendererService | undefined;
+    const a = nodeId('strict-a');
+    const b = nodeId('strict-b');
+
+    const earlySessionPlugin = definePlugin({
+      requires: { kernel: kernelService, ports: portService, session: sessionService },
+      setup(context) {
+        kernel = context.services.kernel;
+        session = context.services.session;
+        let triggered = false;
+        context.own(
+          context.services.session.subscribe(() => {
+            if (triggered) return;
+            const snap = context.services.session.getSnapshot();
+            if (snap.selection.nodeIds.length === 1 && snap.selection.nodeIds[0] === b) {
+              triggered = true;
+              context.services.ports.register({ id: 'strict-port', definePorts: () => [] });
+            }
+          }),
+        );
+      },
+    });
+    const consumer = definePlugin({
+      requires: { renderer: rendererService },
+      setup(context) {
+        renderer = context.services.renderer;
+      },
+    });
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const kInst = host.install(kernelPlugin);
+    const pInst = host.install(portPlugin);
+    const sInst = host.install(sessionPlugin);
+    const eInst = host.install(earlySessionPlugin);
+    await Promise.all([kInst.whenActive(), pInst.whenActive(), sInst.whenActive(), eInst.whenActive()]);
+    const rInst = host.install(createRendererPlugin(() => recording));
+    const cInst = host.install(consumer);
+    await Promise.all([rInst.whenActive(), cInst.whenActive()]);
+
+    try {
+      kernel!.transact((transaction) => {
+        transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+        transaction.nodes.add({ id: b, type: 'task', position: { x: 20, y: 0 }, data: null });
+      });
+      session!.setSelection({ nodeIds: [a, b], edgeIds: [] });
+      kernel!.transact((transaction) => {
+        transaction.nodes.remove(a);
+      });
+      expect(faults).toEqual([]);
+      expect(recording.sessionIsResolvable).toBeTrue();
+
+      // Also verify ADR-0065 recovery bridges deliveredSession when a transient fault occurs while selection still holds b.
+      recording.deliveries.length = 0;
+      const c = nodeId('strict-c');
+      recording.rejectNextSessionWith = new Error('transient session failure');
+      kernel!.transact((transaction) => {
+        transaction.nodes.remove(b);
+        transaction.nodes.add({ id: c, type: 'task', position: { x: 40, y: 0 }, data: null });
+      });
+      session!.setSelection({ nodeIds: [c], edgeIds: [] });
+
+      expect(faults).toHaveLength(1);
+      expect(faults[0]?.error).toEqual(new Error('transient session failure'));
+      expect(recording.sessionIsResolvable).toBeTrue();
+      expect(recording.deliveries).toEqual(['session:0:0:1', 'document:reset:3', 'session:0:0:1', 'session:1:0:1']);
+      expect(() => renderer!.focus()).not.toThrow();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('defers port reset emitted inside kernel.observeCommits before sessionPlugin reconciles a deletion', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    recording.enforceStrictResetSession = true;
+    let kernel: KernelService | undefined;
+    let session: SessionService | undefined;
+    let renderer: RendererService | undefined;
+    const a = nodeId('early-port-delete-a');
+
+    // Installed BEFORE sessionPlugin so its kernel.observeCommits runs before session reconciliation.
+    const earlyPortMutator = definePlugin({
+      requires: { kernel: kernelService, ports: portService },
+      setup(context) {
+        kernel = context.services.kernel;
+        context.own(
+          context.services.kernel.observeCommits((commit) => {
+            if (commit.before.query.getNode(a) !== undefined && commit.after.query.getNode(a) === undefined) {
+              context.services.ports.register({ id: 'during-delete-commit', definePorts: () => [] });
+            }
+          }),
+        );
+      },
+    });
+    const consumer = definePlugin({
+      requires: { session: sessionService, renderer: rendererService },
+      setup(context) {
+        session = context.services.session;
+        renderer = context.services.renderer;
+      },
+    });
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const kInst = host.install(kernelPlugin);
+    const pInst = host.install(portPlugin);
+    const eInst = host.install(earlyPortMutator);
+    await Promise.all([kInst.whenActive(), pInst.whenActive(), eInst.whenActive()]);
+    const sInst = host.install(sessionPlugin);
+    const rInst = host.install(createRendererPlugin(() => recording));
+    const cInst = host.install(consumer);
+    await Promise.all([sInst.whenActive(), rInst.whenActive(), cInst.whenActive()]);
+
+    try {
+      kernel!.transact((transaction) => {
+        transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+      session!.setSelection({ nodeIds: [a], edgeIds: [] });
+
+      kernel!.transact((transaction) => {
+        transaction.nodes.remove(a);
+      });
+
+      expect(faults).toEqual([]);
+      expect(recording.sessionIsResolvable).toBeTrue();
+      expect(recording.deliveries.at(-2)).toBe('document:reset:2');
+      expect(recording.deliveries.at(-1)).toBe('session:0:0:1');
+      expect(() => renderer!.focus()).not.toThrow();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('validates decideDisposition upfront and isolates disposition callback faults', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    const runtime = await activateRenderer(
+      createRendererPlugin(() => recording),
+      undefined,
+      faults,
+    );
+
+    try {
+      expect(() => runtime.renderer.subscribeInput(() => {}, 123 as never)).toThrow(
+        expect.objectContaining({
+          name: 'RendererError',
+          domain: 'renderer',
+          code: 'INVALID_INPUT_SUBSCRIBER',
+          details: { receivedType: 'number' },
+        }),
+      );
+      expect(() => runtime.renderer.subscribeInput(() => {}, null as never)).toThrow(
+        expect.objectContaining({
+          name: 'RendererError',
+          domain: 'renderer',
+          code: 'INVALID_INPUT_SUBSCRIBER',
+          details: { receivedType: 'null' },
+        }),
+      );
+
+      const seen: string[] = [];
+      const dispositionError = new Error('disposition boom');
+      runtime.renderer.subscribeInput(
+        () => {},
+        () => {
+          throw dispositionError;
+        },
+      );
+      runtime.renderer.subscribeInput(
+        (input) => {
+          seen.push(input.type);
+        },
+        () => ({ defaultAction: 'prevent' }),
+      );
+
+      const disposition = recording.emit(createPointerInput('pointer.down'));
+      expect(disposition).toEqual({ defaultAction: 'prevent' });
+      expect(seen).toEqual(['pointer.down']);
+      expect(faults).toHaveLength(1);
+      expect(faults[0]?.event.name).toBe(rendererDiagnosticEvents.inputListenerFault);
+      expect(faults[0]?.event.attributes).toEqual({ inputType: 'pointer.down' });
+      expect(faults[0]?.error).toBe(dispositionError);
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
+
+  test('treats InteractionProjectionBinding.dispose() as an idempotent no-op after service disposal', async () => {
+    const recording = new RecordingRenderer();
+    recording.throwOnDisposedUpdateInteraction = true;
+    const runtime = await activateRenderer(createRendererPlugin(() => recording));
+    const binding = runtime.renderer.bindInteractionProjection();
+
+    await runtime.host.dispose();
+    expect(() => binding.dispose()).not.toThrow();
+    expect(() => binding.dispose()).not.toThrow();
+    expect(recording.interactions).toEqual([]);
+  });
+
+  test('retains exclusive interaction binding reservation if live binding.dispose() cleanup fails', async () => {
+    const recording = new RecordingRenderer();
+    const runtime = await activateRenderer(createRendererPlugin(() => recording));
+    const binding = runtime.renderer.bindInteractionProjection();
+    const cleanupError = new Error('preview cleanup failed');
+    recording.rejectNextInteractionWith = cleanupError;
+
+    try {
+      expect(() => binding.dispose()).toThrow(cleanupError);
+      expect(() => binding.dispose()).not.toThrow();
+      expect(() => runtime.renderer.bindInteractionProjection()).toThrow(
+        expect.objectContaining({ domain: 'plugin.renderer', code: 'INTERACTION_ALREADY_BOUND' }),
+      );
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
+
+  test('drops superseded session even when its selection is resolvable in a newer liveView', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    const runtime = await activateRenderer(
+      createRendererPlugin(() => recording),
+      undefined,
+      faults,
+    );
+    const a = nodeId('live-superseded-a');
+    const b = nodeId('live-superseded-b');
+    const d = nodeId('live-superseded-d');
+
+    try {
+      runtime.kernel.transact((transaction) => {
+        transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+        transaction.nodes.add({ id: b, type: 'task', position: { x: 20, y: 0 }, data: null });
+      });
+      runtime.session.setSelection({ nodeIds: [b], edgeIds: [] });
+      recording.deliveries.length = 0;
+
+      let step = 0;
+      runtime.session.subscribe(() => {
+        const snapshot = runtime.session.getSnapshot();
+        if (step === 0 && snapshot.viewport.x === 5) {
+          step = 1;
+          runtime.session.setSelection({ nodeIds: [a, b], edgeIds: [] });
+          runtime.kernel.transact((transaction) => {
+            transaction.nodes.remove(a);
+          });
+          return;
+        }
+        if (step === 1) {
+          step = 2;
+          runtime.kernel.transact((transaction) => {
+            transaction.nodes.remove(b);
+          });
+          runtime.kernel.transact((transaction) => {
+            transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+            transaction.nodes.add({ id: b, type: 'task', position: { x: 20, y: 0 }, data: null });
+          });
+        }
+      });
+
+      runtime.session.setViewport({ x: 5, y: 0, zoom: 1 });
+      runtime.kernel.transact((transaction) => {
+        transaction.nodes.add({ id: d, type: 'task', position: { x: 40, y: 0 }, data: null });
+      });
+      runtime.session.setViewport({ x: 99, y: 0, zoom: 1 });
+
+      expect(faults).toEqual([]);
+      expect(recording.sessionIsResolvable).toBeTrue();
+      expect(recording.deliveries).toContain('document:commit:5');
+      expect(recording.deliveries.at(-1)).toBe('session:0:99:1');
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
+
+  test('does not deadlock when an atomic delete-and-add commit selects the replacement in a commit observer', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    const runtime = await activateRenderer(
+      createRendererPlugin(() => recording),
+      undefined,
+      faults,
+    );
+    const a = nodeId('atomic-a');
+    const b = nodeId('atomic-b');
+    const x = nodeId('atomic-x');
+    const d = nodeId('atomic-d');
+
+    try {
+      runtime.kernel.transact((transaction) => {
+        transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+      runtime.session.setSelection({ nodeIds: [a], edgeIds: [] });
+      recording.deliveries.length = 0;
+
+      let triggered = false;
+      runtime.kernel.observeCommits((commit) => {
+        if (triggered || commit.changeSet.revision !== 2) return;
+        triggered = true;
+        runtime.kernel.transact((transaction) => {
+          transaction.nodes.remove(a);
+          transaction.nodes.add({ id: b, type: 'task', position: { x: 20, y: 0 }, data: null });
+        });
+        runtime.session.setSelection({ nodeIds: [b], edgeIds: [] });
+      });
+
+      runtime.kernel.transact((transaction) => {
+        transaction.nodes.add({ id: x, type: 'task', position: { x: 10, y: 0 }, data: null });
+      });
+      runtime.kernel.transact((transaction) => {
+        transaction.nodes.add({ id: d, type: 'task', position: { x: 30, y: 0 }, data: null });
+      });
+      runtime.session.setViewport({ x: 77, y: 0, zoom: 1 });
+
+      expect(faults).toEqual([]);
+      expect(recording.sessionIsResolvable).toBeTrue();
+      expect(recording.deliveries).toContain('document:commit:3');
+      expect(recording.deliveries).toContain('document:commit:4');
+      expect(recording.deliveries.at(-1)).toBe('session:1:77:1');
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
+
+  test('does not deadlock when a deleted entity is re-added and re-selected before the deleting commit delivers', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    let kernel: KernelService | undefined;
+    let session: SessionService | undefined;
+    const a = nodeId('readd-a');
+    const b = nodeId('readd-b');
+    const x = nodeId('readd-x');
+    const d = nodeId('readd-d');
+
+    const betweenObserver = definePlugin({
+      requires: { kernel: kernelService, session: sessionService },
+      setup(context) {
+        kernel = context.services.kernel;
+        session = context.services.session;
+        let step = 0;
+        context.own(
+          context.services.kernel.observeCommits((commit) => {
+            if (step === 0 && commit.changeSet.revision === 2) {
+              step = 1;
+              context.services.kernel.transact((transaction) => {
+                transaction.nodes.remove(a);
+                transaction.nodes.add({ id: b, type: 'task', position: { x: 20, y: 0 }, data: null });
+              });
+              context.services.kernel.transact((transaction) => {
+                transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+              });
+              context.services.session.setSelection({ nodeIds: [b], edgeIds: [] });
+              return;
+            }
+            if (step === 1 && commit.changeSet.revision === 3) {
+              step = 2;
+              context.services.session.setSelection({ nodeIds: [a, b], edgeIds: [] });
+            }
+          }),
+        );
+      },
+    });
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const kInst = host.install(kernelPlugin);
+    const pInst = host.install(portPlugin);
+    const sInst = host.install(sessionPlugin);
+    const bInst = host.install(betweenObserver);
+    await Promise.all([kInst.whenActive(), pInst.whenActive(), sInst.whenActive(), bInst.whenActive()]);
+    const rInst = host.install(createRendererPlugin(() => recording));
+    await rInst.whenActive();
+
+    try {
+      kernel!.transact((transaction) => {
+        transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+      session!.setSelection({ nodeIds: [a], edgeIds: [] });
+      recording.deliveries.length = 0;
+
+      kernel!.transact((transaction) => {
+        transaction.nodes.add({ id: x, type: 'task', position: { x: 10, y: 0 }, data: null });
+      });
+      kernel!.transact((transaction) => {
+        transaction.nodes.add({ id: d, type: 'task', position: { x: 30, y: 0 }, data: null });
+      });
+      session!.setViewport({ x: 88, y: 0, zoom: 1 });
+
+      expect(faults).toEqual([]);
+      expect(recording.sessionIsResolvable).toBeTrue();
+      expect(recording.deliveries).toContain('document:commit:3');
+      expect(recording.deliveries).toContain('document:commit:4');
+      expect(recording.deliveries).toContain('document:commit:5');
+      expect(recording.deliveries.at(-1)).toBe('session:2:88:1');
+    } finally {
+      await host.dispose();
+    }
+  });
 });
 
 interface ActivatedRenderer {
@@ -374,8 +932,14 @@ class RecordingRenderer implements CanvasRenderer {
   rejectNextCommitAsOutOfSync = false;
   rejectNextCommitWith: unknown;
   rejectNextResetWith: unknown;
+  rejectNextSessionWith: unknown;
+  rejectNextInteractionWith: unknown;
+  enforceStrictResetSession = false;
+  throwOnDisposedUpdateInteraction = false;
   sessionIsResolvable = true;
   #view: CanvasView | undefined;
+  #session: SessionSnapshot | undefined;
+  #disposed = false;
 
   updateDocument(update: RendererDocumentUpdate): void {
     if (update.type === 'reset' && this.rejectNextResetWith !== undefined) {
@@ -392,23 +956,50 @@ class RecordingRenderer implements CanvasRenderer {
       this.rejectNextCommitAsOutOfSync = false;
       throw new RendererError('DOCUMENT_OUT_OF_SYNC', 'test gap');
     }
-    this.#view = update.type === 'reset' ? update.view : update.commit.after;
+    const nextView = update.type === 'reset' ? update.view : update.commit.after;
+    if (update.type === 'reset' && this.enforceStrictResetSession && this.#session) {
+      const resolvable =
+        this.#session.selection.nodeIds.every((id) => nextView.query.getNode(id) !== undefined) &&
+        this.#session.selection.edgeIds.every((id) => nextView.query.getEdge(id) !== undefined);
+      if (!resolvable) {
+        throw new RendererError('INVALID_SESSION_SNAPSHOT', 'Accepted Session references removed entity on reset.');
+      }
+    }
+    this.#view = nextView;
     const revision = this.#view.snapshot.revision;
     this.deliveries.push(`document:${update.type}:${revision}`);
   }
 
   updateSession(snapshot: SessionSnapshot): void {
+    if (this.rejectNextSessionWith !== undefined) {
+      const error = this.rejectNextSessionWith;
+      this.rejectNextSessionWith = undefined;
+      throw error;
+    }
     const view = this.#view;
     if (!view) throw new Error('Expected Document before Session.');
-    this.sessionIsResolvable &&=
+    const resolvable =
       snapshot.selection.nodeIds.every((id) => view.query.getNode(id) !== undefined) &&
       snapshot.selection.edgeIds.every((id) => view.query.getEdge(id) !== undefined);
+    this.sessionIsResolvable &&= resolvable;
+    if (this.enforceStrictResetSession && !resolvable) {
+      throw new RendererError('INVALID_SESSION_SNAPSHOT', 'Session references missing entity.');
+    }
+    this.#session = snapshot;
     this.deliveries.push(
       `session:${snapshot.selection.nodeIds.length}:${snapshot.viewport.x}:${snapshot.viewport.zoom}`,
     );
   }
 
   updateInteraction(projection: InteractionProjection | null): void {
+    if (this.rejectNextInteractionWith !== undefined) {
+      const error = this.rejectNextInteractionWith;
+      this.rejectNextInteractionWith = undefined;
+      throw error;
+    }
+    if (this.#disposed && this.throwOnDisposedUpdateInteraction) {
+      throw new RendererError('RENDERER_DISPOSED', 'Renderer has been disposed.');
+    }
     this.interactions.push(projection);
   }
 
@@ -452,6 +1043,7 @@ class RecordingRenderer implements CanvasRenderer {
   }
 
   async dispose(): Promise<void> {
+    this.#disposed = true;
     this.disposeCalls += 1;
     this.inputListeners.length = 0;
     this.dispositionListeners.length = 0;
