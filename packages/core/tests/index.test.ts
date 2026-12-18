@@ -44,6 +44,7 @@ import {
   portService,
   pasteClipboardCommand,
   screenToWorld,
+  selectAllCommand,
   sessionPlugin,
   sessionService,
   rendererService,
@@ -328,6 +329,10 @@ describe('@nodebraid/core', () => {
     expect(historyService).toBeDefined();
     expect(undoCommand.id).toBe('history.undo');
     expect(redoCommand.id).toBe('history.redo');
+  });
+
+  test('publishes Interaction select-all Command through the public facade', () => {
+    expect(selectAllCommand.id).toBe('interaction.selection.select-all');
   });
 
   test('publishes Node and Edge data editing seams through the public facade', () => {
