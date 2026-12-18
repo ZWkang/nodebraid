@@ -1,8 +1,11 @@
-import type { ChangeSet } from '@nodebraid/kernel';
+import type { CanvasCommit, ChangeSet } from '@nodebraid/kernel';
 
 export interface HistorySnapshot {
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  readonly undoCount: number;
+  readonly redoCount: number;
+  readonly isDirty: boolean;
 }
 
 export interface HistoryService {
@@ -21,6 +24,7 @@ export interface HistoryCoalesceContext {
 export interface HistoryConfig {
   readonly maxEntries?: number;
   readonly shouldCoalesce?: (context: HistoryCoalesceContext) => boolean;
+  readonly shouldRecord?: (commit: CanvasCommit) => boolean;
   readonly now?: () => number;
 }
 
@@ -31,4 +35,8 @@ export interface HistoryGroup {
 export interface HistoryGroupService {
   begin(): HistoryGroup;
   seal(): void;
+}
+
+export interface HistorySavepointService {
+  markSaved(): void;
 }

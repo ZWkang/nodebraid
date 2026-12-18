@@ -300,6 +300,147 @@ test('parent cleanup does not reinspect an already diagnosed child inspection fa
   }
 });
 
+test('cleanup diagnostics reads each AggregateError.errors member at most once when retaining an unchanged aggregate', async () => {
+  const leaf = new Error('single-read cleanup leaf');
+  const secondReadFailure = new Error('unexpected second element read');
+  let reads = 0;
+  const original = new AggregateError([leaf], 'single-read unchanged');
+  original.errors = new Proxy([leaf], {
+    get(target, key, receiver) {
+      if (key === '0') {
+        reads += 1;
+        if (reads > 1) throw secondReadFailure;
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const events: DiagnosticEvent[] = [];
+  const host = createPluginHost({
+    diagnostics: {
+      sink: (event) => {
+        events.push(event);
+      },
+    },
+  });
+  const installation = host.install(
+    definePlugin({
+      setup(context) {
+        context.own(() => {
+          throw original;
+        });
+      },
+    }),
+  );
+  try {
+    await installation.whenActive();
+    const failure = await rejectedDisposal(installation.dispose());
+    expect(reads).toBe(1);
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as AggregateError).message).toBe('Plugin resource cleanup failed.');
+    expect(containsReference(failure, original)).toBe(true);
+    const failures = events.filter((event) => event.name === runtimeDiagnosticEvents.installationDisposeFailed);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.error).toBe(failure);
+    expect(reads).toBe(1);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('cleanup diagnostics reads each AggregateError.errors member at most once when filtering diagnosed errors', async () => {
+  const diagnosed = new Error('already diagnosed member');
+  const retained = new Error('undiagnosed member');
+  const reads = [0, 0];
+  const original = new AggregateError([diagnosed, retained], 'single-read filtered');
+  original.errors = new Proxy([diagnosed, retained], {
+    get(target, key, receiver) {
+      if (key === '0' || key === '1') {
+        const index = Number(key);
+        reads[index] = (reads[index] ?? 0) + 1;
+        if (reads[index]! > 1) throw new Error(`member ${key} was read twice`);
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const events: DiagnosticEvent[] = [];
+  const host = createPluginHost({
+    diagnostics: {
+      sink: (event) => {
+        events.push(event);
+      },
+    },
+  });
+  const installation = host.install(
+    definePlugin({
+      setup(context) {
+        context.diagnostics.emit({ name: 'test.already-diagnosed-member', level: 'error', error: diagnosed });
+        context.own(() => {
+          throw original;
+        });
+      },
+    }),
+  );
+  try {
+    await installation.whenActive();
+    const failure = await rejectedDisposal(installation.dispose());
+    expect(reads).toEqual([1, 1]);
+    expect(containsReference(failure, original)).toBe(true);
+    const failures = events.filter((event) => event.name === runtimeDiagnosticEvents.installationDisposeFailed);
+    expect(failures).toHaveLength(1);
+    expect(containsReference(failures[0]?.error, diagnosed)).toBe(false);
+    expect(containsReference(failures[0]?.error, retained)).toBe(true);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('cleanup diagnostics reads each AggregateError.errors member at most once when filtering nested aggregates', async () => {
+  const diagnosed = new Error('already diagnosed nested member');
+  const retained = new Error('undiagnosed nested member');
+  const inner = new AggregateError([diagnosed, retained], 'inner filtered');
+  let outerReads = 0;
+  const original = new AggregateError([inner], 'outer wrapping filtered');
+  original.errors = new Proxy([inner], {
+    get(target, key, receiver) {
+      if (key === '0') {
+        outerReads += 1;
+        if (outerReads > 1) throw new Error('outer member 0 was read twice');
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const events: DiagnosticEvent[] = [];
+  const host = createPluginHost({
+    diagnostics: {
+      sink: (event) => {
+        events.push(event);
+      },
+    },
+  });
+  const installation = host.install(
+    definePlugin({
+      setup(context) {
+        context.diagnostics.emit({ name: 'test.already-diagnosed-nested', level: 'error', error: diagnosed });
+        context.own(() => {
+          throw original;
+        });
+      },
+    }),
+  );
+  try {
+    await installation.whenActive();
+    const failure = await rejectedDisposal(installation.dispose());
+    expect(outerReads).toBe(1);
+    expect(containsReference(failure, original)).toBe(true);
+    const failures = events.filter((event) => event.name === runtimeDiagnosticEvents.installationDisposeFailed);
+    expect(failures).toHaveLength(1);
+    expect(containsReference(failures[0]?.error, diagnosed)).toBe(false);
+    expect(containsReference(failures[0]?.error, retained)).toBe(true);
+  } finally {
+    await host.dispose();
+  }
+});
+
 async function rejectedDisposal(disposal: Promise<void>): Promise<unknown> {
   let rejected = false;
   let failure: unknown;

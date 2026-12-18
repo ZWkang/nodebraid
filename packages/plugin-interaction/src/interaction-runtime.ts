@@ -18,6 +18,7 @@ import { InteractionError } from './interaction-error';
 import { createMoveNodesHandler, moveNodesCommand } from './move-nodes-command';
 import type { NodePlacementService } from './node-placement';
 import { createReconnectEdgeHandler, reconnectEdgeCommand } from './reconnect-edge-command';
+import { createSelectAllHandler, selectAllCommand } from './select-all-command';
 import { createSelectModeHandler } from './select-mode';
 import type { InteractionShortcutService } from './shortcut-contracts';
 import { createShortcutRuntime } from './shortcut-runtime';
@@ -55,6 +56,7 @@ export function activateInteractionRuntime(
   let createEdgeRegistration: CommandRegistration | undefined;
   let reconnectEdgeRegistration: CommandRegistration | undefined;
   let deleteSelectionRegistration: CommandRegistration | undefined;
+  let selectAllRegistration: CommandRegistration | undefined;
   let stopKernel = (): void => undefined;
   let stopSession = (): void => undefined;
   let stopPorts = (): void => undefined;
@@ -154,6 +156,7 @@ export function activateInteractionRuntime(
       createEdgeRegistration,
       reconnectEdgeRegistration,
       deleteSelectionRegistration,
+      selectAllRegistration,
     ]) {
       if (!registration) continue;
       try {
@@ -171,6 +174,7 @@ export function activateInteractionRuntime(
   createEdgeRegistration = commands.register(createEdgeCommand, createEdgeHandler(kernel, ports, rules));
   reconnectEdgeRegistration = commands.register(reconnectEdgeCommand, createReconnectEdgeHandler(kernel, ports, rules));
   deleteSelectionRegistration = commands.register(deleteSelectionCommand, createDeleteSelectionHandler(kernel));
+  selectAllRegistration = commands.register(selectAllCommand, createSelectAllHandler(kernel, session));
 
   const reapplyToolProjectionSafely = (): void => {
     try {

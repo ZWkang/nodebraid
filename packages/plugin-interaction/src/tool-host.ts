@@ -1,4 +1,5 @@
 import {
+  DiagnosticsError,
   DiagnosticValueError,
   normalizeDiagnosticAttributes,
   type DiagnosticAttributes,
@@ -49,6 +50,7 @@ interface ActiveToolActivation {
   readonly capturedPointerIds: Set<number>;
   revoked: boolean;
   currentProjection: InteractionProjection | null;
+  projectionGeneration: number;
 }
 
 export interface InteractionToolHostOptions {
@@ -168,7 +170,7 @@ export function createInteractionToolHost(options: InteractionToolHostOptions): 
     const toolDiagnostics: PluginDiagnostics = Object.freeze({
       emit(input: DiagnosticEventInput): void {
         assertWritable();
-        if (typeof input !== 'object' || input === null) {
+        if ((typeof input !== 'object' && typeof input !== 'function') || input === null) {
           diagnostics.emit(input);
           return;
         }
@@ -189,7 +191,7 @@ export function createInteractionToolHost(options: InteractionToolHostOptions): 
       },
       reportFault(error: unknown, input: Omit<DiagnosticEventInput, 'level' | 'error'>): void {
         assertWritable();
-        if (typeof input !== 'object' || input === null) {
+        if ((typeof input !== 'object' && typeof input !== 'function') || input === null) {
           diagnostics.reportFault(error, input);
           return;
         }
@@ -212,8 +214,22 @@ export function createInteractionToolHost(options: InteractionToolHostOptions): 
       setProjection(nextProjection: InteractionProjection | null): void {
         assertWritable();
         const captured = captureInteractionProjection(nextProjection);
-        projection.update(captured);
+        assertWritable();
+        const writeGeneration = ++activation.projectionGeneration;
+        const previousProjection = activation.currentProjection;
         activation.currentProjection = captured;
+        try {
+          projection.update(captured);
+        } catch (error) {
+          if (
+            !activation.revoked &&
+            activeActivation === activation &&
+            activation.projectionGeneration === writeGeneration
+          ) {
+            activation.currentProjection = previousProjection;
+          }
+          throw error;
+        }
       },
       capturePointer(pointerId: number): void {
         assertWritable();
@@ -240,6 +256,7 @@ export function createInteractionToolHost(options: InteractionToolHostOptions): 
       capturedPointerIds,
       revoked: false,
       currentProjection: null,
+      projectionGeneration: 0,
     };
     return activation;
   };
@@ -508,12 +525,6 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!isObjectRecord(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function isInputDisposition(value: unknown): value is InputDisposition {
   if (!isObjectRecord(value)) return false;
   const keys = Reflect.ownKeys(value);
@@ -538,13 +549,23 @@ function normalizeToolDisposition(
 
 function tagToolAttributes(attributes: unknown, toolId: string): DiagnosticAttributes {
   if (attributes === undefined || attributes === null) return Object.freeze({ toolId });
-  if (!isPlainObject(attributes)) return attributes as DiagnosticAttributes;
+  if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+    const details: DiagnosticAttributes = Array.isArray(attributes)
+      ? { path: 'attributes', issue: 'NON_PLAIN_OBJECT', receivedClass: 'Array' }
+      : { path: 'attributes', issue: 'NON_PLAIN_OBJECT', receivedType: typeof attributes };
+    throw new DiagnosticsError('INVALID_DIAGNOSTIC_VALUE', 'Diagnostic Event attributes must be JSON-safe.', details);
+  }
   try {
     const normalized = normalizeDiagnosticAttributes(attributes as DiagnosticAttributes);
     return Object.freeze({ ...normalized, toolId });
   } catch (error) {
     if (error instanceof DiagnosticValueError) {
-      return attributes as DiagnosticAttributes;
+      throw new DiagnosticsError(
+        'INVALID_DIAGNOSTIC_VALUE',
+        'Diagnostic Event attributes must be JSON-safe.',
+        error.details,
+        { cause: error },
+      );
     }
     throw error;
   }

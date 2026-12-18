@@ -40,11 +40,15 @@ export interface ConnectionConfig {
   readonly materializeEdge: ConnectionMaterializer;
 }
 
+export type InteractionWheelMode = 'zoom' | 'pan-and-pinch';
+
 export interface InteractionConfig {
   readonly dragThreshold?: number;
   readonly wheelZoomSensitivity?: number;
   readonly minZoom?: number;
   readonly maxZoom?: number;
+  readonly wheelMode?: InteractionWheelMode;
+  readonly touchGestures?: boolean;
   readonly connectionRule?: ConnectionRule;
   readonly connection?: ConnectionConfig;
   readonly gridSnap?: GridSnap;
@@ -55,6 +59,8 @@ export interface EffectiveInteractionConfig {
   readonly wheelZoomSensitivity: number;
   readonly minZoom: number;
   readonly maxZoom: number;
+  readonly wheelMode: InteractionWheelMode;
+  readonly touchGestures: boolean;
   readonly connectionRule?: ConnectionRule;
   readonly connection?: ConnectionConfig;
   readonly gridSnap: GridSnap;

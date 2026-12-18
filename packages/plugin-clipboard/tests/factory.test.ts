@@ -186,6 +186,37 @@ test('factory owns its accepted shell while keeping application inputs mutable',
   await copyAndPaste(clipboard, { x: 10, y: 16 });
 });
 
+test('factory rejects array offset values', () => {
+  for (const invalidOffset of [[], Object.assign([], { x: 1, y: 2 })]) {
+    const options = createOptions();
+    Reflect.set(options, 'offset', invalidOffset);
+    expect(factoryError(options)).toMatchObject({
+      domain: 'plugin.clipboard',
+      code: 'INVALID_CONFIG',
+      message: 'Clipboard offset must be a finite Point.',
+    });
+  }
+});
+
+test('factory invokes transport and codec methods without consulting function.bind', async () => {
+  const options = createOptions();
+  for (const fn of [
+    options.transport.readText,
+    options.transport.writeText,
+    options.codec.encode,
+    options.codec.decode,
+  ]) {
+    Object.defineProperty(fn, 'bind', {
+      configurable: true,
+      get(): never {
+        throw new Error('function.bind must not be accessed');
+      },
+    });
+  }
+
+  await copyAndPaste(createClipboardPlugin(options), { x: 10, y: 16 });
+});
+
 function propertyOwner(options: CreateClipboardPluginOptions, property: string): object {
   if (property === 'readText' || property === 'writeText') return options.transport;
   if (property === 'encode' || property === 'decode') return options.codec;

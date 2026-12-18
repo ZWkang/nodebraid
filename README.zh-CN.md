@@ -17,20 +17,20 @@ Renderer Provider，并由应用掌握节点类型、业务数据和产品 UI。
 
 ## 已有能力
 
-| 能力       | 当前实现                                                                                            |
-| ---------- | --------------------------------------------------------------------------------------------------- |
-| 图状态     | Node 与 Edge、原子 Transaction、绑定 revision 的查询，以及可逆 Change Set。                         |
-| 画布交互   | 选择、框选、多节点拖拽、平移、滚轮缩放，以及端口级或节点级连线。                                    |
-| 编辑       | 节点创建与单次放置、数据编辑、删除选中项、生成副本、剪贴板复制粘贴，以及撤销／重做。                |
-| 渲染       | SVG Renderer Provider，支持自定义 SVG 节点内容和标准化输入。                                        |
-| 布局       | Dagre 全量布局；ELK 全量、增量布局与固定节点约束。                                                  |
-| 文档文件   | 版本化完整图序列化，由应用提供数据 codec；示例支持手动导出／导入。                                  |
-| React 集成 | 面向 React 19 客户端渲染的 Runtime 挂载／释放，以及稳定的 Kernel、Session、History Snapshot Hooks。 |
-| 扩展       | 强类型 Command 与 Runtime Service、Plugin 生命周期管理，以及结构化诊断。                            |
+| 能力       | 当前实现                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 图状态     | Node 与 Edge、原子 Transaction、绑定 revision 的查询、可逆 Change Set，以及纯几何／Viewport 辅助函数。                                     |
+| 画布交互   | 选择、框选、支持可选网格吸附的多节点拖拽、平移、滚轮缩放、带校验反馈的端口级／节点级连线与改接，以及可扩展的 Tool Host。                   |
+| 编辑       | 节点创建与单次放置、严格源值保护的节点／连线数据编辑、删除选中项、生成副本、剪贴板复制粘贴，以及支持上限淘汰、显式分组与合并的撤销／重做。 |
+| 渲染       | SVG Renderer Provider，支持自定义 SVG 节点内容、可读正交／贝塞尔连线（箭头、标签、改接手柄）、瞬态路径覆盖和标准化输入。                   |
+| 布局       | Dagre 全量布局；ELK 全量、增量布局与固定节点约束。                                                                                         |
+| 文档文件   | 版本化完整图序列化，支持应用数据 codec 与原子 History 基线恢复；示例提供本地草稿与手动导出／导入。                                         |
+| React 集成 | 面向 React 18／19 的 Runtime 挂载／释放、支持细粒度选择器与 SSR 的 Snapshot Hooks，以及通用 `useServiceSnapshot`。                         |
+| 扩展       | 强类型 Command 与 Runtime Service、Plugin 生命周期管理，以及结构化诊断。                                                                   |
 
 布局只排列 Node 并保留 Port 连接，端口几何不参与布局算法。自定义 SVG 内容仍使用矩形命中边界。
-React Snapshot Hooks 不支持 SSR，其他 UI 框架的适配器尚未提供。完整边界见
-[当前状态](https://zwkang.github.io/nodebraid/status)。
+React Snapshot Hooks 支持 SSR，`useRuntimeMount()` 在服务端保持 pending 并于客户端挂载；
+其他 UI 框架的适配器尚未提供。完整边界见[当前状态](https://zwkang.github.io/nodebraid/status)。
 
 ## 快速开始
 
@@ -44,7 +44,9 @@ bun run example:dev
 ```
 
 打开开发服务器输出的地址，进入 `/basic-svg`。Examples Application 会自动构建所需 workspace
-依赖，可体验节点创建与编辑、选择、拖拽、连线、复制粘贴、撤销／重做、手动 Dagre 布局和文档导出／导入。
+依赖，可体验节点／连线创建与编辑（含双击内联节点标题编辑）、选择、网格吸附拖拽、方向键微调、
+多节点对齐与分布、连线与改接、复制粘贴、撤销／重做、手动 Dagre `LR`/`TB` 布局、缩略图与节点搜索、
+本地草稿恢复、JSON 文档导出／导入，以及独立 SVG 导出。
 
 示例在本地运行，[交互示例指南](https://zwkang.github.io/nodebraid/guide/interactive-example)
 提供操作说明。示例 UI 由应用实现，不属于引擎内置的产品编辑器。
@@ -84,17 +86,18 @@ import { createPluginHost, createBasicCanvasPlugin } from '@nodebraid/core';
 Provider，以及 `@nodebraid/adapter-react`，均从各自 package 导入。Core 不选择或重导出默认
 Renderer、Layout Provider。
 
-| 模块入口                                                                                                                                                                                  | 用途                                     |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| [Core](./packages/core/README.md) · [Basic Composition](./packages/preset-basic/README.md)                                                                                                | 公共 API 与可直接组合的基础画布能力。    |
-| [Kernel](./packages/kernel/README.md) · [Document](./packages/document/README.md)                                                                                                         | 图不变量、Transaction 与完整文档文件。   |
-| [Plugin Host](./packages/runtime-cordis/README.md) · [Diagnostics](./packages/diagnostics/README.md)                                                                                      | Service 依赖、生命周期和可观察的错误。   |
-| [Command](./packages/plugin-command/README.md) · [Session](./packages/plugin-session/README.md) · [History](./packages/plugin-history/README.md)                                          | 动作、Selection／Viewport 和撤销／重做。 |
-| [Interaction](./packages/plugin-interaction/README.md) · [Port](./packages/plugin-port/README.md)                                                                                         | 手势、快捷键和节点连接定义。             |
-| [Node Editing](./packages/plugin-node-editing/README.md) · [Duplicate Selection](./packages/plugin-duplicate-selection/README.md) · [Clipboard](./packages/plugin-clipboard/README.md)    | 编辑行为与应用需要提供的输入。           |
-| [Renderer API](./packages/renderer-api/README.md) · [SVG Renderer](./packages/renderer-svg/README.md)                                                                                     | 后端无关的渲染契约与 SVG 实现。          |
-| [Layout API](./packages/layout-api/README.md) · [Layout Plugin](./packages/plugin-layout/README.md) · [Dagre](./packages/layout-dagre/README.md) · [ELK](./packages/layout-elk/README.md) | 布局计算与结果的原子提交。               |
-| [React Adapter](./packages/adapter-react/README.md) · [示例源码](./examples/app/src/)                                                                                                     | React 生命周期集成与完整参考应用。       |
+| 模块入口                                                                                                                                                                                           | 用途                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| [Core](./packages/core/README.md) · [Basic Composition](./packages/preset-basic/README.md)                                                                                                         | 公共 API 与可直接组合的基础画布能力。                     |
+| [Kernel](./packages/kernel/README.md) · [Document](./packages/document/README.md)                                                                                                                  | 图不变量、Transaction 与完整文档文件。                    |
+| [Plugin Host](./packages/runtime-cordis/README.md) · [Diagnostics](./packages/diagnostics/README.md)                                                                                               | Service 依赖、生命周期和可观察的错误。                    |
+| [Command](./packages/plugin-command/README.md) · [Session API](./packages/session-api/README.md) · [Session](./packages/plugin-session/README.md) · [History](./packages/plugin-history/README.md) | 动作、Selection／Viewport 几何辅助与撤销／重做。          |
+| [Interaction](./packages/plugin-interaction/README.md) · [Port](./packages/plugin-port/README.md)                                                                                                  | 手势、网格吸附、Tool Host、快捷键和端口定义。             |
+| [Validation API](./packages/validation-api/README.md) · [Validation Plugin](./packages/plugin-validation/README.md)                                                                                | 渲染器无关的增量图级校验规则。                            |
+| [Node Editing](./packages/plugin-node-editing/README.md) · [Duplicate Selection](./packages/plugin-duplicate-selection/README.md) · [Clipboard](./packages/plugin-clipboard/README.md)             | 节点／连线编辑行为与应用需要提供的输入。                  |
+| [Renderer API](./packages/renderer-api/README.md) · [SVG Renderer](./packages/renderer-svg/README.md)                                                                                              | 后端无关的渲染契约与 SVG 实现。                           |
+| [Layout API](./packages/layout-api/README.md) · [Layout Plugin](./packages/plugin-layout/README.md) · [Dagre](./packages/layout-dagre/README.md) · [ELK](./packages/layout-elk/README.md)          | 布局计算与结果的原子提交。                                |
+| [React Adapter](./packages/adapter-react/README.md) · [示例源码](./examples/app/src/)                                                                                                              | React 18／19 生命周期、选择器／SSR Hooks 与完整参考应用。 |
 
 [模块索引](https://zwkang.github.io/nodebraid/modules/)提供全部 package 的说明，包含独立值契约与 Runtime 适配器。
 

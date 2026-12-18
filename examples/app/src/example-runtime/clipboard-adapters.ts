@@ -5,25 +5,30 @@ import {
   type ClipboardTextTransport,
 } from '@nodebraid/core';
 
+import { assertExampleGraphCompatible } from './example-compatibility';
 import { acceptExampleData } from './example-data-codec';
 
 export const nodeBraidExampleClipboardType = 'nodebraid.examples/canvas-fragment';
 export const nodeBraidExampleClipboardVersion = 1;
 
 export function createNavigatorClipboardTransport(): ClipboardTextTransport {
-  const clipboard = navigator.clipboard;
-  if (!clipboard || typeof clipboard.readText !== 'function' || typeof clipboard.writeText !== 'function') {
-    throw new Error('The Examples Application requires navigator.clipboard text access.');
-  }
   return Object.freeze({
     async readText(signal: AbortSignal): Promise<string> {
       signal.throwIfAborted();
+      const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+      if (!clipboard || typeof clipboard.readText !== 'function') {
+        throw new Error('The Examples Application requires navigator.clipboard text access.');
+      }
       const text = await clipboard.readText();
       signal.throwIfAborted();
       return text;
     },
     async writeText(text: string, signal: AbortSignal): Promise<void> {
       signal.throwIfAborted();
+      const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+      if (!clipboard || typeof clipboard.writeText !== 'function') {
+        throw new Error('The Examples Application requires navigator.clipboard text access.');
+      }
       await clipboard.writeText(text);
       signal.throwIfAborted();
     },
@@ -46,7 +51,9 @@ export const exampleCanvasFragmentTextCodec: CanvasFragmentTextCodec = Object.fr
     if (envelope.type !== nodeBraidExampleClipboardType || envelope.version !== nodeBraidExampleClipboardVersion) {
       throw new Error('Clipboard text uses an unsupported NodeBraid Examples Canvas Fragment envelope.');
     }
-    return withExampleData(acceptCanvasFragment(envelope.fragment));
+    const fragment = withExampleData(acceptCanvasFragment(envelope.fragment));
+    assertExampleGraphCompatible(fragment);
+    return fragment;
   },
 });
 

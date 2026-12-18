@@ -40,6 +40,7 @@ import { createSvgRenderer } from '@nodebraid/renderer-svg';
 import { arrowNudgePlugin } from './arrow-nudge-plugin';
 import { createNavigatorClipboardTransport, exampleCanvasFragmentTextCodec } from './clipboard-adapters';
 import { openExampleDraft, type DraftFailure } from './document-adapters';
+import { defineExampleNodePorts } from './example-compatibility';
 import { createExampleNodeContent } from './node-content';
 import { acceptExampleData } from './example-data-codec';
 import { exampleZoomRange } from './viewport';
@@ -147,14 +148,7 @@ export async function createExampleRuntime(
   });
   const stepPortsPlugin = createPortContributionPlugin({
     id: 'nodebraid.examples.step-ports',
-    definePorts(node) {
-      return node.type === 'step'
-        ? [
-            { id: 'input', role: 'target' },
-            { id: 'output', role: 'source' },
-          ]
-        : [];
-    },
+    definePorts: defineExampleNodePorts,
   });
   const duplicateSelectionShortcutPlugin = createDuplicateSelectionShortcutPlugin();
   const clipboardPlugin = createClipboardPlugin({

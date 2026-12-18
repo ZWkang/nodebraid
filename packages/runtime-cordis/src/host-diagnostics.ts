@@ -246,17 +246,24 @@ export class HostDiagnostics {
       const nestedErrors = Array.from<unknown>({ length: members.length });
       const length = nestedErrors.length;
       let retained = 0;
+      let unchanged = true;
       for (let index = 0; index < length; index += 1) {
-        if (!(index in members)) continue;
-        const result = this.#findUndiagnosedError(members[index], ancestors);
-        if (result.found) nestedErrors[retained++] = result.error;
+        if (!(index in members)) {
+          unchanged = false;
+          continue;
+        }
+        const member = members[index];
+        const result = this.#findUndiagnosedError(member, ancestors);
+        if (result.found) {
+          nestedErrors[retained++] = result.error;
+          if (!Object.is(result.error, member)) unchanged = false;
+        } else {
+          unchanged = false;
+        }
       }
       nestedErrors.length = retained;
       if (nestedErrors.length === 0) return Object.freeze({ found: false });
-      if (
-        nestedErrors.length === length &&
-        nestedErrors.every((nestedError, index) => Object.is(nestedError, members[index]))
-      ) {
+      if (unchanged) {
         return Object.freeze({ found: true, error });
       }
       return Object.freeze({

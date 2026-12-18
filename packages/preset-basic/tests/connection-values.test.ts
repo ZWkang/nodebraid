@@ -201,7 +201,7 @@ for (const shape of shapes) {
           data: opaque,
         });
         expect(kernel.read().query.getEdge(acceptedId)!.data).toBe(opaque);
-        expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+        expect(history.getSnapshot()).toMatchObject({ canUndo: true, canRedo: false, isDirty: true });
         expect(renderer.released).toEqual([1]);
         expect(renderer.projections.at(-1)).toBeNull();
         await commands.execute(undoCommand, undefined);
@@ -446,7 +446,13 @@ test('Basic Canvas Composition supports edge reconnection with ConnectionRule an
     renderer.emit(pointerInput('pointer.up', { x: 100, y: 0 }));
     await settleCommands();
     expect(kernel.read()).toBe(before);
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
     expect(feedback.getSnapshot()).toEqual({
       type: 'rejected',
       edgeId: existingId,
@@ -471,7 +477,13 @@ test('Basic Canvas Composition supports edge reconnection with ConnectionRule an
       data: labelData,
     });
     expect(kernel.read().query.getEdge(existingId)!.data).toBe(labelData);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
 
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().query.getEdge(existingId)).toEqual({

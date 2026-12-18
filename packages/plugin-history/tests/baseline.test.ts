@@ -20,7 +20,13 @@ test('replaces the Document as a new baseline and only undoes subsequent edits',
     kernel.transact((transaction) => addNode(transaction, 'old'));
     kernel.transact((transaction) => addNode(transaction, 'undone'));
     await commands.execute(undoCommand, undefined);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: true,
+      undoCount: 1,
+      redoCount: 1,
+      isDirty: true,
+    });
 
     const baseline = await commands.execute(establishHistoryBaselineCommand, (transaction) => {
       transaction.nodes.remove(nodeId('old'));
@@ -29,7 +35,13 @@ test('replaces the Document as a new baseline and only undoes subsequent edits',
 
     expect(baseline?.after).toBe(kernel.read());
     expect(kernel.read().snapshot.nodes.map((node) => node.id)).toEqual([nodeId('imported')]);
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
     await expect(commands.execute(undoCommand, undefined)).rejects.toMatchObject({ code: 'UNDO_EMPTY' });
     await expect(commands.execute(redoCommand, undefined)).rejects.toMatchObject({ code: 'REDO_EMPTY' });
 
@@ -58,8 +70,14 @@ test('establishes a baseline without a net Document change and publishes the cle
 
     expect(result).toBeNull();
     expect(kernel.read()).toBe(before);
-    expect(snapshots).toEqual([{ canUndo: false, canRedo: false }]);
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(snapshots).toEqual([{ canUndo: false, canRedo: false, undoCount: 0, redoCount: 0, isDirty: false }]);
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
   } finally {
     await host.dispose();
   }
@@ -78,10 +96,22 @@ test('keeps a net-zero baseline busy through publication while recording a subse
     });
     expect(await commands.execute(establishHistoryBaselineCommand, () => {})).toBeNull();
     await expect(attempt).rejects.toMatchObject({ code: 'HISTORY_BUSY' });
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().snapshot.nodes.map((node) => node.id)).toEqual([nodeId('retained')]);
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
   } finally {
     await host.dispose();
   }
@@ -174,7 +204,13 @@ test('rejects overlapping baseline and replay Commands before writing', async ()
       expect(result).toMatchObject({ status: 'rejected', reason: { code: 'HISTORY_BUSY' } });
     await baseline;
     expect(kernel.read().query.getNode(nodeId('unexpected'))).toBeUndefined();
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
 
     kernel.transact((transaction) => addNode(transaction, 'new-edit'));
     const undo = commands.execute(undoCommand, undefined);
@@ -205,7 +241,13 @@ test('returns the committed baseline when a later observer aborts the caller', a
     if (!observed) throw new Error('Expected the baseline Commit to reach its observer.');
     expect(result).toBe(observed);
     expect(result?.after).toBe(kernel.read());
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
   } finally {
     await host.dispose();
   }
@@ -227,7 +269,13 @@ test('rejects a baseline when an earlier observer runs before History catches up
     await expect(attempt).rejects.toMatchObject({ code: 'HISTORY_NOT_CAUGHT_UP' });
     expect(invoked).toBe(false);
     expect(kernel.read().snapshot.revision).toBe(1);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
   } finally {
     await host.dispose();
   }
@@ -248,11 +296,23 @@ test('records an ordinary reentrant Commit after the exact baseline Commit', asy
     );
     expect(baseline?.changeSet.revision).toBe(2);
     expect(kernel.read().snapshot.revision).toBe(3);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().query.getNode(nodeId('reentrant-edit'))).toBeUndefined();
     expect(kernel.read().query.getNode(nodeId('baseline'))).toBeDefined();
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
   } finally {
     await host.dispose();
   }

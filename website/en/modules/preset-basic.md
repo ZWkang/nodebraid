@@ -69,4 +69,4 @@ Applications consume the basic capabilities through static Required Service Bind
 - A real SVG and Chromium tracer covers projection, Selection, Box Selection, Move, Undo/Redo, Wheel input, and disposal.
 - Declaration isolation, package-name import, pack preview, and repository gates verify the publication boundary.
 
-Basic Composition also installs `nodeEditingPlugin`, providing headless Create Node / Update Node Data Commands for placement and application editing.
+Basic Composition also installs `nodeEditingPlugin`, providing headless Create Node, Update Node Data, and Update Edge Data Commands for placement and application editing.

@@ -1,6 +1,6 @@
 ---
 title: Interaction
-description: 把 Renderer Input 与 Hit Result 解释为 Selection、Box Selection、Delete、Drag、Pan、Zoom 和 Edge Connection，同时保持稳定写入边界。
+description: 把 Renderer Input 与 Hit Result 解释为 Selection、Box Selection、Delete、Drag/网格吸附、Pan、Zoom、Edge Connection/Reconnection、Node Placement 与可扩展 Tool Host，同时保持稳定写入边界。
 ---
 
 # Interaction
@@ -9,21 +9,22 @@ Interaction 能力回答“用户输入怎样变成画布语义行为”。它�
 
 ## 当前交付
 
-| 层次         | Package                                                                        | 职责                                                                                          |
-| ------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| 值契约       | [`@nodebraid/interaction-api`](/modules/interaction-api)                       | Node Drag、Viewport Pan、Box Selection 与 Connection Preview 不可变 Projection                |
-| Port 能力    | [`@nodebraid/plugin-port`](/modules/plugin-port)                               | Node/领域 Contribution 到 revision-bound Port Snapshot                                        |
-| Runtime 行为 | [`@nodebraid/plugin-interaction`](/modules/plugin-interaction)                 | Selection、Box Selection、Delete Selection、Drag、Pan、Zoom、Port-aware/Node-level Connection |
-| 复制行为     | [`@nodebraid/plugin-duplicate-selection`](/modules/plugin-duplicate-selection) | 独立 Duplicate Command、ID materialization、子图复制与 Ctrl/Cmd+D Binding                     |
-| 剪贴板行为   | [`@nodebraid/plugin-clipboard`](/modules/plugin-clipboard)                     | 应用拥有 codec/transport 的 Copy/Paste Command 与 Ctrl/Cmd+C / Ctrl/Cmd+V Binding             |
-| 投影中介     | [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)                       | 排他的 Interaction Projection Binding 与 Renderer 同步                                        |
-| 参考后端     | [`@nodebraid/renderer-svg`](/modules/renderer-svg)                             | 在真实 SVG Geometry 上显示 Preview，并统一 Hit/Input 坐标                                     |
+| 层次         | Package                                                                        | 职责                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| 值契约       | [`@nodebraid/interaction-api`](/modules/interaction-api)                       | Node Drag、Viewport Pan、Box Selection、Connection Preview、Edge Reconnection、`TransientPathOverlayProjection` 与连接反馈值契约 |
+| Port 值契约  | [`@nodebraid/port-api`](/modules/port-api)                                     | 规范 Port 定义、`PortSnapshot` 与端点有效性纯查询辅助函数                                                                        |
+| Port 能力    | [`@nodebraid/plugin-port`](/modules/plugin-port)                               | Node/领域 Contribution 到 revision-bound Port Snapshot                                                                           |
+| Runtime 行为 | [`@nodebraid/plugin-interaction`](/modules/plugin-interaction)                 | Selection、Box Selection、Delete、Drag/网格吸附（`gridSnapService`）、Pan、Zoom、连线/改接、规则反馈、放置、快捷键与 Tool Host   |
+| 复制行为     | [`@nodebraid/plugin-duplicate-selection`](/modules/plugin-duplicate-selection) | 独立 Duplicate Command、ID materialization、子图复制与 Ctrl/Cmd+D Binding                                                        |
+| 剪贴板行为   | [`@nodebraid/plugin-clipboard`](/modules/plugin-clipboard)                     | 应用拥有 codec/transport 的 Copy/Paste Command 与 Ctrl/Cmd+C / Ctrl/Cmd+V Binding                                                |
+| 投影中介     | [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)                       | 排他的 Interaction Projection Binding 与 Renderer 同步                                                                           |
+| 参考后端     | [`@nodebraid/renderer-svg`](/modules/renderer-svg)                             | 在真实 SVG Geometry 上显示 Preview（含改接手柄与瞬态路径覆盖），并统一 Hit/Input 坐标                                            |
 
 ```text
 Renderer Input + Hit Result
             │
             ▼
-Interaction Runtime
+Interaction Runtime (select / Tool Host)
     ├── Preview ─────────▶ Interaction Projection Binding
     ├── Selection/Viewport ▶ Session Service
     └── stable Document result ─▶ typed Command ─▶ Kernel
@@ -33,18 +34,21 @@ Interaction Runtime
 
 - Pointermove 只更新 Projection，不持续写 Kernel 或 Session。
 - Primary pointer 从空白 Canvas 拖动会以 World Rect 建立 Box Selection；pointerup 按当前 Kernel View 的 Node Geometry 更新 Session，不产生 Transaction 或 History。
-- Node Drag 在 pointerup 执行一次 `interaction.nodes.move`，一次 Transaction 自然形成至多一个 History Entry。
-- mouse 可从 Node-level source Anchor 建立 Connection Preview，应用 materializer 提供完整 Edge，`interaction.edge.create` 以一次 Transaction 提交。
+- Node Drag 在 pointerup 执行一次 `interaction.nodes.move`，一次 Transaction 自然形成至多一个 History Entry；开启 `gridSnapService` 时拖动锚点吸附到网格步长并保持多选相对位移。
+- mouse 可从 Port 或 node-level source Anchor 建立 Connection Preview，应用 materializer 提供完整 Edge，`interaction.edge.create` 以一次 Transaction 提交；已选中 Edge 可经端点手柄进入 Edge Reconnection，经 `interaction.edge.reconnect` 原子改接并保留原 ID、type、data 与未改动端点。
+- 可选同步 `connectionRule` 在预览与提交阶段校验新建与改接连线，拒绝与候选状态通过 `connectionFeedbackService` 暴露。
+- `nodePlacementService` 将单次空白画布点击放置路由在既有手势机内，成功时经 `createNodeCommand` 原子创建并选中新节点。
+- `interactionToolService`（ADR-0097）在单一输入与投影权威下提供可扩展 Interaction Tool Host：保留内置 `'select'` 工具，支持互斥注册与切换外部自定义工具，并通过 `TransientPathOverlayProjection` 支持套索等瞬态路径可视化；切换、`Escape`、Document reset 或释放时同步撤回上下文、清空投影并回退 `'select'`。
 - Renderer 拥有 Focus 且没有 Active Gesture 时，Delete 执行 `interaction.selection.delete`：先删除显式或 incident Edge，再删除选中 Node，并自然形成一个可 Undo/Redo 的 History Entry。
 - 独立 Duplicate Selection Plugin 通过 `selection.duplicate` 复制 selected-Node induced subgraph；应用只提供完整 ID mapping，Ctrl/Cmd+D 通过 Interaction Shortcut Binding 接入同一 Command。
 - Clipboard Plugin 通过 [`@nodebraid/canvas-fragment`](/modules/canvas-fragment) 复用同一子图语义；Copy 捕获 committed Fragment，Paste 在一个 Transaction 中 materialize 后更新 Selection。文本 codec、`navigator.clipboard` Adapter 与 opaque data 规则由应用显式提供。
 - Middle button 或 Space+primary 可建立 Pan；Wheel Zoom 按 Screen Point 锚定并受显式配置约束。
 - 同一 Activation 只有一个 Gesture Pointer；额外 Pointer、Gesture 中的 Wheel、pointercancel、lost capture 与 stale evidence 都有明确语义和诊断。
-- 依赖消失或 Plugin unload 会停止输入、清 Preview、释放 Capture、清本地状态并注销 Command；恢复后创建全新 idle Activation。
+- 依赖消失或 Plugin unload 会停止输入、清 Preview、撤回活跃自定义工具、释放 Capture、清本地状态并注销 Command；恢复后创建全新 idle Activation。
 
 ## 非目标
 
-首版 Clipboard 不包含 Serialized Document、Persistence、跨版本文本承诺、HTML/image format、rich text 或通用 JSON codec。Connection、Box Selection 与 Delete Selection 的既有非目标保持不变；pinch/touch、HTML overlay、文本编辑、协作 presence、产品 UI 与通用 Tool Registry 仍不在当前范围。
+首版 Clipboard 不包含 Serialized Document、Persistence、跨版本文本承诺、HTML/image format、rich text 或通用 JSON codec。核心 Interaction 不包含自环连线、Edge/Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 组合实现）、对象/辅助线对齐吸附、pinch/touch、HTML overlay、内置文本编辑、协作 presence 或产品 UI。
 
 ## 验证
 

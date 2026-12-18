@@ -133,6 +133,24 @@ test('unchanged and formatting-only drafts do not advance the Document or Histor
       expect(services.kernel.read()).toBe(view);
       expect(services.history.getSnapshot()).toBe(history);
     }
+
+    services.kernel.transact((transaction) => {
+      transaction.nodes.add({
+        id: nodeId('null-data-node'),
+        type: 'step',
+        position: { x: 120, y: 20 },
+        size: { width: 160, height: 88 },
+        data: null,
+      });
+    });
+    const nullNode = services.kernel.read().query.getNode(nodeId('null-data-node'))!;
+    const nullView = services.kernel.read();
+    const nullHistory = services.history.getSnapshot();
+    const nextNull = await applyNodeDraft(services, { ...createNodeDraft(nullNode), tags: '[ ]' }, nullNode.id);
+    expect(nextNull?.expectedNode).toBe(nullNode);
+    expect(services.kernel.read().query.getNode(nullNode.id)?.data).toBeNull();
+    expect(services.kernel.read()).toBe(nullView);
+    expect(services.history.getSnapshot()).toBe(nullHistory);
   } finally {
     await services.host.dispose();
   }

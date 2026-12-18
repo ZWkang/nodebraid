@@ -1,5 +1,5 @@
 import type { PluginDiagnostics } from '@nodebraid/diagnostics';
-import type { CanvasNode, CanvasSnapshot } from '@nodebraid/kernel';
+import type { CanvasNode, CanvasSnapshot, NodeId } from '@nodebraid/kernel';
 import type { ConnectionTargetReference, NodePortSnapshot, PortDefinition, PortSnapshot } from '@nodebraid/port-api';
 
 import type { PortContribution, PortRegistration, PortService } from './contracts';
@@ -11,12 +11,20 @@ interface ContributionEntry {
   disposed: boolean;
 }
 
+interface SubscriberEntry {
+  readonly listener: () => void;
+  active: boolean;
+  notifiedGeneration: number;
+}
+
 export function createPortRuntime(diagnostics: PluginDiagnostics): {
   readonly service: PortService;
   readonly dispose: () => void;
 } {
   const entries = new Map<string, ContributionEntry>();
-  const listeners = new Set<() => void>();
+  const subscribers = new Set<SubscriberEntry>();
+  let pendingNotification = false;
+  let notifying = false;
   let generation = 0;
   let disposed = false;
 
@@ -25,12 +33,26 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
   };
 
   const notify = (): void => {
-    for (const listener of Array.from(listeners)) {
-      try {
-        listener();
-      } catch (error) {
-        diagnostics.reportFault(error, { name: portDiagnosticEvents.subscriberFault });
+    pendingNotification = true;
+    if (notifying) return;
+    notifying = true;
+    try {
+      while (pendingNotification && !disposed) {
+        pendingNotification = false;
+        for (const subscriber of Array.from(subscribers)) {
+          if (!subscriber.active || disposed) continue;
+          if (subscriber.notifiedGeneration >= generation) continue;
+          subscriber.notifiedGeneration = generation;
+          try {
+            subscriber.listener();
+          } catch (error) {
+            diagnostics.reportFault(error, { name: portDiagnosticEvents.subscriberFault });
+          }
+        }
       }
+    } finally {
+      pendingNotification = false;
+      notifying = false;
     }
   };
 
@@ -38,6 +60,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     register(value: PortContribution): PortRegistration {
       assertActive();
       const contribution = acceptContribution(value);
+      assertActive();
       if (entries.has(contribution.id)) {
         throw new PortError('CONTRIBUTION_ALREADY_REGISTERED', 'Port Contribution ID is already registered.', {
           contributionId: contribution.id,
@@ -60,44 +83,59 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     },
     snapshot(document: CanvasSnapshot): PortSnapshot {
       assertActive();
-      if (!isCanvasSnapshot(document)) {
+      const captured = captureCanvasSnapshot(document);
+      if (!captured) {
         throw new PortError('INVALID_CONTRIBUTION', 'Port Snapshot requires a committed Canvas Snapshot.');
       }
+      assertActive();
+      const snapshotGeneration = generation;
       const contributions = Array.from(entries.values(), (entry) => entry.contribution).sort((left, right) =>
         compareIds(left.id, right.id),
       );
       const nodes: NodePortSnapshot[] = [];
-      for (const node of document.nodes) {
+      for (const { nodeId, node } of captured.nodes) {
         const ports = resolveNodePorts(node, contributions);
-        if (ports.length > 0) nodes.push(Object.freeze({ nodeId: node.id, ports }));
+        if (ports.length > 0) nodes.push(Object.freeze({ nodeId, ports }));
       }
       return Object.freeze({
-        documentRevision: document.revision,
-        generation,
+        documentRevision: captured.revision,
+        generation: snapshotGeneration,
         nodes: Object.freeze(nodes),
       });
     },
     isConnectionTargetDefined(node: CanvasNode, target: ConnectionTargetReference): boolean {
       assertActive();
-      if (node.id !== target.nodeId) return false;
+      const targetNodeId = target.nodeId;
+      const actualNodeId = node.id;
+      assertActive();
+      if (actualNodeId !== targetNodeId) return false;
+      const portId = target.portId;
+      const role = target.role;
+      assertActive();
+      if (role !== 'source' && role !== 'target') return false;
       const contributions = Array.from(entries.values(), (entry) => entry.contribution).sort((left, right) =>
         compareIds(left.id, right.id),
       );
       const definitions = resolveNodePorts(node, contributions);
-      if (target.portId === undefined) return definitions.length === 0;
-      return definitions.find((definition) => definition.id === target.portId)?.role === target.role;
+      if (portId === undefined) return definitions.length === 0;
+      const definition = definitions.find((candidate) => candidate.id === portId);
+      return definition !== undefined && definition.role === role;
     },
     subscribe(listener: () => void): () => void {
       assertActive();
       if (typeof listener !== 'function') {
         throw new PortError('INVALID_CONTRIBUTION', 'Port subscriber must be a function.');
       }
-      listeners.add(listener);
-      let active = true;
+      const subscriber: SubscriberEntry = {
+        listener,
+        active: true,
+        notifiedGeneration: generation,
+      };
+      subscribers.add(subscriber);
       return (): void => {
-        if (!active) return;
-        active = false;
-        listeners.delete(listener);
+        if (!subscriber.active) return;
+        subscriber.active = false;
+        subscribers.delete(subscriber);
       };
     },
   });
@@ -107,7 +145,10 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      listeners.clear();
+      for (const subscriber of subscribers) {
+        subscriber.active = false;
+      }
+      subscribers.clear();
       entries.clear();
       generation += 1;
     },
@@ -177,15 +218,41 @@ function acceptPortDefinition(value: unknown, contributionId: string): PortDefin
   return Object.freeze({ id, role });
 }
 
-function isCanvasSnapshot(value: CanvasSnapshot): boolean {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    Number.isInteger(value.revision) &&
-    value.revision >= 0 &&
-    Array.isArray(value.nodes) &&
-    Array.isArray(value.edges)
-  );
+interface CapturedCanvasNode {
+  readonly nodeId: NodeId;
+  readonly node: CanvasNode;
+}
+
+interface CapturedCanvasSnapshot {
+  readonly revision: number;
+  readonly nodes: readonly CapturedCanvasNode[];
+}
+
+function captureCanvasSnapshot(value: CanvasSnapshot): CapturedCanvasSnapshot | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const revision = value.revision;
+  if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) return null;
+  const rawNodes = value.nodes;
+  if (!Array.isArray(rawNodes)) return null;
+  const rawEdges = value.edges;
+  if (!Array.isArray(rawEdges)) return null;
+  const nodeCount = rawNodes.length;
+  if (typeof nodeCount !== 'number' || !Number.isInteger(nodeCount) || nodeCount < 0 || nodeCount > 0xffff_ffff) {
+    return null;
+  }
+  const nodes: CapturedCanvasNode[] = [];
+  for (let index = 0; index < nodeCount; index += 1) {
+    if (!Object.hasOwn(rawNodes, index)) return null;
+    const node = rawNodes[index] as unknown;
+    if (typeof node !== 'object' || node === null) return null;
+    const id = Reflect.get(node, 'id');
+    if (typeof id !== 'string' || id.length === 0) return null;
+    nodes.push({ nodeId: id as NodeId, node: node as CanvasNode });
+  }
+  return {
+    revision: revision === 0 ? 0 : revision,
+    nodes,
+  };
 }
 
 function compareIds(left: string, right: string): number {

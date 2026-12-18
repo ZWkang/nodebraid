@@ -1,21 +1,22 @@
 ---
 title: Capability Map
-description: Understand NodeBraid's seven current capability families and package composition from a developer's perspective.
+description: Understand NodeBraid's eight current capability families and package composition from a developer's perspective.
 ---
 
 # Capability Map
 
-Package boundaries keep dependencies clear, but evaluating a system starts with a different question: “What can it help me build?” NodeBraid's current workspace packages form seven capability families. Each family connects contracts, Runtime integration, and optional Providers instead of selling infrastructure packages in isolation.
+Package boundaries keep dependencies clear, but evaluating a system starts with a different question: “What can it help me build?” NodeBraid's current workspace packages form eight capability families. Each family connects contracts, Runtime integration, and optional Providers instead of selling infrastructure packages in isolation.
 
-| Capability family                                         | Question it answers                                                          | Current delivery                                         |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------- |
-| [Foundations](/en/capabilities/foundations)               | How are capabilities composed, activated, disposed, and diagnosed?           | Core facade, Plugin Host, Diagnostics                    |
-| [Composition](/en/capabilities/composition)               | How is a Renderer selected explicitly for a complete basic Runtime?          | Basic Canvas Composition                                 |
-| [Graph State](/en/capabilities/graph-state)               | Who owns the Document, and where do Selection and Viewport live?             | Kernel, Kernel Plugin, Session API, Session Plugin       |
-| [Execution & History](/en/capabilities/execution-history) | How are behaviors executed and Document Commits undone or redone?            | Command Plugin, History Plugin                           |
-| [Layout](/en/capabilities/layout)                         | How is layout computed asynchronously and committed to the current revision? | Layout API, Runtime integration, Dagre, ELK              |
-| [Interaction](/en/capabilities/interaction)               | How does normalized input become selection, dragging, and viewport behavior? | Interaction API and Interaction Runtime Plugin           |
-| [Rendering Contract](/en/capabilities/rendering-contract) | How can a rendering backend integrate without polluting core state?          | Renderer API, Renderer Plugin, and SVG Renderer Provider |
+| Capability family                                               | Question it answers                                                             | Current delivery                                                                                             |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [Foundations](/en/capabilities/foundations)                     | How are capabilities composed, activated, disposed, and diagnosed?              | Core facade, Plugin Host, Diagnostics                                                                        |
+| [Composition](/en/capabilities/composition)                     | How is a Renderer selected explicitly for a complete basic Runtime?             | Basic Canvas Composition                                                                                     |
+| [Framework Integration](/en/capabilities/framework-integration) | How do Canvas Runtime lifecycle and snapshots integrate into React?             | React Adapter                                                                                                |
+| [Graph State](/en/capabilities/graph-state)                     | Who owns the Document, and where do Selection and Viewport live?                | Document, Kernel, Canvas Fragment, Kernel Plugin, Session API, Session Plugin                                |
+| [Execution & History](/en/capabilities/execution-history)       | How are behaviors executed and Document Commits undone or redone?               | Node Editing Plugin, Command Plugin, History Plugin                                                          |
+| [Layout](/en/capabilities/layout)                               | How is layout computed asynchronously and committed to the current revision?    | Layout API, Runtime integration, Dagre, ELK                                                                  |
+| [Interaction](/en/capabilities/interaction)                     | How does normalized input become selection, drag, connection, and editing work? | Interaction API, Port API, Port Plugin, Interaction Plugin, Duplicate Selection Plugin, and Clipboard Plugin |
+| [Rendering Contract](/en/capabilities/rendering-contract)       | How can a rendering backend integrate without polluting core state?             | Renderer API, Renderer Plugin, and SVG Renderer Provider                                                     |
 
 ## A typical composition
 

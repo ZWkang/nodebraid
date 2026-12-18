@@ -1,7 +1,8 @@
 import { StrictMode, Suspense, startTransition, useCallback, useState, type RefCallback } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 
-import type { CanvasView } from '@nodebraid/kernel';
+import type { CanvasView, NodeId } from '@nodebraid/kernel';
 import type { HistoryService, HistorySnapshot } from '@nodebraid/plugin-history';
 import type { KernelService } from '@nodebraid/plugin-kernel';
 import type { SessionService, SessionSnapshot } from '@nodebraid/plugin-session';
@@ -10,8 +11,10 @@ import {
   useHistorySnapshot,
   useKernelView,
   useRuntimeMount,
+  useServiceSnapshot,
   useSessionSnapshot,
   type RuntimeMountFailure,
+  type SubscribableSnapshotService,
 } from '../src';
 
 interface ControlledRuntime {
@@ -380,7 +383,13 @@ function createSnapshotSources(): SnapshotSources {
     selection: Object.freeze({ nodeIds: Object.freeze([]), edgeIds: Object.freeze([]) }),
     viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
   }) as SessionSnapshot;
-  let historySnapshot = Object.freeze({ canUndo: false, canRedo: false }) as HistorySnapshot;
+  let historySnapshot = Object.freeze({
+    canUndo: false,
+    canRedo: false,
+    undoCount: 0,
+    redoCount: 0,
+    isDirty: false,
+  }) as HistorySnapshot;
 
   const kernel = {
     read: () => view,
@@ -398,8 +407,14 @@ function createSnapshotSources(): SnapshotSources {
       return () => sessionListeners.delete(listener);
     },
     setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
     clearSelection() {},
     setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
   } satisfies SessionService;
   const history = {
     getSnapshot: () => historySnapshot,
@@ -428,7 +443,13 @@ function createSnapshotSources(): SnapshotSources {
       for (const listener of sessionListeners) listener();
     },
     updateHistory() {
-      historySnapshot = Object.freeze({ canUndo: true, canRedo: false });
+      historySnapshot = Object.freeze({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: true,
+      });
       for (const listener of historyListeners) listener();
     },
   };
@@ -510,12 +531,246 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function createSubscribableSource<Snapshot>(initial: Snapshot) {
+  let snapshot = initial;
+  const listeners = new Set<() => void>();
+  const service: SubscribableSnapshotService<Snapshot> = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  return {
+    service,
+    listeners,
+    emit(next: Snapshot) {
+      snapshot = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+async function runSelectorScenario() {
+  type GridState = Readonly<{ enabled: boolean; step: number; tick: number }>;
+  const sources = createSnapshotSources();
+  const grid = createSubscribableSource<GridState>(Object.freeze({ enabled: true, step: 16, tick: 0 }));
+  const altGrid = createSubscribableSource<GridState>(Object.freeze({ enabled: false, step: 32, tick: 0 }));
+  const panSessionSource = createSubscribableSource<SessionSnapshot>(sources.session.getSnapshot());
+  const panSession: SessionService = {
+    ...panSessionSource.service,
+    setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
+    clearSelection() {},
+    setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
+  };
+
+  let selectionRenders = 0;
+  let zoomRenders = 0;
+  let gridRenders = 0;
+  let swapGrid: (() => void) | undefined;
+
+  function SelectionPanel() {
+    selectionRenders += 1;
+    const selection = useSessionSnapshot(panSession, (snapshot) => snapshot.selection);
+    return <output data-selector-selection>{selection.nodeIds.join(',')}</output>;
+  }
+
+  function ZoomPanel() {
+    zoomRenders += 1;
+    const zoom = useSessionSnapshot(panSession, (snapshot) => snapshot.viewport.zoom);
+    return <output data-selector-zoom>{zoom}</output>;
+  }
+
+  function GridPanel({ service }: Readonly<{ service: SubscribableSnapshotService<GridState> }>) {
+    gridRenders += 1;
+    const summary = useServiceSnapshot(
+      service,
+      (snapshot) => ({ enabled: snapshot.enabled, step: snapshot.step }),
+      (previous, next) => previous.enabled === next.enabled && previous.step === next.step,
+    );
+    return <output data-selector-grid>{`${summary.enabled}:${summary.step}`}</output>;
+  }
+
+  function SelectorHarness() {
+    const [useAlt, setUseAlt] = useState(false);
+    swapGrid = () => setUseAlt(true);
+    return (
+      <div>
+        <SelectionPanel />
+        <ZoomPanel />
+        <GridPanel service={useAlt ? altGrid.service : grid.service} />
+      </div>
+    );
+  }
+
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  root.render(
+    <StrictMode>
+      <SelectorHarness />
+    </StrictMode>,
+  );
+  await waitFor(
+    () =>
+      container.querySelector('[data-selector-zoom]')?.textContent === '1' &&
+      container.querySelector('[data-selector-grid]')?.textContent === 'true:16',
+  );
+  const initialSelectionRenders = selectionRenders;
+  const initialGridRenders = gridRenders;
+
+  // Simulate 60 viewport pan/zoom frames + unrelated grid ticks without changing selected slices.
+  for (let frame = 1; frame <= 60; frame += 1) {
+    panSessionSource.emit(
+      Object.freeze({
+        selection: panSession.getSnapshot().selection,
+        viewport: Object.freeze({ x: frame * 5, y: frame * 3, zoom: 1 + frame }),
+      }) as SessionSnapshot,
+    );
+    grid.emit(Object.freeze({ enabled: true, step: 16, tick: frame }));
+  }
+  await waitFor(() => container.querySelector('[data-selector-zoom]')?.textContent === '61');
+  const selectionRendersDeltaDuringPan = selectionRenders - initialSelectionRenders;
+  const gridRendersDeltaDuringUnchangedTicks = gridRenders - initialGridRenders;
+
+  // Update selection and swap service dynamically.
+  panSessionSource.emit(
+    Object.freeze({
+      selection: Object.freeze({ nodeIds: Object.freeze(['n1' as NodeId]), edgeIds: Object.freeze([]) }),
+      viewport: panSession.getSnapshot().viewport,
+    }) as SessionSnapshot,
+  );
+  await waitFor(() => container.querySelector('[data-selector-selection]')?.textContent === 'n1');
+  const selectionRendersDeltaAfterSelect = selectionRenders - initialSelectionRenders;
+
+  swapGrid?.();
+  await waitFor(() => container.querySelector('[data-selector-grid]')?.textContent === 'false:32');
+  const gridSubscriptionsAfterSwap = { primary: grid.listeners.size, alt: altGrid.listeners.size };
+
+  altGrid.emit(Object.freeze({ enabled: true, step: 64, tick: 1 }));
+  await waitFor(() => container.querySelector('[data-selector-grid]')?.textContent === 'true:64');
+
+  const finalText = [
+    container.querySelector('[data-selector-selection]')?.textContent,
+    container.querySelector('[data-selector-zoom]')?.textContent,
+    container.querySelector('[data-selector-grid]')?.textContent,
+  ].join('|');
+
+  root.unmount();
+  container.remove();
+  return {
+    selectionRendersDeltaDuringPan,
+    gridRendersDeltaDuringUnchangedTicks,
+    selectionRendersDeltaAfterSelect,
+    zoomUpdated: zoomRenders > initialSelectionRenders,
+    gridSubscriptionsAfterSwap,
+    finalText,
+    subscriptionsAfterUnmount: {
+      session: panSessionSource.listeners.size,
+      primaryGrid: grid.listeners.size,
+      altGrid: altGrid.listeners.size,
+    },
+  };
+}
+
+async function runHydrationScenario() {
+  const sources = createSnapshotSources();
+  const modeSource = createSubscribableSource<Readonly<{ mode: string; tick: number }>>(
+    Object.freeze({ mode: 'select', tick: 0 }),
+  );
+  let createCalls = 0;
+  let disposeCalls = 0;
+  const factory = async () => {
+    createCalls += 1;
+    return {
+      dispose: async () => {
+        disposeCalls += 1;
+      },
+    };
+  };
+  const reportFailure = () => {};
+
+  function HydratedApp() {
+    const mount = useRuntimeMount<HTMLDivElement, { dispose(): Promise<void> }>(factory, reportFailure);
+    const revision = useKernelView(sources.kernel, (view) => view.snapshot.revision);
+    const zoom = useSessionSnapshot(sources.session, (snapshot) => snapshot.viewport.zoom);
+    const canUndo = useHistorySnapshot(sources.history, (snapshot) => snapshot.canUndo);
+    const modeSummary = useServiceSnapshot(
+      modeSource.service,
+      (snapshot) => ({ mode: snapshot.mode }),
+      (previous, next) => previous.mode === next.mode,
+    );
+    return (
+      <div>
+        <div data-hydrated-target ref={mount.ref} />
+        <output data-hydrated-status>{mount.snapshot.status}</output>
+        <output data-hydrated-values>{`${revision}|${zoom}|${canUndo}|${modeSummary.mode}`}</output>
+      </div>
+    );
+  }
+
+  const serverHtml = renderToString(<HydratedApp />);
+  const createCallsDuringServerRender = createCalls;
+
+  const container = document.createElement('div');
+  container.innerHTML = serverHtml;
+  const serverStatus = container.querySelector('[data-hydrated-status]')?.textContent ?? null;
+  const serverValues = container.querySelector('[data-hydrated-values]')?.textContent ?? null;
+  document.body.append(container);
+
+  const recoverableErrors: string[] = [];
+  const root = hydrateRoot(container, <HydratedApp />, {
+    onRecoverableError(error) {
+      recoverableErrors.push(error instanceof Error ? error.message : String(error));
+    },
+  });
+
+  await waitFor(() => container.querySelector('[data-hydrated-status]')?.textContent === 'ready');
+  const hydratedValuesBeforeUpdate = container.querySelector('[data-hydrated-values]')?.textContent ?? null;
+
+  sources.updateKernel();
+  sources.updateSession();
+  sources.updateHistory();
+  modeSource.emit(Object.freeze({ mode: 'lasso', tick: 1 }));
+  await waitFor(() => container.querySelector('[data-hydrated-values]')?.textContent === '4|2|true|lasso');
+  const hydratedValuesAfterUpdate = container.querySelector('[data-hydrated-values]')?.textContent ?? null;
+
+  root.unmount();
+  await waitFor(() => disposeCalls === 1);
+  container.remove();
+
+  return {
+    serverHasPending: serverStatus === 'pending',
+    serverHasInitialValues: serverValues === '0|1|false|select',
+    createCallsDuringServerRender,
+    createCallsAfterHydration: createCalls,
+    disposeCallsAfterUnmount: disposeCalls,
+    recoverableErrors,
+    hydratedValuesBeforeUpdate,
+    hydratedValuesAfterUpdate,
+    subscriptionsAfterUnmount: {
+      ...readSubscriptionCounts(sources),
+      mode: modeSource.listeners.size,
+    },
+  };
+}
+
 declare global {
   var __nodebraidReactAdapterLifecycle: typeof runLifecycleScenario;
   var __nodebraidReactAdapterFailures: typeof runFailureScenario;
   var __nodebraidReactAdapterSnapshots: typeof runSnapshotScenario;
   var __nodebraidReactAdapterReporterRace: typeof runReporterRaceScenario;
   var __nodebraidReactAdapterMultipleTarget: typeof runMultipleTargetScenario;
+  var __nodebraidReactAdapterSelectors: typeof runSelectorScenario;
+  var __nodebraidReactAdapterHydration: typeof runHydrationScenario;
 }
 
 globalThis.__nodebraidReactAdapterLifecycle = runLifecycleScenario;
@@ -523,3 +778,5 @@ globalThis.__nodebraidReactAdapterFailures = runFailureScenario;
 globalThis.__nodebraidReactAdapterSnapshots = runSnapshotScenario;
 globalThis.__nodebraidReactAdapterReporterRace = runReporterRaceScenario;
 globalThis.__nodebraidReactAdapterMultipleTarget = runMultipleTargetScenario;
+globalThis.__nodebraidReactAdapterSelectors = runSelectorScenario;
+globalThis.__nodebraidReactAdapterHydration = runHydrationScenario;

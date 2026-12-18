@@ -16,11 +16,12 @@ export function createScanContext(head: string, base: string | undefined) {
 }
 
 if (import.meta.main) {
-  const run = (command: string, args: string[]) =>
+  const runRaw = (command: string, args: string[]) =>
     execFileSync(command, args, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'inherit'],
-    }).trim();
+    });
+  const run = (command: string, args: string[]) => runRaw(command, args).trim();
   const head = run('git', ['rev-parse', 'HEAD']);
   if (run('git', ['status', '--porcelain'])) {
     throw new Error('Discovery requires a clean worktree so evidence matches its pinned SHA.');
@@ -30,9 +31,11 @@ if (import.meta.main) {
   }
   const context = createScanContext(head, process.argv[2]);
   if (context.base) run('git', ['merge-base', '--is-ancestor', context.base, context.head]);
-  const files = run(
+  const files = runRaw(
     'git',
-    context.base ? ['diff', '--name-only', context.range!] : ['ls-tree', '-r', '--name-only', context.head],
+    context.base
+      ? ['diff', '--name-only', '--no-renames', '-z', context.range!]
+      : ['ls-tree', '-r', '--name-only', '-z', context.head],
   );
   await mkdir('.tmp', { recursive: true });
   await Bun.write(
@@ -40,7 +43,7 @@ if (import.meta.main) {
     JSON.stringify(
       {
         ...context,
-        files: files ? files.split('\n') : [],
+        files: files ? files.split('\0').filter(Boolean) : [],
         repository: 'ZWkang/nodebraid',
       },
       null,

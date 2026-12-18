@@ -7,7 +7,8 @@ import { syncDiscovery, completeDiscovery, discoveryFrontier, type DiscoveryStat
 const [mode, file, reportFile] = process.argv.slice(2);
 if (!file || !['init', 'sync', 'finish'].includes(mode ?? ''))
   throw new Error('Usage: discovery init|sync queue.json | finish queue.json report.json');
-const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const gitRaw = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' });
+const git = (...args: string[]) => gitRaw(...args).trim();
 const head = git('rev-parse', 'HEAD');
 if (git('status', '--porcelain') || head !== git('rev-parse', 'origin/main'))
   throw new Error('Discovery requires a clean checkout of fetched main.');
@@ -15,7 +16,7 @@ const path = resolve(file);
 mkdirSync(dirname(path), { recursive: true });
 const previous = mode === 'init' ? undefined : (JSON.parse(readFileSync(path, 'utf8')) as DiscoveryState);
 if (mode === 'init' && existsSync(path)) throw new Error('Discovery is already initialized; sync the existing queue.');
-const files = git('ls-tree', '-r', '--name-only', head).split('\n');
+const files = gitRaw('ls-tree', '-r', '--name-only', '-z', head).split('\0').filter(Boolean);
 const seamFor = (name: string) =>
   name.startsWith('packages/')
     ? name.split('/').slice(0, 2).join('/')
@@ -28,7 +29,14 @@ const names = [...new Set(files.map(seamFor))].sort();
 if (previous) git('merge-base', '--is-ancestor', previous.head, head);
 const changed =
   previous && previous.head !== head
-    ? [...new Set(git('diff', '--name-only', previous.head, head).split('\n').filter(Boolean).map(seamFor))]
+    ? [
+        ...new Set(
+          gitRaw('diff', '--name-only', '--no-renames', '-z', previous.head, head)
+            .split('\0')
+            .filter(Boolean)
+            .map(seamFor),
+        ),
+      ]
     : [];
 let queue = syncDiscovery(previous, head, names, changed);
 if (mode === 'finish') {

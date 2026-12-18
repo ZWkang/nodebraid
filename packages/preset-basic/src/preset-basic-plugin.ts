@@ -5,13 +5,20 @@ import { kernelPlugin } from '@nodebraid/plugin-kernel';
 import { nodeEditingPlugin } from '@nodebraid/plugin-node-editing';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
-import { sessionPlugin } from '@nodebraid/plugin-session';
+import {
+  sessionPlugin,
+  type SessionConfig,
+  type Viewport,
+  type ViewportTranslateExtent,
+  type ZoomLimits,
+} from '@nodebraid/plugin-session';
 import type { RendererFactory } from '@nodebraid/renderer-api';
 import { definePlugin } from '@nodebraid/runtime-cordis';
 
 export interface BasicCanvasPluginOptions {
   readonly interaction?: InteractionConfig;
   readonly history?: HistoryConfig;
+  readonly session?: SessionConfig;
 }
 
 export function createBasicCanvasPlugin<RendererConfig>(
@@ -19,7 +26,11 @@ export function createBasicCanvasPlugin<RendererConfig>(
   options?: BasicCanvasPluginOptions,
 ) {
   const rendererPlugin = createRendererPlugin(factory);
-  const { interaction: interactionConfig, history: historyConfig } = resolveBasicCanvasOptions(options);
+  const {
+    interaction: interactionConfig,
+    history: historyConfig,
+    session: sessionConfig,
+  } = resolveBasicCanvasOptions(options);
   return definePlugin<RendererConfig>({
     name: '@nodebraid/preset-basic',
     async setup(context, config) {
@@ -28,7 +39,7 @@ export function createBasicCanvasPlugin<RendererConfig>(
         context.install(portPlugin),
         context.install(commandPlugin),
         context.install(nodeEditingPlugin),
-        context.install(sessionPlugin),
+        context.install(sessionPlugin, sessionConfig),
         context.install(rendererPlugin, config),
         context.install(interactionPlugin, interactionConfig),
         context.install(historyPlugin, historyConfig),
@@ -41,36 +52,111 @@ export function createBasicCanvasPlugin<RendererConfig>(
 function resolveBasicCanvasOptions(options: BasicCanvasPluginOptions | undefined): {
   readonly interaction: InteractionConfig | undefined;
   readonly history: HistoryConfig | undefined;
+  readonly session: SessionConfig | undefined;
 } {
-  if (options === undefined) return { interaction: undefined, history: undefined };
+  if (options === undefined) return { interaction: undefined, history: undefined, session: undefined };
   if (options === null || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('Basic Canvas Plugin options must be an object.');
   }
   for (const key of Reflect.ownKeys(options)) {
-    if (key !== 'interaction' && key !== 'history') {
+    if (key !== 'interaction' && key !== 'history' && key !== 'session') {
       throw new TypeError('Basic Canvas Plugin options contain an unknown field.');
     }
   }
   return {
     interaction: snapshotInteractionConfig(options.interaction),
     history: snapshotHistoryConfig(options.history),
+    session: snapshotSessionConfig(options.session),
   };
+}
+
+const historyConfigFieldMap = {
+  maxEntries: true,
+  shouldCoalesce: true,
+  shouldRecord: true,
+  now: true,
+} as const satisfies Record<keyof HistoryConfig, true>;
+
+const historyConfigFields: ReadonlySet<PropertyKey> = new Set(Object.keys(historyConfigFieldMap));
+
+const sessionConfigFieldMap = {
+  initialViewport: true,
+  zoomLimits: true,
+  translateExtent: true,
+} as const satisfies Record<keyof SessionConfig, true>;
+
+const sessionViewportFieldMap = {
+  x: true,
+  y: true,
+  zoom: true,
+} as const satisfies Record<keyof Viewport, true>;
+
+const sessionZoomLimitFieldMap = {
+  minZoom: true,
+  maxZoom: true,
+} as const satisfies Record<keyof ZoomLimits, true>;
+
+const sessionTranslateExtentFieldMap = {
+  minX: true,
+  minY: true,
+  maxX: true,
+  maxY: true,
+} as const satisfies Record<keyof ViewportTranslateExtent, true>;
+
+const sessionConfigFields = new Set<PropertyKey>(Object.keys(sessionConfigFieldMap));
+const sessionViewportKeys = Object.keys(sessionViewportFieldMap);
+const sessionZoomLimitKeys = Object.keys(sessionZoomLimitFieldMap);
+const sessionTranslateExtentKeys = Object.keys(sessionTranslateExtentFieldMap);
+
+function snapshotSessionConfig(config: SessionConfig | undefined): SessionConfig | undefined {
+  const input: unknown = config;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return config;
+  for (const key of Reflect.ownKeys(input)) {
+    if (!sessionConfigFields.has(key)) {
+      return Object.freeze({ [key]: undefined }) as unknown as SessionConfig;
+    }
+  }
+  const initialViewport = Reflect.get(input, 'initialViewport') as SessionConfig['initialViewport'];
+  const zoomLimits = Reflect.get(input, 'zoomLimits') as SessionConfig['zoomLimits'];
+  const translateExtent = Reflect.get(input, 'translateExtent') as SessionConfig['translateExtent'];
+  return Object.freeze({
+    initialViewport: snapshotSessionObject(initialViewport, sessionViewportKeys),
+    zoomLimits: snapshotSessionObject(zoomLimits, sessionZoomLimitKeys),
+    translateExtent: snapshotSessionObject(translateExtent, sessionTranslateExtentKeys),
+  });
+}
+
+function snapshotSessionObject<T>(value: T, allowedKeys: readonly string[]): T {
+  const input: unknown = value;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return value;
+  for (const key of Reflect.ownKeys(input)) {
+    if (typeof key !== 'string' || !allowedKeys.includes(key)) {
+      return Object.freeze({ [key]: undefined }) as unknown as T;
+    }
+  }
+  const copy: Record<string, unknown> = {};
+  for (const key of allowedKeys) {
+    copy[key] = Reflect.get(input, key);
+  }
+  return Object.freeze(copy) as T;
 }
 
 function snapshotHistoryConfig(config: HistoryConfig | undefined): HistoryConfig | undefined {
   const input: unknown = config;
   if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return config;
   for (const key of Reflect.ownKeys(input)) {
-    if (key !== 'maxEntries' && key !== 'shouldCoalesce' && key !== 'now') {
+    if (!historyConfigFields.has(key)) {
       return Object.freeze({ [key]: undefined }) as unknown as HistoryConfig;
     }
   }
   const maxEntries: unknown = Reflect.get(input, 'maxEntries');
   const shouldCoalesce: unknown = Reflect.get(input, 'shouldCoalesce');
+  const shouldRecord: unknown = Reflect.get(input, 'shouldRecord');
   const now: unknown = Reflect.get(input, 'now');
   return Object.freeze({
     maxEntries: maxEntries as HistoryConfig['maxEntries'],
     shouldCoalesce: shouldCoalesce as HistoryConfig['shouldCoalesce'],
+    shouldRecord: shouldRecord as HistoryConfig['shouldRecord'],
     now: now as HistoryConfig['now'],
   });
 }
@@ -80,17 +166,19 @@ const interactionConfigFieldMap = {
   wheelZoomSensitivity: true,
   minZoom: true,
   maxZoom: true,
+  wheelMode: true,
+  touchGestures: true,
   connection: true,
   connectionRule: true,
   gridSnap: true,
 } as const satisfies Record<keyof InteractionConfig, true>;
 
-const interactionConfigFields = new Set<string>(Object.keys(interactionConfigFieldMap));
+const interactionConfigFields = new Set<PropertyKey>(Object.keys(interactionConfigFieldMap));
 
 function snapshotInteractionConfig(config: InteractionConfig | undefined): InteractionConfig | undefined {
   const input: unknown = config;
   if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return config;
-  for (const key of Object.keys(input)) {
+  for (const key of Reflect.ownKeys(input)) {
     if (!interactionConfigFields.has(key)) {
       return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig;
     }
@@ -102,12 +190,16 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
   const wheelZoomSensitivity = Reflect.get(input, 'wheelZoomSensitivity') as InteractionConfig['wheelZoomSensitivity'];
   const minZoom = Reflect.get(input, 'minZoom') as InteractionConfig['minZoom'];
   const maxZoom = Reflect.get(input, 'maxZoom') as InteractionConfig['maxZoom'];
+  const wheelMode = Reflect.get(input, 'wheelMode') as InteractionConfig['wheelMode'];
+  const touchGestures = Reflect.get(input, 'touchGestures') as InteractionConfig['touchGestures'];
   return Object.freeze({
     connectionRule,
     dragThreshold,
     wheelZoomSensitivity,
     minZoom,
     maxZoom,
+    wheelMode,
+    touchGestures,
     connection: snapshotConnectionConfig(connection),
     gridSnap: snapshotGridSnap(gridSnap),
   });

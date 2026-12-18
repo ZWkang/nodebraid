@@ -41,11 +41,17 @@ export interface CreateEdgeGeometryOptions {
   readonly laneIndex?: number;
   readonly laneCount?: number;
   readonly isSelfLoop?: boolean;
+  readonly errorCode?: EdgeGeometryErrorCode;
 }
 
-export function resolveEdgePresentations(snapshot: CanvasSnapshot, config: SvgEdgeConfig): EdgePresentations {
+export function resolveEdgePresentations(
+  snapshot: CanvasSnapshot,
+  config: SvgEdgeConfig,
+  assertActive?: () => void,
+): EdgePresentations {
   return new Map(
     snapshot.edges.map((edge) => {
+      assertActive?.();
       const waypoints =
         edge.waypoints === undefined
           ? undefined
@@ -57,14 +63,19 @@ export function resolveEdgePresentations(snapshot: CanvasSnapshot, config: SvgEd
         ...(waypoints === undefined ? {} : { waypoints }),
       });
       const value: unknown = config.resolve(input);
+      assertActive?.();
       if (typeof value !== 'object' || value === null || Array.isArray(value)) invalidPresentation(edge.id);
       const path: unknown = Reflect.get(value, 'path');
+      assertActive?.();
       const label: unknown = Reflect.get(value, 'label');
+      assertActive?.();
+      const keys = Reflect.ownKeys(value);
+      assertActive?.();
       if (
         typeof path !== 'string' ||
         !SUPPORTED_EDGE_PATHS.has(path as SvgEdgePath) ||
         (label !== undefined && typeof label !== 'string') ||
-        Reflect.ownKeys(value).some((key) => key !== 'path' && key !== 'label')
+        keys.some((key) => key !== 'path' && key !== 'label')
       ) {
         invalidPresentation(edge.id);
       }
@@ -84,10 +95,13 @@ function invalidPresentation(edgeId: EdgeId): never {
   );
 }
 
+export type EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE' | 'INVALID_INTERACTION_PROJECTION';
+
 export function createEdgeGeometries(
   snapshot: CanvasSnapshot,
   ports: PortSnapshot,
   presentations: EdgePresentations,
+  errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): EdgeGeometries {
   const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
   const allObstacles: readonly EdgeRouteObstacle[] = snapshot.nodes.flatMap((node) =>
@@ -142,6 +156,7 @@ export function createEdgeGeometries(
         laneIndex: lane.index,
         laneCount: lane.count,
         isSelfLoop,
+        errorCode,
       }),
     );
   }
@@ -191,7 +206,7 @@ export function createEdgeGeometry(
     });
   } catch (error) {
     if (error instanceof EdgeRoutingError) {
-      throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Edge Geometry must be finite.', {
+      throw new RendererError(options.errorCode ?? 'INVALID_DOCUMENT_UPDATE', 'SVG Edge Geometry must be finite.', {
         issue: 'NON_FINITE_EDGE_GEOMETRY',
       });
     }
