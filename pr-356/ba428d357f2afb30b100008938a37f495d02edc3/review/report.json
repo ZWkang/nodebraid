@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "d98ec1a132973b51b1973faab1df89d13780d8f8",
+    "expectedParent": "d98ec1a132973b51b1973faab1df89d13780d8f8",
+    "head": "ba428d357f2afb30b100008938a37f495d02edc3",
+    "tree": "483aa6a21f7fd77b87ddfe4118d8264e30fd0d36",
+    "patch": "116a0bd8d04e283f6417cdd96bf3451d59d2f92e203828b0a6290b23614339bf",
+    "localHead": "ba428d357f2afb30b100008938a37f495d02edc3"
+  },
+  "task": {
+    "run": "issue-351-r1-20261218",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 351
+    },
+    "request": "Issue #351: reject non-function handler in CommandService.register() with CommandError('INVALID_COMMAND')",
+    "plan": [
+      {
+        "id": "validate-command-register-handler",
+        "blockedBy": [],
+        "acceptance": "Validate typeof handler === 'function' in CommandService.register() before mutating state, throwing CommandError('INVALID_COMMAND') with bounded commandId and receivedType details, with regression tests."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "ba428d357f2afb30b100008938a37f495d02edc3",
+      "tree": "483aa6a21f7fd77b87ddfe4118d8264e30fd0d36",
+      "patch": "116a0bd8d04e283f6417cdd96bf3451d59d2f92e203828b0a6290b23614339bf",
+      "report": "## Independent Standards Code Review (Round 2) — Issue #351\n\n**What this change does:** `CommandService.register()` in `packages/plugin-command/src/command-plugin.ts` now validates `typeof handler !== 'function'` synchronously after `assertActive()` and `getCommandId(command)` and before the duplicate-registration check, throwing `CommandError('INVALID_COMMAND', 'Command handler must be a function.', Object.freeze({ commandId, receivedType }))`. `packages/plugin-command/tests/index.test.ts` adds one regression test (+82 lines, 0 deletions) covering non-function handler values, `details` immutability/keys, precedence rules, non-pollution of registrations, and active-handler preservation.\n\n### Standards, Principles & Smell Assessment\n\n- **Repo standards (`AGENTS.md`, `CONTRIBUTING.md`, `CONTEXT.md`, `ADR-0014`, `ADR-0029`):** No violations.\n  - Preserves `@nodebraid/plugin-command` package isolation (`ADR-0014`) and `CommandError` / `NodeBraidError` structured error identity (`ADR-0029`): `details` carries only primitive strings (`commandId`, `receivedType`) and never leaks untrusted `handler` objects (`{ secret: 'domain-data' }`).\n  - `typeof handler !== 'function'` and `handler === null` cannot throw or trigger proxy traps/reentrancy, and the check runs before any write to `registrations` or `commandsById`.\n  - Checked all connected files (`packages/plugin-command/src/{command-definition,command-error,command-plugin,contracts,index}.ts`, `packages/diagnostics/src/nodebraid-error.ts`, `packages/plugin-command/tests/{index,types}.test.ts`) and repo-wide `.register(` callers; all valid callers pass functions and remain unaffected.\n  - Commit message, naming, formatting, linting, and whitespace all conform to repo standards.\n- **Applicable engineering principles:**\n  - `principle-boundary-discipline`: Validation is placed at the sole registration ownership boundary (`register()`) where runtime input enters closure-private maps, without adding redundant checks in `execute()`. Precedence order is clean: `SERVICE_DISPOSED` → forged-token `INVALID_COMMAND` → non-function-handler `INVALID_COMMAND` → `COMMAND_ALREADY_REGISTERED`.\n  - `principle-laziness-protocol` & `ponytail-review`: Minimal 10-line production guard with O(1) cost on registration (expected load: in-process plugin activation registering commands once per activation, zero overhead on `execute()`). No speculative helpers or new error codes.\n  - `principle-type-system-discipline`: Public TypeScript contracts (`CommandService`, `CommandHandler`, `CommandErrorCode`) stay strict and invariant while runtime validation closes the JS/unsafe-cast gap.\n  - `principle-test-behavior-not-implementation`: Test drives concrete inputs (`null`, `undefined`, `{ secret: 'domain-data' }`, `42`, `'not-a-function'`) through the real Plugin Host `CommandService` seam and asserts observable error contracts and registration state.\n- **Test assertion audit (`packages/plugin-command/tests/index.test.ts:639-719`):**\n  - Asserts `message: 'Command handler must be a function.'`, `domain: 'plugin.command'`, `code: 'INVALID_COMMAND'`, exact frozen `details` `{ commandId: 'number.validate-handler', receivedType }`, and exact key list `['commandId', 'receivedType']` across all 5 invalid handler types (lines 645–669).\n  - Distinguishes invalid-command vs invalid-handler precedence on `service.register(forged, null as never)` by asserting `message: 'Command must be created with defineCommand().'`, `details` equal to `{}`, and `Object.keys(details)` equal to `[]` (lines 672–685).\n  - Verifies rejected registrations do not pollute lookup (`COMMAND_NOT_FOUND`) and allow subsequent valid registration (lines 688–692).\n  - Verifies handler-validation precedence over duplicate registration on an actively registered command (`INVALID_COMMAND` with `'Command handler must be a function.'` and `{ commandId: 'number.validate-handler', receivedType: 'null' }`, exact keys) without disturbing the active handler (`service.execute(command, 41)` still resolves to `42`, lines 695–710).\n  - Verifies post-disposal precedence (`SERVICE_DISPOSED`, lines 714–715) and cleans up `host` in `finally`.\n  - Zero existing assertions were removed, skipped, or weakened (diff is strictly `+82 / -0`).\n- **Fowler smell baseline:** No findings. Considered inline `handler === null ? 'null' : typeof handler` vs `command-definition.ts:11` (`id === null ? 'null' : typeof id`) and the three inline `try/catch` blocks in the new test; neither warrants extracting an extra abstraction under `principle-laziness-protocol`.\n\n**Findings:** None. Looks good. Ship.\n\n### Targeted Read-Only Verification Observed\n\nAll checks executed directly on the clean `feat/issue-351` worktree at head `ba428d357f2afb30b100008938a37f495d02edc3`:\n\n- `bun test packages/plugin-command/tests/` — **passed** (21 pass, 0 fail, 139 `expect()` calls across `tests/index.test.ts` and `tests/types.test.ts`).\n- `bunx tsgo --noEmit -p packages/plugin-command/tsconfig.json` — **passed** (0 errors).\n- `bunx oxlint packages/plugin-command/src/command-plugin.ts packages/plugin-command/tests/index.test.ts` — **passed** (0 warnings, 0 errors across 96 rules).\n- `bunx prettier --check packages/plugin-command/src/command-plugin.ts packages/plugin-command/tests/index.test.ts` — **passed**.\n- `git diff --check d98ec1a132973b51b1973faab1df89d13780d8f8...ba428d357f2afb30b100008938a37f495d02edc3` — **passed** (no whitespace/conflict issues).\n- *Not checked:* Full `bun run check`, cross-package consumer test suites, and browser suites (outside targeted Standards review scope).\n\n### Verdict\n\n**Verdict:** `passed`\n\n### Verified Revision Identity\n\n- `base`: `d98ec1a132973b51b1973faab1df89d13780d8f8`\n- `head`: `ba428d357f2afb30b100008938a37f495d02edc3`\n- `tree`: `483aa6a21f7fd77b87ddfe4118d8264e30fd0d36`\n- `patch`: `116a0bd8d04e283f6417cdd96bf3451d59d2f92e203828b0a6290b23614339bf`\n\n### Independent `pr-risk` Assessment\n\n```json\n{\n  \"level\": \"medium\",\n  \"rationale\": \"Modifies public framework runtime implementation in packages/plugin-command/src/command-plugin.ts, which carries a mandatory medium path floor under pr-risk. The change adds a localized O(1) runtime guard in CommandService.register() rejecting non-function handlers with existing CommandError('INVALID_COMMAND', ...) before map mutation, preserving TypeScript contracts, valid caller behavior, and error precedence (SERVICE_DISPOSED > forged token > invalid handler > duplicate registration). No destructive state, breaking contract, permissions, or workflow/build/policy changes are introduced, so high risk is not triggered.\",\n  \"evidence\": \"Reviewed full diff (packages/plugin-command/src/command-plugin.ts +10, packages/plugin-command/tests/index.test.ts +82/-0), connected plugin-command source/types and NodeBraidError implementation, and repo-wide CommandService.register() callers. Executed targeted read-only checks at head ba428d357f2afb30b100008938a37f495d02edc3: bun test packages/plugin-command/tests/ (21 pass, 0 fail, 139 assertions), bunx tsgo --noEmit -p packages/plugin-command/tsconfig.json (pass), bunx oxlint on changed files (0 warnings, 0 errors), bunx prettier --check on changed files (pass), and git diff --check (clean). Full monorepo check and browser suites were not run in this targeted review.\",\n  \"rollback\": \"Revert commit ba428d357f2afb30b100008938a37f495d02edc3 cleanly with git revert. Only two package-local files (command-plugin.ts and tests/index.test.ts) are touched, with no persisted state, schema migration, dependency changes, or irreversible side effects.\"\n}\n```",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework runtime implementation in packages/plugin-command/src/command-plugin.ts, which carries a mandatory medium path floor under pr-risk. The change adds a localized O(1) runtime guard in CommandService.register() rejecting non-function handlers with existing CommandError('INVALID_COMMAND', ...) before map mutation, preserving TypeScript contracts, valid caller behavior, and error precedence (SERVICE_DISPOSED > forged token > invalid handler > duplicate registration). No destructive state, breaking contract, permissions, or workflow/build/policy changes are introduced, so high risk is not triggered.",
+        "evidence": "Reviewed full diff (packages/plugin-command/src/command-plugin.ts +10, packages/plugin-command/tests/index.test.ts +82/-0), connected plugin-command source/types and NodeBraidError implementation, and repo-wide CommandService.register() callers. Executed targeted read-only checks at head ba428d357f2afb30b100008938a37f495d02edc3: bun test packages/plugin-command/tests/ (21 pass, 0 fail, 139 assertions), bunx tsgo --noEmit -p packages/plugin-command/tsconfig.json (pass), bunx oxlint on changed files (0 warnings, 0 errors), bunx prettier --check on changed files (pass), and git diff --check (clean). Full monorepo check and browser suites were not run in this targeted review.",
+        "rollback": "Revert commit ba428d357f2afb30b100008938a37f495d02edc3 cleanly with git revert. Only two package-local files (command-plugin.ts and tests/index.test.ts) are touched, with no persisted state, schema migration, dependency changes, or irreversible side effects."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "ba428d357f2afb30b100008938a37f495d02edc3",
+      "tree": "483aa6a21f7fd77b87ddfe4118d8264e30fd0d36",
+      "patch": "116a0bd8d04e283f6417cdd96bf3451d59d2f92e203828b0a6290b23614339bf",
+      "report": "## Spec Compliance Review (Round 2) — Issue #351\n\n### Findings\n- **(a) Missing or partial requirements:** None in the diff.\n  - **AC 1** (`typeof handler === 'function'` after `assertActive()` and `getCommandId(command)` before mutating `registrations`/`commandsById`, throwing `CommandError('INVALID_COMMAND', 'Command handler must be a function.', Object.freeze({ commandId, receivedType: handler === null ? 'null' : typeof handler }))` without altering `CommandErrorCode` or copying untrusted values): Implemented verbatim in `packages/plugin-command/src/command-plugin.ts` (lines 89–100). `packages/plugin-command/src/command-error.ts` is unchanged.\n  - **AC 2** (no state pollution in `registrations` or `commandsById`; `execute()` throws `COMMAND_NOT_FOUND`; subsequent valid `register()` succeeds): Verified in code (throws before both `Map.set` calls), regression test (lines 688–692, 710), and direct repro execution.\n  - **AC 3** (regression tests in `packages/plugin-command/tests/index.test.ts` covering `null`, `undefined`, object, primitive; bounded `details`; no state pollution; preserved precedence): Implemented at lines 639–719.\n    - Non-function inputs (`null`, `undefined`, `{ secret: 'domain-data' }`, `42`, `'not-a-function'`) each assert `CommandError` & `NodeBraidError`, `domain`, `code`, exact message, exact `details`, `Object.isFrozen(details)`, and exact keys `['commandId', 'receivedType']`.\n    - **Precedence checks genuinely discriminate every boundary:**\n      1. *Invalid-command vs. invalid-handler* (`service.register(forged, null)`, lines 671–685): asserts `message: 'Command must be created with defineCommand().'` and empty `details` (`{}` / `[]` keys), distinguishing `getCommandId()` from invalid-handler despite shared code `'INVALID_COMMAND'`.\n      2. *Invalid-handler vs. duplicate-registration* (`service.register(command, null)` while registered, lines 694–710): asserts `INVALID_COMMAND` with `'Command handler must be a function.'` and `{ commandId, receivedType: 'null' }`, plus active handler still returns `42`.\n      3. *Post-disposal vs. invalid-handler* (`service.register(command, null)` after `provider.dispose()`, lines 713–715): asserts `SERVICE_DISPOSED` rather than `INVALID_COMMAND`.\n  - **AC 4** (`Full bun run check passes`): Not executed in this read-only review per scope; remains gated by managed `agents:run verify` and CI.\n- **(b) Scope creep / unrequested behavior:** None. Only `packages/plugin-command/src/command-plugin.ts` and `packages/plugin-command/tests/index.test.ts` changed.\n- **(c) Incorrect implementations:** None. All checks throw synchronously without invoking traps/coercion on untrusted values or mutating registry maps.\n\n### Verification Observed (Read-Only, at `ba428d357f2afb30b100008938a37f495d02edc3`)\n- `bun test packages/plugin-command/tests/`: 21 pass, 0 fail (139 assertions across 2 files).\n- `bunx tsgo --noEmit -p packages/plugin-command/tsconfig.json`: exited 0.\n- Issue #351 repro against `packages/plugin-command/src/index.ts`: `register(cmd, null)` threw `CommandError` (`plugin.command` / `INVALID_COMMAND`, `\"Command handler must be a function.\"`, frozen `{\"commandId\":\"test.cmd\",\"receivedType\":\"null\"}`); `execute(cmd, undefined)` threw `COMMAND_NOT_FOUND`; subsequent valid `register(cmd, () => 42)` and `execute` returned `42`.\n\n### Verdict\n`passed`\n\n### Verified Revision Identity\n- `base`: `d98ec1a132973b51b1973faab1df89d13780d8f8`\n- `head`: `ba428d357f2afb30b100008938a37f495d02edc3`\n- `tree`: `483aa6a21f7fd77b87ddfe4118d8264e30fd0d36`\n- `patch`: `116a0bd8d04e283f6417cdd96bf3451d59d2f92e203828b0a6290b23614339bf`\n\n```json\n{\n  \"level\": \"medium\",\n  \"rationale\": \"Modifies public runtime implementation in packages/plugin-command/src/command-plugin.ts (which carries the packages/*/src/ medium path floor) to synchronously reject non-function handlers at CommandService.register() with existing CommandError('INVALID_COMMAND') before mutating registration state. Existing typed callers and CommandErrorCode remain compatible, with no breaking contract, permission, or build/policy changes.\",\n  \"evidence\": \"Verified diff at head ba428d357f2afb30b100008938a37f495d02edc3 (tree 483aa6a21f7fd77b87ddfe4118d8264e30fd0d36, patch 116a0bd8d04e283f6417cdd96bf3451d59d2f92e203828b0a6290b23614339bf) changing only packages/plugin-command/src/command-plugin.ts and packages/plugin-command/tests/index.test.ts. Targeted verification passed: bun test packages/plugin-command/tests/ (21 pass, 0 fail, 139 expect calls), bunx tsgo --noEmit -p packages/plugin-command/tsconfig.json (exit 0), and direct Issue #351 repro execution confirming INVALID_COMMAND rejection, frozen bounded details, no state pollution, and clean recovery. Full bun run check remains for managed verify/CI.\",\n  \"rollback\": \"Revert commit ba428d357f2afb30b100008938a37f495d02edc3 with git revert; the change is purely in-memory runtime validation and unit tests with no persisted state, schema, or irreversible side effects.\"\n}\n```",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public runtime implementation in packages/plugin-command/src/command-plugin.ts (which carries the packages/*/src/ medium path floor) to synchronously reject non-function handlers at CommandService.register() with existing CommandError('INVALID_COMMAND') before mutating registration state. Existing typed callers and CommandErrorCode remain compatible, with no breaking contract, permission, or build/policy changes.",
+        "evidence": "Verified diff at head ba428d357f2afb30b100008938a37f495d02edc3 (tree 483aa6a21f7fd77b87ddfe4118d8264e30fd0d36, patch 116a0bd8d04e283f6417cdd96bf3451d59d2f92e203828b0a6290b23614339bf) changing only packages/plugin-command/src/command-plugin.ts and packages/plugin-command/tests/index.test.ts. Targeted verification passed: bun test packages/plugin-command/tests/ (21 pass, 0 fail, 139 expect calls), bunx tsgo --noEmit -p packages/plugin-command/tsconfig.json (exit 0), and direct Issue #351 repro execution confirming INVALID_COMMAND rejection, frozen bounded details, no state pollution, and clean recovery. Full bun run check remains for managed verify/CI.",
+        "rollback": "Revert commit ba428d357f2afb30b100008938a37f495d02edc3 with git revert; the change is purely in-memory runtime validation and unit tests with no persisted state, schema, or irreversible side effects."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/plugin-command/src/command-plugin.ts",
+    "packages/plugin-command/tests/index.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public framework runtime implementation in packages/plugin-command/src/command-plugin.ts, which carries a mandatory medium path floor under pr-risk. The change adds a localized O(1) runtime guard in CommandService.register() rejecting non-function handlers with existing CommandError('INVALID_COMMAND', ...) before map mutation, preserving TypeScript contracts, valid caller behavior, and error precedence (SERVICE_DISPOSED > forged token > invalid handler > duplicate registration). No destructive state, breaking contract, permissions, or workflow/build/policy changes are introduced, so high risk is not triggered.",
+      "spec: medium — Modifies public runtime implementation in packages/plugin-command/src/command-plugin.ts (which carries the packages/*/src/ medium path floor) to synchronously reject non-function handlers at CommandService.register() with existing CommandError('INVALID_COMMAND') before mutating registration state. Existing typed callers and CommandErrorCode remain compatible, with no breaking contract, permission, or build/policy changes.",
+      "packages/plugin-command/src/command-plugin.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": null,
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "a91ff9e89092eca3c8e51cf0fcdb950005ccd8b5b3bddf292402833b429349a1"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "5f158b776dd1d462dbec35719aadd4c725e4657693c03fdfaf83ff8d91da93f5"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "5b2255dac925d9b4d2431933508b455e43a36d998c36a05c9bccd9a4bd74b3d2"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "7bba80dbaaf1d930155890461724acb3e00beda99b6b206dd919d7653d7cae3f"
+    }
+  ]
+}
