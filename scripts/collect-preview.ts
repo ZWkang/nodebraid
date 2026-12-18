@@ -21,6 +21,7 @@ import {
   downloadBrowserFile,
   readAgentBrowserCdpUrl,
 } from '../examples/app/browser-tests/browser-test-harness';
+import { patchDigest } from './local-agent-run';
 import { previewLimitations, selectPreviewScenes, type PreviewScene } from './preview-scenarios';
 
 interface PreviewSource {
@@ -64,7 +65,7 @@ function sourceAt(base: string): PreviewSource {
     base,
     head: git('rev-parse', 'HEAD'),
     tree: git('rev-parse', 'HEAD^{tree}'),
-    patch: digest(execFileSync('git', ['diff', '--binary', base, 'HEAD'])),
+    patch: patchDigest(base, 'HEAD'),
   };
 }
 
@@ -546,7 +547,7 @@ async function collectScene(
         await downloadBrowserFile(client, run, '[aria-label="Export document"]', documentPath, browserContextId);
         const saved = JSON.parse(readFileSync(documentPath, 'utf8'));
         assert.equal(saved.type, 'nodebraid/document');
-        assert.equal(saved.version, 1);
+        assert.equal(saved.version, 2);
         assert.equal(saved.nodes.length, 4);
         assert.equal(saved.edges.length, 1);
         assert.equal('revision' in saved, false);

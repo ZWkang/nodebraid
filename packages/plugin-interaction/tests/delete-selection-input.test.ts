@@ -201,11 +201,23 @@ test('physical Delete accepts modifiers and repeat while empty Selection and Bac
 
   expect(kernel.read().snapshot).toMatchObject({ revision: 2, nodes: [] });
   expect(session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
-  expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+  expect(history.getSnapshot()).toEqual({
+    canUndo: true,
+    canRedo: false,
+    undoCount: 2,
+    redoCount: 0,
+    isDirty: true,
+  });
   renderer.emit(keyInput('Delete', 'Delete', true));
   await nextTask();
   expect(kernel.read().snapshot.revision).toBe(2);
-  expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+  expect(history.getSnapshot()).toEqual({
+    canUndo: true,
+    canRedo: false,
+    undoCount: 2,
+    redoCount: 0,
+    isDirty: true,
+  });
   await host.dispose();
 });
 
@@ -346,6 +358,21 @@ class InputRenderer implements CanvasRenderer {
   updateSession(_snapshot: SessionSnapshot): void {}
   updateInteraction(projection: InteractionProjection | null): void {
     this.interactions.push(projection);
+  }
+  getProjectionSnapshot() {
+    return {
+      viewport: { x: 0, y: 0, zoom: 1 },
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+  resolveOverlayGeometry() {
+    return null;
   }
   subscribeInput(listener: RendererInputListener): () => void {
     this.#listeners.add(listener);

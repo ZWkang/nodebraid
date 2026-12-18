@@ -15,6 +15,9 @@ export function hasPortDefinitions(snapshot: PortSnapshot, nodeId: NodeId): bool
 }
 
 export function isConnectionTargetDefined(snapshot: PortSnapshot, target: ConnectionTargetReference): boolean {
-  if (target.portId === undefined) return !hasPortDefinitions(snapshot, target.nodeId);
-  return getPortDefinition(snapshot, target.nodeId, target.portId)?.role === target.role;
+  const { nodeId, portId, role } = target;
+  if (role !== 'source' && role !== 'target') return false;
+  if (portId === undefined) return !hasPortDefinitions(snapshot, nodeId);
+  const definition = getPortDefinition(snapshot, nodeId, portId);
+  return definition !== undefined && definition.role === role;
 }

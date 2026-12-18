@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSessionSnapshot } from '@nodebraid/adapter-react';
-import { describeError, updateNodeDataCommand, type CanvasNode } from '@nodebraid/core';
+import { useKernelView, useOverlayGeometry } from '@nodebraid/adapter-react';
+import { describeError, updateNodeDataCommand } from '@nodebraid/core';
 import type { ExampleRuntime } from '../example-runtime/create-example-runtime';
 import { acceptExampleData } from '../example-runtime/example-data-codec';
-
-interface TitleDraft {
-  readonly expectedNode: CanvasNode;
-  readonly original: string;
-  readonly label: string;
-}
+import {
+  createTitleDraft,
+  isTitleDraftDirty,
+  readInlineTitleHitNode,
+  reconcileTitleDraft,
+  type TitleDraft,
+} from '../example-runtime/node-draft';
 
 export function InlineNodeTitle({
   runtime,
@@ -22,32 +23,58 @@ export function InlineNodeTitle({
   const [draft, setDraft] = useState<TitleDraft>();
   const [failure, setFailure] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
-  const { viewport } = useSessionSnapshot(runtime.session);
+  const mounted = useRef(true);
+  const view = useKernelView(runtime.kernel);
+  const currentNode = draft ? view.query.getNode(draft.expectedNode.id) : undefined;
+  const activeDraft = reconcileTitleDraft(draft, currentNode);
+  const geometry = useOverlayGeometry(
+    runtime.renderer,
+    activeDraft ? { type: 'node', nodeId: activeDraft.expectedNode.id } : null,
+  );
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeDraft === draft) return;
+    setDraft(activeDraft);
+    setFailure(undefined);
+  }, [activeDraft, draft]);
 
   useEffect(() => {
     function open(event: MouseEvent) {
-      if (draft && draft.label !== draft.original) {
+      if (activeDraft && isTitleDraftDirty(activeDraft)) {
         input.current?.focus();
         return;
       }
       const bounds = target.getBoundingClientRect();
-      const hit = runtime.renderer.hitTest({ x: event.clientX - bounds.left, y: event.clientY - bounds.top });
-      if (hit?.type !== 'node') return;
-      const node = runtime.kernel.read().query.getNode(hit.nodeId);
+      const node = readInlineTitleHitNode(runtime, { x: event.clientX - bounds.left, y: event.clientY - bounds.top });
       if (!node) return;
       setFailure(undefined);
-      const original = acceptExampleData(node.data)?.label ?? node.type;
-      setDraft({ expectedNode: node, original, label: original });
+      setDraft((current) => createTitleDraft(node, (current?.openCount ?? 0) + 1));
     }
     target.addEventListener('dblclick', open);
     return () => target.removeEventListener('dblclick', open);
-  }, [draft, runtime, target]);
+  }, [activeDraft, runtime, target]);
+
+  const openCount = activeDraft?.openCount;
+  useEffect(() => {
+    if (openCount === undefined) return;
+    input.current?.focus();
+    input.current?.select();
+  }, [openCount]);
 
   useEffect(() => {
-    if (draft) input.current?.select();
-  }, [draft?.expectedNode]);
-  if (!draft) return null;
-  const { position, size } = draft.expectedNode;
+    if (!draft || geometry) return;
+    setDraft(undefined);
+    setFailure(undefined);
+  }, [draft, geometry]);
+
+  if (!activeDraft || !geometry) return null;
   const finish = () => {
     setDraft(undefined);
     setFailure(undefined);
@@ -61,8 +88,10 @@ export function InlineNodeTitle({
           ? expectedNode.data
           : { label: edit.label, tags: acceptExampleData(expectedNode.data)?.tags ?? [] };
       await runtime.commands.execute(updateNodeDataCommand, { expectedNode, data });
+      if (!mounted.current) return;
       finish();
     } catch (error) {
+      if (!mounted.current) return;
       const description = describeError(error);
       setFailure('message' in description ? description.message : JSON.stringify(description));
     }
@@ -71,21 +100,21 @@ export function InlineNodeTitle({
     <div
       className="inline-node-title"
       style={{
-        left: viewport.x + (position.x + (size?.width ?? 0) / 2) * viewport.zoom,
-        top: viewport.y + (position.y + (size?.height ?? 0) / 2) * viewport.zoom,
+        left: geometry.screenPoint.x,
+        top: geometry.screenPoint.y,
       }}
     >
       <input
         ref={input}
         aria-label={lang === 'zh' ? '编辑节点标题' : 'Edit node title'}
-        value={draft.label}
-        onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+        value={activeDraft.label}
+        onChange={(event) => setDraft({ ...activeDraft, label: event.target.value })}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter') {
             event.preventDefault();
-            void submit(draft);
+            void submit(activeDraft);
           }
           if (event.key === 'Escape') {
             event.preventDefault();

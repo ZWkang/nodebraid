@@ -130,6 +130,20 @@ try {
     subscriptionsAfterUnmount: { kernel: 0, session: 0, history: 0 },
   });
 
+  assert.deepEqual(await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterRendererProjection()'), {
+    initialProjection: '1|false|translate(10px, 20px) scale(1)',
+    initialOverlay: '40,60|true',
+    activeListenersInStrictMode: 2,
+    resubscribedOnInlineTarget: false,
+    rerenderedOnNoop: false,
+    afterDragOverlay: '120,140|true',
+    afterPanProjection: '1|true|translate(-30px, 45px) scale(2)',
+    listenersWhenTargetNull: 1,
+    portOverlay: '140,90|true',
+    edgeLabelOverlay: '150,120|true',
+    listenersAfterUnmount: 0,
+  });
+
   assert.deepEqual(await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterReporterRace()'), {
     committed: 1,
     abandoned: 0,
@@ -139,6 +153,28 @@ try {
     await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterMultipleTarget()'),
     'Runtime Mount ref cannot be attached to more than one React Target at a time.',
   );
+
+  assert.deepEqual(await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterSelectors()'), {
+    selectionRendersDeltaDuringPan: 0,
+    gridRendersDeltaDuringUnchangedTicks: 0,
+    selectionRendersDeltaAfterSelect: 2,
+    zoomUpdated: true,
+    gridSubscriptionsAfterSwap: { primary: 0, alt: 1 },
+    finalText: 'n1|61|true:64',
+    subscriptionsAfterUnmount: { session: 0, primaryGrid: 0, altGrid: 0 },
+  });
+
+  assert.deepEqual(await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterHydration()'), {
+    serverHasPending: true,
+    serverHasInitialValues: true,
+    createCallsDuringServerRender: 0,
+    createCallsAfterHydration: 1,
+    disposeCallsAfterUnmount: 1,
+    recoverableErrors: [],
+    hydratedValuesBeforeUpdate: '0|1|false|select',
+    hydratedValuesAfterUpdate: '4|2|true|lasso',
+    subscriptionsAfterUnmount: { kernel: 0, session: 0, history: 0, mode: 0 },
+  });
 } finally {
   await runAgentBrowser(['close']);
   await server.stop(true);

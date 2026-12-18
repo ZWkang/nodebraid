@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import {
   DiagnosticsError,
+  DiagnosticValueError,
   NodeBraidError,
   diagnosticEvents,
   describeDiagnosticEvent,
@@ -356,4 +357,251 @@ test('describeDiagnosticEvent replaces the raw error with its JSON-ready descrip
   });
   expect(description.error).not.toBe(rawError);
   expect(JSON.parse(JSON.stringify(description))).toEqual(description);
+});
+
+test('normalizeDiagnosticAttributes and NodeBraidError enforce plain-record roots and single-pass option reads', () => {
+  const nullPrototypeRoot = Object.assign(Object.create(null) as Record<string, number>, { ok: 1 });
+  const normalizedNullPrototype = normalizeDiagnosticAttributes(nullPrototypeRoot);
+  expect(normalizedNullPrototype).toEqual({ ok: 1 });
+  expect(Object.isFrozen(normalizedNullPrototype)).toBe(true);
+
+  const nonRecords: readonly [unknown, Readonly<Record<string, string>>][] = [
+    [['arr'], { issue: 'NON_PLAIN_OBJECT', receivedClass: 'Array' }],
+    ['str', { issue: 'NON_PLAIN_OBJECT', receivedType: 'string' }],
+    [42, { issue: 'NON_PLAIN_OBJECT', receivedType: 'number' }],
+    [true, { issue: 'NON_PLAIN_OBJECT', receivedType: 'boolean' }],
+    [null, { issue: 'NON_PLAIN_OBJECT', receivedType: 'null' }],
+    [undefined, { issue: 'NON_PLAIN_OBJECT', receivedType: 'undefined' }],
+    [() => undefined, { issue: 'NON_PLAIN_OBJECT', receivedType: 'function' }],
+    [new Date(), { issue: 'NON_PLAIN_OBJECT', receivedClass: 'Date' }],
+  ];
+  for (const [invalid, expectedTail] of nonRecords) {
+    try {
+      normalizeDiagnosticAttributes(invalid as never);
+      throw new Error('Expected normalizeDiagnosticAttributes to reject non-record root.');
+    } catch (error) {
+      expect(error).toBeInstanceOf(DiagnosticValueError);
+      expect((error as DiagnosticValueError).details).toEqual({ path: 'attributes', ...expectedTail });
+    }
+  }
+
+  class DetailsError extends NodeBraidError<'example', 'DETAILS'> {
+    constructor(options: unknown) {
+      super('example', 'DETAILS', 'Details check.', options as never);
+    }
+  }
+
+  const invalidDetailsCases: readonly [unknown, Readonly<Record<string, string>>][] = [
+    [['arr'], { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedClass: 'Array' }],
+    ['str', { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'string' }],
+    [42, { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'number' }],
+    [true, { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'boolean' }],
+    [null, { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'null' }],
+    [false, { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'boolean' }],
+    [0, { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'number' }],
+    ['', { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'string' }],
+    [Number.NaN, { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'number' }],
+    [() => undefined, { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedType: 'function' }],
+    [new Date(), { path: 'details', issue: 'NON_PLAIN_OBJECT', receivedClass: 'Date' }],
+  ];
+  for (const [invalid, expectedDetails] of invalidDetailsCases) {
+    for (const createError of [
+      () => new DetailsError({ details: invalid }),
+      () => new DiagnosticsError('INVALID_EVENT', 'Invalid.', invalid as never),
+    ]) {
+      try {
+        createError();
+        throw new Error('Expected NodeBraidError to reject invalid details.');
+      } catch (error) {
+        expect(error).toBeInstanceOf(DiagnosticValueError);
+        expect((error as DiagnosticValueError).details).toEqual(expectedDetails);
+      }
+    }
+  }
+
+  expect(new DetailsError({ details: undefined }).details).toEqual({});
+  expect(new DiagnosticsError('INVALID_EVENT', 'Invalid.', undefined).details).toEqual({});
+
+  let causeReads = 0;
+  let detailsReads = 0;
+  const firstCause = new Error('first cause');
+  const error = new DetailsError({
+    get cause() {
+      causeReads += 1;
+      return causeReads === 1 ? firstCause : new Error('second cause');
+    },
+    get details() {
+      detailsReads += 1;
+      return detailsReads === 1 ? { ok: 1 } : { ok: 2 };
+    },
+  });
+  expect(causeReads).toBe(1);
+  expect(detailsReads).toBe(1);
+  expect(error.cause).toBe(firstCause);
+  expect(error.details).toEqual({ ok: 1 });
+});
+
+test('non-plain object rejection never invokes prototype constructor getters and handles non-string names safely', () => {
+  class Token {}
+  let constructorGetterCalls = 0;
+  let nameGetterCalls = 0;
+  const throwingConstructor = Object.create({
+    get constructor(): never {
+      constructorGetterCalls += 1;
+      throw new Error('constructor getter must not run');
+    },
+  });
+  const throwingName = Object.create({
+    constructor: Object.defineProperty(() => undefined, 'name', {
+      get(): never {
+        nameGetterCalls += 1;
+        throw new Error('constructor.name getter must not run');
+      },
+    }),
+  });
+  const symbolName = Object.create({ constructor: { name: Symbol('sym') } });
+  const numericName = Object.create({ constructor: { name: 123 } });
+  const emptyName = Object.create({ constructor: { name: '' } });
+  const cyclicPrototype: object = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        return cyclicPrototype;
+      },
+    },
+  );
+  const cyclicPrototypeObject = Object.create(cyclicPrototype);
+  const inheritedToken = Object.create(new Token());
+  const functionPrototypeObject = Object.create(Function.prototype);
+
+  for (const candidate of [
+    throwingConstructor,
+    throwingName,
+    symbolName,
+    numericName,
+    emptyName,
+    cyclicPrototypeObject,
+  ]) {
+    try {
+      normalizeDiagnosticAttributes({ value: candidate } as never);
+      throw new Error('Expected non-plain object rejection.');
+    } catch (error) {
+      expect(error).toBeInstanceOf(DiagnosticValueError);
+      expect((error as DiagnosticValueError).details).toEqual({
+        path: 'attributes.value',
+        issue: 'NON_PLAIN_OBJECT',
+        receivedClass: 'object',
+      });
+    }
+  }
+  expect(constructorGetterCalls).toBe(0);
+  expect(nameGetterCalls).toBe(0);
+
+  for (const [candidate, expectedClass] of [
+    [inheritedToken, 'Token'],
+    [functionPrototypeObject, 'Function'],
+  ] as const) {
+    try {
+      normalizeDiagnosticAttributes({ value: candidate } as never);
+      throw new Error(`Expected ${expectedClass} instance rejection.`);
+    } catch (error) {
+      expect(error).toBeInstanceOf(DiagnosticValueError);
+      expect((error as DiagnosticValueError).details).toEqual({
+        path: 'attributes.value',
+        issue: 'NON_PLAIN_OBJECT',
+        receivedClass: expectedClass,
+      });
+    }
+  }
+});
+
+test('Diagnostic array normalization reads length once with native ToLength semantics and preserves sparse holes', () => {
+  const sparseTarget: number[] = [];
+  sparseTarget[1] = 20;
+  let stringLengthReads = 0;
+  const sparseStringLength = new Proxy(sparseTarget, {
+    get(target, key, receiver) {
+      if (key === 'length') {
+        stringLengthReads += 1;
+        return '2';
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const normalizedSparse = normalizeDiagnosticAttributes({ values: sparseStringLength as never });
+  expect(stringLengthReads).toBe(1);
+  expect((normalizedSparse.values as readonly unknown[]).length).toBe(2);
+  expect(Object.hasOwn(normalizedSparse.values as object, 0)).toBe(false);
+  expect((normalizedSparse.values as readonly unknown[])[1]).toBe(20);
+
+  let valueOfCalls = 0;
+  let fractionalLengthReads = 0;
+  const fractionalLengthArray = new Proxy([10, 20], {
+    get(target, key, receiver) {
+      if (key === 'length') {
+        fractionalLengthReads += 1;
+        return {
+          valueOf() {
+            valueOfCalls += 1;
+            return valueOfCalls === 1 ? 1.5 : 2;
+          },
+        };
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  expect(normalizeDiagnosticAttributes({ values: fractionalLengthArray as readonly number[] })).toEqual({
+    values: [10],
+  });
+  expect(fractionalLengthReads).toBe(1);
+  expect(valueOfCalls).toBe(1);
+
+  const createLengthTrackingProxy = (lengthValue: unknown) => {
+    let lengthReads = 0;
+    let indexReads = 0;
+    const proxy = new Proxy([10], {
+      get(target, key, receiver) {
+        if (key === 'length') {
+          lengthReads += 1;
+          return lengthValue;
+        }
+        if (key === '0') indexReads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+      getOwnPropertyDescriptor(target, key) {
+        if (key === '0') indexReads += 1;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+    });
+    return {
+      proxy,
+      get lengthReads() {
+        return lengthReads;
+      },
+      get indexReads() {
+        return indexReads;
+      },
+    };
+  };
+
+  const positiveControl = createLengthTrackingProxy(1);
+  expect(normalizeDiagnosticAttributes({ values: positiveControl.proxy as readonly number[] })).toEqual({
+    values: [10],
+  });
+  expect(positiveControl.lengthReads).toBe(1);
+  expect(positiveControl.indexReads).toBe(1);
+
+  for (const emptyLength of [0, -1, 0.5, Number.NaN, undefined, '0']) {
+    const tracked = createLengthTrackingProxy(emptyLength);
+    expect(normalizeDiagnosticAttributes({ values: tracked.proxy as readonly number[] })).toEqual({ values: [] });
+    expect(tracked.lengthReads).toBe(1);
+    expect(tracked.indexReads).toBe(0);
+  }
+
+  for (const invalidLength of [1n, Symbol('length')]) {
+    const tracked = createLengthTrackingProxy(invalidLength);
+    expect(() => normalizeDiagnosticAttributes({ values: tracked.proxy as never })).toThrow(TypeError);
+    expect(tracked.lengthReads).toBe(1);
+    expect(tracked.indexReads).toBe(0);
+  }
 });

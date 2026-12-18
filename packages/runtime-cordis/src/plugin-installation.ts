@@ -144,6 +144,12 @@ export class CordisPluginInstallation implements PluginInstallation {
         }
         return async () => {};
       }
+      try {
+        await activation.dispose('setup-failed');
+      } catch {
+        // Preserve the setup error here; Installation.dispose() exposes the
+        // cached cleanup AggregateError without asking Cordis to retain it.
+      }
       this.#fail(error, 'setup');
       throw error;
     }

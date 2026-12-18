@@ -42,7 +42,7 @@
   "scripts": {
     "dev": "tsgo -p tsconfig.build.json --watch",
     "build": "bun run ../../scripts/build-workspaces.ts @nodebraid/spatial-index",
-    "build:self": "tsgo -p tsconfig.build.json && bun run test:artifacts",
+    "build:self": "tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts",
     "prepack": "bun run build",
     "test": "bun run build && bun run test:self",
     "test:self": "bun test ./tests",

@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
 
-import { DiagnosticsError, diagnosticEvents, type DiagnosticEvent, type DiagnosticFault } from '@nodebraid/diagnostics';
+import {
+  DiagnosticsError,
+  DiagnosticValueError,
+  diagnosticEvents,
+  type DiagnosticEvent,
+  type DiagnosticFault,
+} from '@nodebraid/diagnostics';
 import type { InteractionProjection, TransientPathOverlayProjection } from '@nodebraid/interaction-api';
 import { nodeId, type CanvasNode, type NodeId, type Point } from '@nodebraid/kernel';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
@@ -54,12 +60,20 @@ class ToolTestRenderer implements CanvasRenderer {
   inputSubscriptionCount = 0;
   currentProjection: InteractionProjection | null = null;
   hitOverride?: (point: ScreenPoint) => HitResult | null;
+  onUpdateInteraction?: (projection: InteractionProjection | null) => void;
   private listener?: RendererInputListener;
   private decideDisposition?: RendererInputDispositionListener;
   private session: SessionSnapshot = {
     selection: { nodeIds: [], edgeIds: [] },
     viewport: { x: 0, y: 0, zoom: 1 },
   };
+  private readonly projectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+    documentRevision: 0,
+    interactive: false,
+  });
   private nodes: readonly CanvasNode[] = [];
 
   updateDocument(update: Parameters<CanvasRenderer['updateDocument']>[0]): void {
@@ -76,6 +90,19 @@ class ToolTestRenderer implements CanvasRenderer {
   updateInteraction(projection: InteractionProjection | null): void {
     this.currentProjection = projection;
     this.interactions.push(projection);
+    this.onUpdateInteraction?.(projection);
+  }
+
+  getProjectionSnapshot() {
+    return this.projectionSnapshot;
+  }
+
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+
+  resolveOverlayGeometry() {
+    return null;
   }
 
   subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {
@@ -1333,6 +1360,586 @@ test('throwing or malformed tool onInput return isolates faults and releases cap
     expect(f.renderer.capturedPointers.has(44)).toBe(false);
 
     reg.dispose();
+  } finally {
+    await f.host.dispose();
+  }
+});
+
+test('toolDiagnostics rejects non-plain-record and failing Proxy attributes in a single pass without bypassing toolId', async () => {
+  const f = await createFixture();
+  try {
+    let toolCtx!: InteractionToolContext;
+    const reg = f.tools.register({
+      id: 'diag-boundary',
+      onActivate(ctx) {
+        toolCtx = ctx;
+      },
+    });
+    f.tools.setActiveTool('diag-boundary');
+
+    // Null-prototype plain records remain accepted and tagged with active toolId.
+    const nullProtoAttrs = Object.assign(Object.create(null), { phase: 'null-proto', toolId: 'spoofed' });
+    toolCtx.diagnostics.emit({ name: 'test.tool.null-proto', level: 'info', attributes: nullProtoAttrs });
+    expect(f.events.at(-1)?.attributes).toEqual({ phase: 'null-proto', toolId: 'diag-boundary' });
+
+    const nonRecordValues: readonly unknown[] = [['arr'], 'str', 42, true, Symbol('sym'), () => {}, new Date()];
+    for (const invalidAttributes of nonRecordValues) {
+      const eventsBefore = f.events.length;
+      try {
+        toolCtx.diagnostics.emit({
+          name: 'test.tool.non-record',
+          level: 'info',
+          attributes: invalidAttributes as never,
+        });
+        throw new Error('Expected non-record attributes to throw DiagnosticsError.');
+      } catch (error) {
+        expect(error).toBeInstanceOf(DiagnosticsError);
+        expect((error as DiagnosticsError).code).toBe('INVALID_DIAGNOSTIC_VALUE');
+        expect((error as DiagnosticsError).message).toBe('Diagnostic Event attributes must be JSON-safe.');
+        if (invalidAttributes instanceof Date) {
+          expect((error as DiagnosticsError).cause).toBeInstanceOf(DiagnosticValueError);
+        }
+      }
+      expect(f.events).toHaveLength(eventsBefore);
+
+      const originalError = new Error('original non-record fault');
+      toolCtx.diagnostics.reportFault(originalError, {
+        name: 'test.tool.non-record-fault',
+        attributes: invalidAttributes as never,
+      });
+      const fault = f.faults.at(-1)!;
+      expect(fault.event.name).toBe(diagnosticEvents.faultReportingFault);
+      expect(fault.event.attributes).toEqual({
+        attemptedEventName: 'test.tool.non-record-fault',
+        contractCode: 'INVALID_DIAGNOSTIC_VALUE',
+      });
+      expect(fault.error).toBeInstanceOf(AggregateError);
+      expect((fault.error as AggregateError).errors[0]).toBe(originalError);
+      expect((fault.error as AggregateError).errors[1]).toBeInstanceOf(DiagnosticsError);
+    }
+
+    // Callable function inputs must still be mediated through tagToolAttributes for emit and reportFault.
+    const eventsBeforeFn = f.events.length;
+    expect(() =>
+      toolCtx.diagnostics.emit(
+        Object.assign(function probeEmitFn() {}, { level: 'info', attributes: ['arr'] }) as never,
+      ),
+    ).toThrow(expect.objectContaining({ code: 'INVALID_DIAGNOSTIC_VALUE' }));
+    expect(f.events).toHaveLength(eventsBeforeFn);
+
+    toolCtx.diagnostics.emit(
+      Object.assign(function probeEmitValidFn() {}, {
+        level: 'info',
+        attributes: { phase: 'callable', toolId: 'spoofed' },
+      }) as never,
+    );
+    expect(f.events.at(-1)?.name).toBe('probeEmitValidFn');
+    expect(f.events.at(-1)?.attributes).toEqual({ phase: 'callable', toolId: 'diag-boundary' });
+
+    const fnFaultOriginal = new Error('callable fault');
+    toolCtx.diagnostics.reportFault(
+      fnFaultOriginal,
+      Object.assign(function probeFaultBadFn() {}, { attributes: ['arr'] }) as never,
+    );
+    expect(f.faults.at(-1)?.event.name).toBe(diagnosticEvents.faultReportingFault);
+    expect(f.faults.at(-1)?.event.attributes).toEqual({
+      attemptedEventName: 'probeFaultBadFn',
+      contractCode: 'INVALID_DIAGNOSTIC_VALUE',
+    });
+
+    toolCtx.diagnostics.reportFault(
+      fnFaultOriginal,
+      Object.assign(function probeFaultValidFn() {}, { attributes: { toolId: 'spoofed' } }) as never,
+    );
+    expect(f.faults.at(-1)?.event.name).toBe('probeFaultValidFn');
+    expect(f.faults.at(-1)?.event.attributes).toEqual({ toolId: 'diag-boundary' });
+
+    // Single-pass getPrototypeOf: a Proxy returning Object.prototype once must not be re-inspected.
+    let protoReads = 0;
+    const oneShotProto = new Proxy(
+      { phase: 'proto-once', toolId: 'spoofed' },
+      {
+        getPrototypeOf() {
+          protoReads += 1;
+          return protoReads === 1 ? Object.prototype : Date.prototype;
+        },
+      },
+    );
+    toolCtx.diagnostics.emit({
+      name: 'test.tool.proto-once',
+      level: 'info',
+      attributes: oneShotProto as never,
+    });
+    expect(protoReads).toBe(1);
+    expect(f.events.at(-1)?.attributes).toEqual({ phase: 'proto-once', toolId: 'diag-boundary' });
+
+    // Mutating Proxy that presents a Symbol key on call 1 and valid keys + spoofed toolId on call 2+ must fail on pass 1.
+    const createOneShotInvalidProxy = () => {
+      let ownKeysCalls = 0;
+      const secret = Symbol('bad');
+      const proxy = new Proxy(
+        { phase: 'now-valid', toolId: 'spoofed' },
+        {
+          ownKeys(target) {
+            ownKeysCalls += 1;
+            return ownKeysCalls === 1 ? [secret, 'phase', 'toolId'] : Reflect.ownKeys(target);
+          },
+          getOwnPropertyDescriptor(target, prop) {
+            if (prop === secret) {
+              return { enumerable: false, configurable: true, value: 'secret' };
+            }
+            return Reflect.getOwnPropertyDescriptor(target, prop);
+          },
+        },
+      );
+      return { proxy, getOwnKeysCalls: () => ownKeysCalls };
+    };
+
+    const emitProxy = createOneShotInvalidProxy();
+    const eventsBeforeProxy = f.events.length;
+    try {
+      toolCtx.diagnostics.emit({
+        name: 'test.tool.sneaky-emit',
+        level: 'info',
+        attributes: emitProxy.proxy as never,
+      });
+      throw new Error('Expected mutating Proxy attributes to fail on pass 1.');
+    } catch (error) {
+      expect(error).toBeInstanceOf(DiagnosticsError);
+      expect((error as DiagnosticsError).code).toBe('INVALID_DIAGNOSTIC_VALUE');
+    }
+    expect(emitProxy.getOwnKeysCalls()).toBe(1);
+    expect(f.events).toHaveLength(eventsBeforeProxy);
+
+    const faultProxy = createOneShotInvalidProxy();
+    const originalProxyError = new Error('original proxy fault');
+    toolCtx.diagnostics.reportFault(originalProxyError, {
+      name: 'test.tool.sneaky-fault',
+      attributes: faultProxy.proxy as never,
+    });
+    expect(faultProxy.getOwnKeysCalls()).toBe(1);
+    const proxyFault = f.faults.at(-1)!;
+    expect(proxyFault.event.name).toBe(diagnosticEvents.faultReportingFault);
+    expect(proxyFault.event.attributes).toEqual({
+      attemptedEventName: 'test.tool.sneaky-fault',
+      contractCode: 'INVALID_DIAGNOSTIC_VALUE',
+    });
+    expect(proxyFault.error).toBeInstanceOf(AggregateError);
+    expect((proxyFault.error as AggregateError).errors[0]).toBe(originalProxyError);
+    expect((proxyFault.error as AggregateError).errors[1]).toBeInstanceOf(DiagnosticsError);
+
+    reg.dispose();
+  } finally {
+    await f.host.dispose();
+  }
+});
+
+test('setProjection enforces single-pass ToLength own-index capture and isolates Array values in record slots', async () => {
+  const f = await createFixture();
+  try {
+    let toolCtx!: InteractionToolContext;
+    const reg = f.tools.register({
+      id: 'proj-boundary',
+      onActivate(ctx) {
+        toolCtx = ctx;
+      },
+    });
+    f.tools.setActiveTool('proj-boundary');
+
+    // 1. Single-pass ToLength on transient-overlay paths, points, and node-drag nodes.
+    let pathValOfCalls = 0;
+    const mutatingPaths = new Proxy(
+      [
+        { kind: 'first', points: [{ x: 1, y: 2 }] },
+        { kind: 'second', points: [{ x: 3, y: 4 }] },
+      ],
+      {
+        get(target, key, receiver) {
+          if (key === 'length') {
+            return {
+              valueOf() {
+                pathValOfCalls += 1;
+                return pathValOfCalls === 1 ? 1.5 : 2;
+              },
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    toolCtx.setProjection({ type: 'transient-overlay', paths: mutatingPaths as never });
+    expect(pathValOfCalls).toBe(1);
+    expect(f.renderer.currentProjection).toEqual({
+      type: 'transient-overlay',
+      paths: [{ kind: 'first', points: [{ x: 1, y: 2 }] }],
+    });
+
+    let pointValOfCalls = 0;
+    const mutatingPoints = new Proxy(
+      [
+        { x: 10, y: 20 },
+        { x: 30, y: 40 },
+      ],
+      {
+        get(target, key, receiver) {
+          if (key === 'length') {
+            return {
+              valueOf() {
+                pointValOfCalls += 1;
+                return pointValOfCalls === 1 ? 1.5 : 2;
+              },
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    toolCtx.setProjection({
+      type: 'transient-overlay',
+      paths: [{ kind: 'lasso', points: mutatingPoints as never }],
+    });
+    expect(pointValOfCalls).toBe(1);
+    expect(f.renderer.currentProjection).toEqual({
+      type: 'transient-overlay',
+      paths: [{ kind: 'lasso', points: [{ x: 10, y: 20 }] }],
+    });
+
+    let nodeValOfCalls = 0;
+    const mutatingNodes = new Proxy(
+      [
+        { nodeId: nodeA, basePosition: { x: 0, y: 0 }, position: { x: 5, y: 5 } },
+        { nodeId: nodeB, basePosition: { x: 10, y: 10 }, position: { x: 15, y: 15 } },
+      ],
+      {
+        get(target, key, receiver) {
+          if (key === 'length') {
+            return {
+              valueOf() {
+                nodeValOfCalls += 1;
+                return nodeValOfCalls === 1 ? 1.5 : 2;
+              },
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    toolCtx.setProjection({ type: 'node-drag', nodes: mutatingNodes as never });
+    expect(nodeValOfCalls).toBe(1);
+    expect(f.renderer.currentProjection).toEqual({
+      type: 'node-drag',
+      nodes: [{ nodeId: nodeA, basePosition: { x: 0, y: 0 }, position: { x: 5, y: 5 } }],
+    });
+
+    // Empty/non-positive lengths do not read index 0.
+    for (const emptyLength of [0, -1, 0.5, Number.NaN, undefined, '0']) {
+      let lengthReads = 0;
+      let indexReads = 0;
+      const emptyProxy = new Proxy([{ x: 1, y: 2 }], {
+        get(target, key, receiver) {
+          if (key === 'length') {
+            lengthReads += 1;
+            return emptyLength;
+          }
+          if (key === '0') indexReads += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      toolCtx.setProjection({
+        type: 'transient-overlay',
+        paths: [{ kind: 'empty', points: emptyProxy as never }],
+      });
+      expect(lengthReads).toBe(1);
+      expect(indexReads).toBe(0);
+      expect(f.renderer.currentProjection).toEqual({
+        type: 'transient-overlay',
+        paths: [{ kind: 'empty', points: [] }],
+      });
+    }
+
+    // Non-coercible BigInt and Symbol lengths fail with TypeError without reading index 0.
+    for (const invalidLength of [1n, Symbol('length')]) {
+      let indexReads = 0;
+      const badProxy = new Proxy([{ x: 1, y: 2 }], {
+        get(target, key, receiver) {
+          if (key === 'length') return invalidLength;
+          if (key === '0') indexReads += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      expect(() =>
+        toolCtx.setProjection({
+          type: 'transient-overlay',
+          paths: [{ kind: 'bad', points: badProxy as never }],
+        }),
+      ).toThrow(TypeError);
+      expect(indexReads).toBe(0);
+    }
+
+    // Sparse arrays must not inherit prototype elements through holes.
+    const sparsePoints: Point[] = [];
+    sparsePoints.length = 1;
+    Object.setPrototypeOf(
+      sparsePoints,
+      Object.create(Array.prototype, { 0: { value: { x: 99, y: 99 }, enumerable: true } }),
+    );
+    toolCtx.setProjection({
+      type: 'transient-overlay',
+      paths: [{ kind: 'sparse', points: sparsePoints }],
+    });
+    expect(f.renderer.currentProjection).toEqual({
+      type: 'transient-overlay',
+      paths: [{ kind: 'sparse', points: [undefined as never] }],
+    });
+
+    // Non-array mutable objects in collection slots are replaced with empty frozen records.
+    const fakePaths = { 0: { kind: 'fake', points: [] } };
+    toolCtx.setProjection({ type: 'transient-overlay', paths: fakePaths as never });
+    fakePaths[0].kind = 'mutated';
+    expect(f.renderer.currentProjection).toEqual({ type: 'transient-overlay', paths: {} as never });
+    expect(Object.isFrozen((f.renderer.currentProjection as { paths: object }).paths)).toBe(true);
+
+    // Array elements inside paths and nodes collections are also isolated.
+    const arrayPathEntry = Object.assign([], { kind: 'lasso', points: [{ x: 1, y: 2 }] });
+    toolCtx.setProjection({ type: 'transient-overlay', paths: [arrayPathEntry as never] });
+    arrayPathEntry.kind = 'mutated';
+    expect(f.renderer.currentProjection).toEqual({ type: 'transient-overlay', paths: [[] as never] });
+
+    const arrayNodeEntry = Object.assign([], {
+      nodeId: nodeA,
+      basePosition: { x: 0, y: 0 },
+      position: { x: 5, y: 5 },
+    });
+    toolCtx.setProjection({ type: 'node-drag', nodes: [arrayNodeEntry as never] });
+    arrayNodeEntry.position.x = 999;
+    expect(f.renderer.currentProjection).toEqual({ type: 'node-drag', nodes: [[] as never] });
+
+    // 2. Caller-owned Arrays in top-level or nested record slots are replaced with empty frozen arrays, never leaked.
+    const topArray = Object.assign([], {
+      type: 'box-selection',
+      rect: { x: 10, y: 20, width: 30, height: 40 },
+    });
+    toolCtx.setProjection(topArray as never);
+    topArray.rect.x = 9999;
+    expect(f.renderer.currentProjection).toEqual([] as never);
+    expect(Object.isFrozen(f.renderer.currentProjection)).toBe(true);
+    expect(Reflect.get(f.renderer.currentProjection as object, 'type')).toBeUndefined();
+
+    const arrayRect = Object.assign([], { x: 10, y: 20, width: 30, height: 40 });
+    toolCtx.setProjection({ type: 'box-selection', rect: arrayRect as never });
+    arrayRect.x = 8888;
+    expect(f.renderer.currentProjection).toEqual({ type: 'box-selection', rect: [] as never });
+    expect(Reflect.get((f.renderer.currentProjection as { rect: object }).rect, 'x')).toBeUndefined();
+
+    const arrayPoint = Object.assign([], { x: 5, y: 6 });
+    const arrayViewport = Object.assign([], { x: 1, y: 2, zoom: 1 });
+    const arrayAnchor = Object.assign([], { nodeId: nodeA, role: 'source' });
+    const arrayTarget = Object.assign([], { type: 'valid', anchor: { nodeId: nodeB, role: 'target' } });
+    const arrayReason = Object.assign([], { origin: 'rule', code: 'E', message: 'M' });
+
+    toolCtx.setProjection({
+      type: 'viewport-pan',
+      baseViewport: arrayViewport as never,
+      viewport: arrayViewport as never,
+    });
+    expect(f.renderer.currentProjection).toEqual({
+      type: 'viewport-pan',
+      baseViewport: [] as never,
+      viewport: [] as never,
+    });
+
+    toolCtx.setProjection({
+      type: 'connection-preview',
+      source: arrayAnchor as never,
+      pointerWorldPoint: arrayPoint as never,
+      target: arrayTarget as never,
+    });
+    expect(f.renderer.currentProjection).toEqual({
+      type: 'connection-preview',
+      source: [] as never,
+      pointerWorldPoint: [] as never,
+      target: [] as never,
+    });
+
+    toolCtx.setProjection({
+      type: 'connection-preview',
+      source: { nodeId: nodeA, role: 'source' },
+      pointerWorldPoint: { x: 0, y: 0 },
+      target: { type: 'invalid', anchor: { nodeId: nodeB, role: 'target' }, reason: arrayReason as never },
+    });
+    expect(f.renderer.currentProjection).toEqual({
+      type: 'connection-preview',
+      source: { nodeId: nodeA, role: 'source' },
+      pointerWorldPoint: { x: 0, y: 0 },
+      target: { type: 'invalid', anchor: { nodeId: nodeB, role: 'target' }, reason: [] as never },
+    });
+
+    // Callable functions in record or collection slots are also isolated rather than retained by reference.
+    const fnRect = Object.assign(() => {}, { x: 1, y: 2, width: 3, height: 4 });
+    toolCtx.setProjection({ type: 'box-selection', rect: fnRect as never });
+    fnRect.x = 999;
+    expect(f.renderer.currentProjection).toEqual({ type: 'box-selection', rect: [] as never });
+
+    const fnPaths = Object.assign(() => {}, { 0: { kind: 'fn', points: [] } });
+    toolCtx.setProjection({ type: 'transient-overlay', paths: fnPaths as never });
+    expect(f.renderer.currentProjection).toEqual({ type: 'transient-overlay', paths: {} as never });
+
+    reg.dispose();
+  } finally {
+    await f.host.dispose();
+  }
+});
+
+test('setProjection clears projection on reentrant deactivation, preserves nested updates, and rolls back on throw', async () => {
+  const f = await createFixture();
+  try {
+    let toolCtx!: InteractionToolContext;
+    const cancels: InteractionToolCancelReason[] = [];
+    const reg = f.tools.register({
+      id: 'reentrant-proj',
+      onActivate(ctx) {
+        toolCtx = ctx;
+      },
+      onCancel(reason) {
+        cancels.push(reason);
+      },
+    });
+
+    // 1. Reentrant switch back to 'select' during setProjection clears projection and prevents stale reapply.
+    f.tools.setActiveTool('reentrant-proj');
+    let switched = false;
+    f.renderer.onUpdateInteraction = (proj) => {
+      if (!switched && proj !== null) {
+        switched = true;
+        f.tools.setActiveTool('select');
+      }
+    };
+    toolCtx.setProjection({ type: 'transient-overlay', paths: [{ kind: 'first', points: [{ x: 1, y: 2 }] }] });
+    f.renderer.onUpdateInteraction = undefined;
+    expect(f.tools.getSnapshot().activeToolId).toBe('select');
+    expect(f.renderer.currentProjection).toBeNull();
+    expect(cancels).toEqual(['switch']);
+    f.session.setViewport({ x: 10, y: 10, zoom: 1 });
+    expect(f.renderer.currentProjection).toBeNull();
+
+    // 2. Nested setProjection inside updateInteraction keeps the latest projection across subsequent reapplications.
+    f.tools.setActiveTool('reentrant-proj');
+    const secondProjection: TransientPathOverlayProjection = {
+      type: 'transient-overlay',
+      paths: [{ kind: 'second', points: [{ x: 50, y: 60 }] }],
+    };
+    let nestedDone = false;
+    f.renderer.onUpdateInteraction = (proj) => {
+      if (!nestedDone && proj?.type === 'transient-overlay' && proj.paths[0]?.kind === 'first') {
+        nestedDone = true;
+        toolCtx.setProjection(secondProjection);
+      }
+    };
+    toolCtx.setProjection({ type: 'transient-overlay', paths: [{ kind: 'first', points: [{ x: 1, y: 2 }] }] });
+    f.renderer.onUpdateInteraction = undefined;
+    expect(f.renderer.currentProjection).toEqual(secondProjection);
+    f.session.setViewport({ x: 20, y: 20, zoom: 1 });
+    expect(f.renderer.currentProjection).toEqual(secondProjection);
+
+    // 3. Throwing updateInteraction rolls back currentProjection to the prior snapshot.
+    const updateError = new Error('rejected projection update');
+    f.renderer.onUpdateInteraction = () => {
+      throw updateError;
+    };
+    expect(() =>
+      toolCtx.setProjection({ type: 'transient-overlay', paths: [{ kind: 'bad', points: [{ x: 0, y: 0 }] }] }),
+    ).toThrow(updateError);
+    f.renderer.onUpdateInteraction = undefined;
+    f.session.setViewport({ x: 30, y: 30, zoom: 1 });
+    expect(f.renderer.currentProjection).toEqual(secondProjection);
+
+    // 4. Nested setProjection(null) followed by outer projection.update(null) throw must not resurrect prior projection.
+    let nestedNullDone = false;
+    const outerNullError = new Error('outer null update failed');
+    f.renderer.onUpdateInteraction = (proj) => {
+      if (!nestedNullDone && proj === null) {
+        nestedNullDone = true;
+        toolCtx.setProjection(null);
+        throw outerNullError;
+      }
+    };
+    expect(() => toolCtx.setProjection(null)).toThrow(outerNullError);
+    f.renderer.onUpdateInteraction = undefined;
+    expect(f.renderer.currentProjection).toBeNull();
+    f.session.setViewport({ x: 35, y: 35, zoom: 1 });
+    expect(f.renderer.currentProjection).toBeNull();
+
+    // 5. Reentrant deactivation or switch during captureInteractionProjection fails with TOOL_INACTIVE without painting.
+    const otherProjection: TransientPathOverlayProjection = {
+      type: 'transient-overlay',
+      paths: [{ kind: 'other', points: [{ x: 7, y: 8 }] }],
+    };
+    const otherReg = f.tools.register({
+      id: 'other-tool',
+      onActivate(ctx) {
+        ctx.setProjection(otherProjection);
+      },
+    });
+    expect(() =>
+      toolCtx.setProjection({
+        get type(): 'transient-overlay' {
+          f.tools.setActiveTool('select');
+          return 'transient-overlay';
+        },
+        paths: [{ kind: 'zombie', points: [{ x: 1, y: 2 }] }],
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'interaction', code: 'TOOL_INACTIVE' }));
+    expect(f.tools.getSnapshot().activeToolId).toBe('select');
+    expect(f.renderer.currentProjection).toBeNull();
+
+    f.tools.setActiveTool('reentrant-proj');
+    expect(() =>
+      toolCtx.setProjection({
+        get type(): 'transient-overlay' {
+          f.tools.setActiveTool('other-tool');
+          return 'transient-overlay';
+        },
+        paths: [{ kind: 'clobber', points: [{ x: 1, y: 2 }] }],
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'interaction', code: 'TOOL_INACTIVE' }));
+    expect(f.tools.getSnapshot().activeToolId).toBe('other-tool');
+    expect(f.renderer.currentProjection).toEqual(otherProjection);
+    f.tools.setActiveTool('select');
+    otherReg.dispose();
+
+    // 6. Reentrant registration disposal during captureInteractionProjection fails with TOOL_DISPOSED without painting.
+    f.tools.setActiveTool('reentrant-proj');
+    let disposed = false;
+    f.renderer.onUpdateInteraction = (proj) => {
+      if (!disposed && proj !== null) {
+        disposed = true;
+        reg.dispose();
+      }
+    };
+    toolCtx.setProjection({ type: 'transient-overlay', paths: [{ kind: 'disposed', points: [{ x: 3, y: 4 }] }] });
+    f.renderer.onUpdateInteraction = undefined;
+    expect(f.tools.getSnapshot().activeToolId).toBe('select');
+    expect(f.renderer.currentProjection).toBeNull();
+
+    let reg2Ctx!: InteractionToolContext;
+    const reg2 = f.tools.register({
+      id: 'reentrant-dispose-capture',
+      onActivate(ctx) {
+        reg2Ctx = ctx;
+      },
+    });
+    f.tools.setActiveTool('reentrant-dispose-capture');
+    expect(() =>
+      reg2Ctx.setProjection({
+        get type(): 'transient-overlay' {
+          reg2.dispose();
+          return 'transient-overlay';
+        },
+        paths: [{ kind: 'zombie-disposed', points: [{ x: 9, y: 9 }] }],
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'interaction', code: 'TOOL_DISPOSED' }));
+    expect(f.tools.getSnapshot().activeToolId).toBe('select');
+    expect(f.renderer.currentProjection).toBeNull();
   } finally {
     await f.host.dispose();
   }

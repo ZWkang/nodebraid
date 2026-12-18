@@ -492,11 +492,14 @@ async function endpointGeometryAndTolerance(kind: PathKind) {
     renderer.updateDocument({ type: 'commit', commit: reversed });
     assertFiniteGeometry(target);
     assertTargetArrow(target);
-    const before = target.innerHTML;
     const selfLoop = replaceEdge(kernel, { target: { nodeId: targetId } });
-    const error = thrownBy(() => renderer.updateDocument({ type: 'commit', commit: selfLoop }));
-    check(error instanceof Error, 'Self-loops must remain explicitly rejected.');
-    check(target.innerHTML === before, 'Self-loop rejection must retain accepted geometry.');
+    renderer.updateDocument({ type: 'commit', commit: selfLoop });
+    assertFiniteGeometry(target);
+    assertTargetArrow(target);
+    const loopPath = edgePath(target);
+    const loopMid = loopPath.getPointAtLength(loopPath.getTotalLength() / 2);
+    const loopHit = renderer.hitTest({ x: loopMid.x, y: loopMid.y });
+    check(loopHit?.type === 'edge' && loopHit.edgeId === readableId, 'Self-loop path must be hittable.');
   });
 }
 
@@ -902,5 +905,178 @@ export async function runEdgePresentationCases(): Promise<readonly string[]> {
   }
   await edgeReconnectionHandlesAndPreview();
   passed.push('edge-reconnection-handles-and-preview');
+  await edgeRoutingAvoidAndWaypoints();
+  passed.push('edge-routing-avoid-and-waypoints');
+  await selfLoopRoutingAndHit();
+  passed.push('self-loop-routing-and-hit');
   return passed;
+}
+
+async function edgeRoutingAvoidAndWaypoints() {
+  const obstacleId = nodeId('obstacle-node');
+  await withFixture('orthogonal-avoid', ({ target, kernel, renderer }) => {
+    const addObstacle = kernel.transact((transaction) => {
+      const s = transaction.query.getNode(sourceId)!;
+      const t = transaction.query.getNode(targetId)!;
+      transaction.nodes.replace(sourceId, { ...s, position: { x: 20, y: 120 }, size: { width: 80, height: 60 } });
+      transaction.nodes.replace(targetId, { ...t, position: { x: 400, y: 120 }, size: { width: 80, height: 60 } });
+      transaction.nodes.add({
+        id: obstacleId,
+        type: 'step',
+        position: { x: 200, y: 100 },
+        size: { width: 100, height: 100 },
+        data: null,
+      });
+    });
+    check(addObstacle, 'Expected obstacle layout commit.');
+    renderer.updateDocument({ type: 'commit', commit: addObstacle });
+    assertFiniteGeometry(target);
+    assertTargetArrow(target);
+
+    const avoidPath = edgePath(target);
+    const totalLength = avoidPath.getTotalLength();
+    check(totalLength > 300, 'Obstacle-avoiding route must detour around the middle obstacle.');
+    for (let step = 1; step < 32; step += 1) {
+      const pt = avoidPath.getPointAtLength((totalLength * step) / 32);
+      const insideObstacle = pt.x > 201 && pt.x < 299 && pt.y > 101 && pt.y < 199;
+      check(!insideObstacle, 'orthogonal-avoid path must stay outside the obstacle interior.');
+    }
+    const detourMid = avoidPath.getPointAtLength(totalLength / 2);
+    const detourHit = renderer.hitTest({ x: detourMid.x, y: detourMid.y });
+    check(detourHit?.type === 'edge' && detourHit.edgeId === readableId, 'Hit Test must match detour path.');
+
+    // Explicit waypoints: route passes through waypoint & real-time dual-endpoint drag translates waypoints.
+    const waypoint = { x: 250, y: 260 };
+    const addWp = replaceEdge(kernel, { waypoints: [waypoint] });
+    renderer.updateDocument({ type: 'commit', commit: addWp });
+    const wpHit = renderer.hitTest(waypoint);
+    check(wpHit?.type === 'edge' && wpHit.edgeId === readableId, 'Routed edge must pass through waypoint.');
+
+    renderer.updateInteraction({
+      type: 'node-drag',
+      nodes: [
+        { nodeId: sourceId, basePosition: { x: 20, y: 120 }, position: { x: 50, y: 150 } },
+        { nodeId: targetId, basePosition: { x: 400, y: 120 }, position: { x: 430, y: 150 } },
+      ],
+    });
+    const shiftedWp = { x: 280, y: 290 };
+    const shiftedHit = renderer.hitTest(shiftedWp);
+    check(
+      shiftedHit?.type === 'edge' && shiftedHit.edgeId === readableId,
+      'Dual-endpoint node-drag preview must translate edge waypoints in real time.',
+    );
+
+    // Single-endpoint drag preserves intermediate waypoint coordinates.
+    renderer.updateInteraction({
+      type: 'node-drag',
+      nodes: [{ nodeId: targetId, basePosition: { x: 400, y: 120 }, position: { x: 440, y: 120 } }],
+    });
+    const preservedHit = renderer.hitTest(waypoint);
+    check(
+      preservedHit?.type === 'edge' && preservedHit.edgeId === readableId,
+      'Single-endpoint node-drag preview must preserve intermediate waypoints.',
+    );
+    renderer.updateInteraction(null);
+  });
+
+  // Default mode (no config.edges) transitions cleanly between <line> and <path> when waypoints are added/cleared.
+  const target = document.createElementNS(namespace, 'svg');
+  target.setAttribute('width', '500');
+  target.setAttribute('height', '300');
+  document.body.append(target);
+  const kernel = createCanvasKernel();
+  kernel.transact((tx) => {
+    tx.nodes.add({
+      id: sourceId,
+      type: 'step',
+      position: { x: 20, y: 60 },
+      size: { width: 80, height: 40 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: targetId,
+      type: 'step',
+      position: { x: 300, y: 60 },
+      size: { width: 80, height: 40 },
+      data: null,
+    });
+    tx.edges.add({
+      id: readableId,
+      type: 'straight',
+      source: { nodeId: sourceId },
+      target: { nodeId: targetId },
+      data: null,
+    });
+  });
+  const renderer = createSvgRenderer({ target });
+  try {
+    renderer.updateDocument({ type: 'reset', view: kernel.read() });
+    renderer.updateSession({ selection: { nodeIds: [], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+    check(
+      target.querySelector('[data-nodebraid-edge-id="readable-edge"]')?.localName === 'line',
+      'Default straight edge without waypoints must stay <line>.',
+    );
+    const withWp = replaceEdge(kernel, { waypoints: [{ x: 190, y: 180 }] });
+    renderer.updateDocument({ type: 'commit', commit: withWp });
+    const pathEl = target.querySelector<SVGPathElement>('[data-nodebraid-edge-id="readable-edge"]');
+    check(
+      pathEl?.localName === 'path' && pathEl.getTotalLength() > 0,
+      'Default edge with waypoints must render <path>.',
+    );
+    const hitWp = renderer.hitTest({ x: 190, y: 180 });
+    check(hitWp?.type === 'edge' && hitWp.edgeId === readableId, 'Default waypoint path must be hittable.');
+
+    const cleared = kernel.transact((tx) => {
+      const existing = tx.query.getEdge(readableId)!;
+      tx.edges.replace(readableId, {
+        id: existing.id,
+        type: existing.type,
+        source: existing.source,
+        target: existing.target,
+        data: existing.data,
+      });
+    });
+    check(cleared, 'Clearing waypoints must commit.');
+    renderer.updateDocument({ type: 'commit', commit: cleared });
+    check(
+      target.querySelector('[data-nodebraid-edge-id="readable-edge"]')?.localName === 'line',
+      'Clearing waypoints in default mode must restore <line>.',
+    );
+  } finally {
+    await renderer.dispose();
+    target.remove();
+  }
+}
+
+async function selfLoopRoutingAndHit() {
+  for (const kind of ['straight', 'orthogonal', 'bezier', 'orthogonal-avoid'] as const) {
+    await withFixture(kind, ({ target, kernel, renderer }) => {
+      const secondLoop = edgeId('second-self-loop');
+      const commit = kernel.transact((tx) => {
+        const edge = tx.query.getEdge(readableId)!;
+        tx.edges.replace(readableId, { ...edge, source: { nodeId: targetId }, target: { nodeId: targetId } });
+        tx.edges.add({
+          id: secondLoop,
+          type: kind,
+          source: { nodeId: targetId },
+          target: { nodeId: targetId },
+          data: 'loop 2',
+        });
+      });
+      check(commit, 'Self-loop commit expected.');
+      renderer.updateDocument({ type: 'commit', commit });
+      assertFiniteGeometry(target);
+      assertTargetArrow(target);
+
+      const p1 = edgePath(target, readableId);
+      const p2 = edgePath(target, secondLoop);
+      check(p1.getAttribute('d') !== p2.getAttribute('d'), 'Parallel self-loops must separate into distinct lanes.');
+      const mid1 = p1.getPointAtLength(p1.getTotalLength() / 2);
+      const mid2 = p2.getPointAtLength(p2.getTotalLength() / 2);
+      const hit1 = renderer.hitTest({ x: mid1.x, y: mid1.y });
+      const hit2 = renderer.hitTest({ x: mid2.x, y: mid2.y });
+      check(hit1?.type === 'edge' && hit1.edgeId === readableId, 'First self-loop must be independently hittable.');
+      check(hit2?.type === 'edge' && hit2.edgeId === secondLoop, 'Second self-loop must be independently hittable.');
+    });
+  }
 }

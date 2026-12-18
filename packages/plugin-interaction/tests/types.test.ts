@@ -1,5 +1,7 @@
 import { test } from 'bun:test';
 
+import type { Command } from '@nodebraid/plugin-command';
+import type { SelectionSnapshot } from '@nodebraid/plugin-session';
 import type { Plugin } from '@nodebraid/runtime-cordis';
 
 import {
@@ -12,6 +14,7 @@ import {
   moveNodesCommand,
   nodePlacementService,
   reconnectEdgeCommand,
+  selectAllCommand,
   type CreateEdgeInput,
   type CreateEdgeResult,
   type DeleteSelectionInput,
@@ -26,6 +29,7 @@ import {
   type InteractionToolRegistration,
   type InteractionToolService,
   type InteractionToolSnapshot,
+  type InteractionWheelMode,
   type MoveNodesInput,
   type MoveNodesResult,
   type NodeMaterializer,
@@ -69,6 +73,8 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
   };
   expectCommand(deleteSelectionCommand.id);
   void verifyDeleteSelection;
+  const typedSelectAll: Command<void, SelectionSnapshot> = selectAllCommand;
+  expectCommand(typedSelectAll.id);
   const placementToken: typeof nodePlacementService = nodePlacementService;
   const verifyPlacement = (service: NodePlacementService, materializeNode: NodeMaterializer): NodePlacement =>
     service.begin(materializeNode);
@@ -93,6 +99,11 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
     });
     void reason;
   };
+  const verifyConfig = (wheelMode: InteractionWheelMode): InteractionConfig => ({
+    wheelMode,
+    touchGestures: true,
+  });
+  void verifyConfig;
   void placementToken;
   void verifyPlacement;
   void verifyResult;
@@ -108,7 +119,8 @@ function expectCommand(id: string): void {
     id !== 'interaction.nodes.move' &&
     id !== 'interaction.edge.create' &&
     id !== 'interaction.edge.reconnect' &&
-    id !== 'interaction.selection.delete'
+    id !== 'interaction.selection.delete' &&
+    id !== 'interaction.selection.select-all'
   ) {
     throw new Error('Unexpected Interaction Command ID.');
   }

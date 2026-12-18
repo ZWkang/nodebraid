@@ -15,8 +15,8 @@ description: 完整 Document 文件格式与应用拥有的业务 Data Codec。
 `deserializeCanvasDocument(text, codec)` 返回完整且有效的 `DecodedCanvasDocument`。
 两者为纯函数，不读写文件、不访问 Runtime，不修改当前画布。
 
-版本 1 的 envelope 为 `{ type: 'nodebraid/document', version: 1, dataFormat, nodes, edges }`。
-Node/Edge 的 ID、type、position、size、parentId 与 Endpoint portId 全部保留，允许空图。
+序列化输出版本 2 的 envelope：`{ type: 'nodebraid/document', version: 2, dataFormat, nodes, edges }`，反序列化向后兼容接受 `version: 1` 与 `version: 2`。
+Node/Edge 的 ID、type、position、size、parentId、Endpoint portId 与可选 Edge `waypoints` 全部保留，允许空图。
 不保存本地 revision、Selection、Viewport、History 或派生 Port Snapshot。
 它与只表示内存子图的 [Canvas Fragment](/modules/canvas-fragment) 是不同契约。
 

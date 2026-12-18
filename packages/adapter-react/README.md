@@ -38,15 +38,60 @@ Attach `mount.ref` to exactly one live React Target. A second simultaneous Targe
 fails explicitly because a callback-ref `null` notification cannot identify which
 of two Targets detached.
 
-`useKernelView()`, `useSessionSnapshot()`, and `useHistorySnapshot()` project the
-existing stable Runtime Service Snapshots with `useSyncExternalStore`. They do not
-copy state, expose writes, add selectors, or fabricate optional values. Render
-their consumers only inside the ready branch so Hooks remain unconditional in
-that child module.
+## Snapshot Hooks & Fine-Grained Selectors
 
-The v0 package is a React 19 client adapter. Snapshot Hooks intentionally omit a
-`getServerSnapshot`; server rendering fails explicitly instead of guessing a
-hydration value that the Runtime cannot reproduce.
+`useKernelView()`, `useSessionSnapshot()`, `useHistorySnapshot()`, and the
+generic `useServiceSnapshot()` project existing stable Runtime Service Snapshots
+with `useSyncExternalStore`. `useRendererProjection()` and `useOverlayGeometry()`
+project effective Renderer projection snapshots and overlay anchor geometry, and
+`formatViewportCssTransform()` formats a validated NodeBraid `Viewport` into a
+CSS `translate(...px, ...px) scale(...)` transform string for HTML overlay
+layers. They do not copy authoritative state, expose writes, or fabricate
+optional values. Render Runtime consumers inside the ready branch so Hooks
+remain unconditional in that child module.
+
+Each Snapshot Hook preserves its full-snapshot signature and provides an optional
+selector overload `(service, selector, isEqual = Object.is)` that caches the
+selected slice per Hook instance so unrelated commits or 60fps viewport pan/zoom
+do not re-render consumers whose selected slice remains equal:
+
+```tsx
+function SelectionPanel({ session }: { session: SessionService }) {
+  const selection = useSessionSnapshot(session, (snapshot) => snapshot.selection);
+  return <output>{selection.nodeIds.length}</output>;
+}
+
+function GridBadge({ gridSnap }: { gridSnap: SubscribableSnapshotService<GridSnap> }) {
+  const summary = useServiceSnapshot(
+    gridSnap,
+    (snapshot) => ({ enabled: snapshot.enabled, step: snapshot.enabled ? snapshot.step : null }),
+    (previous, next) => previous.enabled === next.enabled && previous.step === next.step,
+  );
+  return <output>{summary.enabled ? summary.step : 'off'}</output>;
+}
+```
+
+`SubscribableSnapshotService<Snapshot>` (`{ getSnapshot(): Snapshot; subscribe(listener: () => void): () => void }`)
+lets applications subscribe directly to `gridSnapService`, `interactionToolService`,
+`connectionFeedbackService`, or any other read-only snapshot service without
+adding package dependencies to `@nodebraid/adapter-react`.
+
+## SSR & React 18/19 Compatibility
+
+`@nodebraid/adapter-react` supports React 18 and React 19 (`peerDependencies.react`: `>=18.0.0 <20.0.0`).
+
+- All Snapshot Hooks bind `useSyncExternalStore`'s `getServerSnapshot` to the
+  same stable snapshot / cached selector reader, allowing `renderToString` and
+  `hydrateRoot` to succeed cleanly whenever read-only Services are available
+  during server rendering (the application remains responsible for matching
+  initial snapshots across server render and client hydration).
+- `useRuntimeMount()` uses an SSR-safe isomorphic layout effect (`useLayoutEffect`
+  in browser environments to preserve commit-phase cancellation and reporter
+  semantics; `useEffect` on the server to avoid React 18 SSR warnings). During
+  SSR it renders `status: 'pending'` without invoking the Runtime Factory, then
+  mounts on the client once the callback ref attaches.
+
+## Non-Goals
 
 The Adapter does not provide React Context, Providers, Renderer JSX, Node
 components, product UI, controlled Documents, write proxies, registries,

@@ -1,10 +1,23 @@
 import type { CanvasNode, Point, Size } from '@nodebraid/kernel';
 
-import type { FitViewportOptions, ScreenPoint, Viewport, WorldRect, ZoomLimits } from './contracts';
+import type {
+  FitViewportOptions,
+  ScreenPoint,
+  Viewport,
+  ViewportConstraints,
+  ViewportTranslateExtent,
+  WorldRect,
+  ZoomLimits,
+} from './contracts';
 
 interface CapturedZoomLimits {
   readonly minZoom: number | undefined;
   readonly maxZoom: number | undefined;
+}
+
+interface CapturedViewportConstraints {
+  readonly zoomLimits: CapturedZoomLimits;
+  readonly translateExtent: ViewportTranslateExtent | undefined;
 }
 
 interface CapturedFitOptions extends CapturedZoomLimits {
@@ -92,13 +105,45 @@ function validateZoomBounds(rawMinZoom: unknown, rawMaxZoom: unknown, label: str
   return { minZoom, maxZoom };
 }
 
-function captureZoomLimits(limits: ZoomLimits | undefined, label = 'limits'): CapturedZoomLimits {
+function captureZoomLimits(limits: unknown, label = 'limits'): CapturedZoomLimits {
   if (limits === undefined) {
     return { minZoom: undefined, maxZoom: undefined };
   }
   assertObject(limits, label);
   const { minZoom, maxZoom } = limits;
   return validateZoomBounds(minZoom, maxZoom, label);
+}
+
+function captureTranslateExtent(extent: unknown, label = 'translateExtent'): ViewportTranslateExtent | undefined {
+  if (extent === undefined) return undefined;
+  assertObject(extent, label);
+  const { minX: rawMinX, minY: rawMinY, maxX: rawMaxX, maxY: rawMaxY } = extent;
+  const minX = assertFinite(rawMinX, `${label}.minX`);
+  const minY = assertFinite(rawMinY, `${label}.minY`);
+  const maxX = assertFinite(rawMaxX, `${label}.maxX`);
+  const maxY = assertFinite(rawMaxY, `${label}.maxY`);
+  if (minX > maxX) {
+    throw new RangeError(`${label}.minX must be less than or equal to ${label}.maxX.`);
+  }
+  if (minY > maxY) {
+    throw new RangeError(`${label}.minY must be less than or equal to ${label}.maxY.`);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function captureViewportConstraints(constraints: ViewportConstraints | undefined): CapturedViewportConstraints {
+  if (constraints === undefined) {
+    return {
+      zoomLimits: { minZoom: undefined, maxZoom: undefined },
+      translateExtent: undefined,
+    };
+  }
+  assertObject(constraints, 'constraints');
+  const { zoomLimits, translateExtent } = constraints;
+  return {
+    zoomLimits: captureZoomLimits(zoomLimits, 'constraints.zoomLimits'),
+    translateExtent: captureTranslateExtent(translateExtent, 'constraints.translateExtent'),
+  };
 }
 
 function captureFitOptions(options: FitViewportOptions | undefined, target: Size): CapturedFitOptions {
@@ -132,6 +177,12 @@ function clampZoom(zoom: number, limits: CapturedZoomLimits): number {
   if (limits.minZoom !== undefined && clamped < limits.minZoom) clamped = limits.minZoom;
   if (limits.maxZoom !== undefined && clamped > limits.maxZoom) clamped = limits.maxZoom;
   return assertPositive(clamped, 'Viewport.zoom');
+}
+
+function clampFinite(value: number, min: number, max: number): number {
+  if (value < min) return normalizeZero(min);
+  if (value > max) return normalizeZero(max);
+  return normalizeZero(value);
 }
 
 function computeZoomViewportAtPoint(
@@ -289,6 +340,16 @@ export function centerViewportOnPoint(viewport: Viewport, point: Point, targetSi
   const x = assertFinite(target.width / 2 - worldPoint.x * current.zoom, 'Viewport.x');
   const y = assertFinite(target.height / 2 - worldPoint.y * current.zoom, 'Viewport.y');
   return Object.freeze({ x, y, zoom: current.zoom });
+}
+
+export function clampViewport(viewport: Viewport, constraints?: ViewportConstraints): Viewport {
+  const current = captureViewport(viewport);
+  const captured = captureViewportConstraints(constraints);
+  const zoom = clampZoom(current.zoom, captured.zoomLimits);
+  const extent = captured.translateExtent;
+  const x = extent === undefined ? current.x : clampFinite(current.x, extent.minX, extent.maxX);
+  const y = extent === undefined ? current.y : clampFinite(current.y, extent.minY, extent.maxY);
+  return Object.freeze({ x, y, zoom });
 }
 
 export function fitViewportToRect(rect: WorldRect, targetSize: Size, options?: FitViewportOptions): Viewport {

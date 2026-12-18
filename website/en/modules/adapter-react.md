@@ -16,16 +16,17 @@ React callback ref and exposes immutable `pending`, `ready`, and `failed` mount 
 Strict Mode replay, stale generations, late-Runtime cleanup, serialized create/dispose, and final
 cleanup Failure reporting.
 
-It also provides `useKernelView()`, `useSessionSnapshot()`, and `useHistorySnapshot()` to project
-existing stable Runtime Services into React through `useSyncExternalStore`. The Adapter does not
-select a Renderer, create a Plugin Host, duplicate Document writes, or provide product UI.
+It also provides `useKernelView()`, `useSessionSnapshot()`, `useHistorySnapshot()`, `useRendererProjection()`, and `useOverlayGeometry()` to project existing stable Runtime Services and effective Renderer projection/overlay geometry into React through `useSyncExternalStore`, plus `formatViewportCssTransform()` to format a validated `Viewport` into a CSS transform string. The Adapter does not select a Renderer, create a Plugin Host, duplicate Document writes, or provide product UI.
 
 ## Public entry points
 
 ```tsx
 import {
+  formatViewportCssTransform,
   useHistorySnapshot,
   useKernelView,
+  useOverlayGeometry,
+  useRendererProjection,
   useRuntimeMount,
   useSessionSnapshot,
   type RuntimeMountFailureReporter,
@@ -52,7 +53,15 @@ function RuntimeView({ runtime }: { runtime: ApplicationRuntime }) {
   const view = useKernelView(runtime.kernel);
   const session = useSessionSnapshot(runtime.session);
   const history = useHistorySnapshot(runtime.history);
-  return <output>{`${view.snapshot.revision}:${session.viewport.zoom}:${history.canUndo}`}</output>;
+  const projection = useRendererProjection(runtime.renderer);
+  const firstNode = view.snapshot.nodes[0];
+  const overlay = useOverlayGeometry(runtime.renderer, firstNode ? { type: 'node', nodeId: firstNode.id } : null);
+  const transform = formatViewportCssTransform(projection.viewport);
+  return (
+    <output data-transform={transform} data-overlay-visible={overlay?.visible ?? false}>
+      {`${view.snapshot.revision}:${session.viewport.zoom}:${history.canUndo}`}
+    </output>
+  );
 }
 ```
 
@@ -86,6 +95,7 @@ explicitly rather than guessing that a live getter is a reproducible hydration S
 Package type and declaration checks lock down public entry points and dependency direction. Real
 Chromium public-seam tests cover Strict Mode, cancellation while a Factory is pending, late Runtime
 disposal, ready remount ordering, create/dispose Failure identity, terminal cleanup behavior, and
-Kernel, Session, and History Snapshot updates and unsubscription. The Basic SVG Example consumes this
-package and verifies that one SVG Target is cleaned before a new Runtime mounts, while Factory failure
-reaches both UI state and the Reporter.
+Kernel, Session, History, Renderer Projection, and Overlay Geometry updates and unsubscription. The
+Basic SVG Example consumes this package, driving its minimap and inline node-title overlay with
+`useRendererProjection` and `useOverlayGeometry`, and verifies that one SVG Target is cleaned before
+a new Runtime mounts, while Factory failure reaches both UI state and the Reporter.

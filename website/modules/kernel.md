@@ -101,7 +101,7 @@ console.log(commit?.after.snapshot.revision); // 1
 
 ## 验证依据
 
-- [公共导出](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts)只包含 Kernel contract、ID helper 与结构性错误。
+- [公共导出](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts)只包含 Kernel contract、ID helper、只读实体相等比较辅助（`canvasNodesEqual` / `canvasEdgesEqual`）与结构性错误。
 - [Kernel 行为测试](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/tests/index.test.ts)覆盖原子提交、回滚、关系查询、最终图校验、净零事务和 Change Set replay。
 - [错误与类型测试](https://github.com/ZWkang/nodebraid/tree/main/packages/kernel/tests)验证稳定 error identity、readonly View/Commit 与同步 Transaction 边界。
 - ADR-0009 至 ADR-0012 固定了纯 Kernel、revision-bound Canvas View、Transaction replay 与不透明领域数据语义；ADR-0096 固定了 Kernel 外置空间索引与惰性 Node 矩形查询边界。

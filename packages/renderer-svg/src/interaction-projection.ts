@@ -23,6 +23,7 @@ import {
 import { isConnectionTargetDefined, type NodePortSnapshot, type PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
+import { captureIndexedArray } from './renderer-state';
 
 export interface InteractionValidationLookup {
   readonly nodesById?: ReadonlyMap<NodeId, CanvasNode>;
@@ -102,18 +103,30 @@ function acceptNodeDrag(
   document: CanvasSnapshot,
   nodesById?: ReadonlyMap<NodeId, CanvasNode>,
 ): NodeDragInteractionProjection {
-  if (!Array.isArray(value.nodes)) throwInvalidProjectionStructure('nodes');
-  for (let index = 0; index < value.nodes.length; index += 1) {
-    const candidate = value.nodes[index];
-    if (!isRecord(candidate)) throwInvalidProjectionStructure(`nodes[${index}]`);
-    if (typeof candidate.nodeId !== 'string' || candidate.nodeId.length === 0) {
-      throwInvalidProjectionStructure(`nodes[${index}].nodeId`);
-    }
-    if (!isRecord(candidate.basePosition)) throwInvalidProjectionStructure(`nodes[${index}].basePosition`);
-    if (!isRecord(candidate.position)) throwInvalidProjectionStructure(`nodes[${index}].position`);
-  }
-  const projection = value as unknown as NodeDragInteractionProjection;
-  if (projection.nodes.length === 0) {
+  const rawNodes = value.nodes;
+  if (!Array.isArray(rawNodes)) throwInvalidProjectionStructure('nodes');
+  const rawCandidates = captureIndexedArray(
+    rawNodes,
+    (candidate, index) => {
+      if (!isRecord(candidate)) throwInvalidProjectionStructure(`nodes[${index}]`);
+      const nodeIdValue = candidate.nodeId;
+      if (typeof nodeIdValue !== 'string' || nodeIdValue.length === 0) {
+        throwInvalidProjectionStructure(`nodes[${index}].nodeId`);
+      }
+      const baseSource = candidate.basePosition;
+      if (!isRecord(baseSource)) throwInvalidProjectionStructure(`nodes[${index}].basePosition`);
+      const positionSource = candidate.position;
+      if (!isRecord(positionSource)) throwInvalidProjectionStructure(`nodes[${index}].position`);
+      return {
+        nodeId: nodeIdValue as NodeId,
+        baseSource: baseSource as unknown as Point,
+        positionSource: positionSource as unknown as Point,
+      };
+    },
+    () => throwInvalidProjectionStructure('nodes'),
+    (index) => throwInvalidProjectionStructure(`nodes[${index}]`),
+  );
+  if (rawCandidates.length === 0) {
     throw new RendererError(
       'INVALID_INTERACTION_PROJECTION',
       'Node Drag Interaction Projection requires at least one Node.',
@@ -123,25 +136,29 @@ function acceptNodeDrag(
   const nodes = nodesById ?? new Map(document.nodes.map((node) => [node.id, node]));
   const seenNodeIds = new Set<string>();
   let previousNodeId: string | undefined;
-  const capturedPositions = new Map<NodeId, { basePosition: Point; position: Point }>();
-  for (const candidate of projection.nodes) {
-    if (seenNodeIds.has(candidate.nodeId)) {
+  const validatedCandidates: {
+    readonly nodeId: NodeId;
+    readonly baseSource: Point;
+    readonly positionSource: Point;
+    readonly basePosition: Point;
+    readonly position: Point;
+  }[] = [];
+  for (const { nodeId, baseSource, positionSource } of rawCandidates) {
+    if (seenNodeIds.has(nodeId)) {
       throw new RendererError('INVALID_INTERACTION_PROJECTION', 'Interaction Projection Node IDs must be unique.', {
         issue: 'DUPLICATE_NODE',
       });
     }
-    seenNodeIds.add(candidate.nodeId);
-    if (previousNodeId !== undefined && previousNodeId > candidate.nodeId) {
+    seenNodeIds.add(nodeId);
+    if (previousNodeId !== undefined && previousNodeId > nodeId) {
       throw new RendererError(
         'INVALID_INTERACTION_PROJECTION',
         'Interaction Projection Node IDs must use canonical order.',
         { issue: 'NON_CANONICAL_NODE_ORDER' },
       );
     }
-    previousNodeId = candidate.nodeId;
-    const baseSource = candidate.basePosition;
+    previousNodeId = nodeId;
     const basePosition = { x: baseSource.x, y: baseSource.y };
-    const positionSource = candidate.position;
     const position = { x: positionSource.x, y: positionSource.y };
     for (const [field, coordinate] of [
       ['basePosition.x', basePosition.x],
@@ -156,38 +173,35 @@ function acceptNodeDrag(
         { issue: 'INVALID_NODE_POSITION', field },
       );
     }
-    const node = nodes.get(candidate.nodeId);
+    const node = nodes.get(nodeId);
     if (!node || node.position.x !== basePosition.x || node.position.y !== basePosition.y) {
       throw new RendererError('INTERACTION_OUT_OF_SYNC', 'Interaction Projection Node Baseline is stale.', {
         issue: 'NODE_POSITION_MISMATCH',
       });
     }
-    capturedPositions.set(node.id, { basePosition, position });
+    validatedCandidates.push({ nodeId, baseSource, positionSource, basePosition, position });
   }
   return Object.freeze({
     type: 'node-drag',
     nodes: Object.freeze(
-      projection.nodes.map((candidate) => {
-        const nodeId = candidate.nodeId;
-        const captured = capturedPositions.get(nodeId)!;
-        return Object.freeze({
+      validatedCandidates.map(({ nodeId, baseSource, positionSource, basePosition, position }) =>
+        Object.freeze({
           nodeId,
-          basePosition: ownGeometry(candidate.basePosition, captured.basePosition),
-          position: ownGeometry(candidate.position, captured.position),
-        });
-      }),
+          basePosition: ownGeometry(baseSource, basePosition),
+          position: ownGeometry(positionSource, position),
+        }),
+      ),
     ),
   });
 }
 
 function acceptViewportPan(value: Record<string, unknown>, session: SessionSnapshot): ViewportPanInteractionProjection {
-  if (!isRecord(value.baseViewport)) throwInvalidProjectionStructure('baseViewport');
-  if (!isRecord(value.viewport)) throwInvalidProjectionStructure('viewport');
-  const projection = value as unknown as ViewportPanInteractionProjection;
-  const baseSource = projection.baseViewport;
-  const baseViewport = captureViewport('baseViewport', baseSource);
-  const viewportSource = projection.viewport;
-  const viewport = captureViewport('viewport', viewportSource);
+  const baseSource = value.baseViewport;
+  if (!isRecord(baseSource)) throwInvalidProjectionStructure('baseViewport');
+  const viewportSource = value.viewport;
+  if (!isRecord(viewportSource)) throwInvalidProjectionStructure('viewport');
+  const baseViewport = captureViewport('baseViewport', baseSource as unknown as SessionSnapshot['viewport']);
+  const viewport = captureViewport('viewport', viewportSource as unknown as SessionSnapshot['viewport']);
   if (!viewportsEqual(baseViewport, session.viewport)) {
     throw new RendererError('INTERACTION_OUT_OF_SYNC', 'Interaction Projection Viewport Baseline is stale.', {
       issue: 'VIEWPORT_MISMATCH',
@@ -304,13 +318,17 @@ function acceptPreviewTarget(
 }
 
 function acceptBoxSelection(value: Record<string, unknown>): BoxSelectionInteractionProjection {
-  if (!isRecord(value.rect)) throwInvalidProjectionStructure('rect');
-  const projection = value as unknown as BoxSelectionInteractionProjection;
-  const rect = projection.rect;
+  const rect = value.rect;
+  if (!isRecord(rect)) throwInvalidProjectionStructure('rect');
   const read = (field: 'x' | 'y' | 'width' | 'height'): number => {
     const coordinate = rect[field];
-    if (Number.isFinite(coordinate) && ((field !== 'width' && field !== 'height') || coordinate >= 0))
+    if (
+      typeof coordinate === 'number' &&
+      Number.isFinite(coordinate) &&
+      ((field !== 'width' && field !== 'height') || coordinate >= 0)
+    ) {
       return coordinate;
+    }
     throw new RendererError('INVALID_INTERACTION_PROJECTION', 'Box Selection rect must be finite and non-negative.', {
       issue: 'INVALID_BOX_SELECTION_RECT',
       field: 'rect.' + field,
@@ -323,35 +341,37 @@ function acceptBoxSelection(value: Record<string, unknown>): BoxSelectionInterac
 function acceptTransientPathOverlay(value: Record<string, unknown>): TransientPathOverlayProjection {
   const rawPaths = value.paths;
   if (!Array.isArray(rawPaths)) throwInvalidProjectionStructure('paths');
-  const pathCount = rawPaths.length;
-  const paths: TransientOverlayPath[] = [];
-  for (let index = 0; index < pathCount; index += 1) {
-    const candidate = rawPaths[index];
-    if (!isRecord(candidate) || Array.isArray(candidate)) throwInvalidProjectionStructure(`paths[${index}]`);
-    const kind = candidate.kind;
-    if (typeof kind !== 'string' || kind.length === 0) throwInvalidProjectionStructure(`paths[${index}].kind`);
-    const closed = candidate.closed;
-    if (closed !== undefined && typeof closed !== 'boolean') throwInvalidProjectionStructure(`paths[${index}].closed`);
-    const rawPoints = candidate.points;
-    if (!Array.isArray(rawPoints)) throwInvalidProjectionStructure(`paths[${index}].points`);
-    const pointCount = rawPoints.length;
-    const points: Point[] = [];
-    for (let pointIndex = 0; pointIndex < pointCount; pointIndex += 1) {
-      const rawPoint = rawPoints[pointIndex];
-      if (!isRecord(rawPoint) || Array.isArray(rawPoint)) {
-        throwInvalidProjectionStructure(`paths[${index}].points[${pointIndex}]`);
-      }
-      const captured = capturePoint(`paths[${index}].points[${pointIndex}]`, rawPoint as unknown as Point);
-      points.push(Object.freeze(captured));
-    }
-    paths.push(
-      Object.freeze({
+  const paths: TransientOverlayPath[] = captureIndexedArray(
+    rawPaths,
+    (candidate, index) => {
+      if (!isRecord(candidate) || Array.isArray(candidate)) throwInvalidProjectionStructure(`paths[${index}]`);
+      const kind = candidate.kind;
+      if (typeof kind !== 'string' || kind.length === 0) throwInvalidProjectionStructure(`paths[${index}].kind`);
+      const closed = candidate.closed;
+      if (closed !== undefined && typeof closed !== 'boolean')
+        throwInvalidProjectionStructure(`paths[${index}].closed`);
+      const rawPoints = candidate.points;
+      if (!Array.isArray(rawPoints)) throwInvalidProjectionStructure(`paths[${index}].points`);
+      const points = captureIndexedArray(
+        rawPoints,
+        (rawPoint, pointIndex) => {
+          if (!isRecord(rawPoint) || Array.isArray(rawPoint)) {
+            throwInvalidProjectionStructure(`paths[${index}].points[${pointIndex}]`);
+          }
+          return Object.freeze(capturePoint(`paths[${index}].points[${pointIndex}]`, rawPoint as unknown as Point));
+        },
+        () => throwInvalidProjectionStructure(`paths[${index}].points`),
+        (pointIndex) => throwInvalidProjectionStructure(`paths[${index}].points[${pointIndex}]`),
+      );
+      return Object.freeze({
         points: Object.freeze(points),
         ...(closed === undefined ? {} : { closed }),
         kind,
-      }),
-    );
-  }
+      });
+    },
+    () => throwInvalidProjectionStructure('paths'),
+    (index) => throwInvalidProjectionStructure(`paths[${index}]`),
+  );
   return Object.freeze({ type: 'transient-overlay', paths: Object.freeze(paths) });
 }
 

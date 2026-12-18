@@ -31,11 +31,12 @@ Rendering Contract 能力族定义“怎样把 NodeBraid Canvas 语义交给渲�
 
 ## 提供的能力
 
-| 角色                | Package                                                  | 交付内容                                                                                          |
-| ------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Provider contract   | [`@nodebraid/renderer-api`](/modules/renderer-api)       | `CanvasRenderer`、Factory、Document/Session/Interaction 更新、标准化输入、Hit Result 与结构化错误 |
-| Runtime integration | [`@nodebraid/plugin-renderer`](/modules/plugin-renderer) | 将 Factory 绑定为 Plugin，协调 Kernel/Session，并提供排他的 Interaction Binding                   |
-| SVG Provider        | [`@nodebraid/renderer-svg`](/modules/renderer-svg)       | 将通用 Canvas Geometry、Session 与浏览器输入投影到现有 `SVGSVGElement`                            |
+| 角色                | Package                                                  | 交付内容                                                                                                                            |
+| ------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Provider contract   | [`@nodebraid/renderer-api`](/modules/renderer-api)       | `CanvasRenderer`、Factory、Document/Session/Interaction 更新、只读 Projection/Overlay 几何契约、标准化输入、Hit Result 与结构化错误 |
+| Edge routing        | [`@nodebraid/edge-routing`](/modules/edge-routing)       | 渲染器无关的确定性边路由（straight/orthogonal/bezier/避障/自环/折点）与命中距离几何                                                 |
+| Runtime integration | [`@nodebraid/plugin-renderer`](/modules/plugin-renderer) | 将 Factory 绑定为 Plugin，协调 Kernel/Session，提供排他 Interaction Binding 与只读 Projection/Overlay 查询                          |
+| SVG Provider        | [`@nodebraid/renderer-svg`](/modules/renderer-svg)       | 将通用 Canvas Geometry、Session、实时 Projection/Overlay 几何与浏览器输入投影到现有 `SVGSVGElement`                                 |
 
 ```text
 Kernel Commit ───────────────┐
@@ -59,9 +60,10 @@ Renderer 没有 Document、Session 或 Command 写权。它只投影状态并报
 ## 公共入口
 
 - [`@nodebraid/renderer-api`](/modules/renderer-api)：Provider 作者与 Runtime adapter 共享的 backend-neutral contract；
+- [`@nodebraid/edge-routing`](/modules/edge-routing)：零依赖确定性边路由、折点/平行分道/避障/自环计算与命中距离辅助函数；
 - [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)：把已选择的 Factory 接入 Plugin Host；
 - [`@nodebraid/renderer-svg`](/modules/renderer-svg)：当前官方 SVG Factory、Config 与 Provider-specific error；
-- `@nodebraid/core`：重导出 `@nodebraid/renderer-api` 与 `@nodebraid/plugin-renderer`，不会带入任何 concrete Provider。
+- `@nodebraid/core`：重导出 `@nodebraid/renderer-api`、`@nodebraid/edge-routing` 与 `@nodebraid/plugin-renderer`，不会带入任何 concrete Provider。
 
 当前 package 尚未公开发布；请从源码验证，首次 npm 发布前不要使用尚未生效的 package 名安装。
 

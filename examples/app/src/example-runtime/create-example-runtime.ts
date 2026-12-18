@@ -40,6 +40,7 @@ import { createSvgRenderer } from '@nodebraid/renderer-svg';
 import { arrowNudgePlugin } from './arrow-nudge-plugin';
 import { createNavigatorClipboardTransport, exampleCanvasFragmentTextCodec } from './clipboard-adapters';
 import { openExampleDraft, type DraftFailure } from './document-adapters';
+import { defineExampleNodePorts } from './example-compatibility';
 import { createExampleNodeContent } from './node-content';
 import { acceptExampleData } from './example-data-codec';
 import { exampleZoomRange } from './viewport';
@@ -147,14 +148,7 @@ export async function createExampleRuntime(
   });
   const stepPortsPlugin = createPortContributionPlugin({
     id: 'nodebraid.examples.step-ports',
-    definePorts(node) {
-      return node.type === 'step'
-        ? [
-            { id: 'input', role: 'target' },
-            { id: 'output', role: 'source' },
-          ]
-        : [];
-    },
+    definePorts: defineExampleNodePorts,
   });
   const duplicateSelectionShortcutPlugin = createDuplicateSelectionShortcutPlugin();
   const clipboardPlugin = createClipboardPlugin({
@@ -302,11 +296,22 @@ export async function createExampleRuntime(
       disposeDuplicateShortcut: () => duplicateSelectionShortcut.dispose(),
       async dispose() {
         draft.dispose();
+        const errors: unknown[] = [];
+        try {
+          // Tear down the canvas composition (including Renderer) before host.dispose() removes Port Contributions concurrently.
+          await composition.dispose();
+        } catch (error) {
+          errors.push(error);
+        }
         try {
           await host.dispose();
+        } catch (error) {
+          errors.push(error);
         } finally {
           clipboardFailureListeners.clear();
         }
+        if (errors.length === 1) throw errors[0];
+        if (errors.length > 1) throw new AggregateError(errors, 'Example Runtime cleanup failed.');
       },
     });
   } catch (error) {

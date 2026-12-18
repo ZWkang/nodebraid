@@ -149,6 +149,67 @@ try {
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(searchInput)}).value`), '');
   assert.equal(await evaluate(`document.querySelector('[data-search-status]')`), null);
 
+  // Narrow (<= 96px) and collapsed (0x0) canvas bounds must not throw uncaught RangeErrors on Fit/Zoom/Locate.
+  await evaluate(`(() => {
+    window.__viewportErrors = [];
+    window.addEventListener('error', (event) => window.__viewportErrors.push(String(event.message || event.error)));
+    window.addEventListener('unhandledrejection', (event) => window.__viewportErrors.push(String(event.reason)));
+    const target = document.querySelector('.canvas-target');
+    target.style.width = '80px';
+    target.style.height = '80px';
+  })()`);
+  await browser(['click', '[aria-label="Fit view"]']);
+  await browser(['click', '[aria-label="Zoom in"]']);
+  await browser(['fill', searchInput, 'step']);
+  await wait(`document.querySelector('[data-search-result-node-id="example-discover"]') !== null`);
+  await browser(['click', '[data-search-result-node-id="example-discover"]']);
+  await waitForMetrics({ selection: 'example-discover' });
+  await evaluate(`(() => {
+    const target = document.querySelector('.canvas-target');
+    target.style.width = '0px';
+    target.style.height = '0px';
+  })()`);
+  await browser(['click', '[aria-label="Fit view"]']);
+  await browser(['click', '[aria-label="Zoom in"]']);
+  await browser(['click', '[data-search-result-node-id="example-discover"]']);
+  assert.deepEqual(await evaluate<string[]>(`window.__viewportErrors`), []);
+  assert.equal(await evaluate(`document.querySelector('.error-card') === null`), true);
+  await evaluate(`(() => {
+    const target = document.querySelector('.canvas-target');
+    target.style.width = '';
+    target.style.height = '';
+  })()`);
+
+  // Extreme node coordinates ([-1e308, 1e308]) keep CanvasMinimap alive and surface RangeError without uncaught throws.
+  const extremePath = resolve(evidence, 'extreme-coords.json');
+  await Bun.write(
+    extremePath,
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: 'nodebraid.examples/data-v1',
+      nodes: [
+        node('far-neg', 'step', -1.5e308, 0, { label: 'Far negative', tags: [] }),
+        node('far-pos', 'step', 1.5e308, 0, { label: 'Far positive', tags: [] }),
+      ],
+      edges: [],
+    }),
+  );
+  await browser(['upload', '[aria-label="Document file"]', extremePath]);
+  await waitForMetrics({ nodes: '2', edges: '0' });
+  await browser(['click', '[aria-label="Reset view"]']);
+  await waitForMetrics({ zoom: '1.00×' });
+  await browser(['click', '[aria-label="Zoom in"]']);
+  await waitForMetrics({ zoom: '1.20×' });
+  await browser(['click', '[aria-label="Fit view"]']);
+  await browser(['fill', searchInput, 'Far positive']);
+  await wait(`document.querySelector('[data-search-result-node-id="far-pos"]') !== null`);
+  await browser(['click', '[data-search-result-node-id="far-pos"]']);
+  await wait(`document.querySelector('.error-card') !== null`);
+  assert.deepEqual(await evaluate<string[]>(`window.__viewportErrors`), []);
+  await browser(['click', '[aria-label="Reset example"]']);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
+
   // Verify Chinese UI copy, canonical fallback matches, and empty state.
   await browser(['open', `${server.url.origin}/basic-svg?lang=zh`]);
   await waitForReady('基础 SVG 画布');

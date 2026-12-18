@@ -266,25 +266,141 @@ test('Composition preserves unknown enumerable Interaction fields without invoki
   }
 });
 
-test('Composition keeps valid Interaction fields alongside non-enumerable or symbol metadata keys', async () => {
-  const cases: InteractionConfig[] = [
-    Object.defineProperty({ dragThreshold: 12 }, 'hiddenMetadata', { value: true, enumerable: false }),
-    Object.defineProperty({ dragThreshold: 12 }, Symbol('metadata'), { value: true, enumerable: true }),
-    Object.defineProperty({ dragThreshold: 12 }, Symbol('hiddenMetadata'), { value: true, enumerable: false }),
+test('Composition preserves non-enumerable string and symbol unknown Interaction keys without invoking getters', async () => {
+  const cases: { readonly interaction: InteractionConfig; readonly message: string }[] = [
+    {
+      interaction: Object.defineProperty({ dragThreshold: 12 }, 'hiddenUnknown', {
+        value: true,
+        enumerable: false,
+      }) as InteractionConfig,
+      message: 'Unknown Interaction config field: hiddenUnknown.',
+    },
+    {
+      interaction: Object.defineProperty({ dragThreshold: 12 }, Symbol('unknown'), {
+        value: true,
+        enumerable: true,
+      }) as InteractionConfig,
+      message: 'Interaction config contains an unknown field.',
+    },
+    {
+      interaction: Object.defineProperty({ dragThreshold: 12 }, Symbol('hiddenUnknown'), {
+        value: true,
+        enumerable: false,
+      }) as InteractionConfig,
+      message: 'Interaction config contains an unknown field.',
+    },
+    {
+      interaction: Object.defineProperty(
+        {
+          get dragThreshold(): never {
+            throw new Error('Unknown non-enumerable field must be rejected before reading dragThreshold.');
+          },
+        },
+        'hiddenUnknown',
+        { value: true, enumerable: false },
+      ) as InteractionConfig,
+      message: 'Unknown Interaction config field: hiddenUnknown.',
+    },
+    {
+      interaction: {
+        [Symbol('unknown')]: true,
+        get dragThreshold(): never {
+          throw new Error('Unknown symbol field must be rejected before reading dragThreshold.');
+        },
+      } as InteractionConfig,
+      message: 'Interaction config contains an unknown field.',
+    },
   ];
 
-  for (const interaction of cases) {
-    let renderer: PolicyRenderer;
-    const plugin = createBasicCanvasPlugin(() => (renderer = new PolicyRenderer()), { interaction });
+  for (const { interaction, message } of cases) {
+    const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction });
     const host = createPluginHost();
     const composition = host.install(plugin);
     try {
-      await composition.whenActive();
-      const beforePan = renderer!.snapshot;
-      renderer!.pan(6);
-      expect(renderer!.snapshot).toBe(beforePan);
-      renderer!.pan(20);
-      expect(renderer!.snapshot!.viewport).toEqual({ x: 20, y: 0, zoom: 1 });
+      const error = await composition.whenActive().catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(InteractionError);
+      expect(error).toMatchObject({
+        domain: 'interaction',
+        code: 'INVALID_CONFIG',
+        message,
+      });
+      expect(composition.getSnapshot()).toEqual({ status: 'failed', error });
+    } finally {
+      await host.dispose();
+    }
+  }
+});
+
+test.each([...propertyKinds])(
+  'Composition retains valid %s wheelMode and touchGestures across mutation and fresh Hosts',
+  async (kind) => {
+    const values: { wheelMode: 'zoom' | 'pan-and-pinch'; touchGestures: boolean } = {
+      wheelMode: 'pan-and-pinch',
+      touchGestures: true,
+    };
+    const reads = { wheelMode: 0, touchGestures: 0 };
+    const properties = {
+      wheelMode: {
+        enumerable: kind === 'enumerable',
+        get() {
+          reads.wheelMode += 1;
+          return values.wheelMode;
+        },
+      },
+      touchGestures: {
+        enumerable: kind === 'enumerable',
+        get() {
+          reads.touchGestures += 1;
+          return values.touchGestures;
+        },
+      },
+    };
+    const interaction: InteractionConfig =
+      kind === 'inherited'
+        ? Object.create(Object.defineProperties({}, properties))
+        : Object.defineProperties({}, properties);
+    let renderer: PolicyRenderer;
+    const plugin = createBasicCanvasPlugin(() => (renderer = new PolicyRenderer()), { interaction });
+    expect(reads).toEqual({ wheelMode: 1, touchGestures: 1 });
+    values.wheelMode = 'zoom';
+    values.touchGestures = false;
+
+    for (let generation = 0; generation < 2; generation += 1) {
+      const host = createPluginHost();
+      const composition = host.install(plugin);
+      try {
+        await composition.whenActive();
+        renderer!.wheel(20);
+        // pan-and-pinch pans instead of zooming on plain wheel
+        expect(renderer!.snapshot!.viewport).toEqual({ x: 0, y: -20, zoom: 1 });
+        // touchGestures: true remains active across caller mutation and fresh Hosts
+        renderer!.touchPinchZoom2x();
+        expect(renderer!.snapshot!.viewport.zoom).toBe(2);
+      } finally {
+        await host.dispose();
+      }
+    }
+    expect(reads).toEqual({ wheelMode: 1, touchGestures: 1 });
+  },
+);
+
+test.each([...propertyKinds])('Composition preserves invalid %s wheelMode and touchGestures', async (kind) => {
+  for (const [field, invalid] of [
+    ['wheelMode', 'invalid-mode'],
+    ['touchGestures', 'yes'],
+  ] as const) {
+    const properties = { [field]: { get: () => invalid, enumerable: kind === 'enumerable' } };
+    const interaction: InteractionConfig =
+      kind === 'inherited'
+        ? Object.create(Object.defineProperties({}, properties))
+        : Object.defineProperties({}, properties);
+    const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction });
+    const host = createPluginHost();
+    const composition = host.install(plugin);
+    try {
+      const error = await composition.whenActive().catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(InteractionError);
+      expect(error).toMatchObject({ domain: 'interaction', code: 'INVALID_CONFIG' });
     } finally {
       await host.dispose();
     }
@@ -331,6 +447,30 @@ class PolicyRenderer extends TestCanvasRenderer {
         modifiers,
       });
     }
+  }
+  touchPinchZoom2x(): void {
+    const emitTouch = (
+      type: 'pointer.down' | 'pointer.move' | 'pointer.up',
+      pointerId: number,
+      x: number,
+      y: number,
+    ) => {
+      const viewport = this.snapshot!.viewport;
+      this.#send({
+        type,
+        pointerId,
+        pointerType: 'touch',
+        button: type === 'pointer.move' ? null : 'primary',
+        pressedButtons: type === 'pointer.up' ? [] : ['primary'],
+        screenPoint: { x, y },
+        worldPoint: { x: (x - viewport.x) / viewport.zoom, y: (y - viewport.y) / viewport.zoom },
+        modifiers,
+      });
+    };
+    emitTouch('pointer.down', 1, 100, 100);
+    emitTouch('pointer.down', 2, 200, 100);
+    emitTouch('pointer.move', 2, 300, 100);
+    emitTouch('pointer.up', 1, 100, 100);
   }
   #send(input: RendererInput): void {
     if (!this.#listener) throw new Error('Interaction must subscribe before the policy input probe.');

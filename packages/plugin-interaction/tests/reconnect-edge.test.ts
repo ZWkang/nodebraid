@@ -55,6 +55,21 @@ class TestRenderer implements CanvasRenderer {
   updateInteraction(projection: InteractionProjection | null): void {
     this.projections.push(projection);
   }
+  getProjectionSnapshot() {
+    return {
+      viewport: { x: 0, y: 0, zoom: 1 },
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+  resolveOverlayGeometry() {
+    return null;
+  }
   subscribeInput(listener: RendererInputListener): () => void {
     this.listener = listener;
     return () => {
@@ -216,7 +231,7 @@ test('reconnectEdgeCommand rewires target or source while preserving Edge ID, un
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().query.getEdge(edgeAB)!.source).toEqual({ nodeId: nodeA, portId: 'out' });
     expect(kernel.read().query.getEdge(edgeAB)!.target).toEqual({ nodeId: nodeC, portId: 'in' });
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+    expect(history.getSnapshot()).toMatchObject({ canUndo: true, canRedo: true, redoCount: 1, isDirty: true });
   } finally {
     await host.dispose();
   }

@@ -8,12 +8,35 @@ import type {
 import type { Point } from '@nodebraid/kernel';
 import type { Viewport } from '@nodebraid/plugin-session';
 
+const EMPTY_FROZEN_ARRAY: readonly never[] = Object.freeze([]);
+const EMPTY_FROZEN_RECORD: Readonly<Record<string, never>> = Object.freeze({});
+
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function captureNonRecordValue(value: unknown): unknown {
+  return Array.isArray(value) || typeof value === 'function' ? EMPTY_FROZEN_ARRAY : value;
+}
+
+function captureNonArrayCollection(value: unknown): unknown {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function' ? EMPTY_FROZEN_RECORD : value;
+}
+
+function captureIndexedItems<Output>(
+  raw: readonly unknown[],
+  captureItem: (item: unknown) => Output,
+): readonly Output[] {
+  const length = +raw.length;
+  const captured: Output[] = [];
+  for (const index of Array.prototype.keys.call({ length })) {
+    captured.push(captureItem(Object.hasOwn(raw, index) ? raw[index] : undefined));
+  }
+  return Object.freeze(captured);
+}
+
 function capturePoint(value: unknown): Point {
-  if (!isObjectRecord(value)) return value as Point;
+  if (!isObjectRecord(value)) return captureNonRecordValue(value) as Point;
   return Object.freeze({
     x: Reflect.get(value, 'x') as number,
     y: Reflect.get(value, 'y') as number,
@@ -21,7 +44,7 @@ function capturePoint(value: unknown): Point {
 }
 
 function captureViewport(value: unknown): Viewport {
-  if (!isObjectRecord(value)) return value as Viewport;
+  if (!isObjectRecord(value)) return captureNonRecordValue(value) as Viewport;
   return Object.freeze({
     x: Reflect.get(value, 'x') as number,
     y: Reflect.get(value, 'y') as number,
@@ -30,7 +53,7 @@ function captureViewport(value: unknown): Viewport {
 }
 
 function captureAnchor(value: unknown): ConnectionAnchorIdentity {
-  if (!isObjectRecord(value)) return value as ConnectionAnchorIdentity;
+  if (!isObjectRecord(value)) return captureNonRecordValue(value) as ConnectionAnchorIdentity;
   const nodeId = Reflect.get(value, 'nodeId');
   const portId = Reflect.get(value, 'portId');
   const role = Reflect.get(value, 'role');
@@ -42,7 +65,7 @@ function captureAnchor(value: unknown): ConnectionAnchorIdentity {
 }
 
 function capturePreviewTarget(value: unknown): ConnectionPreviewTarget {
-  if (!isObjectRecord(value)) return value as ConnectionPreviewTarget;
+  if (!isObjectRecord(value)) return captureNonRecordValue(value) as ConnectionPreviewTarget;
   const type = Reflect.get(value, 'type');
   if (type === 'none') return Object.freeze({ type: 'none' });
   if (type !== 'valid' && type !== 'invalid') {
@@ -57,7 +80,7 @@ function capturePreviewTarget(value: unknown): ConnectionPreviewTarget {
         code: Reflect.get(rawReason, 'code'),
         message: Reflect.get(rawReason, 'message'),
       })
-    : rawReason;
+    : captureNonRecordValue(rawReason);
   return Object.freeze({
     type: 'invalid',
     anchor,
@@ -72,49 +95,33 @@ function capturePreviewTarget(value: unknown): ConnectionPreviewTarget {
  * @internal
  */
 export function captureInteractionProjection(value: InteractionProjection | null): InteractionProjection | null {
-  if (value === null || !isObjectRecord(value)) return value;
+  if (value === null) return null;
+  if (!isObjectRecord(value)) return captureNonRecordValue(value) as InteractionProjection;
   const type = Reflect.get(value, 'type');
   switch (type) {
     case 'transient-overlay': {
       const rawPaths = Reflect.get(value, 'paths');
       if (!Array.isArray(rawPaths)) {
-        return Object.freeze({ type, paths: rawPaths }) as unknown as InteractionProjection;
+        return Object.freeze({
+          type,
+          paths: captureNonArrayCollection(rawPaths),
+        }) as unknown as InteractionProjection;
       }
-      const pathCount = rawPaths.length;
-      const paths: TransientOverlayPath[] = [];
-      for (let index = 0; index < pathCount; index += 1) {
-        const candidate = rawPaths[index];
-        if (!isObjectRecord(candidate)) {
-          paths.push(candidate as TransientOverlayPath);
-          continue;
-        }
+      const paths = captureIndexedItems(rawPaths, (candidate) => {
+        if (!isObjectRecord(candidate)) return captureNonRecordValue(candidate) as TransientOverlayPath;
         const kind = Reflect.get(candidate, 'kind');
         const closed = Reflect.get(candidate, 'closed');
         const rawPoints = Reflect.get(candidate, 'points');
-        if (!Array.isArray(rawPoints)) {
-          paths.push(
-            Object.freeze({
-              points: rawPoints,
-              ...(closed === undefined ? {} : { closed }),
-              kind,
-            }) as unknown as TransientOverlayPath,
-          );
-          continue;
-        }
-        const pointCount = rawPoints.length;
-        const points: Point[] = [];
-        for (let pointIndex = 0; pointIndex < pointCount; pointIndex += 1) {
-          points.push(capturePoint(rawPoints[pointIndex]));
-        }
-        paths.push(
-          Object.freeze({
-            points: Object.freeze(points),
-            ...(closed === undefined ? {} : { closed }),
-            kind,
-          }) as TransientOverlayPath,
-        );
-      }
-      return Object.freeze({ type: 'transient-overlay', paths: Object.freeze(paths) });
+        const points = Array.isArray(rawPoints)
+          ? captureIndexedItems(rawPoints, capturePoint)
+          : captureNonArrayCollection(rawPoints);
+        return Object.freeze({
+          points,
+          ...(closed === undefined ? {} : { closed }),
+          kind,
+        }) as TransientOverlayPath;
+      });
+      return Object.freeze({ type: 'transient-overlay', paths });
     }
     case 'box-selection': {
       const rawRect = Reflect.get(value, 'rect');
@@ -125,7 +132,7 @@ export function captureInteractionProjection(value: InteractionProjection | null
             width: Reflect.get(rawRect, 'width') as number,
             height: Reflect.get(rawRect, 'height') as number,
           })
-        : rawRect;
+        : captureNonRecordValue(rawRect);
       return Object.freeze({ type: 'box-selection', rect }) as InteractionProjection;
     }
     case 'viewport-pan':
@@ -137,25 +144,20 @@ export function captureInteractionProjection(value: InteractionProjection | null
     case 'node-drag': {
       const rawNodes = Reflect.get(value, 'nodes');
       if (!Array.isArray(rawNodes)) {
-        return Object.freeze({ type, nodes: rawNodes }) as unknown as InteractionProjection;
+        return Object.freeze({
+          type,
+          nodes: captureNonArrayCollection(rawNodes),
+        }) as unknown as InteractionProjection;
       }
-      const nodeCount = rawNodes.length;
-      const nodes: NodeDragProjectionNode[] = [];
-      for (let index = 0; index < nodeCount; index += 1) {
-        const candidate = rawNodes[index];
-        if (!isObjectRecord(candidate)) {
-          nodes.push(candidate as NodeDragProjectionNode);
-          continue;
-        }
-        nodes.push(
-          Object.freeze({
-            nodeId: Reflect.get(candidate, 'nodeId'),
-            basePosition: capturePoint(Reflect.get(candidate, 'basePosition')),
-            position: capturePoint(Reflect.get(candidate, 'position')),
-          }) as NodeDragProjectionNode,
-        );
-      }
-      return Object.freeze({ type: 'node-drag', nodes: Object.freeze(nodes) });
+      const nodes = captureIndexedItems(rawNodes, (candidate) => {
+        if (!isObjectRecord(candidate)) return captureNonRecordValue(candidate) as NodeDragProjectionNode;
+        return Object.freeze({
+          nodeId: Reflect.get(candidate, 'nodeId'),
+          basePosition: capturePoint(Reflect.get(candidate, 'basePosition')),
+          position: capturePoint(Reflect.get(candidate, 'position')),
+        }) as NodeDragProjectionNode;
+      });
+      return Object.freeze({ type: 'node-drag', nodes });
     }
     case 'connection-preview':
       return Object.freeze({

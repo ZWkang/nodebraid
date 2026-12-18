@@ -29,19 +29,21 @@ export type AcceptedRendererDocumentUpdate =
   | Readonly<{ readonly type: 'reset'; readonly snapshot: CanvasSnapshot }>
   | Readonly<{ readonly type: 'commit'; readonly commit: CapturedCanvasCommit }>;
 
-function captureIndexedArray<Output>(
+/** @internal */
+export function captureIndexedArray<Output>(
   value: readonly unknown[],
-  captureItem: (item: unknown) => Output,
-  onInvalid: () => never,
+  captureItem: (item: unknown, index: number) => Output,
+  onInvalidLength: () => never,
+  onMissingItem: (index: number) => never = onInvalidLength,
 ): Output[] {
   const length: unknown = value.length;
   if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
-    onInvalid();
+    onInvalidLength();
   }
   const captured: Output[] = [];
-  for (const index of Array.prototype.keys.call({ length })) {
-    if (!Object.hasOwn(value, index)) onInvalid();
-    captured.push(captureItem(value[index]));
+  for (let index = 0; index < length; index += 1) {
+    if (!Object.hasOwn(value, index)) onMissingItem(index);
+    captured.push(captureItem(value[index], index));
   }
   return captured;
 }
@@ -315,8 +317,17 @@ function captureCanvasEdgeBody(value: Record<string, unknown>, id: EdgeId, onInv
   if (typeof type !== 'string' || !Object.hasOwn(value, 'data')) onInvalid();
   const source = captureEndpointValue(value.source, onInvalid);
   const target = captureEndpointValue(value.target, onInvalid);
+  const rawWaypoints = value.waypoints;
+  let waypoints: readonly Point[] | undefined;
+  if (rawWaypoints !== undefined) {
+    if (!Array.isArray(rawWaypoints)) onInvalid();
+    const captured = captureIndexedArray(rawWaypoints, (point) => capturePointValue(point, onInvalid), onInvalid);
+    if (captured.length > 0) {
+      waypoints = Object.freeze(captured);
+    }
+  }
   const data = value.data;
-  return { id, type, source, target, data };
+  return { id, type, source, target, ...(waypoints === undefined ? {} : { waypoints }), data };
 }
 
 function capturePointValue(value: unknown, onInvalid: () => never): Point {

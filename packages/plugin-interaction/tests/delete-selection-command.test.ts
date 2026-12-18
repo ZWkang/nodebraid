@@ -77,7 +77,13 @@ test('Delete Selection removes a selected Node and its incident Edge as one undo
     edges: [],
   });
   expect(session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
-  expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+  expect(history.getSnapshot()).toEqual({
+    canUndo: true,
+    canRedo: false,
+    undoCount: 2,
+    redoCount: 0,
+    isDirty: true,
+  });
 
   await commands.execute(undoCommand, undefined);
   expect(kernel.read().snapshot).toEqual({
@@ -409,7 +415,13 @@ test('Delete Selection validates malformed evidence and returns null for an empt
     }),
   ).resolves.toBeNull();
   expect(runtime.kernel.read()).toBe(before);
-  expect(runtime.history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+  expect(runtime.history.getSnapshot()).toEqual({
+    canUndo: false,
+    canRedo: false,
+    undoCount: 0,
+    redoCount: 0,
+    isDirty: false,
+  });
   await runtime.host.dispose();
 });
 
@@ -650,7 +662,13 @@ test('Delete Selection preserves abort and malformed Selection short circuits be
   ).resolves.toBeNull();
   expect(reads).toBe(1);
   expect(runtime.kernel.read()).toBe(before);
-  expect(runtime.history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+  expect(runtime.history.getSnapshot()).toEqual({
+    canUndo: false,
+    canRedo: false,
+    undoCount: 0,
+    redoCount: 0,
+    isDirty: false,
+  });
   await runtime.host.dispose();
 });
 
@@ -1135,6 +1153,21 @@ class CommandRenderer implements CanvasRenderer {
   updateDocument(_update: RendererDocumentUpdate): void {}
   updateSession(_snapshot: SessionSnapshot): void {}
   updateInteraction(): void {}
+  getProjectionSnapshot() {
+    return {
+      viewport: { x: 0, y: 0, zoom: 1 },
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+  resolveOverlayGeometry() {
+    return null;
+  }
   subscribeInput(_listener: RendererInputListener): () => void {
     return () => undefined;
   }

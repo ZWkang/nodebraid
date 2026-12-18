@@ -54,6 +54,22 @@ export function createLayoutPlugin<Config>(options: CreateLayoutPluginOptions<Co
                 }
                 transaction.nodes.replace(node.id, { ...currentNode, position });
               }
+              if (layoutInput.mode === 'full') {
+                for (const edge of layoutInput.edges) {
+                  const currentEdge = transaction.query.getEdge(edge.id);
+                  if (!currentEdge) {
+                    throw new Error(`Kernel Edge "${edge.id}" disappeared before the Layout Transaction.`);
+                  }
+                  if (currentEdge.waypoints === undefined || currentEdge.waypoints.length === 0) continue;
+                  transaction.edges.replace(edge.id, {
+                    id: currentEdge.id,
+                    type: currentEdge.type,
+                    source: currentEdge.source,
+                    target: currentEdge.target,
+                    data: currentEdge.data,
+                  });
+                }
+              }
             },
             { origin: 'layout', commandId: execution.commandId },
           );

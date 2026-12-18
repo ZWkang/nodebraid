@@ -1,12 +1,26 @@
 import { expect, test } from 'bun:test';
+import { formatViewportCssTransform } from '@nodebraid/adapter-react';
 import { acceptCanvasFragment, captureCanvasFragment, materializeCanvasFragment } from '@nodebraid/canvas-fragment';
 import { serializeCanvasDocument } from '@nodebraid/document';
+import {
+  distanceToEdgeRoute,
+  formatEdgeRouteArrowSvgPath,
+  formatEdgeRouteSvgPath,
+  routeEdge,
+} from '@nodebraid/edge-routing';
 import { createWorldRect } from '@nodebraid/interaction-api';
-import { createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
+import { canvasEdgesEqual, canvasNodesEqual, createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
 import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@nodebraid/layout-api';
 import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
+import {
+  computeGroupBounds,
+  groupingPlugin,
+  groupNodesCommand,
+  reparentNodesCommand,
+  ungroupNodeCommand,
+} from '@nodebraid/plugin-grouping';
 import { historyPlugin } from '@nodebraid/plugin-history';
 import {
   defineInteractionShortcut,
@@ -21,8 +35,15 @@ import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plug
 import { createLayoutPlugin, type LayoutCommandInput, type LayoutCommandResult } from '@nodebraid/plugin-layout';
 import { nodeEditingPlugin, updateEdgeDataCommand } from '@nodebraid/plugin-node-editing';
 import { portPlugin } from '@nodebraid/plugin-port';
-import { createRendererPlugin } from '@nodebraid/plugin-renderer';
-import { sessionPlugin } from '@nodebraid/plugin-session';
+import { createRendererPlugin, rendererService, type RendererService } from '@nodebraid/plugin-renderer';
+import { sessionPlugin, sessionService, type SessionService } from '@nodebraid/plugin-session';
+import {
+  createValidationRulePlugin,
+  validationPlugin,
+  validationService,
+  type NodeValidationContext,
+  type ValidationService,
+} from '@nodebraid/plugin-validation';
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
 import type {
   CanvasRenderer,
@@ -33,6 +54,7 @@ import type {
 import { createPluginHost, definePlugin, type Plugin } from '@nodebraid/runtime-cordis';
 import {
   centerViewportOnPoint,
+  clampViewport,
   fitViewport,
   fitViewportToRect,
   getNodesBounds,
@@ -80,18 +102,46 @@ const engine = () => ({
 
 async function activate(plugin: Plugin) {
   const host = createPluginHost();
-  const installations = [kernelPlugin, commandPlugin, sessionPlugin, plugin].map((entry) => host.install(entry));
+  const installations = [
+    host.install(kernelPlugin),
+    host.install(commandPlugin),
+    host.install(sessionPlugin),
+    host.install(plugin),
+  ];
   await Promise.all(installations.map((installation) => installation.whenActive()));
   await Promise.all(installations.map((installation) => installation.dispose()));
 }
 
 function scanRenderer(): CanvasRenderer & { readonly emit: (input: RendererInput) => void } {
+  const projectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+    documentRevision: 0,
+    interactive: false,
+  });
   let currentListener: RendererInputListener | undefined;
   let currentDecideDisposition: RendererInputDispositionListener | undefined;
   return {
     updateDocument() {},
     updateSession() {},
     updateInteraction() {},
+    getProjectionSnapshot() {
+      return projectionSnapshot;
+    },
+    subscribeProjection() {
+      return () => undefined;
+    },
+    resolveOverlayGeometry(target) {
+      const type = target.type;
+      if (type === 'node') void target.nodeId;
+      else if (type === 'edge-label') void target.edgeId;
+      else if (type === 'port') {
+        void target.nodeId;
+        void target.portId;
+      }
+      return null;
+    },
     subscribeInput(listener, decideDisposition) {
       currentListener = listener;
       currentDecideDisposition = decideDisposition;
@@ -152,6 +202,32 @@ async function activateInteraction(
     await Promise.all(installations.map((installation) => installation.whenActive()));
     if (!gridSnap || !tools) throw new Error('Expected gridSnap and tools services.');
     use?.({ gridSnap, tools, emit: renderer.emit });
+  } finally {
+    await host.dispose();
+  }
+}
+
+async function activateGrouping(use: (kernel: KernelService, commands: CommandService) => Promise<void>) {
+  const host = createPluginHost();
+  let kernel!: KernelService;
+  let commands!: CommandService;
+  const installs = [
+    host.install(kernelPlugin),
+    host.install(commandPlugin),
+    host.install(groupingPlugin),
+    host.install(
+      definePlugin({
+        requires: { kernel: kernelService, commands: commandService },
+        setup({ services }) {
+          kernel = services.kernel;
+          commands = services.commands;
+        },
+      }),
+    ),
+  ];
+  try {
+    await Promise.all(installs.map((installation) => installation.whenActive()));
+    await use(kernel, commands);
   } finally {
     await host.dispose();
   }
@@ -227,6 +303,20 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         t({ x: 10, y: 20, zoom: 1.5 }, 'viewport'),
         t({ x: 50, y: 80 }, 'point'),
         t({ width: 400, height: 300 }, 'targetSize'),
+      ),
+  ],
+  [
+    'clampViewport',
+    (t) =>
+      clampViewport(
+        t({ x: 200, y: -150, zoom: 3 }, 'viewport'),
+        t(
+          {
+            zoomLimits: { minZoom: 0.5, maxZoom: 2 },
+            translateExtent: { minX: -100, minY: -100, maxX: 100, maxY: 100 },
+          },
+          'constraints',
+        ),
       ),
   ],
   [
@@ -637,7 +727,10 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         const installations = [
           host.install(kernelPlugin),
           host.install(commandPlugin),
-          host.install(historyPlugin, t({ maxEntries: 10, shouldCoalesce: () => false, now: () => 0 }, 'config')),
+          host.install(
+            historyPlugin,
+            t({ maxEntries: 10, shouldCoalesce: () => false, shouldRecord: () => true, now: () => 0 }, 'config'),
+          ),
         ];
         await Promise.all(installations.map((installation) => installation.whenActive()));
       } finally {
@@ -652,13 +745,448 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       try {
         const plugin = createBasicCanvasPlugin(
           () => scanRenderer(),
-          t({ history: { maxEntries: 10, shouldCoalesce: () => false, now: () => 0 } }, 'options'),
+          t(
+            { history: { maxEntries: 10, shouldCoalesce: () => false, shouldRecord: () => true, now: () => 0 } },
+            'options',
+          ),
         );
         await host.install(plugin).whenActive();
       } finally {
         await host.dispose();
       }
     },
+  ],
+  [
+    'routeEdge',
+    (t) => {
+      routeEdge(
+        t(
+          {
+            strategy: 'orthogonal-avoid' as const,
+            source: { x: 100, y: 100 },
+            target: { x: 300, y: 150 },
+            sourceNormal: { x: 1, y: 0 },
+            targetNormal: { x: -1, y: 0 },
+            sourceBounds: { x: 0, y: 70, width: 100, height: 60 },
+            targetBounds: { x: 300, y: 120, width: 100, height: 60 },
+            waypoints: [{ x: 200, y: 120 }],
+            obstacles: [{ x: 180, y: 150, width: 40, height: 40 }],
+            parallel: { index: 0, count: 2, spacing: 24 },
+            isSelfLoop: false,
+            stubLength: 24,
+            obstaclePadding: 16,
+            handleInset: 16,
+            arrowLength: 10,
+            arrowHalfWidth: 5,
+          },
+          'input',
+        ),
+      );
+    },
+  ],
+  [
+    'distanceToEdgeRoute and SVG path formatters',
+    (t) => {
+      distanceToEdgeRoute(
+        t({ x: 50, y: 10 }, 'point'),
+        t(
+          {
+            segments: [
+              { kind: 'line' as const, start: { x: 0, y: 0 }, end: { x: 50, y: 0 } },
+              {
+                kind: 'cubic' as const,
+                start: { x: 50, y: 0 },
+                control1: { x: 70, y: 0 },
+                control2: { x: 80, y: 20 },
+                end: { x: 100, y: 20 },
+              },
+            ],
+            arrow: { tip: { x: 100, y: 20 }, left: { x: 90, y: 15 }, right: { x: 90, y: 25 } },
+          },
+          'route',
+        ),
+      );
+      formatEdgeRouteSvgPath(t([{ kind: 'line' as const, start: { x: 0, y: 0 }, end: { x: 100, y: 0 } }], 'segments'));
+      formatEdgeRouteArrowSvgPath(
+        t({ tip: { x: 100, y: 0 }, left: { x: 90, y: -5 }, right: { x: 90, y: 5 } }, 'arrow'),
+      );
+    },
+  ],
+  [
+    'formatViewportCssTransform',
+    (t) => {
+      formatViewportCssTransform(t({ x: 10, y: -20, zoom: 1.5 }, 'viewport'));
+    },
+  ],
+  [
+    'RendererService.resolveOverlayGeometry',
+    async (t) => {
+      const host = createPluginHost();
+      let renderer!: RendererService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(sessionPlugin),
+        host.install(createRendererPlugin(() => scanRenderer())),
+        host.install(
+          definePlugin({
+            requires: { renderer: rendererService },
+            setup({ services }) {
+              renderer = services.renderer;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        renderer.resolveOverlayGeometry(t({ type: 'node' as const, nodeId: a }, 'nodeTarget'));
+        renderer.resolveOverlayGeometry(t({ type: 'edge-label' as const, edgeId: ab }, 'edgeLabelTarget'));
+        renderer.resolveOverlayGeometry(t({ type: 'port' as const, nodeId: a, portId: 'out' }, 'portTarget'));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'canvasNodesEqual',
+    (t) => {
+      expect(canvasNodesEqual(t(node(a), 'left'), t(node(a), 'right'))).toBe(true);
+    },
+  ],
+  [
+    'canvasEdgesEqual',
+    (t) => {
+      expect(canvasEdgesEqual(t(edge(), 'left'), t(edge(), 'right'))).toBe(true);
+    },
+  ],
+  [
+    'createValidationRulePlugin',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const installs = [
+          host.install(kernelPlugin),
+          host.install(portPlugin),
+          host.install(validationPlugin),
+          host.install(
+            createValidationRulePlugin(
+              t(
+                {
+                  id: 'scan.rule',
+                  scope: 'graph' as const,
+                  validate: () =>
+                    t(
+                      [
+                        t(
+                          {
+                            code: 'SCAN',
+                            severity: 'warning' as const,
+                            message: 'Scanned finding.',
+                            target: { kind: 'graph' as const },
+                          },
+                          'finding',
+                        ),
+                      ],
+                      'findings',
+                    ),
+                },
+                'rule',
+              ),
+            ),
+          ),
+        ];
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'validationService.register',
+    async (t) => {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let validation!: ValidationService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(validationPlugin),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, validation: validationService },
+            setup({ services }) {
+              kernel = services.kernel;
+              validation = services.validation;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+          tx.edges.add(edge());
+        });
+        const nodeReg = validation.register(
+          t(
+            {
+              id: 'scan.node',
+              scope: 'node' as const,
+              validate: ({ node: currentNode }: NodeValidationContext) =>
+                currentNode.id === a
+                  ? t(
+                      [
+                        t(
+                          {
+                            code: 'NODE_SCAN',
+                            severity: 'error' as const,
+                            message: 'Node finding.',
+                            target: { kind: 'node' as const, nodeId: a, portId: 'out' },
+                          },
+                          'nodeFinding',
+                        ),
+                      ],
+                      'nodeFindings',
+                    )
+                  : [],
+            },
+            'nodeRule',
+          ),
+        );
+        const edgeReg = validation.register(
+          t(
+            {
+              id: 'scan.edge',
+              scope: 'edge' as const,
+              validate: () =>
+                t(
+                  [
+                    t(
+                      {
+                        code: 'EDGE_SCAN',
+                        severity: 'info' as const,
+                        message: 'Edge finding.',
+                        target: { kind: 'edge' as const, edgeId: ab },
+                      },
+                      'edgeFinding',
+                    ),
+                  ],
+                  'edgeFindings',
+                ),
+            },
+            'edgeRule',
+          ),
+        );
+        nodeReg.dispose();
+        edgeReg.dispose();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'sessionPlugin config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const installations = [
+          host.install(kernelPlugin),
+          host.install(
+            sessionPlugin,
+            t(
+              {
+                initialViewport: { x: 10, y: 20, zoom: 1.5 },
+                zoomLimits: { minZoom: 0.5, maxZoom: 2 },
+                translateExtent: { minX: -100, minY: -100, maxX: 100, maxY: 100 },
+              },
+              'config',
+            ),
+          ),
+        ];
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'SessionService incremental selection mutators and transitionViewport',
+    async (t) => {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let session!: SessionService;
+      const installations = [
+        host.install(kernelPlugin),
+        host.install(sessionPlugin),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, session: sessionService },
+            setup(context) {
+              kernel = context.services.kernel;
+              session = context.services.session;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+          tx.edges.add(edge());
+        });
+        session.addToSelection(t({ nodeIds: [a], edgeIds: [ab] }, 'addSelection'));
+        session.toggleSelection(t({ nodeIds: [a, b], edgeIds: [ab] }, 'toggleSelection'));
+        session.removeFromSelection(t({ nodeIds: [b], edgeIds: [] }, 'removeSelection'));
+
+        let nowMs = 0;
+        let scheduled: (() => void) | undefined;
+        const transitionOptions = {
+          durationMs: 100,
+          easing: (progress: number) => progress,
+          now: () => nowMs,
+          scheduleFrame: (callback: () => void) => {
+            scheduled = callback;
+            return () => {
+              scheduled = undefined;
+            };
+          },
+        };
+        Object.defineProperty(transitionOptions, 'signal', {
+          value: new AbortController().signal,
+          enumerable: true,
+          writable: false,
+          configurable: false,
+        });
+        const pending = session.transitionViewport(
+          t({ x: 20, y: 40, zoom: 2 }, 'target'),
+          t(transitionOptions, 'options'),
+        );
+        nowMs = 100;
+        scheduled?.();
+        await pending;
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin session config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t(
+            {
+              session: {
+                initialViewport: { x: 10, y: 20, zoom: 1.5 },
+                zoomLimits: { minZoom: 0.5, maxZoom: 2 },
+                translateExtent: { minX: -100, minY: -100, maxX: 100, maxY: 100 },
+              },
+            },
+            'options',
+          ),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'computeGroupBounds',
+    (t) =>
+      computeGroupBounds(t([node(a), node(b)], 'nodes'), t({ top: 32, right: 16, bottom: 16, left: 16 }, 'padding')),
+  ],
+  [
+    'groupNodesCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          groupNodesCommand,
+          t(
+            {
+              groupNode: {
+                id: nodeId('group'),
+                type: 'group',
+                position: { x: 0, y: 0 },
+                size: { width: 200, height: 120 },
+                data: { label: 'g' },
+              },
+              nodeIds: [a, b],
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'group',
+          ),
+        );
+      }),
+  ],
+  [
+    'ungroupNodeCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        const groupId = nodeId('group');
+        kernel.transact((tx) => {
+          tx.nodes.add({ ...node(groupId), type: 'group' });
+          tx.nodes.add({ ...node(a), parentId: groupId });
+          tx.nodes.add(node(b));
+          tx.edges.add({ id: ab, type: 'flow', source: { nodeId: groupId }, target: { nodeId: b }, data: null });
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          ungroupNodeCommand,
+          t(
+            {
+              groupNodeId: groupId,
+              removeIncidentEdges: true,
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'ungroup',
+          ),
+        );
+      }),
+  ],
+  [
+    'reparentNodesCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        const groupId = nodeId('group');
+        kernel.transact((tx) => {
+          tx.nodes.add({ ...node(groupId), type: 'group' });
+          tx.nodes.add(node(a));
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          reparentNodesCommand,
+          t(
+            {
+              nodeIds: [a],
+              parentId: groupId,
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'reparent',
+          ),
+        );
+      }),
   ],
 ];
 

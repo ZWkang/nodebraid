@@ -7,6 +7,7 @@ export type HistoryErrorCode =
   | 'HISTORY_NOT_CAUGHT_UP'
   | 'HISTORY_GROUP_ACTIVE'
   | 'INVALID_CONFIG'
+  | 'CONTRACT_VIOLATION'
   | 'SERVICE_DISPOSED';
 
 export class HistoryError extends NodeBraidError<'plugin.history', HistoryErrorCode> {

@@ -6,6 +6,8 @@ export type {
   RuntimeMountFailurePhase,
   RuntimeMountFailureReporter,
   RuntimeMountSnapshot,
+  SubscribableSnapshotService,
 } from './contracts';
+export { formatViewportCssTransform, useOverlayGeometry, useRendererProjection } from './renderer-projection';
 export { useRuntimeMount } from './runtime-mount';
-export { useHistorySnapshot, useKernelView, useSessionSnapshot } from './runtime-snapshots';
+export { useHistorySnapshot, useKernelView, useServiceSnapshot, useSessionSnapshot } from './runtime-snapshots';

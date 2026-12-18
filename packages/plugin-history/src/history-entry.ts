@@ -1,4 +1,11 @@
-import type { CanvasEdge, CanvasNode, ChangeSet, EdgeId, GraphChange, NodeId } from '@nodebraid/kernel';
+import {
+  canvasEdgesEqual,
+  canvasNodesEqual,
+  type ChangeSet,
+  type EdgeId,
+  type GraphChange,
+  type NodeId,
+} from '@nodebraid/kernel';
 
 type NodeGraphChange = Extract<GraphChange, { readonly entity: 'node' }>;
 type EdgeGraphChange = Extract<GraphChange, { readonly entity: 'edge' }>;
@@ -33,15 +40,19 @@ export function sealHistoryEntry(entry: HistoryEntry): void {
   entry.coalesce = undefined;
 }
 
+export type FoldHistoryEntryResult = 'folded' | 'net-zero' | 'non-adjacent';
+
 /**
  * Folds a sequential ChangeSet into an open HistoryEntry using Kernel entity equality.
- * Returns false when the combined net change is empty so the caller can drop the entry.
+ * Returns 'non-adjacent' without mutating the entry if an entity changed between commits
+ * (for example due to a commit excluded by shouldRecord), or 'net-zero' when the combined
+ * net change is empty so the caller can drop the entry.
  */
 export function foldIntoHistoryEntry(
   entry: HistoryEntry,
   changeSet: ChangeSet,
   coalesce: CoalesceCursor | undefined,
-): boolean {
+): FoldHistoryEntryResult {
   let nodes: Map<NodeId, NodeGraphChange>;
   let edges: Map<EdgeId, EdgeGraphChange>;
   if (entry.state.kind === 'folding') {
@@ -54,6 +65,19 @@ export function foldIntoHistoryEntry(
       if (change.entity === 'node') nodes.set(change.id, change);
       else edges.set(change.id, change);
     }
+  }
+
+  for (const change of changeSet.changes) {
+    if (change.entity === 'node') {
+      const existing = nodes.get(change.id);
+      if (existing && !canvasNodesEqual(existing.after, change.before)) return 'non-adjacent';
+    } else {
+      const existing = edges.get(change.id);
+      if (existing && !canvasEdgesEqual(existing.after, change.before)) return 'non-adjacent';
+    }
+  }
+
+  if (entry.state.kind !== 'folding') {
     entry.state = { kind: 'folding', nodes, edges };
   }
 
@@ -86,7 +110,7 @@ export function foldIntoHistoryEntry(
   }
 
   entry.coalesce = coalesce;
-  return nodes.size > 0 || edges.size > 0;
+  return nodes.size > 0 || edges.size > 0 ? 'folded' : 'net-zero';
 }
 
 export function getReplayChangeSet(entry: HistoryEntry): ChangeSet {
@@ -107,34 +131,4 @@ export function getReplayChangeSet(entry: HistoryEntry): ChangeSet {
 
 function compareIds(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-// Keep exact field-level parity with packages/kernel/src/entity-values.ts without modifying Kernel exports.
-function canvasNodesEqual(left: CanvasNode | null, right: CanvasNode | null): boolean {
-  if (left === right) return true;
-  if (left === null || right === null) return false;
-  return (
-    left.id === right.id &&
-    left.type === right.type &&
-    left.position.x === right.position.x &&
-    left.position.y === right.position.y &&
-    left.size?.width === right.size?.width &&
-    left.size?.height === right.size?.height &&
-    left.parentId === right.parentId &&
-    Object.is(left.data, right.data)
-  );
-}
-
-function canvasEdgesEqual(left: CanvasEdge | null, right: CanvasEdge | null): boolean {
-  if (left === right) return true;
-  if (left === null || right === null) return false;
-  return (
-    left.id === right.id &&
-    left.type === right.type &&
-    left.source.nodeId === right.source.nodeId &&
-    left.source.portId === right.source.portId &&
-    left.target.nodeId === right.target.nodeId &&
-    left.target.portId === right.target.portId &&
-    Object.is(left.data, right.data)
-  );
 }

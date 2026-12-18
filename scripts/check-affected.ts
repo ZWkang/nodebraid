@@ -27,18 +27,23 @@ const workspaces = readWorkspaces(root);
 const affected = new Set<string>();
 let docs = false;
 const shared: string[] = [];
+const toPosixPath = (path: string) => path.replaceAll('\\', '/');
 for (const file of files) {
   if (file.startsWith('website/')) {
     docs = true;
     continue;
   }
-  const workspace = [...workspaces.values()].find((item) => file.startsWith(`${relative(root, item.directory)}/`));
+  const workspace = [...workspaces.values()].find((item) =>
+    file.startsWith(`${toPosixPath(relative(root, item.directory))}/`),
+  );
   if (workspace) affected.add(workspace.name);
   else if (
     !file.endsWith('.md') ||
     file.startsWith('.agents/') ||
     file.startsWith('docs/agents/') ||
-    file === 'AGENTS.md'
+    file === 'AGENTS.md' ||
+    file === 'CONTEXT.md' ||
+    file === 'CLAUDE.md'
   ) {
     // Shared tooling and files outside a workspace have repository-wide impact.
     shared.push(file);
@@ -54,24 +59,34 @@ while (previousSize !== affected.size) {
   }
 }
 
-// Root integration tests can use a shared local fixture; follow those imports too.
-function workspaceImports(path: string, seen = new Set<string>()): string[] {
-  if (seen.has(path)) return [];
+// Root integration tests can use shared local fixtures or website modules; follow those imports too.
+function scanTestDependencies(path: string, seen = new Set<string>()): { workspaces: string[]; files: string[] } {
+  if (seen.has(path)) return { workspaces: [], files: [] };
   seen.add(path);
   const source = readFileSync(path, 'utf8');
-  const imports = new Bun.Transpiler({ loader: path.endsWith('x') ? 'tsx' : 'ts' }).scanImports(source);
-  const names = imports
+  const scanned = new Bun.Transpiler({ loader: path.endsWith('x') ? 'tsx' : 'ts' }).scanImports(source);
+  const workspaceNames = scanned
     .filter((item) => item.path.startsWith('@nodebraid/'))
     .map((item) => item.path.split('/').slice(0, 2).join('/'));
-  for (const item of imports.filter((item) => item.path.startsWith('.'))) {
+  const localFiles: string[] = [];
+  for (const item of scanned.filter((item) => item.path.startsWith('.'))) {
     const file = Bun.resolveSync(item.path, dirname(path));
-    if (/\.[cm]?[jt]sx?$/.test(file)) names.push(...workspaceImports(file, seen));
+    localFiles.push(toPosixPath(relative(root, file)));
+    if (/\.[cm]?[jt]sx?$/.test(file)) {
+      const nested = scanTestDependencies(file, seen);
+      workspaceNames.push(...nested.workspaces);
+      localFiles.push(...nested.files);
+    }
   }
-  return [...new Set(names)];
+  return { workspaces: [...new Set(workspaceNames)], files: [...new Set(localFiles)] };
 }
+const changedFiles = new Set(files);
 const rootTests = [...new Bun.Glob('tests/**/*.test.ts').scanSync({ cwd: root })].sort();
-const imports = new Map(rootTests.map((path) => [path, workspaceImports(join(root, path))]));
-const tests = rootTests.filter((path) => imports.get(path)!.some((name) => affected.has(name)));
+const testDependencies = new Map(rootTests.map((path) => [path, scanTestDependencies(join(root, path))]));
+const tests = rootTests.filter((path) => {
+  const deps = testDependencies.get(path)!;
+  return deps.workspaces.some((name) => affected.has(name)) || deps.files.some((file) => changedFiles.has(file));
+});
 const packages = [...affected].sort();
 const browser = packages.filter((name) => workspaces.get(name)!.scripts['test:browser:self']);
 docs ||= affected.has('@nodebraid/core');
@@ -95,7 +110,7 @@ if (shared.length) {
   if (code.length) run([process.execPath, 'x', '--no-install', 'oxlint', ...code]);
   const build = new Set(packages);
   for (const name of packages) for (const dependency of workspaces.get(name)!.testDependencies) build.add(dependency);
-  for (const path of tests) for (const name of imports.get(path)!) build.add(name);
+  for (const path of tests) for (const name of testDependencies.get(path)!.workspaces) build.add(name);
   if (docs) build.add('@nodebraid/core');
   buildWorkspaces(root, [...build]);
   for (const name of packages) {

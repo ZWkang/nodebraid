@@ -1,17 +1,29 @@
 import { StrictMode, Suspense, startTransition, useCallback, useState, type RefCallback } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 
-import type { CanvasView } from '@nodebraid/kernel';
+import { edgeId, nodeId, type CanvasView, type NodeId } from '@nodebraid/kernel';
 import type { HistoryService, HistorySnapshot } from '@nodebraid/plugin-history';
 import type { KernelService } from '@nodebraid/plugin-kernel';
+import type {
+  OverlayAnchorTarget,
+  OverlayGeometry,
+  RendererProjectionSnapshot,
+  RendererService,
+} from '@nodebraid/plugin-renderer';
 import type { SessionService, SessionSnapshot } from '@nodebraid/plugin-session';
 
 import {
+  formatViewportCssTransform,
   useHistorySnapshot,
   useKernelView,
+  useOverlayGeometry,
+  useRendererProjection,
   useRuntimeMount,
+  useServiceSnapshot,
   useSessionSnapshot,
   type RuntimeMountFailure,
+  type SubscribableSnapshotService,
 } from '../src';
 
 interface ControlledRuntime {
@@ -380,7 +392,13 @@ function createSnapshotSources(): SnapshotSources {
     selection: Object.freeze({ nodeIds: Object.freeze([]), edgeIds: Object.freeze([]) }),
     viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
   }) as SessionSnapshot;
-  let historySnapshot = Object.freeze({ canUndo: false, canRedo: false }) as HistorySnapshot;
+  let historySnapshot = Object.freeze({
+    canUndo: false,
+    canRedo: false,
+    undoCount: 0,
+    redoCount: 0,
+    isDirty: false,
+  }) as HistorySnapshot;
 
   const kernel = {
     read: () => view,
@@ -398,8 +416,14 @@ function createSnapshotSources(): SnapshotSources {
       return () => sessionListeners.delete(listener);
     },
     setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
     clearSelection() {},
     setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
   } satisfies SessionService;
   const history = {
     getSnapshot: () => historySnapshot,
@@ -428,7 +452,13 @@ function createSnapshotSources(): SnapshotSources {
       for (const listener of sessionListeners) listener();
     },
     updateHistory() {
-      historySnapshot = Object.freeze({ canUndo: true, canRedo: false });
+      historySnapshot = Object.freeze({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: true,
+      });
       for (const listener of historyListeners) listener();
     },
   };
@@ -476,6 +506,232 @@ async function runSnapshotScenario() {
   };
 }
 
+function createProjectionGeometry(x: number, y: number, visible = true): OverlayGeometry {
+  return Object.freeze({
+    worldRect: Object.freeze({ x, y, width: 100, height: 60 }),
+    screenRect: Object.freeze({ x: x + 10, y: y + 20, width: 100, height: 60 }),
+    worldPoint: Object.freeze({ x: x + 50, y: y + 30 }),
+    screenPoint: Object.freeze({ x: x + 60, y: y + 50 }),
+    visible,
+  });
+}
+
+function createRendererProjectionSource() {
+  const listeners = new Set<() => void>();
+  let subscribeCalls = 0;
+  let projection: RendererProjectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 10, y: 20, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: -10, y: -20, width: 800, height: 600 }),
+    documentRevision: 1,
+    interactive: false,
+  });
+  const geometries = new Map<string, OverlayGeometry | null>([
+    ['node:n1', createProjectionGeometry(40, 60)],
+    ['edge-label:e1', createProjectionGeometry(150, 120)],
+    ['port:n1:out', createProjectionGeometry(140, 90)],
+  ]);
+
+  const targetKey = (target: OverlayAnchorTarget): string =>
+    target.type === 'node'
+      ? `node:${target.nodeId}`
+      : target.type === 'edge-label'
+        ? `edge-label:${target.edgeId}`
+        : `port:${target.nodeId}:${target.portId}`;
+
+  const renderer: RendererService = {
+    bindInteractionProjection: () => ({ update() {}, dispose() {} }),
+    getProjectionSnapshot: () => projection,
+    subscribeProjection(listener) {
+      subscribeCalls += 1;
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    resolveOverlayGeometry: (target) => geometries.get(targetKey(target)) ?? null,
+    subscribeInput: () => () => {},
+    hitTest: () => null,
+    capturePointer() {},
+    releasePointer() {},
+    focus() {},
+  };
+
+  const notify = () => {
+    for (const listener of Array.from(listeners)) listener();
+  };
+
+  return {
+    renderer,
+    listeners,
+    getSubscribeCalls: () => subscribeCalls,
+    updatePan(x: number, y: number, zoom: number, interactive: boolean) {
+      projection = Object.freeze({
+        viewport: Object.freeze({ x, y, zoom }),
+        targetSize: projection.targetSize,
+        visibleWorldRect: Object.freeze({
+          x: -x / zoom,
+          y: -y / zoom,
+          width: projection.targetSize.width / zoom,
+          height: projection.targetSize.height / zoom,
+        }),
+        documentRevision: projection.documentRevision,
+        interactive,
+      });
+      notify();
+    },
+    updateNodeDrag(x: number, y: number) {
+      geometries.set('node:n1', createProjectionGeometry(x, y));
+      notify();
+    },
+    emitNoop() {
+      notify();
+    },
+  };
+}
+
+function ProjectionOverlayHarness({
+  renderer,
+  mode,
+  onOverlayRender,
+}: Readonly<{
+  renderer: RendererService;
+  mode: 'node' | 'port' | 'edge-label' | 'none';
+  onOverlayRender: () => void;
+}>) {
+  const projection = useRendererProjection(renderer);
+  const transform = formatViewportCssTransform(projection.viewport);
+  return (
+    <div>
+      <output data-projection-value>
+        {projection.documentRevision}|{String(projection.interactive)}|{transform}
+      </output>
+      <OverlayOnlyConsumer renderer={renderer} mode={mode} onRender={onOverlayRender} />
+    </div>
+  );
+}
+
+function OverlayOnlyConsumer({
+  renderer,
+  mode,
+  onRender,
+}: Readonly<{
+  renderer: RendererService;
+  mode: 'node' | 'port' | 'edge-label' | 'none';
+  onRender: () => void;
+}>) {
+  onRender();
+  // Intentionally pass fresh inline object literals every render to verify stable subscription and caching.
+  const target: OverlayAnchorTarget | null =
+    mode === 'none'
+      ? null
+      : mode === 'node'
+        ? { type: 'node', nodeId: nodeId('n1') }
+        : mode === 'edge-label'
+          ? { type: 'edge-label', edgeId: edgeId('e1') }
+          : { type: 'port', nodeId: nodeId('n1'), portId: 'out' };
+  const geometry = useOverlayGeometry(renderer, target);
+  return (
+    <output data-overlay-value>
+      {geometry ? `${geometry.worldRect.x},${geometry.worldRect.y}|${String(geometry.visible)}` : 'null'}
+    </output>
+  );
+}
+
+async function runRendererProjectionScenario() {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const source = createRendererProjectionSource();
+  let overlayRenders = 0;
+  let setMode!: (mode: 'node' | 'port' | 'edge-label' | 'none') => void;
+  let forceParentRender!: () => void;
+
+  function Controller() {
+    const [mode, updateMode] = useState<'node' | 'port' | 'edge-label' | 'none'>('node');
+    const [, setTick] = useState(0);
+    setMode = updateMode;
+    forceParentRender = () => setTick((value) => value + 1);
+    return (
+      <StrictMode>
+        <ProjectionOverlayHarness
+          renderer={source.renderer}
+          mode={mode}
+          onOverlayRender={() => {
+            overlayRenders += 1;
+          }}
+        />
+      </StrictMode>
+    );
+  }
+
+  root.render(<Controller />);
+  await waitFor(
+    () =>
+      container.querySelector('[data-projection-value]')?.textContent === '1|false|translate(10px, 20px) scale(1)' &&
+      container.querySelector('[data-overlay-value]')?.textContent === '40,60|true',
+  );
+  const initialProjection = container.querySelector('[data-projection-value]')?.textContent ?? null;
+  const initialOverlay = container.querySelector('[data-overlay-value]')?.textContent ?? null;
+  const activeListenersInStrictMode = source.listeners.size;
+  const subscribeCallsBeforeRerender = source.getSubscribeCalls();
+
+  // Re-rendering with inline target literal must NOT re-subscribe!
+  forceParentRender();
+  await delay(30);
+  const subscribeCallsAfterInlineRerender = source.getSubscribeCalls();
+
+  // No-op notification must NOT re-render overlay consumer.
+  const rendersBeforeNoop = overlayRenders;
+  source.emitNoop();
+  await delay(30);
+  const rendersAfterNoop = overlayRenders;
+
+  // Live node-drag notification updates overlay geometry immediately even when projection snapshot reference is unchanged.
+  source.updateNodeDrag(120, 140);
+  await waitFor(() => container.querySelector('[data-overlay-value]')?.textContent === '120,140|true');
+  const afterDragOverlay = container.querySelector('[data-overlay-value]')?.textContent ?? null;
+
+  // Live viewport-pan updates projection snapshot and CSS transform immediately.
+  source.updatePan(-30, 45, 2, true);
+  await waitFor(
+    () => container.querySelector('[data-projection-value]')?.textContent === '1|true|translate(-30px, 45px) scale(2)',
+  );
+  const afterPanProjection = container.querySelector('[data-projection-value]')?.textContent ?? null;
+
+  // Switching to null unsubscribes overlay listener (leaving only useRendererProjection's 1 listener).
+  setMode('none');
+  await waitFor(() => container.querySelector('[data-overlay-value]')?.textContent === 'null');
+  const listenersWhenTargetNull = source.listeners.size;
+
+  // Switching to port and edge-label resolves both target variants cleanly.
+  setMode('port');
+  await waitFor(() => container.querySelector('[data-overlay-value]')?.textContent === '140,90|true');
+  const portOverlay = container.querySelector('[data-overlay-value]')?.textContent ?? null;
+
+  setMode('edge-label');
+  await waitFor(() => container.querySelector('[data-overlay-value]')?.textContent === '150,120|true');
+  const edgeLabelOverlay = container.querySelector('[data-overlay-value]')?.textContent ?? null;
+
+  root.unmount();
+  const listenersAfterUnmount = source.listeners.size;
+  container.remove();
+
+  return {
+    initialProjection,
+    initialOverlay,
+    activeListenersInStrictMode,
+    resubscribedOnInlineTarget: subscribeCallsAfterInlineRerender !== subscribeCallsBeforeRerender,
+    rerenderedOnNoop: rendersAfterNoop !== rendersBeforeNoop,
+    afterDragOverlay,
+    afterPanProjection,
+    listenersWhenTargetNull,
+    portOverlay,
+    edgeLabelOverlay,
+    listenersAfterUnmount,
+  };
+}
+
 function readStatus(container: HTMLElement) {
   const state = container.querySelector<HTMLElement>('[data-runtime-status]');
   return {
@@ -510,16 +766,254 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function createSubscribableSource<Snapshot>(initial: Snapshot) {
+  let snapshot = initial;
+  const listeners = new Set<() => void>();
+  const service: SubscribableSnapshotService<Snapshot> = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  return {
+    service,
+    listeners,
+    emit(next: Snapshot) {
+      snapshot = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+async function runSelectorScenario() {
+  type GridState = Readonly<{ enabled: boolean; step: number; tick: number }>;
+  const sources = createSnapshotSources();
+  const grid = createSubscribableSource<GridState>(Object.freeze({ enabled: true, step: 16, tick: 0 }));
+  const altGrid = createSubscribableSource<GridState>(Object.freeze({ enabled: false, step: 32, tick: 0 }));
+  const panSessionSource = createSubscribableSource<SessionSnapshot>(sources.session.getSnapshot());
+  const panSession: SessionService = {
+    ...panSessionSource.service,
+    setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
+    clearSelection() {},
+    setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
+  };
+
+  let selectionRenders = 0;
+  let zoomRenders = 0;
+  let gridRenders = 0;
+  let swapGrid: (() => void) | undefined;
+
+  function SelectionPanel() {
+    selectionRenders += 1;
+    const selection = useSessionSnapshot(panSession, (snapshot) => snapshot.selection);
+    return <output data-selector-selection>{selection.nodeIds.join(',')}</output>;
+  }
+
+  function ZoomPanel() {
+    zoomRenders += 1;
+    const zoom = useSessionSnapshot(panSession, (snapshot) => snapshot.viewport.zoom);
+    return <output data-selector-zoom>{zoom}</output>;
+  }
+
+  function GridPanel({ service }: Readonly<{ service: SubscribableSnapshotService<GridState> }>) {
+    gridRenders += 1;
+    const summary = useServiceSnapshot(
+      service,
+      (snapshot) => ({ enabled: snapshot.enabled, step: snapshot.step }),
+      (previous, next) => previous.enabled === next.enabled && previous.step === next.step,
+    );
+    return <output data-selector-grid>{`${summary.enabled}:${summary.step}`}</output>;
+  }
+
+  function SelectorHarness() {
+    const [useAlt, setUseAlt] = useState(false);
+    swapGrid = () => setUseAlt(true);
+    return (
+      <div>
+        <SelectionPanel />
+        <ZoomPanel />
+        <GridPanel service={useAlt ? altGrid.service : grid.service} />
+      </div>
+    );
+  }
+
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  root.render(
+    <StrictMode>
+      <SelectorHarness />
+    </StrictMode>,
+  );
+  await waitFor(
+    () =>
+      container.querySelector('[data-selector-zoom]')?.textContent === '1' &&
+      container.querySelector('[data-selector-grid]')?.textContent === 'true:16',
+  );
+  const initialSelectionRenders = selectionRenders;
+  const initialGridRenders = gridRenders;
+
+  // Simulate 60 viewport pan/zoom frames + unrelated grid ticks without changing selected slices.
+  for (let frame = 1; frame <= 60; frame += 1) {
+    panSessionSource.emit(
+      Object.freeze({
+        selection: panSession.getSnapshot().selection,
+        viewport: Object.freeze({ x: frame * 5, y: frame * 3, zoom: 1 + frame }),
+      }) as SessionSnapshot,
+    );
+    grid.emit(Object.freeze({ enabled: true, step: 16, tick: frame }));
+  }
+  await waitFor(() => container.querySelector('[data-selector-zoom]')?.textContent === '61');
+  const selectionRendersDeltaDuringPan = selectionRenders - initialSelectionRenders;
+  const gridRendersDeltaDuringUnchangedTicks = gridRenders - initialGridRenders;
+
+  // Update selection and swap service dynamically.
+  panSessionSource.emit(
+    Object.freeze({
+      selection: Object.freeze({ nodeIds: Object.freeze(['n1' as NodeId]), edgeIds: Object.freeze([]) }),
+      viewport: panSession.getSnapshot().viewport,
+    }) as SessionSnapshot,
+  );
+  await waitFor(() => container.querySelector('[data-selector-selection]')?.textContent === 'n1');
+  const selectionRendersDeltaAfterSelect = selectionRenders - initialSelectionRenders;
+
+  swapGrid?.();
+  await waitFor(() => container.querySelector('[data-selector-grid]')?.textContent === 'false:32');
+  const gridSubscriptionsAfterSwap = { primary: grid.listeners.size, alt: altGrid.listeners.size };
+
+  altGrid.emit(Object.freeze({ enabled: true, step: 64, tick: 1 }));
+  await waitFor(() => container.querySelector('[data-selector-grid]')?.textContent === 'true:64');
+
+  const finalText = [
+    container.querySelector('[data-selector-selection]')?.textContent,
+    container.querySelector('[data-selector-zoom]')?.textContent,
+    container.querySelector('[data-selector-grid]')?.textContent,
+  ].join('|');
+
+  root.unmount();
+  container.remove();
+  return {
+    selectionRendersDeltaDuringPan,
+    gridRendersDeltaDuringUnchangedTicks,
+    selectionRendersDeltaAfterSelect,
+    zoomUpdated: zoomRenders > initialSelectionRenders,
+    gridSubscriptionsAfterSwap,
+    finalText,
+    subscriptionsAfterUnmount: {
+      session: panSessionSource.listeners.size,
+      primaryGrid: grid.listeners.size,
+      altGrid: altGrid.listeners.size,
+    },
+  };
+}
+
+async function runHydrationScenario() {
+  const sources = createSnapshotSources();
+  const modeSource = createSubscribableSource<Readonly<{ mode: string; tick: number }>>(
+    Object.freeze({ mode: 'select', tick: 0 }),
+  );
+  let createCalls = 0;
+  let disposeCalls = 0;
+  const factory = async () => {
+    createCalls += 1;
+    return {
+      dispose: async () => {
+        disposeCalls += 1;
+      },
+    };
+  };
+  const reportFailure = () => {};
+
+  function HydratedApp() {
+    const mount = useRuntimeMount<HTMLDivElement, { dispose(): Promise<void> }>(factory, reportFailure);
+    const revision = useKernelView(sources.kernel, (view) => view.snapshot.revision);
+    const zoom = useSessionSnapshot(sources.session, (snapshot) => snapshot.viewport.zoom);
+    const canUndo = useHistorySnapshot(sources.history, (snapshot) => snapshot.canUndo);
+    const modeSummary = useServiceSnapshot(
+      modeSource.service,
+      (snapshot) => ({ mode: snapshot.mode }),
+      (previous, next) => previous.mode === next.mode,
+    );
+    return (
+      <div>
+        <div data-hydrated-target ref={mount.ref} />
+        <output data-hydrated-status>{mount.snapshot.status}</output>
+        <output data-hydrated-values>{`${revision}|${zoom}|${canUndo}|${modeSummary.mode}`}</output>
+      </div>
+    );
+  }
+
+  const serverHtml = renderToString(<HydratedApp />);
+  const createCallsDuringServerRender = createCalls;
+
+  const container = document.createElement('div');
+  container.innerHTML = serverHtml;
+  const serverStatus = container.querySelector('[data-hydrated-status]')?.textContent ?? null;
+  const serverValues = container.querySelector('[data-hydrated-values]')?.textContent ?? null;
+  document.body.append(container);
+
+  const recoverableErrors: string[] = [];
+  const root = hydrateRoot(container, <HydratedApp />, {
+    onRecoverableError(error) {
+      recoverableErrors.push(error instanceof Error ? error.message : String(error));
+    },
+  });
+
+  await waitFor(() => container.querySelector('[data-hydrated-status]')?.textContent === 'ready');
+  const hydratedValuesBeforeUpdate = container.querySelector('[data-hydrated-values]')?.textContent ?? null;
+
+  sources.updateKernel();
+  sources.updateSession();
+  sources.updateHistory();
+  modeSource.emit(Object.freeze({ mode: 'lasso', tick: 1 }));
+  await waitFor(() => container.querySelector('[data-hydrated-values]')?.textContent === '4|2|true|lasso');
+  const hydratedValuesAfterUpdate = container.querySelector('[data-hydrated-values]')?.textContent ?? null;
+
+  root.unmount();
+  await waitFor(() => disposeCalls === 1);
+  container.remove();
+
+  return {
+    serverHasPending: serverStatus === 'pending',
+    serverHasInitialValues: serverValues === '0|1|false|select',
+    createCallsDuringServerRender,
+    createCallsAfterHydration: createCalls,
+    disposeCallsAfterUnmount: disposeCalls,
+    recoverableErrors,
+    hydratedValuesBeforeUpdate,
+    hydratedValuesAfterUpdate,
+    subscriptionsAfterUnmount: {
+      ...readSubscriptionCounts(sources),
+      mode: modeSource.listeners.size,
+    },
+  };
+}
+
 declare global {
   var __nodebraidReactAdapterLifecycle: typeof runLifecycleScenario;
   var __nodebraidReactAdapterFailures: typeof runFailureScenario;
   var __nodebraidReactAdapterSnapshots: typeof runSnapshotScenario;
+  var __nodebraidReactAdapterRendererProjection: typeof runRendererProjectionScenario;
   var __nodebraidReactAdapterReporterRace: typeof runReporterRaceScenario;
   var __nodebraidReactAdapterMultipleTarget: typeof runMultipleTargetScenario;
+  var __nodebraidReactAdapterSelectors: typeof runSelectorScenario;
+  var __nodebraidReactAdapterHydration: typeof runHydrationScenario;
 }
 
 globalThis.__nodebraidReactAdapterLifecycle = runLifecycleScenario;
 globalThis.__nodebraidReactAdapterFailures = runFailureScenario;
 globalThis.__nodebraidReactAdapterSnapshots = runSnapshotScenario;
+globalThis.__nodebraidReactAdapterRendererProjection = runRendererProjectionScenario;
 globalThis.__nodebraidReactAdapterReporterRace = runReporterRaceScenario;
 globalThis.__nodebraidReactAdapterMultipleTarget = runMultipleTargetScenario;
+globalThis.__nodebraidReactAdapterSelectors = runSelectorScenario;
+globalThis.__nodebraidReactAdapterHydration = runHydrationScenario;

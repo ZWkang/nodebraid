@@ -199,3 +199,43 @@ test.each(['hole', 'inherited', 'string-length'] as const)(
     }
   },
 );
+
+test.each(['nodes', 'edges'] as const)(
+  'Duplicate preserves index-0 getter and validation failures lazily for oversized %s Proxy lengths',
+  async (field) => {
+    for (const oversizedLength of [Number.POSITIVE_INFINITY, 4_294_967_296]) {
+      const failure = new Error(`index-0 ${field} getter failure`);
+      const throwingInput = mappings();
+      throwingInput[field] = new Proxy([] as never, {
+        get(target, key, receiver) {
+          if (key === 'length') return oversizedLength;
+          if (key === '0') throw failure;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const h1 = await harness(() => throwingInput);
+      try {
+        await expect(h1.commands.execute(duplicateSelectionCommand, undefined)).rejects.toBe(failure);
+      } finally {
+        await h1.host.dispose();
+      }
+
+      const malformedInput = mappings();
+      malformedInput[field] = new Proxy([null] as never, {
+        get(target, key, receiver) {
+          if (key === 'length') return oversizedLength;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const h2 = await harness(() => malformedInput);
+      try {
+        await expect(h2.commands.execute(duplicateSelectionCommand, undefined)).rejects.toMatchObject({
+          domain: 'plugin.duplicate-selection',
+          code: 'INVALID_MATERIALIZATION',
+        });
+      } finally {
+        await h2.host.dispose();
+      }
+    }
+  },
+);

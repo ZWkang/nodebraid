@@ -1,21 +1,27 @@
 import type { NodeDragInteractionProjection } from '@nodebraid/interaction-api';
-import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId } from '@nodebraid/kernel';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import type { NodePortSnapshot, PortSnapshot } from '@nodebraid/port-api';
 import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBounds } from '@nodebraid/spatial-index';
 
 import {
   buildEdgeLaneMap,
   computeRoutedEdgeBounds,
+  createDefaultEdgeRoute,
   endpointPairKey,
+  isDefaultRoutedEdge,
+  routeBoundsToWorldBounds,
   type EdgeGeometries,
   type EdgeLaneInfo,
+  type EdgePresentations,
 } from './edge-geometry';
 import { buildPortsByNode, resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
+import { translateEdgeForDrag } from './svg-projection';
 
 export interface CommitDomDelta {
   readonly addedNodes: ReadonlyMap<NodeId, SVGElement>;
   readonly removedNodeIds: ReadonlySet<NodeId>;
   readonly addedEdges: ReadonlyMap<EdgeId, SVGElement>;
+  readonly replacedEdges: ReadonlyMap<EdgeId, SVGElement>;
   readonly removedEdgeIds: ReadonlySet<EdgeId>;
   readonly updatedConnectionTargets: ReadonlyMap<NodeId, SVGCircleElement[]>;
   readonly removedConnectionTargetNodeIds: ReadonlySet<NodeId>;
@@ -47,13 +53,19 @@ export class SvgProjectionIndex {
   portsByNode = new Map<NodeId, NodePortSnapshot>();
   laneGroups = new Map<string, EdgeId[]>();
   laneInfo = new Map<EdgeId, EdgeLaneInfo>();
+  orthogonalAvoidEdgeIds = new Set<EdgeId>();
   dragNodes = new Map<NodeId, CanvasNode>();
+  dragEdges = new Map<EdgeId, CanvasEdge>();
 
   readonly nodeSpatial: SpatialIndex<NodeId> = createSpatialIndex<NodeId>();
   readonly edgeSpatial: SpatialIndex<EdgeId> = createSpatialIndex<EdgeId>();
 
   readonly getEffectiveNode = (id: NodeId): CanvasNode | undefined => {
     return this.dragNodes.get(id) ?? this.baselineNodes.get(id);
+  };
+
+  readonly getEffectiveEdge = (id: EdgeId): CanvasEdge | undefined => {
+    return this.dragEdges.get(id) ?? this.baselineEdges.get(id);
   };
 
   reset(
@@ -65,6 +77,7 @@ export class SvgProjectionIndex {
       readonly connectionTargetElements: Map<NodeId, SVGCircleElement[]>;
     },
     edgeGeometries?: EdgeGeometries,
+    edgePresentations?: EdgePresentations,
     selectedNodeIds?: readonly NodeId[],
     selectedEdgeIds?: readonly EdgeId[],
     edgeEndpointElements?: Map<string, SVGCircleElement>,
@@ -80,6 +93,7 @@ export class SvgProjectionIndex {
     this.selectedEdgeIds = new Set(selectedEdgeIds ?? []);
     this.reconnectingEdgeId = null;
     this.dragNodes.clear();
+    this.dragEdges.clear();
 
     this.baselineNodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
     this.baselineEdges = new Map(snapshot.edges.map((edge) => [edge.id, edge]));
@@ -88,6 +102,12 @@ export class SvgProjectionIndex {
     const laneMap = buildEdgeLaneMap(snapshot.edges);
     this.laneGroups = laneMap.groups;
     this.laneInfo = laneMap.lanes;
+    this.orthogonalAvoidEdgeIds.clear();
+    if (edgePresentations) {
+      for (const [edgeId, presentation] of edgePresentations) {
+        if (presentation.path === 'orthogonal-avoid') this.orthogonalAvoidEdgeIds.add(edgeId);
+      }
+    }
 
     this.nodeSpatial.clear();
     const nodeEntries: SpatialEntry<NodeId>[] = [];
@@ -117,20 +137,14 @@ export class SvgProjectionIndex {
     ports: PortSnapshot,
     edgeGeometries?: EdgeGeometries,
   ): void {
-    this.dragNodes.clear();
-    if (nextDrag) {
-      for (const candidate of nextDrag.nodes) {
-        const base = this.baselineNodes.get(candidate.nodeId);
-        if (base) this.dragNodes.set(candidate.nodeId, { ...base, position: candidate.position });
-      }
-    }
+    this.syncDragOverlay(nextDrag);
     for (const nodeId of dirtyNodeIds) {
       const node = this.getEffectiveNode(nodeId);
       if (node?.size) this.nodeSpatial.update({ id: nodeId, bounds: computeNodeBounds(node) });
       else this.nodeSpatial.remove(nodeId);
     }
     for (const edgeId of dirtyEdgeIds) {
-      const edge = this.baselineEdges.get(edgeId);
+      const edge = this.getEffectiveEdge(edgeId);
       if (!edge) continue;
       const geometry = edgeGeometries?.get(edgeId);
       const bounds = geometry
@@ -150,10 +164,12 @@ export class SvgProjectionIndex {
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     edgeGeometries?: EdgeGeometries,
+    edgePresentations?: EdgePresentations,
   ): void {
     for (const id of domDelta.removedNodeIds) this.nodeElements.delete(id);
     for (const [id, element] of domDelta.addedNodes) this.nodeElements.set(id, element);
     for (const id of domDelta.removedEdgeIds) this.edgeElements.delete(id);
+    for (const [id, element] of domDelta.replacedEdges) this.edgeElements.set(id, element);
     for (const [id, element] of domDelta.addedEdges) this.edgeElements.set(id, element);
     for (const id of domDelta.removedConnectionTargetNodeIds) this.connectionTargetElements.delete(id);
     for (const [id, circles] of domDelta.updatedConnectionTargets) this.connectionTargetElements.set(id, circles);
@@ -170,10 +186,16 @@ export class SvgProjectionIndex {
         if (change.before !== null) unlinkIncidentEdge(this.incidentEdges, change.before);
         if (change.after === null) {
           this.baselineEdges.delete(change.id);
+          this.orthogonalAvoidEdgeIds.delete(change.id);
           this.edgeSpatial.remove(change.id);
         } else {
           this.baselineEdges.set(change.id, change.after);
           linkIncidentEdge(this.incidentEdges, change.after);
+          if (edgePresentations?.get(change.id)?.path === 'orthogonal-avoid') {
+            this.orthogonalAvoidEdgeIds.add(change.id);
+          } else {
+            this.orthogonalAvoidEdgeIds.delete(change.id);
+          }
         }
       }
     }
@@ -186,13 +208,7 @@ export class SvgProjectionIndex {
     for (const [id, info] of lanePlan.updatedLanes) this.laneInfo.set(id, info);
 
     this.portsByNode = nextPortsByNode;
-    this.dragNodes.clear();
-    if (nextDrag) {
-      for (const candidate of nextDrag.nodes) {
-        const base = this.baselineNodes.get(candidate.nodeId);
-        if (base) this.dragNodes.set(candidate.nodeId, { ...base, position: candidate.position });
-      }
-    }
+    this.syncDragOverlay(nextDrag);
 
     for (const nodeId of dirtyNodeIds) {
       const node = this.getEffectiveNode(nodeId);
@@ -200,7 +216,7 @@ export class SvgProjectionIndex {
       else this.nodeSpatial.remove(nodeId);
     }
     for (const edgeId of dirtyEdgeIds) {
-      const edge = this.baselineEdges.get(edgeId);
+      const edge = this.getEffectiveEdge(edgeId);
       if (!edge) {
         this.edgeSpatial.remove(edgeId);
         continue;
@@ -210,6 +226,25 @@ export class SvgProjectionIndex {
         ? computeRoutedEdgeBounds(geometry)
         : computeStraightEdgeBounds(edge, this.getEffectiveNode, nextPorts, nextPortsByNode);
       this.edgeSpatial.update({ id: edgeId, bounds });
+    }
+  }
+
+  private syncDragOverlay(nextDrag: NodeDragInteractionProjection | null): void {
+    this.dragNodes.clear();
+    this.dragEdges.clear();
+    if (!nextDrag) return;
+    const candidates = new Map<NodeId, Readonly<{ basePosition: Point; position: Point }>>();
+    for (const candidate of nextDrag.nodes) {
+      candidates.set(candidate.nodeId, candidate);
+      const base = this.baselineNodes.get(candidate.nodeId);
+      if (base) this.dragNodes.set(candidate.nodeId, { ...base, position: candidate.position });
+    }
+    const candidateEdgeIds = collectIncidentEdgeIds(this.incidentEdges, candidates.keys());
+    for (const edgeId of candidateEdgeIds) {
+      const baseEdge = this.baselineEdges.get(edgeId);
+      if (!baseEdge || baseEdge.waypoints === undefined || baseEdge.waypoints.length === 0) continue;
+      const translated = translateEdgeForDrag(baseEdge, candidates);
+      if (translated !== baseEdge) this.dragEdges.set(edgeId, translated);
     }
   }
 
@@ -326,6 +361,10 @@ export function computeStraightEdgeBounds(
   ports: PortSnapshot,
   portsByNode: PortsByNode,
 ): WorldBounds {
+  if (isDefaultRoutedEdge(edge)) {
+    const route = createDefaultEdgeRoute(edge, getNode, ports, portsByNode);
+    return routeBoundsToWorldBounds(route.bounds, route.sourceHandle, route.targetHandle);
+  }
   const source = resolveEdgeEndpointPoint(getNode, ports, edge.source, 'source', edge.id, false, portsByNode);
   const target = resolveEdgeEndpointPoint(getNode, ports, edge.target, 'target', edge.id, false, portsByNode);
   const sx = clampFiniteCoordinate(source.x);

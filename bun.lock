@@ -56,6 +56,7 @@
         "@nodebraid/kernel": "workspace:*",
         "@nodebraid/plugin-history": "workspace:*",
         "@nodebraid/plugin-kernel": "workspace:*",
+        "@nodebraid/plugin-renderer": "workspace:*",
         "@nodebraid/plugin-session": "workspace:*",
       },
       "devDependencies": {
@@ -65,7 +66,7 @@
         "react-dom": "^19.2.8",
       },
       "peerDependencies": {
-        "react": ">=19.0.0 <20.0.0",
+        "react": ">=18.0.0 <20.0.0",
       },
     },
     "packages/canvas-fragment": {
@@ -83,12 +84,14 @@
         "@nodebraid/canvas-fragment": "workspace:*",
         "@nodebraid/diagnostics": "workspace:*",
         "@nodebraid/document": "workspace:*",
+        "@nodebraid/edge-routing": "workspace:*",
         "@nodebraid/interaction-api": "workspace:*",
         "@nodebraid/kernel": "workspace:*",
         "@nodebraid/layout-api": "workspace:*",
         "@nodebraid/plugin-clipboard": "workspace:*",
         "@nodebraid/plugin-command": "workspace:*",
         "@nodebraid/plugin-duplicate-selection": "workspace:*",
+        "@nodebraid/plugin-grouping": "workspace:*",
         "@nodebraid/plugin-history": "workspace:*",
         "@nodebraid/plugin-interaction": "workspace:*",
         "@nodebraid/plugin-kernel": "workspace:*",
@@ -97,12 +100,14 @@
         "@nodebraid/plugin-port": "workspace:*",
         "@nodebraid/plugin-renderer": "workspace:*",
         "@nodebraid/plugin-session": "workspace:*",
+        "@nodebraid/plugin-validation": "workspace:*",
         "@nodebraid/port-api": "workspace:*",
         "@nodebraid/preset-basic": "workspace:*",
         "@nodebraid/renderer-api": "workspace:*",
         "@nodebraid/runtime-cordis": "workspace:*",
         "@nodebraid/session-api": "workspace:*",
         "@nodebraid/spatial-index": "workspace:*",
+        "@nodebraid/validation-api": "workspace:*",
       },
     },
     "packages/diagnostics": {
@@ -116,6 +121,10 @@
         "@nodebraid/diagnostics": "workspace:*",
         "@nodebraid/kernel": "workspace:*",
       },
+    },
+    "packages/edge-routing": {
+      "name": "@nodebraid/edge-routing",
+      "version": "0.0.1",
     },
     "packages/interaction-api": {
       "name": "@nodebraid/interaction-api",
@@ -195,6 +204,20 @@
         "@nodebraid/plugin-interaction": "workspace:*",
         "@nodebraid/plugin-kernel": "workspace:*",
         "@nodebraid/plugin-session": "workspace:*",
+        "@nodebraid/runtime-cordis": "workspace:*",
+      },
+      "devDependencies": {
+        "@nodebraid/plugin-history": "workspace:*",
+      },
+    },
+    "packages/plugin-grouping": {
+      "name": "@nodebraid/plugin-grouping",
+      "version": "0.0.1",
+      "dependencies": {
+        "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/kernel": "workspace:*",
+        "@nodebraid/plugin-command": "workspace:*",
+        "@nodebraid/plugin-kernel": "workspace:*",
         "@nodebraid/runtime-cordis": "workspace:*",
       },
       "devDependencies": {
@@ -301,6 +324,19 @@
         "@nodebraid/session-api": "workspace:*",
       },
     },
+    "packages/plugin-validation": {
+      "name": "@nodebraid/plugin-validation",
+      "version": "0.0.1",
+      "dependencies": {
+        "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/kernel": "workspace:*",
+        "@nodebraid/plugin-kernel": "workspace:*",
+        "@nodebraid/plugin-port": "workspace:*",
+        "@nodebraid/port-api": "workspace:*",
+        "@nodebraid/runtime-cordis": "workspace:*",
+        "@nodebraid/validation-api": "workspace:*",
+      },
+    },
     "packages/port-api": {
       "name": "@nodebraid/port-api",
       "version": "0.0.1",
@@ -340,6 +376,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/edge-routing": "workspace:*",
         "@nodebraid/interaction-api": "workspace:*",
         "@nodebraid/kernel": "workspace:*",
         "@nodebraid/port-api": "workspace:*",
@@ -371,6 +408,13 @@
     "packages/spatial-index": {
       "name": "@nodebraid/spatial-index",
       "version": "0.0.1",
+    },
+    "packages/validation-api": {
+      "name": "@nodebraid/validation-api",
+      "version": "0.0.1",
+      "dependencies": {
+        "@nodebraid/kernel": "workspace:*",
+      },
     },
   },
   "trustedDependencies": [
@@ -613,6 +657,8 @@
 
     "@nodebraid/document": ["@nodebraid/document@workspace:packages/document"],
 
+    "@nodebraid/edge-routing": ["@nodebraid/edge-routing@workspace:packages/edge-routing"],
+
     "@nodebraid/examples": ["@nodebraid/examples@workspace:examples/app"],
 
     "@nodebraid/interaction-api": ["@nodebraid/interaction-api@workspace:packages/interaction-api"],
@@ -631,6 +677,8 @@
 
     "@nodebraid/plugin-duplicate-selection": ["@nodebraid/plugin-duplicate-selection@workspace:packages/plugin-duplicate-selection"],
 
+    "@nodebraid/plugin-grouping": ["@nodebraid/plugin-grouping@workspace:packages/plugin-grouping"],
+
     "@nodebraid/plugin-history": ["@nodebraid/plugin-history@workspace:packages/plugin-history"],
 
     "@nodebraid/plugin-interaction": ["@nodebraid/plugin-interaction@workspace:packages/plugin-interaction"],
@@ -647,6 +695,8 @@
 
     "@nodebraid/plugin-session": ["@nodebraid/plugin-session@workspace:packages/plugin-session"],
 
+    "@nodebraid/plugin-validation": ["@nodebraid/plugin-validation@workspace:packages/plugin-validation"],
+
     "@nodebraid/port-api": ["@nodebraid/port-api@workspace:packages/port-api"],
 
     "@nodebraid/preset-basic": ["@nodebraid/preset-basic@workspace:packages/preset-basic"],
@@ -660,6 +710,8 @@
     "@nodebraid/session-api": ["@nodebraid/session-api@workspace:packages/session-api"],
 
     "@nodebraid/spatial-index": ["@nodebraid/spatial-index@workspace:packages/spatial-index"],
+
+    "@nodebraid/validation-api": ["@nodebraid/validation-api@workspace:packages/validation-api"],
 
     "@nodelib/fs.scandir": ["@nodelib/fs.scandir@2.1.5", "", { "dependencies": { "@nodelib/fs.stat": "2.0.5", "run-parallel": "^1.1.9" } }, "sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g=="],
 

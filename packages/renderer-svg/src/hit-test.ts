@@ -1,10 +1,17 @@
+import { distanceToEdgeRoute, type EdgeRouteBounds } from '@nodebraid/edge-routing';
 import type { CanvasEdge, CanvasNode, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import { RendererError, type HitResult, type ScreenPoint } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 import type { SpatialIndex, WorldBounds } from '@nodebraid/spatial-index';
 
-import { distanceToEdge, resolveEdgeEndpointHandles, type EdgeGeometries } from './edge-geometry';
+import {
+  createDefaultEdgeRoute,
+  distanceToEdge,
+  isDefaultRoutedEdge,
+  resolveEdgeEndpointHandles,
+  type EdgeGeometries,
+} from './edge-geometry';
 import { getNodePortGeometries, resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
 import { readTargetMatrix } from './target-mapping';
 
@@ -147,6 +154,13 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
 
   const edgeWorldTolerance = broadPhaseWorldTolerance(edgeHitTolerance, viewport.zoom, worldPoint);
   const edgeCandidates = queryPointCandidates(edgeSpatial, worldPoint, edgeWorldTolerance);
+  const worldTolerance =
+    viewport.zoom > 0
+      ? Math.max(edgeWorldTolerance, edgeHitTolerance / viewport.zoom + 1e-6)
+      : Number.POSITIVE_INFINITY;
+  const canBoundsFilter =
+    Number.isFinite(worldPoint.x) && Number.isFinite(worldPoint.y) && Number.isFinite(worldTolerance);
+
   if (edgeGeometries) {
     let nearest: HitResult | undefined;
     let nearestDistance = Number.POSITIVE_INFINITY;
@@ -154,6 +168,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
       const edgeId = edgeCandidates[index]!;
       const geometry = edgeGeometries.get(edgeId);
       if (!geometry) throw new Error('Accepted Edge Geometry is missing.');
+      if (canBoundsFilter && !pointWithinExpandedBounds(worldPoint, geometry.bounds, worldTolerance)) continue;
       const distance = distanceToEdge(worldPoint, geometry) * viewport.zoom;
       if (distance <= edgeHitTolerance && distance < nearestDistance) {
         nearestDistance = distance;
@@ -166,6 +181,14 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
   for (let index = edgeCandidates.length - 1; index >= 0; index -= 1) {
     const edge = getEdge(edgeCandidates[index]!);
     if (!edge) continue;
+    if (isDefaultRoutedEdge(edge)) {
+      const route = createDefaultEdgeRoute(edge, getNode, portSnapshot, portsByNode);
+      if (canBoundsFilter && !pointWithinExpandedBounds(worldPoint, route.bounds, worldTolerance)) continue;
+      if (distanceToEdgeRoute(worldPoint, route) * viewport.zoom <= edgeHitTolerance) {
+        return { type: 'edge', edgeId: edge.id, worldPoint };
+      }
+      continue;
+    }
     const source = resolveEdgeEndpointPoint(getNode, portSnapshot, edge.source, 'source', edge.id, false, portsByNode);
     const destination = resolveEdgeEndpointPoint(
       getNode,
@@ -206,6 +229,19 @@ function broadPhaseWorldTolerance(screenTolerance: number, zoom: number, worldPo
   const base = screenTolerance / zoom;
   const scale = Math.max(1, Math.abs(worldPoint.x), Math.abs(worldPoint.y), base);
   return base + scale * 1e-9;
+}
+
+function pointWithinExpandedBounds(
+  point: Readonly<{ x: number; y: number }>,
+  bounds: EdgeRouteBounds,
+  padding: number,
+): boolean {
+  return (
+    point.x >= bounds.x - padding &&
+    point.x <= bounds.x + bounds.width + padding &&
+    point.y >= bounds.y - padding &&
+    point.y <= bounds.y + bounds.height + padding
+  );
 }
 
 function captureScreenPoint(point: ScreenPoint): Readonly<{ x: number; y: number }> {

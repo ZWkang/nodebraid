@@ -23,6 +23,7 @@ import {
 import {
   Fragment,
   useCallback,
+  useEffect,
   useSyncExternalStore,
   useRef,
   useState,
@@ -62,7 +63,7 @@ import {
 } from '@/example-runtime/document-adapters';
 import { canExportSvg, downloadExampleSvg } from '@/example-runtime/svg-export';
 import { useClipboardFailure } from '@/example-runtime/use-clipboard-failure';
-import { fitViewport, zoomViewportAtCenter } from '@/example-runtime/viewport';
+import { fitViewport, hasPositiveTargetSize, zoomViewportAtCenter } from '@/example-runtime/viewport';
 
 type Language = 'en' | 'zh';
 
@@ -92,23 +93,61 @@ function ConnectionStatus({ runtime }: { runtime: ExampleRuntime }) {
 function BasicSvgExample() {
   const { lang } = Route.useSearch();
   const [generation, setGeneration] = useState(0);
+  const activeGeneration = useRef(0);
+  const mounted = useRef(true);
   const [errorMessage, setErrorMessage] = useState<string>();
   const [draftFailure, setDraftFailure] = useState<DraftFailure>();
   const [placing, setPlacing] = useState(false);
-  const reportFailure = (error: unknown) => {
-    setErrorMessage(describeExampleError(error));
-    queueMicrotask(() => {
-      throw error;
-    });
-  };
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const isGenerationActive = useCallback(
+    (targetGeneration: number) => mounted.current && activeGeneration.current === targetGeneration,
+    [],
+  );
+  const reportFailure = useCallback(
+    (targetGeneration: number, error: unknown) => {
+      if (!isGenerationActive(targetGeneration)) return;
+      setErrorMessage(describeExampleError(error));
+      queueMicrotask(() => {
+        throw error;
+      });
+    },
+    [isGenerationActive],
+  );
+  const reportViewportError = useCallback(
+    (targetGeneration: number, error: unknown) => {
+      if (!isGenerationActive(targetGeneration)) return;
+      if (error instanceof RangeError) {
+        setErrorMessage(describeExampleError(error));
+        return;
+      }
+      reportFailure(targetGeneration, error);
+    },
+    [isGenerationActive, reportFailure],
+  );
+  const reportFileError = useCallback(
+    (targetGeneration: number, error: unknown) => {
+      if (!isGenerationActive(targetGeneration)) return;
+      setErrorMessage(error === undefined ? undefined : describeExampleError(error));
+    },
+    [isGenerationActive],
+  );
   const reportMountFailure = useCallback<RuntimeMountFailureReporter>(({ error }) => {
     queueMicrotask(() => {
       throw error;
     });
   }, []);
   const runtimeFactory = useCallback(
-    (target: SVGSVGElement) => createExampleRuntime(target, setDraftFailure),
-    [generation],
+    (target: SVGSVGElement) =>
+      createExampleRuntime(target, (failure) => {
+        if (isGenerationActive(generation)) setDraftFailure(failure);
+      }),
+    [generation, isGenerationActive],
   );
   const mount = useRuntimeMount(runtimeFactory, reportMountFailure);
   const ready = mount.snapshot.status === 'ready' ? mount.snapshot : undefined;
@@ -136,6 +175,7 @@ function BasicSvgExample() {
                 lang={lang}
                 runtime={ready.runtime}
                 target={ready.target}
+                isActive={() => isGenerationActive(generation)}
                 onResetExample={() => {
                   try {
                     ready.runtime.clearLocalDraft();
@@ -143,12 +183,15 @@ function BasicSvgExample() {
                     setDraftFailure({ operation: 'reset', cause: error });
                     return;
                   }
+                  activeGeneration.current += 1;
+                  setPlacing(false);
                   setDraftFailure(undefined);
                   setErrorMessage(undefined);
-                  setGeneration((value) => value + 1);
+                  setGeneration(activeGeneration.current);
                 }}
-                onError={reportFailure}
-                onFileError={(error) => setErrorMessage(error === undefined ? undefined : describeExampleError(error))}
+                onError={(error) => reportFailure(generation, error)}
+                onViewportError={(error) => reportViewportError(generation, error)}
+                onFileError={(error) => reportFileError(generation, error)}
               />
             </Fragment>
           ) : null}
@@ -156,12 +199,18 @@ function BasicSvgExample() {
             {ready && <InlineNodeTitle key={generation} runtime={ready.runtime} target={ready.target} lang={lang} />}
             {ready && <ConnectionStatus runtime={ready.runtime} />}
             <svg ref={mount.ref} className="canvas-target" width="960" height="640" tabIndex={0} />
-            {ready && <CanvasMinimap runtime={ready.runtime} target={ready.target} lang={lang} />}
+            {ready && <CanvasMinimap runtime={ready.runtime} lang={lang} />}
           </section>
         </section>
         <aside className="example-sidebar">
           {ready ? (
-            <NodeSearch key={`node-search-${generation}`} runtime={ready.runtime} target={ready.target} lang={lang} />
+            <NodeSearch
+              key={`node-search-${generation}`}
+              runtime={ready.runtime}
+              target={ready.target}
+              lang={lang}
+              onError={(error) => reportViewportError(generation, error)}
+            />
           ) : null}
           {ready && <EdgeLabelEditor runtime={ready.runtime} lang={lang} />}
           {ready ? <NodeDataEditor key={generation} runtime={ready.runtime} lang={lang} /> : null}
@@ -203,26 +252,50 @@ interface CanvasToolbarProps {
   readonly lang: Language;
   readonly runtime: ExampleRuntime;
   readonly target: SVGSVGElement;
+  readonly isActive: () => boolean;
   readonly onResetExample: () => void;
   readonly onError: (error: unknown) => void;
+  readonly onViewportError: (error: unknown) => void;
   readonly onFileError: (error: unknown) => void;
 }
 
-function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, onFileError }: CanvasToolbarProps) {
+function CanvasToolbar({
+  copy,
+  lang,
+  runtime,
+  target,
+  isActive,
+  onResetExample,
+  onError,
+  onViewportError,
+  onFileError,
+}: CanvasToolbarProps) {
   const [layoutDirection, setLayoutDirection] = useState<ExampleLayoutDirection>(defaultExampleLayoutDirection);
   const [clipboardShortcutsEnabled, setClipboardShortcutsEnabled] = useState(true);
   const [duplicateShortcutEnabled, setDuplicateShortcutEnabled] = useState(true);
   const [importing, setImporting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
   const view = useKernelView(runtime.kernel);
   const history = useHistorySnapshot(runtime.history);
   const gridSnap = useSyncExternalStore(runtime.gridSnap.subscribe, runtime.gridSnap.getSnapshot);
   const hasNodes = canExportSvg(view.snapshot.nodes);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const isCurrent = () => mounted.current && isActive();
   const run = (operation: () => void | Promise<void>) => {
     try {
-      void Promise.resolve(operation()).catch(onError);
+      void Promise.resolve(operation()).catch((error: unknown) => {
+        if (isCurrent()) onError(error);
+      });
     } catch (error) {
-      onError(error);
+      if (isCurrent()) onError(error);
     }
   };
 
@@ -265,15 +338,29 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
         }
       />
       <Separator orientation="vertical" className="toolbar-separator" />
-      <SelectionArrange runtime={runtime} lang={lang} onError={onError} />
+      <SelectionArrange
+        runtime={runtime}
+        lang={lang}
+        onError={(error) => {
+          if (isCurrent()) onError(error);
+        }}
+      />
       <Separator orientation="vertical" className="toolbar-separator" />
-      <ToolbarButton label={copy.zoomIn} icon={<Plus />} onClick={() => zoomAtCenter(runtime, target, 1.2)} />
-      <ToolbarButton label={copy.zoomOut} icon={<Minus />} onClick={() => zoomAtCenter(runtime, target, 1 / 1.2)} />
+      <ToolbarButton
+        label={copy.zoomIn}
+        icon={<Plus />}
+        onClick={() => zoomAtCenter(runtime, target, 1.2, onViewportError)}
+      />
+      <ToolbarButton
+        label={copy.zoomOut}
+        icon={<Minus />}
+        onClick={() => zoomAtCenter(runtime, target, 1 / 1.2, onViewportError)}
+      />
       <ToolbarButton
         label={copy.fitView}
         icon={<Maximize2 />}
         disabled={!hasNodes}
-        onClick={() => fitView(runtime, target)}
+        onClick={() => fitView(runtime, target, onViewportError)}
       />
       <ToolbarButton
         label={copy.resetView}
@@ -324,11 +411,13 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
           setImporting(true);
           onFileError(undefined);
           try {
-            await restoreExampleDocument(runtime, await file.text());
+            const text = await file.text();
+            if (!isCurrent()) return;
+            await restoreExampleDocument(runtime, text);
           } catch (error) {
-            onFileError(error);
+            if (isCurrent()) onFileError(error);
           } finally {
-            setImporting(false);
+            if (mounted.current) setImporting(false);
           }
         }}
       />
@@ -341,6 +430,7 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
         onClick={() =>
           run(async () => {
             await runtime.disposeClipboardShortcuts();
+            if (!isCurrent()) return;
             setClipboardShortcutsEnabled(false);
             target.focus();
           })
@@ -353,6 +443,7 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
         onClick={() =>
           run(async () => {
             await runtime.disposeDuplicateShortcut();
+            if (!isCurrent()) return;
             setDuplicateShortcutEnabled(false);
             target.focus();
           })
@@ -454,17 +545,32 @@ function Metric({
   );
 }
 
-function zoomAtCenter(runtime: ExampleRuntime, target: SVGSVGElement, factor: number) {
-  const current = runtime.session.getSnapshot().viewport;
+function zoomAtCenter(
+  runtime: ExampleRuntime,
+  target: SVGSVGElement,
+  factor: number,
+  onError: (error: unknown) => void,
+) {
   const bounds = target.getBoundingClientRect();
-  runtime.session.setViewport(zoomViewportAtCenter(current, bounds, factor));
+  if (!hasPositiveTargetSize(bounds)) return;
+  try {
+    const current = runtime.session.getSnapshot().viewport;
+    runtime.session.setViewport(zoomViewportAtCenter(current, bounds, factor));
+  } catch (error) {
+    onError(error);
+  }
 }
 
-function fitView(runtime: ExampleRuntime, target: SVGSVGElement) {
-  const nodes = runtime.kernel.read().snapshot.nodes;
+function fitView(runtime: ExampleRuntime, target: SVGSVGElement, onError: (error: unknown) => void) {
   const bounds = target.getBoundingClientRect();
-  const viewport = fitViewport(nodes, bounds);
-  if (viewport) runtime.session.setViewport(viewport);
+  if (!hasPositiveTargetSize(bounds)) return;
+  try {
+    const nodes = runtime.kernel.read().snapshot.nodes;
+    const viewport = fitViewport(nodes, bounds);
+    if (viewport) runtime.session.setViewport(viewport);
+  } catch (error) {
+    onError(error);
+  }
 }
 
 function describeExampleError(error: unknown): string {

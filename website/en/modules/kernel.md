@@ -101,7 +101,7 @@ The final graph must satisfy these rules: Node positions are finite numbers; opt
 
 ## Verification evidence
 
-- [Public exports](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts) contain only the Kernel contract, ID helpers, and structural errors.
+- [Public exports](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts) contain only the Kernel contract, ID helpers, readonly entity equality helpers (`canvasNodesEqual` / `canvasEdgesEqual`), and structural errors.
 - [Kernel behavior tests](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/tests/index.test.ts) cover atomic commits, rollback, relationship queries, final-graph validation, net-zero Transactions, and Change Set replay.
 - [Error and type tests](https://github.com/ZWkang/nodebraid/tree/main/packages/kernel/tests) verify stable error identity, readonly Views and Commits, and synchronous Transaction boundaries.
 - ADR-0009 through ADR-0012 establish the pure Kernel, revision-bound Canvas View, Transaction replay, and opaque domain-data semantics; ADR-0096 establishes external spatial indexing and lazy Node rectangle query boundaries.
