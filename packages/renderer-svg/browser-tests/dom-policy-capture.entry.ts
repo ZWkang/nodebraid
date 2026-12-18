@@ -104,7 +104,13 @@ export function setupPolicyCase(
     { passive: true },
   );
   const inputType =
-    family === 'pointer' ? 'pointer.down' : family === 'keyboard' ? 'key.down' : family === 'wheel' ? 'wheel' : null;
+    family === 'pointer'
+      ? 'pointer.down'
+      : family === 'keyboard'
+        ? 'key.down'
+        : family === 'wheel'
+          ? 'wheel'
+          : 'context-menu';
   current = {
     renderer,
     outer,
@@ -116,7 +122,7 @@ export function setupPolicyCase(
       receiverCorrect,
       targetEvent,
       bubbled,
-      semanticInputs: inputType === null ? 0 : inputs.filter((input) => input.type === inputType).length,
+      semanticInputs: inputs.filter((input) => input.type === inputType).length,
     }),
   };
   const bounds = target.getBoundingClientRect();

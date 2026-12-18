@@ -10,38 +10,31 @@ interface TitleDraft {
   readonly label: string;
 }
 
-export function InlineNodeTitle({
-  runtime,
-  target,
-  lang,
-}: {
-  runtime: ExampleRuntime;
-  target: SVGSVGElement;
-  lang: 'en' | 'zh';
-}) {
+export function InlineNodeTitle({ runtime, lang }: { runtime: ExampleRuntime; lang: 'en' | 'zh' }) {
   const [draft, setDraft] = useState<TitleDraft>();
   const [failure, setFailure] = useState<string>();
+  const draftRef = useRef<TitleDraft | undefined>(draft);
+  draftRef.current = draft;
   const input = useRef<HTMLInputElement>(null);
   const { viewport } = useSessionSnapshot(runtime.session);
 
   useEffect(() => {
-    function open(event: MouseEvent) {
-      if (draft && draft.label !== draft.original) {
+    return runtime.renderer.subscribeInput((received) => {
+      if (received.type !== 'double-click') return;
+      const current = draftRef.current;
+      if (current && current.label !== current.original) {
         input.current?.focus();
         return;
       }
-      const bounds = target.getBoundingClientRect();
-      const hit = runtime.renderer.hitTest({ x: event.clientX - bounds.left, y: event.clientY - bounds.top });
+      const hit = runtime.renderer.hitTest(received.screenPoint);
       if (hit?.type !== 'node') return;
       const node = runtime.kernel.read().query.getNode(hit.nodeId);
       if (!node) return;
       setFailure(undefined);
       const original = acceptExampleData(node.data)?.label ?? node.type;
       setDraft({ expectedNode: node, original, label: original });
-    }
-    target.addEventListener('dblclick', open);
-    return () => target.removeEventListener('dblclick', open);
-  }, [draft, runtime, target]);
+    });
+  }, [runtime]);
 
   useEffect(() => {
     if (draft) input.current?.select();
@@ -51,7 +44,7 @@ export function InlineNodeTitle({
   const finish = () => {
     setDraft(undefined);
     setFailure(undefined);
-    target.focus();
+    runtime.renderer.focus();
   };
   async function submit(edit: TitleDraft) {
     try {

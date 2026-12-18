@@ -9,6 +9,7 @@ import {
   RendererError,
   type CanvasRenderer,
   type HitResult,
+  type RendererCursor,
   type RendererDocumentUpdate,
   type RendererInput,
   type RendererInputDispositionListener,
@@ -49,12 +50,16 @@ describe('@nodebraid/plugin-renderer', () => {
       'focus',
       'hitTest',
       'releasePointer',
+      'setCursor',
       'subscribeInput',
     ]);
 
     await runtime.host.dispose();
     expect(recording.disposeCalls).toBe(1);
     expect(() => runtime.renderer.focus()).toThrow(RendererPluginError);
+    expect(() => runtime.renderer.setCursor('pointer')).toThrow(
+      expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+    );
   });
 
   test('keeps every delivered Session resolvable while Document entities are removed', async () => {
@@ -130,6 +135,42 @@ describe('@nodebraid/plugin-renderer', () => {
     expect(inputs).toEqual(['pointer.down']);
 
     await runtime.host.dispose();
+  });
+
+  test('validates RendererCursor and delegates setCursor when supported by Provider', async () => {
+    const withCursor = new CursorRecordingRenderer();
+    const runtimeWithCursor = await activateRenderer(createRendererPlugin(() => withCursor));
+    const supported: readonly RendererCursor[] = [
+      'default',
+      'pointer',
+      'grab',
+      'grabbing',
+      'crosshair',
+      'move',
+      'not-allowed',
+    ];
+    for (const cursor of supported) {
+      runtimeWithCursor.renderer.setCursor(cursor);
+    }
+    expect(withCursor.cursors).toEqual([...supported]);
+
+    for (const invalid of ['wait', '', 'toString', '__proto__', null, undefined, 42]) {
+      expect(() => runtimeWithCursor.renderer.setCursor(invalid as RendererCursor)).toThrow(
+        expect.objectContaining({ domain: 'renderer', code: 'INVALID_CURSOR' }),
+      );
+    }
+    expect(withCursor.cursors).toEqual([...supported]);
+    await runtimeWithCursor.host.dispose();
+
+    const withoutCursor = new RecordingRenderer();
+    const runtimeWithoutCursor = await activateRenderer(createRendererPlugin(() => withoutCursor));
+    for (const cursor of supported) {
+      expect(() => runtimeWithoutCursor.renderer.setCursor(cursor)).not.toThrow();
+    }
+    expect(() => runtimeWithoutCursor.renderer.setCursor('wait' as RendererCursor)).toThrow(
+      expect.objectContaining({ domain: 'renderer', code: 'INVALID_CURSOR' }),
+    );
+    await runtimeWithoutCursor.host.dispose();
   });
 
   test('binds one exclusive Interaction Projection writer for the Renderer Activation', async () => {
@@ -258,6 +299,7 @@ describe('@nodebraid/plugin-renderer', () => {
     expect(inputs).toEqual([]);
     expect(() => runtime.renderer.hitTest({ x: 10, y: 20 })).toThrow(terminalError);
     expect(() => runtime.renderer.focus()).toThrow(terminalError);
+    expect(() => runtime.renderer.setCursor('grab')).toThrow(terminalError);
     expect(() => runtime.renderer.capturePointer(7)).toThrow(terminalError);
     expect(() => runtime.renderer.releasePointer(7)).toThrow(terminalError);
     expect(() => binding.update(null)).toThrow(terminalError);
@@ -1047,6 +1089,14 @@ class RecordingRenderer implements CanvasRenderer {
     this.disposeCalls += 1;
     this.inputListeners.length = 0;
     this.dispositionListeners.length = 0;
+  }
+}
+
+class CursorRecordingRenderer extends RecordingRenderer {
+  readonly cursors: RendererCursor[] = [];
+
+  setCursor(cursor: RendererCursor): void {
+    this.cursors.push(cursor);
   }
 }
 

@@ -118,6 +118,17 @@ try {
   ]);
   console.info('SVG transient overlay: public projection, update, non-hittable, rollback and cleanup cases passed.');
 
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgSemanticInputCursorCases()', [
+    'double-click-semantic-input',
+    'context-menu-semantic-input-and-disposition',
+    'pointer-leave-and-hover-clearing',
+    'keyboard-focus-guard-order-and-is-composing',
+    'cursor-set-dedup-validation-and-dispose-restore',
+  ]);
+  console.info(
+    'SVG semantic input and cursor: double-click, context-menu, pointer.leave, hover, focus guard, isComposing and setCursor passed.',
+  );
+
   await withRendererPageCdp(async (send) => {
     const focusPoint = await evaluateBrowserScenario<{ x: number; y: number }>(
       'globalThis.__nodebraidSelectAllSetup()',
@@ -337,7 +348,7 @@ try {
                 cancelBubble: flag === 'stopPropagation' && value,
               },
               bubbled: flag === 'stopPropagation' && value ? 0 : 1,
-              semanticInputs: family === 'contextMenu' ? 0 : 1,
+              semanticInputs: 1,
             });
             nativePolicyCases += 1;
           }
@@ -1831,6 +1842,7 @@ try {
         key: 'a',
         code: 'KeyA',
         repeat: true,
+        isComposing: false,
         modifiers: { alt: true, control: false, meta: false, shift: false },
       },
       {
@@ -1838,6 +1850,13 @@ try {
         key: 'a',
         code: 'KeyA',
         repeat: false,
+        isComposing: false,
+        modifiers: { alt: false, control: false, meta: false, shift: false },
+      },
+      {
+        type: 'context-menu',
+        screenPoint: { x: 0, y: 0 },
+        worldPoint: { x: -5, y: -10 },
         modifiers: { alt: false, control: false, meta: false, shift: false },
       },
     ],

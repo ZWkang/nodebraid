@@ -1,5 +1,7 @@
 export type {
   CanvasRenderer,
+  ContextMenuInput,
+  DoubleClickInput,
   FocusInput,
   HitResult,
   InputDisposition,
@@ -7,7 +9,9 @@ export type {
   KeyboardInput,
   PointerButton,
   PointerInput,
+  PointerLeaveInput,
   PointerType,
+  RendererCursor,
   RendererDocumentUpdate,
   RendererFactory,
   RendererInput,

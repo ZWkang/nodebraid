@@ -1,6 +1,7 @@
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import type {
   HitResult,
+  RendererCursor,
   RendererInputDispositionListener,
   RendererInputListener,
   ScreenPoint,
@@ -19,4 +20,5 @@ export interface RendererService {
   capturePointer(pointerId: number): void;
   releasePointer(pointerId: number): void;
   focus(): void;
+  setCursor(cursor: RendererCursor): void;
 }

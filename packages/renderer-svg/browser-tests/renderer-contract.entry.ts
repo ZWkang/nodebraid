@@ -3,6 +3,7 @@ import { runLifecycleHardeningCases } from './lifecycle-hardening.entry';
 import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
 import { runTransientOverlayCases } from './transient-overlay.entry';
+import { runSemanticInputCursorCases } from './semantic-input-cursor.entry';
 import {
   cleanupSelectAllBrowserScenario,
   readSelectAllBrowserScenario,
@@ -28,6 +29,7 @@ declare global {
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
+  var __nodebraidRendererSvgSemanticInputCursorCases: typeof runSemanticInputCursorCases;
   var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
   var __nodebraidSelectAllReset: typeof resetSelectAllBrowserScenario;
   var __nodebraidSelectAllRegisterCustom: typeof registerCustomSelectAllShortcut;
@@ -39,6 +41,7 @@ globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardening
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
+globalThis.__nodebraidRendererSvgSemanticInputCursorCases = runSemanticInputCursorCases;
 globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllRegisterCustom = registerCustomSelectAllShortcut;

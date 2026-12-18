@@ -5,6 +5,7 @@ import { portService } from '@nodebraid/plugin-port';
 import { sessionService, type SessionSnapshot } from '@nodebraid/plugin-session';
 import {
   RendererError,
+  type RendererCursor,
   type RendererFactory,
   type RendererInputDispositionListener,
   type RendererInputListener,
@@ -412,6 +413,11 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
           assertOperational();
           renderer.focus();
         },
+        setCursor(cursor: RendererCursor) {
+          assertOperational();
+          assertValidRendererCursor(cursor);
+          renderer.setCursor?.(cursor);
+        },
       });
 
       return { renderer: service };
@@ -437,4 +443,22 @@ function assertSessionResolvable(snapshot: SessionSnapshot, view: CanvasView): v
 
 function describeReceivedType(value: unknown): string {
   return value === null ? 'null' : typeof value;
+}
+
+const VALID_RENDERER_CURSORS: Readonly<Record<RendererCursor, true>> = {
+  default: true,
+  pointer: true,
+  grab: true,
+  grabbing: true,
+  crosshair: true,
+  move: true,
+  'not-allowed': true,
+};
+
+function assertValidRendererCursor(cursor: unknown): asserts cursor is RendererCursor {
+  if (typeof cursor === 'string' && Object.hasOwn(VALID_RENDERER_CURSORS, cursor)) return;
+  throw new RendererError('INVALID_CURSOR', 'Renderer cursor must be a supported RendererCursor.', {
+    receivedType: describeReceivedType(cursor),
+    ...(typeof cursor === 'string' ? { cursor } : {}),
+  });
 }

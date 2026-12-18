@@ -14,6 +14,7 @@ import { createEdgeCommand, createEdgeHandler } from './create-edge-command';
 import { createDeleteSelectionHandler, deleteSelectionCommand } from './delete-selection-command';
 import { interactionDiagnosticEvents } from './diagnostic-events';
 import { createGridSnap, type GridSnapService } from './grid-snap';
+import { createHoverTracker, type InteractionHoverService } from './hover-service';
 import { InteractionError } from './interaction-error';
 import { createMoveNodesHandler, moveNodesCommand } from './move-nodes-command';
 import type { NodePlacementService } from './node-placement';
@@ -42,6 +43,7 @@ export function activateInteractionRuntime(
   readonly shortcuts: InteractionShortcutService;
   readonly placement: NodePlacementService;
   readonly gridSnap: GridSnapService;
+  readonly hover: InteractionHoverService;
   readonly tools: InteractionToolService;
 } {
   const renderer = context.services.renderer;
@@ -67,6 +69,9 @@ export function activateInteractionRuntime(
   );
   const gridSnap = createGridSnap(config.gridSnap, context.signal, (error) =>
     context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.gridSnapFault }),
+  );
+  const hover = createHoverTracker(context.signal, (error) =>
+    context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.hoverFault }),
   );
   // Sole InteractionProjection binding for this Renderer Activation (ADR-0064 / ADR-0097).
   const projection = renderer.bindInteractionProjection();
@@ -128,6 +133,7 @@ export function activateInteractionRuntime(
     diagnostics: context.diagnostics,
     signal: context.signal,
     onBeforeLeaveSelect: () => selectMode.cancelForToolSwitch(),
+    onActiveGesture: () => hover.clear(),
   });
 
   context.signal.addEventListener('abort', () => {
@@ -148,6 +154,7 @@ export function activateInteractionRuntime(
     attempt(stopSession);
     attempt(stopPorts);
     attempt(stopKernel);
+    attempt(() => hover.dispose());
     attempt(() => projection.dispose());
     cleanupErrors.push(...toolHost.dispose({ clearProjection: false }));
     selectMode.dispose(cleanupErrors);
@@ -190,6 +197,10 @@ export function activateInteractionRuntime(
 
   stopKernel = kernel.observeCommits((commit) => {
     if (closing) return;
+    if (isDocumentResetCommit(commit)) {
+      hover.clear();
+      if (closing) return;
+    }
     if (toolHost.isCustomToolActive()) {
       if (isDocumentResetCommit(commit)) {
         toolHost.cancelActiveTool('reset');
@@ -218,7 +229,13 @@ export function activateInteractionRuntime(
     selectMode.onSessionChanged();
   });
 
+  const hasActiveGesture = (): boolean =>
+    toolHost.isCustomToolActive() ? toolHost.hasActiveGesture() : selectMode.getActiveGestureType() !== undefined;
+
   const routeCustomToolInput = (input: RendererInput, phase: 'dispatch' | 'disposition') => {
+    if ((input.type === 'key.down' || input.type === 'key.up') && input.isComposing === true) {
+      return undefined;
+    }
     if (input.type === 'key.down' && input.code === 'Escape') {
       if (phase === 'dispatch') toolHost.cancelActiveTool('escape');
       return { defaultAction: 'prevent' as const };
@@ -235,7 +252,22 @@ export function activateInteractionRuntime(
   stopInput = renderer.subscribeInput(
     (input) => {
       if (closing) return;
-      return toolHost.isCustomToolActive() ? routeCustomToolInput(input, 'dispatch') : selectMode.handleInput(input);
+      if (input.type === 'pointer.leave' || input.type === 'focus.lost') {
+        hover.clear();
+        if (closing) return;
+      }
+      const result = toolHost.isCustomToolActive()
+        ? routeCustomToolInput(input, 'dispatch')
+        : selectMode.handleInput(input);
+      if (closing) return result;
+      if (hasActiveGesture()) {
+        hover.clear();
+      } else if (input.type === 'pointer.move') {
+        const { screenPoint } = input;
+        const point = Object.freeze({ x: screenPoint.x, y: screenPoint.y });
+        hover.update(renderer.hitTest(point), point);
+      }
+      return result;
     },
     (input) => {
       if (closing) return undefined;
@@ -253,6 +285,7 @@ export function activateInteractionRuntime(
     shortcuts: shortcutRuntime.service,
     placement: selectMode.placement,
     gridSnap: gridSnap.service,
+    hover: hover.service,
     tools: toolHost.service,
   };
 }

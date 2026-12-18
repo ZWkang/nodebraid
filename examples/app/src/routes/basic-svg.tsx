@@ -161,7 +161,7 @@ function BasicSvgExample() {
             </Fragment>
           ) : null}
           <section className="canvas-frame" aria-label={copy.canvasLabel}>
-            {ready && <InlineNodeTitle key={generation} runtime={ready.runtime} target={ready.target} lang={lang} />}
+            {ready && <InlineNodeTitle key={generation} runtime={ready.runtime} lang={lang} />}
             {ready && <ConnectionStatus runtime={ready.runtime} />}
             <svg ref={mount.ref} className="canvas-target" width="960" height="640" tabIndex={0} />
             {ready && <CanvasMinimap runtime={ready.runtime} target={ready.target} lang={lang} />}

@@ -265,8 +265,12 @@ Renderer Input 中描述一个 Screen Point 上以逻辑屏幕像素规范化的
 _Avoid_: Wheel Event, Scroll Command, Native Delta
 
 **Keyboard Input**:
-Renderer Input 中描述 key down 或 key up、逻辑键值、物理键位、重复状态与修饰键事实的成员。
+Renderer Input 中描述 key down 或 key up、逻辑键值、物理键位、重复状态、可选 IME 组合状态（`isComposing`）与修饰键事实的成员。
 _Avoid_: Keyboard Event, Text Input, Shortcut Command
+
+**Renderer Cursor**:
+Renderer 契约中受控的窄语义光标值集合（`'default' | 'pointer' | 'grab' | 'grabbing' | 'crosshair' | 'move' | 'not-allowed'`），通过 `CanvasRenderer.setCursor?` 与 `RendererService.setCursor` 表达，不透传任意 CSS 字符串或原生样式对象。
+_Avoid_: CSS Cursor String, Native Style Handle, Theme Cursor
 
 **Focus Input**:
 Renderer Input 中描述 Renderer Focus 获得或丢失的逻辑转换，不携带原生焦点对象或后端事件。
@@ -305,7 +309,7 @@ _Avoid_: Native Target, Event Target, Renderer Object
 _Avoid_: Renderer Provider, Canvas Renderer, Preset
 
 **Renderer Service**:
-Renderer Runtime Plugin 向 Interaction 提供的窄 Runtime Service，只暴露输入观察、命中与 NodeBraid-owned 输入控制，不暴露渲染状态更新或释放权。
+Renderer Runtime Plugin 向 Interaction 提供的窄 Runtime Service，只暴露输入观察、命中与 NodeBraid-owned 输入及光标控制（`capturePointer`、`releasePointer`、`focus`、`setCursor`），不暴露渲染状态更新或释放权。
 _Avoid_: Canvas Renderer Service, Renderer Host, Mutable Renderer
 
 **Interaction**:
@@ -364,6 +368,10 @@ _Avoid_: Competing Input Listener, Global Tool Registry, Renderer Tool
 **Interaction Tool Service**:
 `plugin-interaction` 提供的 Activation-scoped Runtime Service，负责注册/释放 Interaction Tool、切换当前活动工具并提供稳定可订阅的 `InteractionToolSnapshot`；在工具切换、`Escape`、Document `reset` 或注册释放时同步取消活动工具、清空投影、释放该工具捕获的全部指针并回退到 `'select'`。
 _Avoid_: Global Mode Store, Tool Broadcast Bus, Second Projection Writer
+
+**Interaction Hover Service**:
+`plugin-interaction` 提供的 Activation-scoped 只读 Runtime Service，在单一输入权威下于空闲 `pointer.move` 时通过 `renderer.hitTest` 维护并去重发布不可变 `HoverSnapshot`（当前悬停 `HitResult | null` 与 `ScreenPoint | null`），并在 `pointer.leave`、`focus.lost`、Document `reset`、活动手势期间与释放时清零。
+_Avoid_: Hover Store, DOM Hover Listener, Pointer Target Cache
 
 **Projection Baseline**:
 Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport，Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。

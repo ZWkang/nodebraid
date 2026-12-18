@@ -8,6 +8,7 @@ import {
   createEdgeCommand,
   deleteSelectionCommand,
   gridSnapService,
+  interactionHoverService,
   interactionPlugin,
   interactionShortcutService,
   interactionToolService,
@@ -21,7 +22,9 @@ import {
   type DeleteSelectionResult,
   type GridSnap,
   type GridSnapService,
+  type HoverSnapshot,
   type InteractionConfig,
+  type InteractionHoverService,
   type InteractionShortcutService,
   type InteractionTool,
   type InteractionToolCancelReason,
@@ -84,6 +87,14 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
     return service.getSnapshot();
   };
   const toolToken: typeof interactionToolService = interactionToolService;
+  const hoverToken: typeof interactionHoverService = interactionHoverService;
+  const verifyHoverService = (service: InteractionHoverService): HoverSnapshot => {
+    const unsubscribe: () => void = service.subscribe(() => {});
+    unsubscribe();
+    return service.getSnapshot();
+  };
+  void hoverToken;
+  void verifyHoverService;
   const verifyToolService = (service: InteractionToolService, tool: InteractionTool): InteractionToolSnapshot => {
     const registration: InteractionToolRegistration = service.register(tool);
     service.setActiveTool(tool.id);
