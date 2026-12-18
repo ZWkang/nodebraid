@@ -37,7 +37,7 @@ description: 基于 ELK 的 full Layout Provider，并通过 Stress 支持 incre
 - `nodeSpacing`；
 - `layerSpacing`；
 - `padding`；
-- `randomSeed`：接受 safe integer；省略或设为 `0` 时使用固定默认种子 `1`，其他非零 safe integer 保持原值。
+- `randomSeed`：接受 safe integer；省略或设为 `0` 时使用固定默认种子 `1`，非零有符号 32 位整数（`[-2147483648, 2147483647]`）保持原值，超出有符号 32 位范围的 safe integer 会确定性折叠为非零有符号 32 位整数。
 
 `incremental` mode 和任何 Fixed Node 都要求 `stress`。使用其他 algorithm 时会以 `UNSUPPORTED_FEATURE` 明确失败，而不是忽略请求。
 
