@@ -1269,6 +1269,64 @@ async function collisionFreeNulHandleKeys(): Promise<void> {
   }
 }
 
+async function signedZeroGeometryCommitParity(): Promise<void> {
+  const target = createTarget();
+  const renderer = createSvgRenderer({ target });
+  const kernel = createCanvasKernel();
+  const id = nodeId('signed-zero');
+  const targetId = nodeId('signed-zero-target');
+  const eId = edgeId('signed-zero-edge');
+  try {
+    kernel.transact((tx) => {
+      tx.nodes.add({
+        id,
+        type: 'task',
+        position: { x: -0, y: 0 },
+        size: { width: 80, height: 40 },
+        data: null,
+      });
+      tx.nodes.add({
+        id: targetId,
+        type: 'task',
+        position: { x: 160, y: 0 },
+        size: { width: 80, height: 40 },
+        data: null,
+      });
+      tx.edges.add({
+        id: eId,
+        type: 'flow',
+        source: { nodeId: id },
+        target: { nodeId: targetId },
+        waypoints: [{ x: -0, y: 20 }],
+        data: null,
+      });
+    });
+    renderer.updateDocument({ type: 'reset', view: kernel.read() });
+    renderer.updateSession({ selection: { nodeIds: [], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+
+    const toPosZero = kernel.transact((tx) => {
+      const current = tx.query.getNode(id)!;
+      tx.nodes.replace(id, { ...current, position: { x: 0, y: 0 } });
+      const currentEdge = tx.query.getEdge(eId)!;
+      tx.edges.replace(eId, { ...currentEdge, waypoints: [{ x: 0, y: 20 }] });
+    });
+    check(toPosZero, 'Expected Kernel commit for -0 -> +0 node position and edge waypoint change.');
+    renderer.updateDocument({ type: 'commit', commit: toPosZero });
+
+    const backToNegZero = kernel.transact((tx) => tx.applyChangeSet(toPosZero.changeSet, 'reverse'));
+    check(backToNegZero, 'Expected Kernel reverse commit for +0 -> -0 node position and edge waypoint change.');
+    renderer.updateDocument({ type: 'commit', commit: backToNegZero });
+
+    const nodeEl = target.querySelector(`[data-nodebraid-node-id="${id}"]`);
+    const edgeEl = target.querySelector(`[data-nodebraid-edge-id="${eId}"]`);
+    check(nodeEl !== null, 'Expected SVG node element to remain rendered after signed-zero commits.');
+    check(edgeEl !== null, 'Expected SVG edge element to remain rendered after signed-zero commits.');
+  } finally {
+    await renderer.dispose();
+    target.remove();
+  }
+}
+
 export async function runLifecycleHardeningCases(): Promise<readonly string[]> {
   await emitInputDispositionErrorsAndDispose();
   await constructorAtomicRollback();
@@ -1276,6 +1334,7 @@ export async function runLifecycleHardeningCases(): Promise<readonly string[]> {
   await commitPreflightAndReentrancy();
   await straightLineEdgePortOnlyCommit();
   await collisionFreeNulHandleKeys();
+  await signedZeroGeometryCommitParity();
   return [
     'emit-input-disposition-errors-and-dispose',
     'constructor-atomic-rollback',
@@ -1283,5 +1342,6 @@ export async function runLifecycleHardeningCases(): Promise<readonly string[]> {
     'commit-preflight-and-reentrancy',
     'straight-line-edge-port-only-commit',
     'collision-free-nul-handle-keys',
+    'signed-zero-geometry-commit-parity',
   ];
 }

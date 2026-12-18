@@ -135,11 +135,28 @@ export function describeGraphIssues(issues: readonly GraphIssue[]): readonly Dia
             ? { receivedNumber: describeNonFiniteNumber(issue.value) }
             : { receivedType: describeValueType(issue.value) }),
         };
+      case 'INVALID_TYPE':
+        return {
+          code: issue.code,
+          entity: issue.entity,
+          id: issue.id,
+          receivedType: describeValueType(issue.value),
+        };
+      case 'INVALID_PORT_ID':
+        return {
+          code: issue.code,
+          edgeId: issue.edgeId,
+          endpoint: issue.endpoint,
+          receivedType: describeValueType(issue.value),
+        };
     }
   });
 }
 
 function validateNode(node: CanvasNode, nodes: ReadonlyMap<NodeId, CanvasNode>, issues: GraphIssue[]): void {
+  if (typeof node.type !== 'string') {
+    issues.push(Object.freeze({ code: 'INVALID_TYPE', entity: 'node', id: node.id, value: node.type }));
+  }
   for (const coordinate of ['x', 'y'] as const) {
     const value = node.position[coordinate];
     if (!Number.isFinite(value)) {
@@ -160,7 +177,16 @@ function validateNode(node: CanvasNode, nodes: ReadonlyMap<NodeId, CanvasNode>, 
 }
 
 function validateEdge(edge: CanvasEdge, nodes: ReadonlyMap<NodeId, CanvasNode>, issues: GraphIssue[]): void {
+  if (typeof edge.type !== 'string') {
+    issues.push(Object.freeze({ code: 'INVALID_TYPE', entity: 'edge', id: edge.id, value: edge.type }));
+  }
   validateEdgeEndpoints(edge, nodes, issues);
+  for (const endpoint of ['source', 'target'] as const) {
+    const portId = edge[endpoint].portId;
+    if (portId !== undefined && typeof portId !== 'string') {
+      issues.push(Object.freeze({ code: 'INVALID_PORT_ID', edgeId: edge.id, endpoint, value: portId }));
+    }
+  }
   if (edge.waypoints !== undefined) {
     for (let index = 0; index < edge.waypoints.length; index += 1) {
       const waypoint = edge.waypoints[index]!;
@@ -240,6 +266,12 @@ function compareGraphIssues(left: GraphIssue, right: GraphIssue): number {
         left.index - right.index ||
         compareIds(left.coordinate, right.coordinate)
       );
+    case 'INVALID_TYPE':
+      if (right.code !== left.code) return 0;
+      return entityKindOrder[left.entity] - entityKindOrder[right.entity] || compareIds(left.id, right.id);
+    case 'INVALID_PORT_ID':
+      if (right.code !== left.code) return 0;
+      return compareIds(left.edgeId, right.edgeId) || compareIds(left.endpoint, right.endpoint);
   }
 }
 
@@ -250,6 +282,9 @@ const graphIssueOrder: Readonly<Record<GraphIssue['code'], number>> = Object.fre
   INVALID_POSITION: 3,
   INVALID_SIZE: 4,
   INVALID_WAYPOINT: 5,
+  INVALID_TYPE: 6,
+  INVALID_PORT_ID: 7,
 });
 
+const entityKindOrder = Object.freeze({ node: 0, edge: 1 });
 const sizeDimensionOrder = Object.freeze({ width: 0, height: 1 });

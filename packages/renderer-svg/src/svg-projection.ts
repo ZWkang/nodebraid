@@ -1208,10 +1208,11 @@ function canvasNodesEqual(left: CanvasNode, right: CanvasNode | undefined): bool
     right !== undefined &&
     left.id === right.id &&
     left.type === right.type &&
-    left.position.x === right.position.x &&
-    left.position.y === right.position.y &&
-    left.size?.width === right.size?.width &&
-    left.size?.height === right.size?.height &&
+    Object.is(left.position.x, right.position.x) &&
+    Object.is(left.position.y, right.position.y) &&
+    (left.size === undefined) === (right.size === undefined) &&
+    (left.size === undefined ||
+      (Object.is(left.size.width, right.size!.width) && Object.is(left.size.height, right.size!.height))) &&
     left.parentId === right.parentId &&
     Object.is(left.data, right.data)
   );
@@ -1235,7 +1236,7 @@ function edgeWaypointsEqual(left: CanvasEdge['waypoints'], right: CanvasEdge['wa
   if (left === right) return true;
   if (left === undefined || right === undefined || left.length !== right.length) return false;
   for (let index = 0; index < left.length; index += 1) {
-    if (left[index]!.x !== right[index]!.x || left[index]!.y !== right[index]!.y) return false;
+    if (!Object.is(left[index]!.x, right[index]!.x) || !Object.is(left[index]!.y, right[index]!.y)) return false;
   }
   return true;
 }

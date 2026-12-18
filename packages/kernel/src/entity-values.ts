@@ -41,12 +41,12 @@ export function canvasNodesEqual(left: CanvasNode | null, right: CanvasNode | nu
   if (left.id !== right.id || left.type !== right.type) return false;
   const leftPosition = left.position;
   const rightPosition = right.position;
-  if (leftPosition.x !== rightPosition.x || leftPosition.y !== rightPosition.y) return false;
+  if (!Object.is(leftPosition.x, rightPosition.x) || !Object.is(leftPosition.y, rightPosition.y)) return false;
   const leftSize = left.size;
   const rightSize = right.size;
   if (leftSize !== rightSize) {
     if (leftSize === undefined || rightSize === undefined) return false;
-    if (leftSize.width !== rightSize.width || leftSize.height !== rightSize.height) return false;
+    if (!Object.is(leftSize.width, rightSize.width) || !Object.is(leftSize.height, rightSize.height)) return false;
   }
   // The Kernel cannot safely deep-compare arbitrary domain values.
   return left.parentId === right.parentId && Object.is(left.data, right.data);
@@ -163,7 +163,7 @@ function edgeWaypointsEqual(left: readonly Point[] | undefined, right: readonly 
   for (let index = 0; index < length; index += 1) {
     const leftPoint = left[index]!;
     const rightPoint = right[index]!;
-    if (leftPoint.x !== rightPoint.x || leftPoint.y !== rightPoint.y) return false;
+    if (!Object.is(leftPoint.x, rightPoint.x) || !Object.is(leftPoint.y, rightPoint.y)) return false;
   }
   return true;
 }

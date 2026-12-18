@@ -85,6 +85,7 @@ try {
     'commit-preflight-and-reentrancy',
     'straight-line-edge-port-only-commit',
     'collision-free-nul-handle-keys',
+    'signed-zero-geometry-commit-parity',
   ]);
   console.info(
     'SVG lifecycle hardening: input dispatch, constructor rollback, Shadow DOM focus, commit preflight/reentrancy, and port/handle sync passed.',

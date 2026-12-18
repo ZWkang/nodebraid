@@ -459,3 +459,123 @@ for (const endpoint of ['source', 'target'] as const) {
     });
   });
 }
+
+for (const { label, value, receivedType } of unsafeNonStringValues) {
+  test(`INVALID_TYPE rejects ${label} node.type with bounded details`, () => {
+    const kernel = createCanvasKernel();
+    const before = kernel.read();
+    const error = captureKernelError(() =>
+      kernel.transact((transaction) =>
+        transaction.nodes.add({ id: alphaId, type: value as never, position: { x: 0, y: 0 }, data: null }),
+      ),
+    );
+    assertBoundedKernelError(error, 'INVALID_GRAPH', {
+      issues: [{ code: 'INVALID_TYPE', entity: 'node', id: alphaId, receivedType }],
+    });
+    expect(kernel.read()).toBe(before);
+  });
+
+  test(`INVALID_TYPE rejects ${label} edge.type with bounded details`, () => {
+    const kernel = createCanvasKernel();
+    const before = kernel.read();
+    const error = captureKernelError(() =>
+      kernel.transact((transaction) => {
+        transaction.nodes.add({ id: alphaId, type: 'task', position: { x: 0, y: 0 }, data: null });
+        transaction.edges.add({
+          id: flowId,
+          type: value as never,
+          source: { nodeId: alphaId },
+          target: { nodeId: alphaId },
+          data: null,
+        });
+      }),
+    );
+    assertBoundedKernelError(error, 'INVALID_GRAPH', {
+      issues: [{ code: 'INVALID_TYPE', entity: 'edge', id: flowId, receivedType }],
+    });
+    expect(kernel.read()).toBe(before);
+  });
+}
+
+for (const endpoint of ['source', 'target'] as const) {
+  for (const { label, value, receivedType } of unsafeNonStringValues.filter((entry) => entry.value !== undefined)) {
+    test(`INVALID_PORT_ID rejects ${label} ${endpoint}.portId with bounded details`, () => {
+      const kernel = createCanvasKernel();
+      const before = kernel.read();
+      const source = endpoint === 'source' ? { nodeId: alphaId, portId: value as never } : { nodeId: alphaId };
+      const target = endpoint === 'target' ? { nodeId: alphaId, portId: value as never } : { nodeId: alphaId };
+      const error = captureKernelError(() =>
+        kernel.transact((transaction) => {
+          transaction.nodes.add({ id: alphaId, type: 'task', position: { x: 0, y: 0 }, data: null });
+          transaction.edges.add({ id: flowId, type: 'flow', source, target, data: null });
+        }),
+      );
+      assertBoundedKernelError(error, 'INVALID_GRAPH', {
+        issues: [{ code: 'INVALID_PORT_ID', edgeId: flowId, endpoint, receivedType }],
+      });
+      expect(kernel.read()).toBe(before);
+    });
+  }
+}
+
+test('empty string node/edge types and portId commit and reverse-replay cleanly', () => {
+  const kernel = createCanvasKernel();
+  const commit = kernel.transact((transaction) => {
+    transaction.nodes.add({ id: alphaId, type: '', position: { x: 0, y: 0 }, data: null });
+    transaction.edges.add({
+      id: flowId,
+      type: '',
+      source: { nodeId: alphaId, portId: '' },
+      target: { nodeId: alphaId },
+      data: null,
+    });
+  });
+  expect(commit).not.toBeNull();
+  const undone = kernel.transact((transaction) => transaction.applyChangeSet(commit!.changeSet, 'reverse'));
+  expect(undone).not.toBeNull();
+  expect(kernel.read().snapshot.nodes).toEqual([]);
+  expect(kernel.read().snapshot.edges).toEqual([]);
+});
+
+test('multi-issue graph validation sorts INVALID_TYPE (nodes before edges, by ID) before INVALID_PORT_ID', () => {
+  const kernel = createCanvasKernel();
+  const zNode = nodeId('z-node');
+  const aNode = nodeId('a-node');
+  const zEdge = edgeId('z-edge');
+  const aEdge = edgeId('a-edge');
+
+  const error = captureKernelError(() =>
+    kernel.transact((transaction) => {
+      transaction.nodes.add({ id: zNode, type: 1 as never, position: { x: 0, y: 0 }, data: null });
+      transaction.nodes.add({ id: aNode, type: null as never, position: { x: Number.NaN, y: 0 }, data: null });
+      transaction.edges.add({
+        id: zEdge,
+        type: true as never,
+        source: { nodeId: aNode, portId: 42 as never },
+        target: { nodeId: zNode, portId: plainSecret as never },
+        data: null,
+      });
+      transaction.edges.add({
+        id: aEdge,
+        type: Symbol('bad-edge') as never,
+        source: { nodeId: zNode, portId: false as never },
+        target: { nodeId: aNode, portId: 7n as never },
+        data: null,
+      });
+    }),
+  );
+
+  assertBoundedKernelError(error, 'INVALID_GRAPH', {
+    issues: [
+      { code: 'INVALID_POSITION', nodeId: aNode, coordinate: 'x', receivedNumber: 'nan' },
+      { code: 'INVALID_TYPE', entity: 'node', id: aNode, receivedType: 'null' },
+      { code: 'INVALID_TYPE', entity: 'node', id: zNode, receivedType: 'number' },
+      { code: 'INVALID_TYPE', entity: 'edge', id: aEdge, receivedType: 'symbol' },
+      { code: 'INVALID_TYPE', entity: 'edge', id: zEdge, receivedType: 'boolean' },
+      { code: 'INVALID_PORT_ID', edgeId: aEdge, endpoint: 'source', receivedType: 'boolean' },
+      { code: 'INVALID_PORT_ID', edgeId: aEdge, endpoint: 'target', receivedType: 'bigint' },
+      { code: 'INVALID_PORT_ID', edgeId: zEdge, endpoint: 'source', receivedType: 'number' },
+      { code: 'INVALID_PORT_ID', edgeId: zEdge, endpoint: 'target', receivedType: 'object' },
+    ],
+  });
+});
