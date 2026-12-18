@@ -150,7 +150,7 @@ function parseGitUserSection(configContent: string): { name?: string; email?: st
   for (const rawLine of configContent.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#') || line.startsWith(';')) continue;
-    const sectionMatch = /^\[([^\]]+)\]$/.exec(line);
+    const sectionMatch = /^\[([^\]]+)\](?:\s*[#;].*)?$/.exec(line);
     if (sectionMatch) {
       inUser = sectionMatch[1]!.trim().toLowerCase() === 'user';
       continue;
@@ -159,11 +159,14 @@ function parseGitUserSection(configContent: string): { name?: string; email?: st
     const kv = /^([a-zA-Z0-9-]+)\s*=\s*(.*)$/.exec(line);
     if (!kv) continue;
     const key = kv[1]!.toLowerCase();
-    const value = kv[2]!
-      .replace(/\s*[#;].*$/, '')
-      .trim()
-      .replace(/^["']|["']$/g, '')
-      .trim();
+    const rawValue = kv[2]!.trim();
+    let value: string;
+    if (rawValue.startsWith('"')) {
+      const quoted = /^"((?:\\.|[^"\\])*)"(?:\s*[#;].*)?$/.exec(rawValue);
+      value = (quoted ? quoted[1]!.replace(/\\(.)/g, '$1') : rawValue.replace(/^"|"$/g, '')).trim();
+    } else {
+      value = rawValue.replace(/\s*[#;].*$/, '').trim();
+    }
     if (key === 'name' && value) name = value;
     if (key === 'email' && value) email = value;
   }

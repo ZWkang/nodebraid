@@ -351,8 +351,14 @@ if (import.meta.main) {
   const [runDirectory, outputDirectory, ...extra] = process.argv.slice(2);
   if (!runDirectory || !outputDirectory || extra.length)
     throw new Error('Usage: verification-report.ts <run-dir> <output-dir>');
-  const { files, markdown: _markdown, ...report } = collectVerificationReport(runDirectory);
   const output = resolve(outputDirectory);
+  const {
+    files,
+    markdown: _markdown,
+    ...report
+  } = collectVerificationReport(runDirectory, {
+    evidenceOutDir: output,
+  });
   for (const path of [...files.map((file) => file.path), 'report.json']) {
     const target = inspectPath(output, path, true);
     if (lstatSync(target, { throwIfNoEntry: false })) throw new Error(`Report output already exists: ${target}`);

@@ -125,7 +125,8 @@ async function main(): Promise<void> {
     return;
   }
   const out = resolve(values.out!);
-  if (existsSync(out) && readdirSync(out).length)
+  const outExistedBefore = existsSync(out);
+  if (outExistedBefore && readdirSync(out).length)
     throw new Error('Preview output must be empty; previous evidence is retained.');
   mkdirSync(out, { recursive: true });
   const root = git('rev-parse', '--show-toplevel');
@@ -186,15 +187,26 @@ async function main(): Promise<void> {
     preview.reason = sanitizeEvidenceText(String(error), privacy);
   }
   const previewJson = `${JSON.stringify(preview, null, 2)}\n`;
-  assertPublicEvidenceClean(
-    [
-      ...preview.artifacts
-        .filter((artifact) => isTextEvidencePath(artifact.path))
-        .map((artifact) => [artifact.path, readFileSync(join(out, artifact.path))] as const),
-      ['preview.json', previewJson],
-    ],
-    privacy,
-  );
+  try {
+    assertPublicEvidenceClean(
+      [
+        ...preview.artifacts
+          .filter((artifact) => isTextEvidencePath(artifact.path))
+          .map((artifact) => [artifact.path, readFileSync(join(out, artifact.path))] as const),
+        ['preview.json', previewJson],
+      ],
+      privacy,
+    );
+  } catch (error) {
+    if (!outExistedBefore) {
+      rmSync(out, { recursive: true, force: true });
+    } else {
+      for (const entry of readdirSync(out)) {
+        rmSync(join(out, entry), { recursive: true, force: true });
+      }
+    }
+    throw error;
+  }
   writeFileSync(join(out, 'preview.json'), previewJson);
   console.log(JSON.stringify({ status: preview.status, manifest: join(out, 'preview.json') }));
   if (preview.status === 'failed') process.exitCode = 1;
@@ -727,10 +739,9 @@ async function collectScene(
         remember('review.mp4', 'recording');
       } catch (error) {
         failures.push(`Recording: ${sanitizeEvidenceText(String(error), privacy)}`);
-      } finally {
-        rmSync(recordingPath, { force: true });
       }
     }
+    rmSync(recordingPath, { force: true });
     client?.close();
     try {
       await run(['close']);

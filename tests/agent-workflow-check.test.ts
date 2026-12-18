@@ -385,7 +385,7 @@ test('local check requires repo-local git user.name and user.email in git checko
 
     writeFileSync(
       join(repoDir, '.git/config'),
-      '[core]\n\trepositoryformatversion = 0\n[user]\n\tname = Public Author\n\temail = public@example.com\n',
+      '[core]\n\trepositoryformatversion = 0\n[user] # repo-local identity\n\tname = "Public #1 Author" # inline comment\n\temail = public@example.com ; inline comment\n',
     );
     expect(checkRepoLocalGitIdentity(repoDir)).toEqual({ configured: true, checked: true });
     await expect(

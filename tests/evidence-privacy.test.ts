@@ -33,7 +33,9 @@ test('sanitizeEvidenceText redacts local paths, agent state, temp dirs, tool pat
     'Bun binary: /Users/alice/.bun/bin/bun test',
     'Homebrew: /opt/homebrew/Cellar/ffmpeg/8.1/bin/ffmpeg',
     'Linux dev: /home/bob/work/secret.txt',
+    'Linux runner-prefixed dev: /home/runner-alice/work/file.ts',
     'Windows dev: C:\\\\Users\\\\Alice\\\\Desktop\\\\repo\\\\file.ts',
+    'Windows forward-slash: C:/Users/Alice/file.ts',
     '- **Host**: `darwin/arm64`, 12x Apple M4 Pro, 24.0 GiB RAM',
     'Target: arm64-apple-darwin25.0.0 and macOS-26.4.1-arm64-arm-64bit',
     'Host: Alice-Workstation.local and Alice-Workstation',
@@ -50,7 +52,9 @@ test('sanitizeEvidenceText redacts local paths, agent state, temp dirs, tool pat
   expect(sanitized).not.toContain('Apple M4');
   expect(sanitized).not.toContain('/Users/');
   expect(sanitized).not.toContain('/home/bob');
+  expect(sanitized).not.toContain('/home/runner-alice');
   expect(sanitized).not.toContain('C:\\\\Users');
+  expect(sanitized).not.toContain('C:/Users');
   expect(sanitized).not.toContain('/var/folders');
   expect(sanitized).not.toContain('/opt/homebrew');
   expect(sanitized).not.toContain('agy-bridge');
@@ -74,11 +78,23 @@ test('allows safe public CI/repo content without false positives', () => {
     'Local preview server: http://127.0.0.1:41234/basic-svg?lang=en',
     'Package import: @nodebraid/core@1.2.3',
     'Prose and code identifiers: user/home/worktree, docs/Users/guide, options.local, parsed.local, https://example.com/home/page',
+    'Prose cookie note: Cookie: policies forbid publishing session headers and Set-Cookie: strip auth values',
+    'Non-IPv4 version path: http://10.1.2/release-notes',
   ].join('\n');
 
   expect(findEvidencePrivacyViolations('logs/full-check.log', safe, syntheticRuntime)).toEqual([]);
   expect(sanitizeEvidenceText(safe, syntheticRuntime)).toBe(safe);
   expect(() => assertPublicEvidenceClean([['logs/full-check.log', safe]], syntheticRuntime)).not.toThrow();
+
+  // Generic repo/evidence words as OS username or hostname must not trigger false positives.
+  expect(
+    findEvidencePrivacyViolations('report.json', '{"path":"review/logs/full-check.log","scene":"viewport"}', {
+      homeDir: '/Users/review',
+      username: 'review',
+      hostname: 'preview.local',
+      env: {},
+    }),
+  ).toEqual([]);
 });
 
 test('hard red-line gate rejects every local info, personal email, and credential class without echoing raw secrets', () => {
@@ -96,10 +112,22 @@ test('hard red-line gate rejects every local info, personal email, and credentia
       secretText: '/home/bob/project',
     },
     {
+      name: 'runner-prefixed linux home',
+      content: 'path: /home/runner-alice/project and /home/runner.dev/file',
+      rule: 'local-linux-user-path',
+      secretText: '/home/runner-alice/project',
+    },
+    {
       name: 'windows user path',
       content: 'path: C:\\Users\\Alice\\file.txt',
       rule: 'local-windows-user-path',
       secretText: 'C:\\Users\\Alice',
+    },
+    {
+      name: 'windows forward-slash user path',
+      content: 'path: C:/Users/Alice/file.txt',
+      rule: 'local-windows-user-path',
+      secretText: 'C:/Users/Alice',
     },
     {
       name: 'macos var folders',
@@ -168,10 +196,22 @@ test('hard red-line gate rejects every local info, personal email, and credentia
       secretText: 'supersecretvalue1234567890',
     },
     {
+      name: 'json basic auth header',
+      content: '{"Authorization": "Basic dXNlcjpwYXNzMTIzNA=="}',
+      rule: 'secret-auth-header',
+      secretText: 'dXNlcjpwYXNzMTIzNA==',
+    },
+    {
       name: 'cookie header',
       content: 'Set-Cookie: session=abc1234567890; HttpOnly',
       rule: 'secret-cookie-header',
       secretText: 'session=abc1234567890',
+    },
+    {
+      name: 'codex api key env assignment',
+      content: `${['CODEX', 'API', 'KEY'].join('_')}=non_sk_secret_value_123456`,
+      rule: 'secret-env-assignment',
+      secretText: 'non_sk_secret_value_123456',
     },
     {
       name: 'proxy env',
@@ -181,7 +221,7 @@ test('hard red-line gate rejects every local info, personal email, and credentia
     },
     {
       name: 'private lan url',
-      content: 'url: http://192.168.1.42:8080/internal',
+      content: 'url: http://192.168.1.42:8080/internal and http://10.0.1.5:8080/api',
       rule: 'private-lan-url',
       secretText: '192.168.1.42',
     },
@@ -204,4 +244,22 @@ test('hard red-line gate rejects every local info, personal email, and credentia
   expect(
     findEvidencePrivacyViolations('viewport/before.png', Buffer.from('/Users/alice/secret', 'utf8'), syntheticRuntime),
   ).toEqual([]);
+
+  // Custom non-generic TMPDIR is both sanitized and caught by dynamic local-runtime-temp, and explicit
+  // homeDir/username overrides do not inherit host process.env values.
+  const customTempViolations = findEvidencePrivacyViolations('logs/test.log', 'tmp: /opt/custom-tmp/run1/out.log', {
+    homeDir: '/Users/alice',
+    tempDir: '/opt/custom-tmp/run1',
+    username: 'alice',
+    hostname: 'localhost',
+  });
+  expect(customTempViolations.some((v) => v.rule === 'local-runtime-temp')).toBe(true);
+  expect(
+    sanitizeEvidenceText('tmp: /opt/custom-tmp/run1/out.log', {
+      homeDir: '/Users/alice',
+      tempDir: '/opt/custom-tmp/run1',
+      username: 'alice',
+      hostname: 'localhost',
+    }),
+  ).toBe('tmp: <TMP>/out.log');
 });

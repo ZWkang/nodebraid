@@ -30,6 +30,46 @@ const SAFE_EMAIL_DOMAINS = new Set([
   'noreply.github.com',
 ]);
 
+const REPO_AND_EVIDENCE_WORDS = [
+  'nodebraid',
+  'canvas',
+  'kernel',
+  'layout',
+  'plugin',
+  'runtime',
+  'session',
+  'history',
+  'document',
+  'viewport',
+  'clipboard',
+  'port',
+  'edge',
+  'renderer',
+  'adapter',
+  'preset',
+  'diagnostics',
+  'validation',
+  'grouping',
+  'interaction',
+  'command',
+  'spatial',
+  'routing',
+  'review',
+  'reviews',
+  'preview',
+  'report',
+  'evidence',
+  'logs',
+  'build',
+  'checks',
+  'fixtures',
+  'artifacts',
+  'assets',
+  'public',
+  'guide',
+  'modules',
+] as const;
+
 const GENERIC_USERNAMES = new Set([
   'runner',
   'root',
@@ -62,7 +102,7 @@ const GENERIC_USERNAMES = new Set([
   'etc',
   'work',
   'repo',
-  'nodebraid',
+  ...REPO_AND_EVIDENCE_WORDS,
 ]);
 
 const GENERIC_HOMES = new Set(['/', '/root', '/home/runner', '/tmp', '/var/tmp']);
@@ -76,48 +116,74 @@ const GENERIC_HOSTNAMES = new Set([
   'ubuntu',
   'darwin',
   'apple',
-  'nodebraid',
-  'canvas',
-  'kernel',
-  'layout',
-  'plugin',
-  'runtime',
   'server',
   'client',
   'worker',
   'local',
   'index',
   'graph',
+  ...REPO_AND_EVIDENCE_WORDS,
 ]);
 const CI_RUNNER_HOST_PATTERN = /^(?:fv-az|runnervm|github-runner|pkrvm)/i;
 
 const REPO_TOP_DIRS = '(?:packages|scripts|tests|examples|docs|website|benchmarks|src|\\.agents|\\.github)';
-
 const PATH_BOUNDARY = '(?=$|[\\\\/:"\'\\s,;)}\\]`])';
+const PATH_TAIL = '[^\\s"\'<>`,;)}\\]]*';
+const NO_PATH_WORD_BEFORE = '(?<![A-Za-z0-9._-])';
+const NON_RUNNER_SEGMENT = '(?!runner(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+';
+
+const MACOS_USER_PREFIX = `${NO_PATH_WORD_BEFORE}\\/Users\\/[A-Za-z0-9._-]+`;
+const LINUX_USER_PREFIX = `${NO_PATH_WORD_BEFORE}\\/home\\/${NON_RUNNER_SEGMENT}`;
+const WINDOWS_USER_PREFIX = `${NO_PATH_WORD_BEFORE}[A-Za-z]:(?:\\\\{1,2}|\\/)Users(?:\\\\{1,2}|\\/)[A-Za-z0-9._-]+`;
+const ANY_USER_HOME_PREFIX = `(?:${MACOS_USER_PREFIX}|${LINUX_USER_PREFIX}|${WINDOWS_USER_PREFIX})`;
+const MACOS_TEMP_PREFIX = `${NO_PATH_WORD_BEFORE}(?:\\/private)?\\/var\\/folders\\/[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+`;
+const LOCAL_TOOL_PREFIX = `${NO_PATH_WORD_BEFORE}(?:\\/opt\\/homebrew|\\/usr\\/local\\/Cellar)\\/`;
+const PERSONAL_FOLDER_PREFIX = '\\/(?:Desktop|Documents|Downloads|Library\\/Application Support)\\/';
+const AGENT_STATE_CORE =
+  '(?:\\.codex\\/(?:worktrees|local-workflows|sessions|skills)|\\.gemini\\/antigravity\\/(?:worktrees|brain|conversations)|\\.cursor\\/(?:worktrees|agent-transcripts|projects)|\\.claude\\/(?:projects|sessions)|\\.local\\/state)';
+
+const HOST_SUMMARY_PATTERN = /-\s+\*\*Host\*\*:\s+[^\r\n]*(?:GiB|GB)\s+RAM/g;
+const APPLE_HARDWARE_PATTERN =
+  /\b(?:MacBook(?:\s+(?:Air|Pro))?|Mac\s+(?:Studio|mini|Pro)|iMac|Apple\s+M[1-9](?:\s+(?:Pro|Max|Ultra))?)\b/g;
+const DARWIN_TARGET_PATTERN = /\b(?:arm64|x86_64)-apple-darwin\S*/g;
+const MACOS_PLATFORM_PATTERN = /\bmacOS-\d+\.\d+(?:\.\d+)?-(?:arm64|x86_64)\S*/g;
+const HOST_HARDWARE_RULE_PATTERN = new RegExp(
+  `(?:${HOST_SUMMARY_PATTERN.source}|${APPLE_HARDWARE_PATTERN.source}|${DARWIN_TARGET_PATTERN.source}|${MACOS_PLATFORM_PATTERN.source})`,
+  'g',
+);
 
 const MDNS_HOSTNAME_PATTERN =
-  /(?:(?<=:\/\/|@|\b(?:[Hh]ost(?:[Nn]ame)?|HOST(?:NAME)?)\s*[:=]\s*)[A-Za-z0-9][A-Za-z0-9-]{1,62}\.local\b|\b[A-Za-z0-9]+-[A-Za-z0-9-]+\.local\b|\b(?:MacBook|MacMini|MacStudio|MacPro|iMac|Mac)[A-Za-z0-9-]*\.local\b|\b(?:macbook|macmini|macstudio|macpro|imac)[a-z0-9-]*\.local\b)/g;
+  /(?:(?<=:\/\/|@|\b(?:[Hh]ost(?:[Nn]ame)?|HOST(?:NAME)?)\s*[:=]\s*)[A-Za-z0-9]{1,32}(?:-[A-Za-z0-9]{1,32}){0,4}\.local\b|\b[A-Za-z0-9]{1,32}(?:-[A-Za-z0-9]{1,32}){1,4}\.local\b|\b(?:MacBook|MacMini|MacStudio|MacPro|iMac|Mac)(?:[A-Za-z0-9]{0,20}(?:-[A-Za-z0-9]{1,20}){0,3})\.local\b|\b(?:macbook|macmini|macstudio|macpro|imac)(?:[a-z0-9]{0,20}(?:-[a-z0-9]{1,20}){0,3})\.local\b)/g;
+
+const WORKTREE_COLLAPSE_PATTERN = new RegExp(
+  `${ANY_USER_HOME_PREFIX}(?:\\/|\\\\{1,2})(?:\\.(?:codex|gemini|cursor|claude)|Desktop|Documents|Downloads)${PATH_TAIL}?(?:\\/|\\\\{1,2})(?=${REPO_TOP_DIRS}(?:\\/|\\\\{1,2}))`,
+  'g',
+);
+const AGENT_STATE_SANITIZE_PATTERN = new RegExp(
+  `(?:${ANY_USER_HOME_PREFIX})?\\/?${AGENT_STATE_CORE}(?:\\/${PATH_TAIL})?`,
+  'g',
+);
+const BRIDGE_SANITIZE_PATTERN = new RegExp(`${PATH_TAIL}agy-bridge${PATH_TAIL}`, 'g');
+const MACOS_TEMP_SANITIZE_PATTERN = new RegExp(`${MACOS_TEMP_PREFIX}(?:\\/${PATH_TAIL})?`, 'g');
+const BUN_BIN_SANITIZE_PATTERN = new RegExp(
+  `${NO_PATH_WORD_BEFORE}(?:\\/Users\\/[A-Za-z0-9._-]+|\\/home\\/${NON_RUNNER_SEGMENT})\\/\\.bun\\/bin\\/bun\\b`,
+  'g',
+);
+const LOCAL_TOOL_SANITIZE_PATTERN = new RegExp(`${LOCAL_TOOL_PREFIX}${PATH_TAIL}`, 'g');
+const MACOS_USER_SANITIZE_PATTERN = new RegExp(`${MACOS_USER_PREFIX}(?:\\/${PATH_TAIL})?`, 'g');
+const LINUX_USER_SANITIZE_PATTERN = new RegExp(`${LINUX_USER_PREFIX}(?:\\/${PATH_TAIL})?`, 'g');
+const WINDOWS_USER_SANITIZE_PATTERN = new RegExp(`${WINDOWS_USER_PREFIX}(?:(?:\\\\{1,2}|\\/)${PATH_TAIL})?`, 'g');
+const PERSONAL_FOLDER_SANITIZE_PATTERN = new RegExp(`${PERSONAL_FOLDER_PREFIX}${PATH_TAIL}`, 'g');
 
 const STATIC_VIOLATION_RULES: readonly { readonly rule: string; readonly pattern: RegExp }[] = [
-  { rule: 'local-macos-user-path', pattern: /(?<![A-Za-z0-9._-])\/Users\/[A-Za-z0-9._-]+/g },
-  { rule: 'local-linux-user-path', pattern: /(?<![A-Za-z0-9._-])\/home\/(?!runner\b)[A-Za-z0-9._-]+/g },
-  { rule: 'local-windows-user-path', pattern: /(?<![A-Za-z0-9._-])[A-Za-z]:\\{1,2}Users\\{1,2}[A-Za-z0-9._-]+/g },
-  {
-    rule: 'local-macos-temp-path',
-    pattern: /(?<![A-Za-z0-9._-])(?:\/private)?\/var\/folders\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+/g,
-  },
-  { rule: 'local-tool-path', pattern: /(?<![A-Za-z0-9._-])(?:\/opt\/homebrew|\/usr\/local\/Cellar)\//g },
-  { rule: 'local-personal-folder-path', pattern: /\/(?:Desktop|Documents|Downloads|Library\/Application Support)\//g },
-  {
-    rule: 'local-agent-state-path',
-    pattern:
-      /(?:\.codex\/(?:worktrees|local-workflows|sessions|skills)\/|\.gemini\/antigravity\/(?:worktrees|brain|conversations)\/|\.cursor\/(?:worktrees|agent-transcripts|projects)\/|\.claude\/(?:projects|sessions)\/|\.local\/state\/|\bagy-bridge\b)/g,
-  },
-  {
-    rule: 'local-host-hardware',
-    pattern:
-      /(?:-\s+\*\*Host\*\*:\s+[^\r\n]*(?:GiB|GB)\s+RAM|\b(?:MacBook(?:\s+(?:Air|Pro))?|Mac\s+(?:Studio|mini|Pro)|iMac|Apple\s+M[1-9](?:\s+(?:Pro|Max|Ultra))?)\b|\b(?:arm64|x86_64)-apple-darwin\S*|\bmacOS-\d+\.\d+(?:\.\d+)?-(?:arm64|x86_64)\S*)/g,
-  },
+  { rule: 'local-macos-user-path', pattern: new RegExp(MACOS_USER_PREFIX, 'g') },
+  { rule: 'local-linux-user-path', pattern: new RegExp(LINUX_USER_PREFIX, 'g') },
+  { rule: 'local-windows-user-path', pattern: new RegExp(WINDOWS_USER_PREFIX, 'g') },
+  { rule: 'local-macos-temp-path', pattern: new RegExp(MACOS_TEMP_PREFIX, 'g') },
+  { rule: 'local-tool-path', pattern: new RegExp(LOCAL_TOOL_PREFIX, 'g') },
+  { rule: 'local-personal-folder-path', pattern: new RegExp(PERSONAL_FOLDER_PREFIX, 'g') },
+  { rule: 'local-agent-state-path', pattern: new RegExp(`(?:${AGENT_STATE_CORE}\\/|\\bagy-bridge\\b)`, 'g') },
+  { rule: 'local-host-hardware', pattern: HOST_HARDWARE_RULE_PATTERN },
   { rule: 'local-mdns-hostname', pattern: MDNS_HOSTNAME_PATTERN },
   { rule: 'secret-github-token', pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g },
   {
@@ -130,20 +196,26 @@ const STATIC_VIOLATION_RULES: readonly { readonly rule: string; readonly pattern
   {
     rule: 'secret-auth-header',
     pattern:
-      /(?:\bBearer\s+[A-Za-z0-9._~+/=-]{20,}|\bAuthorization\s*:\s*(?!basic\s+\*\*\*|bearer\s+\*\*\*)(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{12,})/gi,
+      /(?:\bBearer\s+[A-Za-z0-9._~+/=-]{20,}|\bAuthorization["']?\s*:\s*["']?(?!basic\s+\*\*\*|bearer\s+\*\*\*)(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{12,})/gi,
   },
   {
     rule: 'secret-basic-auth-url',
     pattern: /https?:\/\/[A-Za-z0-9._%+-]{1,64}:[A-Za-z0-9._%+-]{4,128}@[A-Za-z0-9.-]+/g,
   },
-  { rule: 'secret-cookie-header', pattern: /\b(?:Set-Cookie|Cookie)\s*:\s*[^\r\n]{8,}/gi },
+  {
+    rule: 'secret-cookie-header',
+    pattern: /\b(?:Set-Cookie|Cookie)\s*:\s*(?=[^\r\n]*[A-Za-z0-9!#$%&'*+.^_`|~-]+=[^\s;,\r\n]{3,})[^\r\n]{8,}/gi,
+  },
   {
     rule: 'secret-env-assignment',
     pattern:
-      /(?<![\w])(?:GITHUB_TOKEN|GH_TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|AWS_SECRET_ACCESS_KEY|NPM_TOKEN|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY)\s*=\s*(?!\*\*\*|["']?\s*$)["']?[A-Za-z0-9._~+/=-]{16,}/g,
+      /(?<![\w])(?:GITHUB_TOKEN|GH_TOKEN|CODEX_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|AWS_SECRET_ACCESS_KEY|NPM_TOKEN|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY)\s*=\s*(?!\*\*\*|["']?\s*$)["']?[A-Za-z0-9._~+/=-]{16,}/g,
   },
   { rule: 'local-proxy-env', pattern: /\b(?:https?_proxy|all_proxy)\s*=\s*\S+/gi },
-  { rule: 'private-lan-url', pattern: /https?:\/\/(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+\.\d+(?::\d+)?/g },
+  {
+    rule: 'private-lan-url',
+    pattern: /https?:\/\/(?:10\.\d+\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+\.\d+(?::\d+)?/g,
+  },
 ];
 
 const EMAIL_PATTERN = /(?<![/@\w])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,15})\b/g;
@@ -181,20 +253,25 @@ function expandPathVariants(raw: string | undefined): string[] {
 
 function resolveRuntimeIdentity(options: EvidencePrivacyOptions) {
   const env = options.env ?? process.env;
+  const includeEnvHome = options.homeDir === undefined || options.env !== undefined;
   const homeCandidates = new Set<string>();
   for (const candidate of [
     options.homeDir,
-    env.HOME,
-    env.USERPROFILE,
-    options.homeDir === undefined ? homedir() : undefined,
+    ...(includeEnvHome ? [env.HOME, env.USERPROFILE] : []),
+    options.homeDir === undefined && options.env === undefined ? homedir() : undefined,
   ]) {
     for (const variant of expandPathVariants(candidate)) {
       if (!GENERIC_HOMES.has(variant)) homeCandidates.add(variant);
     }
   }
 
+  const includeEnvTemp = options.tempDir === undefined || options.env !== undefined;
   const tempCandidates = new Set<string>();
-  for (const candidate of [options.tempDir, options.tempDir === undefined ? tmpdir() : undefined]) {
+  for (const candidate of [
+    options.tempDir,
+    ...(includeEnvTemp ? [env.TMPDIR, env.TEMP, env.TMP] : []),
+    options.tempDir === undefined && options.env === undefined ? tmpdir() : undefined,
+  ]) {
     for (const variant of expandPathVariants(candidate)) {
       if (variant !== '/tmp' && variant !== '/var/tmp') tempCandidates.add(variant);
     }
@@ -204,14 +281,15 @@ function resolveRuntimeIdentity(options: EvidencePrivacyOptions) {
   let detectedUser: string | undefined;
   if (options.username !== undefined) {
     detectedUser = options.username;
-  } else {
+  } else if (options.env === undefined) {
     try {
       detectedUser = userInfo().username;
     } catch {
       detectedUser = env.USER ?? env.USERNAME;
     }
   }
-  for (const candidate of [detectedUser, env.USER, env.USERNAME]) {
+  const includeEnvUser = options.username === undefined || options.env !== undefined;
+  for (const candidate of [detectedUser, ...(includeEnvUser ? [env.USER, env.USERNAME] : [])]) {
     const cleaned = candidate?.trim();
     if (cleaned && cleaned.length >= 3 && !GENERIC_USERNAMES.has(cleaned.toLowerCase())) {
       usernames.add(cleaned);
@@ -256,6 +334,18 @@ function replacePathLiteral(text: string, literal: string, token: string): strin
   return next;
 }
 
+function countPathRootMatches(text: string, roots: readonly string[]): number {
+  let count = 0;
+  for (const root of roots) {
+    count += text.match(new RegExp(`${escapeRegExp(root)}${PATH_BOUNDARY}`, 'g'))?.length ?? 0;
+    if (root.includes('\\')) {
+      const escaped = root.replace(/\\/g, '\\\\');
+      count += text.match(new RegExp(`${escapeRegExp(escaped)}${PATH_BOUNDARY}`, 'g'))?.length ?? 0;
+    }
+  }
+  return count;
+}
+
 export function sanitizeEvidenceText(input: string, options: EvidencePrivacyOptions = {}): string {
   let output = input;
   const identity = resolveRuntimeIdentity(options);
@@ -274,60 +364,36 @@ export function sanitizeEvidenceText(input: string, options: EvidencePrivacyOpti
   }
 
   // Collapse local worktree/personal-folder prefixes that embed repo paths into <WORKSPACE>/...
-  output = output.replace(
-    new RegExp(
-      `(?:\\/Users\\/[^/\\s"'<>\\\`,;)}\\]]+|\\/home\\/(?!runner\\b)[^/\\s"'<>\\\`,;)}\\]]+|[A-Za-z]:\\\\{1,2}Users\\\\{1,2}[^\\\\\\s"'<>]+)(?:\\/(?:\\.(?:codex|gemini|cursor|claude)|Desktop|Documents|Downloads)|\\\\{1,2}(?:\\.(?:codex|gemini|cursor|claude)|Desktop|Documents|Downloads))[^\\s"'<>\\\`,;)}\\]]*?\\/(?=${REPO_TOP_DIRS}\\/)`,
-      'g',
-    ),
-    '<WORKSPACE>/',
-  );
+  output = output.replace(WORKTREE_COLLAPSE_PATTERN, '<WORKSPACE>/');
 
   // Strip local agent/editor/state directories and their nested paths/UUIDs.
-  output = output.replace(
-    /(?:\/Users\/[^/\s"'<>`,;)}\]]+|\/home\/(?!runner\b)[^/\s"'<>`,;)}\]]+|[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s"'<>]+)?\/?(?:\.codex\/(?:worktrees|local-workflows|sessions|skills)|\.gemini\/antigravity\/(?:worktrees|brain|conversations)|\.cursor\/(?:worktrees|agent-transcripts|projects)|\.claude\/(?:projects|sessions)|\.local\/state)(?:\/[^\s"'<>`,;)}\]]*)?/g,
-    '<LOCAL_STATE>',
-  );
-  output = output.replace(/[^\s"'<>`,;)}\]]*agy-bridge[^\s"'<>`,;)}\]]*/g, '<LOCAL_STATE>');
+  output = output.replace(AGENT_STATE_SANITIZE_PATTERN, '<LOCAL_STATE>');
+  if (output.includes('agy-bridge')) output = output.replace(BRIDGE_SANITIZE_PATTERN, '<LOCAL_STATE>');
 
   // Strip macOS per-user temporary directories and dynamic non-generic temp roots.
   for (const tempRoot of identity.temps) {
     output = replacePathLiteral(output, tempRoot, '<TMP>');
   }
-  output = output.replace(
-    /(?:\/private)?\/var\/folders\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:\/[^\s"'<>`,;)}\]]*)?/g,
-    '<TMP>',
-  );
+  output = output.replace(MACOS_TEMP_SANITIZE_PATTERN, '<TMP>');
 
   // Strip local toolchain/runtime installation paths.
-  output = output.replace(/(?<![A-Za-z0-9._-])(?:\/Users|\/home)\/[^/\s"'<>`,;)}\]]+\/\.bun\/bin\/bun\b/g, 'bun');
-  output = output.replace(
-    /(?<![A-Za-z0-9._-])(?:\/opt\/homebrew|\/usr\/local\/Cellar)\/[^\s"'<>`,;)}\]]*/g,
-    '<LOCAL_TOOL>',
-  );
+  output = output.replace(BUN_BIN_SANITIZE_PATTERN, 'bun');
+  output = output.replace(LOCAL_TOOL_SANITIZE_PATTERN, '<LOCAL_TOOL>');
 
   // Strip any remaining local user home or personal folder paths.
-  output = output.replace(/(?<![A-Za-z0-9._-])\/Users\/[A-Za-z0-9._-]+(?:\/[^\s"'<>`,;)}\]]*)?/g, '<LOCAL_PATH>');
-  output = output.replace(
-    /(?<![A-Za-z0-9._-])\/home\/(?!runner\b)[A-Za-z0-9._-]+(?:\/[^\s"'<>`,;)}\]]*)?/g,
-    '<LOCAL_PATH>',
-  );
-  output = output.replace(/(?<![A-Za-z0-9._-])[A-Za-z]:\\{1,2}Users\\{1,2}[^\s"'<>`,;)}\]]+/g, '<LOCAL_PATH>');
+  output = output.replace(MACOS_USER_SANITIZE_PATTERN, '<LOCAL_PATH>');
+  output = output.replace(LINUX_USER_SANITIZE_PATTERN, '<LOCAL_PATH>');
+  output = output.replace(WINDOWS_USER_SANITIZE_PATTERN, '<LOCAL_PATH>');
   for (const homeRoot of identity.homes) {
     output = replacePathLiteral(output, homeRoot, '<HOME>');
   }
-  output = output.replace(
-    /\/(?:Desktop|Documents|Downloads|Library\/Application Support)\/[^\s"'<>`,;)}\]]*/g,
-    '<LOCAL_PATH>',
-  );
+  output = output.replace(PERSONAL_FOLDER_SANITIZE_PATTERN, '<LOCAL_PATH>');
 
   // Strip local hardware/OS fingerprint lines (e.g. perf:smoke host summary or macOS build target).
-  output = output.replace(/-\s+\*\*Host\*\*:\s+[^\r\n]*(?:GiB|GB)\s+RAM/g, '- **Host**: <REDACTED_HOST>');
-  output = output.replace(
-    /\b(?:MacBook(?:\s+(?:Air|Pro))?|Mac\s+(?:Studio|mini|Pro)|iMac|Apple\s+M[1-9](?:\s+(?:Pro|Max|Ultra))?)\b/g,
-    '<REDACTED_HOST>',
-  );
-  output = output.replace(/\b(?:arm64|x86_64)-apple-darwin\S*/g, '<REDACTED_HOST>');
-  output = output.replace(/\bmacOS-\d+\.\d+(?:\.\d+)?-(?:arm64|x86_64)\S*/g, '<REDACTED_HOST>');
+  output = output.replace(HOST_SUMMARY_PATTERN, '- **Host**: <REDACTED_HOST>');
+  output = output.replace(APPLE_HARDWARE_PATTERN, '<REDACTED_HOST>');
+  output = output.replace(DARWIN_TARGET_PATTERN, '<REDACTED_HOST>');
+  output = output.replace(MACOS_PLATFORM_PATTERN, '<REDACTED_HOST>');
 
   // Strip local hostnames and runtime username path segments.
   for (const host of identity.hostnames) {
@@ -368,16 +434,11 @@ export function findEvidencePrivacyViolations(
 
   const identity = resolveRuntimeIdentity(options);
 
-  let runtimeHomeCount = 0;
-  for (const homeRoot of identity.homes) {
-    const regex = new RegExp(`${escapeRegExp(homeRoot)}${PATH_BOUNDARY}`, 'g');
-    runtimeHomeCount += text.match(regex)?.length ?? 0;
-    if (homeRoot.includes('\\')) {
-      const escaped = homeRoot.replace(/\\/g, '\\\\');
-      runtimeHomeCount += text.match(new RegExp(`${escapeRegExp(escaped)}${PATH_BOUNDARY}`, 'g'))?.length ?? 0;
-    }
-  }
+  const runtimeHomeCount = countPathRootMatches(text, identity.homes);
   if (runtimeHomeCount > 0) violations.push({ path, rule: 'local-runtime-home', count: runtimeHomeCount });
+
+  const runtimeTempCount = countPathRootMatches(text, identity.temps);
+  if (runtimeTempCount > 0) violations.push({ path, rule: 'local-runtime-temp', count: runtimeTempCount });
 
   let runtimeUserCount = 0;
   for (const user of identity.usernames) {

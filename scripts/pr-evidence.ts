@@ -91,7 +91,7 @@ const ALLOWED_REVIEW_ARTIFACT_PATTERNS = [
 ];
 
 const DISALLOWED_PREVIEW_ARTIFACT_PATTERNS = [
-  /^ffmpeg\.log$/,
+  /(?:^|\/)ffmpeg\.log$/,
   /(?:^|\/)review-encoding\.log$/,
   /(?:^|\/)recording\.mp4$/,
 ];

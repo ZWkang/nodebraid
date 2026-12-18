@@ -416,17 +416,26 @@ test('hard privacy red line rejects local info or credentials before bundle load
 });
 
 test('rejects disallowed ad-hoc review files and redundant preview process artifacts', async () => {
-  const { directory, manifest } = fixture();
-  const ffmpegLog = Buffer.from('ffmpeg version 8.1\n');
-  writeFileSync(join(directory, 'ffmpeg.log'), ffmpegLog);
-  manifest.artifacts.push({
-    path: 'ffmpeg.log',
-    kind: 'log',
-    sha256: createHash('sha256').update(ffmpegLog).digest('hex'),
-  });
-  writeFileSync(join(directory, 'preview.json'), JSON.stringify(manifest));
-  await expect(loadEvidenceBundle(directory, head)).rejects.toThrow(/Disallowed preview process artifact/i);
+  for (const [relativePath, kind] of [
+    ['ffmpeg.log', 'log'],
+    ['viewport/ffmpeg.log', 'log'],
+    ['viewport/review-encoding.log', 'log'],
+    ['viewport/recording.mp4', 'recording'],
+  ] as const) {
+    const { directory, manifest } = fixture();
+    const bytes = Buffer.from('process artifact\n');
+    mkdirSync(join(directory, 'viewport'), { recursive: true });
+    writeFileSync(join(directory, relativePath), bytes);
+    manifest.artifacts.push({
+      path: relativePath,
+      kind,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    });
+    writeFileSync(join(directory, 'preview.json'), JSON.stringify(manifest));
+    await expect(loadEvidenceBundle(directory, head)).rejects.toThrow(/Disallowed preview process artifact/i);
+  }
 
+  const { directory } = fixture();
   rmSync(join(directory, 'preview.json'));
   mkdirSync(join(directory, 'performance'));
   const reportBytes = Buffer.from('# Report\n');
