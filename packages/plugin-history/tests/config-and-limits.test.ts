@@ -28,19 +28,37 @@ describe('@nodebraid/plugin-history config and maxEntries', () => {
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(nodeId('n3'))).toBeUndefined();
       expect(kernel.read().query.getNode(nodeId('n2'))).toBeDefined();
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: true,
+        undoCount: 1,
+        redoCount: 1,
+        isDirty: true,
+      });
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(nodeId('n2'))).toBeUndefined();
       expect(kernel.read().query.getNode(nodeId('n1'))).toBeDefined();
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 2,
+        isDirty: true,
+      });
 
       await expect(commands.execute(undoCommand, undefined)).rejects.toMatchObject({ code: 'UNDO_EMPTY' });
 
       await commands.execute(redoCommand, undefined);
       await commands.execute(redoCommand, undefined);
       expect(kernel.read().snapshot.nodes.map((node) => node.id)).toEqual([nodeId('n1'), nodeId('n2'), nodeId('n3')]);
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 2,
+        redoCount: 0,
+        isDirty: true,
+      });
     } finally {
       await host.dispose();
     }
@@ -52,13 +70,27 @@ describe('@nodebraid/plugin-history config and maxEntries', () => {
       kernel.transact((transaction) => {
         transaction.nodes.add({ id: nodeId('first'), type: 'task', position: { x: 0, y: 0 }, data: null });
       });
+      const atCapacitySnapshot = history.getSnapshot();
+      let notifications = 0;
+      const unsubscribe = history.subscribe(() => {
+        notifications += 1;
+      });
       kernel.transact((transaction) => {
         transaction.nodes.add({ id: nodeId('second'), type: 'task', position: { x: 1, y: 1 }, data: null });
       });
+      unsubscribe();
+      expect(notifications).toBe(0);
+      expect(history.getSnapshot()).toBe(atCapacitySnapshot);
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().snapshot.nodes.map((node) => node.id)).toEqual([nodeId('first')]);
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 1,
+        isDirty: true,
+      });
       await expect(commands.execute(undoCommand, undefined)).rejects.toMatchObject({ code: 'UNDO_EMPTY' });
     } finally {
       await host.dispose();
@@ -66,13 +98,23 @@ describe('@nodebraid/plugin-history config and maxEntries', () => {
   });
 
   test('accepts empty config and explicit undefined optional fields', async () => {
-    for (const config of [undefined, {}, { maxEntries: undefined, shouldCoalesce: undefined, now: undefined }]) {
+    for (const config of [
+      undefined,
+      {},
+      { maxEntries: undefined, shouldCoalesce: undefined, shouldRecord: undefined, now: undefined },
+    ]) {
       const { host, history, kernel } = await activateHistory(config);
       try {
         kernel.transact((transaction) => {
           transaction.nodes.add({ id: nodeId('a'), type: 'task', position: { x: 0, y: 0 }, data: null });
         });
-        expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+        expect(history.getSnapshot()).toEqual({
+          canUndo: true,
+          canRedo: false,
+          undoCount: 1,
+          redoCount: 0,
+          isDirty: true,
+        });
       } finally {
         await host.dispose();
       }
@@ -191,7 +233,13 @@ describe('@nodebraid/plugin-history config and maxEntries', () => {
           transaction.nodes.add({ id: nodeId('n2'), type: 'task', position: { x: 1, y: 1 }, data: null });
         });
         await commands.execute(undoCommand, undefined);
-        expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+        expect(history.getSnapshot()).toEqual({
+          canUndo: false,
+          canRedo: true,
+          undoCount: 0,
+          redoCount: 1,
+          isDirty: true,
+        });
       } finally {
         await host.dispose();
       }

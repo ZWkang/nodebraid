@@ -164,6 +164,24 @@ test('computeMinimapLayout handles an empty graph cleanly without NaN or Infinit
   expect(centerWorld.y).toBeCloseTo(160, 6);
 });
 
+test('computeMinimapLayout handles overflowing node spans without throwing RangeError', () => {
+  const nodes: readonly CanvasNode[] = [
+    { id: nodeId('neg'), type: 'step', position: { x: -1e308, y: 0 }, size: { width: 160, height: 88 }, data: null },
+    { id: nodeId('pos'), type: 'step', position: { x: 1e308, y: 0 }, size: { width: 160, height: 88 }, data: null },
+    { id: nodeId('origin'), type: 'step', position: { x: 80, y: 100 }, size: { width: 160, height: 88 }, data: null },
+  ];
+  const layout = computeMinimapLayout(nodes, { x: 0, y: 0, zoom: 1 }, { width: 960, height: 640 }, defaultMinimapSize, [
+    nodeId('origin'),
+  ]);
+  expect(layout.isEmpty).toBe(false);
+  expect(Number.isFinite(layout.worldBounds.width)).toBe(true);
+  expect(Number.isFinite(layout.worldBounds.height)).toBe(true);
+  expect(Number.isFinite(layout.viewportRect.x)).toBe(true);
+  expect(Number.isFinite(layout.viewportRect.width)).toBe(true);
+  expect(layout.nodes.every((rect) => Number.isFinite(rect.x) && Number.isFinite(rect.y))).toBe(true);
+  expect(layout.nodes.some((rect) => rect.id === nodeId('origin') && rect.selected)).toBe(true);
+});
+
 test('centerViewportOnWorldPoint centers the target on the requested world point while keeping zoom identical', () => {
   const next = centerViewportOnWorldPoint(
     { x: 2280, y: 1444 },
@@ -243,7 +261,13 @@ test('jumping through minimap projection updates only Session Viewport and prese
     const beforeView = services.kernel.read();
     const beforeHistory = services.history.getSnapshot();
     const beforeSelection = services.session.getSnapshot().selection;
-    expect(beforeHistory).toEqual({ canUndo: false, canRedo: false });
+    expect(beforeHistory).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
 
     const targetSize = { width: 880, height: 640 };
     const beforeLayout = computeMinimapLayout(
@@ -270,7 +294,13 @@ test('jumping through minimap projection updates only Session Viewport and prese
     expect(afterSession.viewport.zoom).toBe(1.25);
     expect(afterSession.selection).toEqual(beforeSelection);
     expect(services.kernel.read()).toBe(beforeView);
-    expect(services.history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(services.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
 
     const visibleAfter = computeVisibleWorldRect(afterSession.viewport, targetSize);
     expect(visibleAfter.x + visibleAfter.width / 2).toBeCloseTo(2280, 6);

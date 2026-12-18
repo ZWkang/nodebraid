@@ -21,6 +21,7 @@ A Renderer publishes input facts and Hit Results; it should not decide product b
 - `createEdgeCommand`: ID `interaction.edge.create` (`CreateEdgeInput`, `CreateEdgeResult`), creating one complete Edge in a synchronous Transaction;
 - `reconnectEdgeCommand`: ID `interaction.edge.reconnect` (`ReconnectEdgeInput`, `ReconnectEdgeResult`), reconnecting one endpoint of an existing Edge in one synchronous Transaction while preserving Edge ID, type, opaque data, and the untouched endpoint;
 - `deleteSelectionCommand`: ID `interaction.selection.delete` (`DeleteSelectionInput`, `DeleteSelectionResult`), deleting one canonical target closure in a synchronous Transaction;
+- `selectAllCommand`: ID `interaction.selection.select-all`, selecting every Node in the current Document (`edgeIds: []`) in Session without creating a Kernel Commit or History Entry;
 - `interactionShortcutService` and `defineInteractionShortcut` (`InteractionKeyboardShortcut`, `InteractionShortcutBinding`, `InteractionShortcutRegistration`, `InteractionShortcutService`): unified registration and dispatch for input-free typed Command shortcuts;
 - `nodePlacementService` (`NodeMaterializationInput`, `NodeMaterializer`, `NodePlacement`, `NodePlacementResult`, `NodePlacementService`): one-shot blank-Canvas click placement;
 - `connectionFeedbackService` (`ConnectionFeedbackService`): reactive snapshot subscription for connection/reconnection preview and rejection states;
@@ -35,7 +36,7 @@ The current version also includes mouse-only Port-aware and Node-level Edge Conn
 
 A primary-pointer drag from empty Canvas space enters Box Selection after the threshold. Its Preview contains only a World Rect; pointerup intersects that rect with Node position/size from the current Kernel View and writes Session Selection. Shift, Control, or Meta merges with the existing Selection, while middle-button and Space Pan keep priority.
 
-When the Renderer owns Focus and no Active Gesture exists, either logical `key` or physical `code` Delete removes the current Selection. Explicit Edges and every incident Edge of selected Nodes are removed before the Nodes. Target identity evidence from the exact source Snapshot rejects competing changes and same-value ABA replacement without blocking unrelated Commits. Empty Selection creates no revision or History Entry, Backspace is not an alias, and Delete during an Active Gesture uses Input Rejection without cancelling it.
+When the Renderer owns Focus and no Active Gesture exists, either logical `key` or physical `code` Delete removes the current Selection. Explicit Edges and every incident Edge of selected Nodes are removed before the Nodes. Target identity evidence from the exact source Snapshot rejects competing changes and same-value ABA replacement without blocking unrelated Commits. Empty Selection creates no revision or History Entry, Backspace is not an alias, and Delete during an Active Gesture uses Input Rejection without cancelling it. Under the same focus and idle rules, built-in `Ctrl/Cmd+A` (`KeyA` with only `Control` or `Meta`) prevents the default action synchronously and executes `selectAllCommand` to select all Nodes; custom shortcuts registered through `interactionShortcutService` take precedence, while `repeat` or an Active Gesture emits `inputRejected`.
 
 ## Dependencies and write direction
 

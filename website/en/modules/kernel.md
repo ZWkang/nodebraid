@@ -101,7 +101,7 @@ The final graph must satisfy these rules: Node positions are finite numbers; opt
 
 ## Verification evidence
 
-- [Public exports](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts) contain only the Kernel contract, ID helpers, pure topology query helpers, and structural errors.
-- [Kernel behavior tests](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/tests/index.test.ts) plus incremental-transaction and topology tests cover atomic commits, copy-on-write relation indexes and dirty-entity validation, relationship/topology queries, final-graph validation, net-zero Transactions, and Change Set replay.
+- [Public exports](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/src/index.ts) contain only the Kernel contract, ID helpers, readonly entity equality helpers (`canvasNodesEqual` / `canvasEdgesEqual`), pure topology query helpers, and structural errors.
+- [Kernel behavior tests](https://github.com/ZWkang/nodebraid/blob/main/packages/kernel/tests/index.test.ts) plus incremental-transaction and topology tests cover atomic commits, rollback, copy-on-write relation indexes and dirty-entity validation, relationship/topology queries, final-graph validation, net-zero Transactions, and Change Set replay.
 - [Error and type tests](https://github.com/ZWkang/nodebraid/tree/main/packages/kernel/tests) verify stable error identity, readonly Views and Commits, and synchronous Transaction boundaries.
 - ADR-0009 through ADR-0012 and ADR-0114 establish the pure Kernel, revision-bound Canvas View, incremental transactions, topology helpers, Transaction replay, and opaque domain-data semantics.

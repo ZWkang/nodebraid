@@ -72,7 +72,13 @@ test('failed Kernel commit preparation leaves no Observer or History revision ga
     if (!commit) throw new Error('Expected the successful Transaction to produce a Commit.');
     expect(commit.changeSet.revision).toBe(1);
     expect(observed).toEqual([commit]);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     const undo = await commands.execute(undoCommand, undefined);
     expect(undo.changeSet.revision).toBe(2);
     expect(kernel.read().snapshot.nodes).toEqual([]);

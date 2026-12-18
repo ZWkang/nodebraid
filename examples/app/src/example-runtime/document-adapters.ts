@@ -1,6 +1,7 @@
 import { deserializeCanvasDocument, establishHistoryBaselineCommand, serializeCanvasDocument } from '@nodebraid/core';
 
 import type { ExampleRuntime } from './create-example-runtime';
+import { assertExampleGraphCompatible } from './example-compatibility';
 import { exampleDataCodec } from './example-data-codec';
 
 export function downloadExampleDocument(runtime: ExampleRuntime): void {
@@ -20,6 +21,7 @@ type DocumentRuntime = Pick<ExampleRuntime, 'kernel' | 'commands'>;
 
 export async function restoreExampleDocument(runtime: DocumentRuntime, text: string): Promise<void> {
   const document = deserializeCanvasDocument(text, exampleDataCodec);
+  assertExampleGraphCompatible(document);
   await runtime.commands.execute(establishHistoryBaselineCommand, (transaction) => {
     const current = runtime.kernel.read().snapshot;
     for (const edge of current.edges) transaction.edges.remove(edge.id);

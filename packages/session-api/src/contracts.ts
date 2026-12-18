@@ -37,6 +37,19 @@ export interface ZoomLimits {
   readonly maxZoom?: number;
 }
 
+/** Bounds for Viewport logical screen translation offsets (`Viewport.x` and `Viewport.y`). */
+export interface ViewportTranslateExtent {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+export interface ViewportConstraints {
+  readonly zoomLimits?: ZoomLimits;
+  readonly translateExtent?: ViewportTranslateExtent;
+}
+
 export interface FitViewportOptions extends ZoomLimits {
   readonly padding?: number;
 }

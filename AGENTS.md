@@ -88,6 +88,8 @@ GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订�
 - `bun run --filter '@nodebraid/interaction-api' build:dependencies`：生成 Interaction Projection 值契约所需的 Kernel、Port 与 Session API workspace 声明。
 - `bun run --filter '@nodebraid/port-api' build:dependencies`：生成 Port 值契约所需的 Kernel workspace 声明。
 - `bun run --filter '@nodebraid/plugin-port' build:dependencies`：生成 Port Runtime Plugin 所需的 Port API 与 Runtime workspace 声明。
+- `bun run --filter '@nodebraid/validation-api' build:dependencies`：生成 Validation 值契约所需的 Kernel workspace 声明。
+- `bun run --filter '@nodebraid/plugin-validation' build:dependencies`：生成 Validation Runtime Plugin 所需的 Validation API、Port 与 Kernel Plugin workspace 声明。
 - `bun run --filter '@nodebraid/renderer-api' build:dependencies`：生成 Renderer 协议所需的 Diagnostics、Kernel、Port 与 Session API workspace 声明。
 - `bun run --filter '@nodebraid/plugin-renderer' build:dependencies`：生成 Renderer Runtime Plugin 所需的 Renderer API、Port、Kernel 与 Session Plugin workspace 声明。
 - `bun run --filter '@nodebraid/plugin-interaction' build:dependencies`：生成 Interaction Runtime Plugin 所需的 Command、Kernel、Port、Session 与 Renderer Plugin workspace 声明。
@@ -102,6 +104,8 @@ GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订�
 - `bun run --filter '@nodebraid/renderer-svg' build:test-dependencies`：生成 Renderer Plugin、Interaction、History 与 Renderer 公共 seam 浏览器场景所需的全部 workspace 声明。
 - `bun run --filter '@nodebraid/plugin-node-editing' build:dependencies`：生成 Node Editing 所需的 Kernel、Command 与 Plugin Host workspace 声明。
 - `bun run --filter '@nodebraid/plugin-node-editing' build:test-dependencies`：另准备公共 Command/History 组合测试所需的 History workspace 声明。
+- `bun run --filter '@nodebraid/plugin-grouping' build:dependencies`：生成 Node Grouping 所需的 Diagnostics、Kernel、Command 与 Plugin Host workspace 声明。
+- `bun run --filter '@nodebraid/plugin-grouping' build:test-dependencies`：另准备公共 Command/History 组合测试所需的 History workspace 声明。
 - `bun run --filter '@nodebraid/plugin-history' build:dependencies`：生成 History Runtime Plugin 构建与类型检查所需的 Command 与 Kernel Plugin workspace 声明。
 - `bun run --filter '@nodebraid/preset-basic' build:dependencies`：生成 Basic Canvas Composition 所需的 Interaction、History 及其传递 workspace 声明。
 - `bun run --filter '@nodebraid/adapter-react' build:dependencies`：生成 React Adapter 构建与类型检查所需的 Kernel、Session 与 History Plugin workspace 声明。

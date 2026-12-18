@@ -67,14 +67,26 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
       }
 
       expect(kernel.read().snapshot.revision).toBe(3);
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: true,
+      });
 
       const undoCommit = await commands.execute(undoCommand, undefined);
       expect(undoCommit.changeSet.beforeRevision).toBe(3);
       expect(undoCommit.changeSet.revision).toBe(4);
       expect(kernel.read().snapshot.nodes).toEqual([]);
       expect(kernel.read().snapshot.edges).toEqual([]);
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 1,
+        isDirty: false,
+      });
 
       const redoCommit = await commands.execute(redoCommand, undefined);
       expect(redoCommit.changeSet.beforeRevision).toBe(4);
@@ -84,7 +96,13 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
       expect(kernel.read().query.getNode(childInitial.id)?.data).toBe(childFinal.data);
       expect(kernel.read().query.getEdge(edge.id)).toEqual(edge);
       expect(kernel.read().query.getEdge(edge.id)?.data).toBe(edge.data);
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: true,
+      });
     } finally {
       await host.dispose();
     }
@@ -109,7 +127,13 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().snapshot.nodes).toEqual([]);
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 1,
+        isDirty: false,
+      });
 
       await commands.execute(redoCommand, undefined);
       expect(kernel.read().snapshot.nodes.map((node) => node.id)).toEqual([nodeId('n1'), nodeId('n2'), nodeId('n3')]);
@@ -125,7 +149,7 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
       kernel.transact((tx) => addNode(tx, 'n2', 10));
       await commands.execute(undoCommand, undefined);
       const before = history.getSnapshot();
-      expect(before).toEqual({ canUndo: true, canRedo: true });
+      expect(before).toEqual({ canUndo: true, canRedo: true, undoCount: 1, redoCount: 1, isDirty: true });
 
       const group = historyGroup.begin();
       group.close();
@@ -143,12 +167,30 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
     try {
       const group = historyGroup.begin();
       kernel.transact((tx) => addNode(tx, 'temp', 0));
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: true,
+      });
       kernel.transact((tx) => tx.nodes.remove(nodeId('temp')));
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: false,
+        undoCount: 0,
+        redoCount: 0,
+        isDirty: false,
+      });
       group.close();
 
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: false,
+        undoCount: 0,
+        redoCount: 0,
+        isDirty: false,
+      });
       await expect(commands.execute(undoCommand, undefined)).rejects.toMatchObject({ code: 'UNDO_EMPTY' });
     } finally {
       await host.dispose();
@@ -184,7 +226,13 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
         tx.nodes.replace(refNode.id, { ...refNode, data: originalData });
       });
       netZeroGroup.close();
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: false,
+        undoCount: 0,
+        redoCount: 0,
+        isDirty: false,
+      });
 
       // Structurally equal but distinct object reference AND +0 -> -0 are NOT equal under Object.is.
       const distinctData = { label: 'same' };
@@ -198,7 +246,13 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
         tx.nodes.replace(zeroNode.id, { ...zeroNode, data: -0 });
       });
       nonZeroGroup.close();
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: true,
+      });
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(refNode.id)?.data).toBe(originalData);
@@ -226,11 +280,23 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(v1.id)).toEqual(v1);
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: true,
+        undoCount: 1,
+        redoCount: 1,
+        isDirty: true,
+      });
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getNode(v1.id)).toBeUndefined();
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 2,
+        isDirty: false,
+      });
     } finally {
       await host.dispose();
     }
@@ -308,11 +374,23 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().snapshot.nodes.map((node) => node.id)).toEqual([nodeId('e1')]);
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: true,
+        undoCount: 1,
+        redoCount: 1,
+        isDirty: true,
+      });
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().snapshot.nodes).toEqual([]);
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 2,
+        isDirty: false,
+      });
     } finally {
       await host.dispose();
     }
@@ -426,7 +504,13 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
         tx.edges.replace(nanEdge.id, { ...nanEdge, data: Number.NaN });
       });
       netZeroGroup.close();
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: false,
+        undoCount: 0,
+        redoCount: 0,
+        isDirty: false,
+      });
 
       // Non-zero edge folding: remove+readd with changed portId + distinct object data, plus +0 -> -0 on zeroEdge.
       const distinctData = { weight: 1 };
@@ -445,13 +529,25 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
         tx.edges.replace(zeroEdge.id, { ...zeroEdge, data: -0 });
       });
       updateGroup.close();
-      expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: true,
+      });
 
       await commands.execute(undoCommand, undefined);
       expect(kernel.read().query.getEdge(baseEdge.id)).toEqual(baseEdge);
       expect(kernel.read().query.getEdge(baseEdge.id)?.data).toBe(sharedData);
       expect(Object.is(kernel.read().query.getEdge(zeroEdge.id)?.data, 0)).toBeTrue();
-      expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+      expect(history.getSnapshot()).toEqual({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 1,
+        isDirty: false,
+      });
 
       await commands.execute(redoCommand, undefined);
       expect(kernel.read().query.getEdge(baseEdge.id)).toEqual(updatedEdge);

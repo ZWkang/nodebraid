@@ -26,15 +26,19 @@ await host.dispose();
 ```
 
 Each Plugin Activation owns a fresh Session with an empty Selection and a
-`{ x: 0, y: 0, zoom: 1 }` Viewport. Selection contains only Node and Edge IDs
-accepted from the current Kernel View; Kernel Commits reconcile removed
-entities through the Session transition queue without creating another Kernel
-Change Set or entering History.
+`{ x: 0, y: 0, zoom: 1 }` Viewport (or the configured `initialViewport`, clamped
+to optional `zoomLimits` and `translateExtent` from `SessionConfig`). Selection
+contains only Node and Edge IDs accepted from the current Kernel View; Kernel
+Commits reconcile removed entities through the Session transition queue without
+creating another Kernel Change Set or entering History.
 
-`SessionService` exposes stable immutable Snapshots and synchronous Selection
-and Viewport replacement. Equivalent inputs preserve Snapshot identity and do
-not notify. Reentrant changes are delivered through a breadth-first FIFO queue
-so every subscriber observes one consistent Snapshot per notification round.
+`SessionService` exposes stable immutable Snapshots, synchronous Selection
+replacement and incremental mutators (`addToSelection`, `removeFromSelection`,
+`toggleSelection`), clamped synchronous Viewport replacement (`setViewport`),
+and cancellable smooth Viewport transitions (`transitionViewport`). Equivalent
+inputs preserve Snapshot identity and do not notify. Reentrant changes are
+delivered through a breadth-first FIFO queue so every subscriber observes one
+consistent Snapshot per notification round.
 
 Session subscriber failures are isolated and reported through the current
 Host-scoped Fault Reporter with the stable

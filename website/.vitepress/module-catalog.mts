@@ -131,6 +131,22 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         slug: 'plugin-session',
         summary: { zh: 'Session Runtime Plugin。', en: 'The Session Runtime Plugin.' },
       },
+      {
+        name: '@nodebraid/validation-api',
+        slug: 'validation-api',
+        summary: {
+          zh: '渲染器无关的图级校验问题与 Snapshot 值契约。',
+          en: 'Renderer-independent graph validation issue and Snapshot value contracts.',
+        },
+      },
+      {
+        name: '@nodebraid/plugin-validation',
+        slug: 'plugin-validation',
+        summary: {
+          zh: 'Activation-scoped 增量图级校验 Runtime Plugin。',
+          en: 'The activation-scoped incremental graph validation Runtime Plugin.',
+        },
+      },
     ],
   },
   {
@@ -147,6 +163,14 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         summary: {
           zh: '通用 Node 创建与严格起点 Node/Edge data 编辑。',
           en: 'Generic Node creation and source-guarded Node/Edge data editing.',
+        },
+      },
+      {
+        name: '@nodebraid/plugin-grouping',
+        slug: 'plugin-grouping',
+        summary: {
+          zh: '原子节点成组、解组、重设父级与世界包围盒计算。',
+          en: 'Atomic Node grouping, ungrouping, reparenting, and world bounds calculation.',
         },
       },
       {
