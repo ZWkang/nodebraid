@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { edgeId, nodeId } from '@nodebraid/kernel';
+import { createCanvasKernel, edgeId, KernelError, nodeId, type CanvasCommit } from '@nodebraid/kernel';
 import { commandPlugin, commandService, type CommandService } from '@nodebraid/plugin-command';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { sessionPlugin, sessionService, type SessionService } from '@nodebraid/plugin-session';
@@ -186,7 +186,7 @@ test('Paste rejects a decoded Fragment whose normalized Node collection is empty
   }
 });
 
-test('Paste wraps a Kernel validation rejection as COMMIT_FAILED without partial state', async () => {
+test('Paste rejects coordinate overflow as INVALID_MATERIALIZATION without partial state', async () => {
   const source = nodeId('overflow-source');
   const pasted = nodeId('overflow-pasted');
   const fragment = {
@@ -203,14 +203,75 @@ test('Paste wraps a Kernel validation rejection as COMMIT_FAILED without partial
   });
   const revision = harness.kernel.read().snapshot.revision;
 
-  await expect(harness.commands.execute(pasteClipboardCommand, undefined)).rejects.toMatchObject({
-    domain: 'plugin.clipboard',
-    code: 'COMMIT_FAILED',
-    cause: expect.objectContaining({ domain: 'kernel', code: 'INVALID_GRAPH' }),
+  try {
+    await expect(harness.commands.execute(pasteClipboardCommand, undefined)).rejects.toMatchObject({
+      domain: 'plugin.clipboard',
+      code: 'INVALID_MATERIALIZATION',
+      cause: expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_MATERIALIZATION' }),
+    });
+    expect(harness.kernel.read().snapshot.revision).toBe(revision);
+    expect(harness.kernel.read().query.getNode(pasted)).toBeUndefined();
+  } finally {
+    await harness.host.dispose();
+  }
+});
+
+test('Paste wraps a Kernel validation rejection as COMMIT_FAILED without partial state', async () => {
+  const source = nodeId('rejected-source');
+  const pasted = nodeId('rejected-pasted');
+  const fragment = {
+    type: 'nodebraid.canvas-fragment' as const,
+    nodes: [{ id: source, type: 'task', position: { x: 10, y: 20 }, data: null }],
+    edges: [],
+    selection: { nodeIds: [source], edgeIds: [] },
+  };
+  const innerKernel = createCanvasKernel();
+  const observers = new Set<(commit: CanvasCommit) => void>();
+  const kernelFailure = new KernelError('INVALID_GRAPH', 'Rejected by Kernel validation.');
+  const rejectingKernelPlugin = definePlugin({
+    provides: { kernel: kernelService },
+    setup() {
+      const service: KernelService = {
+        read: () => innerKernel.read(),
+        transact(callback, metadata) {
+          if (metadata?.origin === 'clipboard-paste') throw kernelFailure;
+          const commit = innerKernel.transact(callback, metadata);
+          if (commit) {
+            for (const observer of observers) observer(commit);
+          }
+          return commit;
+        },
+        observeCommits(observer) {
+          observers.add(observer);
+          return () => {
+            observers.delete(observer);
+          };
+        },
+      };
+      return { kernel: Object.freeze(service) };
+    },
   });
-  expect(harness.kernel.read().snapshot.revision).toBe(revision);
-  expect(harness.kernel.read().query.getNode(pasted)).toBeUndefined();
-  await harness.host.dispose();
+  const harness = await createHarness(
+    {
+      transport: { readText: async () => 'fragment', writeText: async () => undefined },
+      codec: { encode: () => '', decode: () => fragment },
+      materializeIds: () => ({ nodes: [{ sourceId: source, materializedId: pasted }], edges: [] }),
+    },
+    rejectingKernelPlugin,
+  );
+  const revision = harness.kernel.read().snapshot.revision;
+
+  try {
+    await expect(harness.commands.execute(pasteClipboardCommand, undefined)).rejects.toMatchObject({
+      domain: 'plugin.clipboard',
+      code: 'COMMIT_FAILED',
+      cause: kernelFailure,
+    });
+    expect(harness.kernel.read().snapshot.revision).toBe(revision);
+    expect(harness.kernel.read().query.getNode(pasted)).toBeUndefined();
+  } finally {
+    await harness.host.dispose();
+  }
 });
 
 test('Paste rejects occupied materialized Node and Edge IDs atomically', async () => {
@@ -384,7 +445,10 @@ test('Copy and Paste preserve NaN abort reasons instead of wrapping them as tran
   }
 });
 
-async function createHarness(options: CreateClipboardPluginOptions): Promise<{
+async function createHarness(
+  options: CreateClipboardPluginOptions,
+  customKernelPlugin: typeof kernelPlugin = kernelPlugin,
+): Promise<{
   readonly host: ReturnType<typeof createPluginHost>;
   readonly commands: CommandService;
   readonly kernel: KernelService;
@@ -402,7 +466,7 @@ async function createHarness(options: CreateClipboardPluginOptions): Promise<{
   });
   const host = createPluginHost();
   const installations = [
-    host.install(kernelPlugin),
+    host.install(customKernelPlugin),
     host.install(commandPlugin),
     host.install(sessionPlugin),
     host.install(createClipboardPlugin(options)),

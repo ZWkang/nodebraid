@@ -123,4 +123,58 @@ describe('@nodebraid/canvas-fragment waypoints', () => {
       }),
     ).toThrow(CanvasFragmentError);
   });
+
+  it('rejects non-finite overflow when offsetting node positions or edge waypoints', () => {
+    const materialization = {
+      nodes: [{ sourceId: nodeId('n1'), materializedId: nodeId('n1-copy') }],
+      edges: [{ sourceId: edgeId('e1'), materializedId: edgeId('e1-copy') }],
+    };
+    const createFragment = (
+      position: { readonly x: number; readonly y: number },
+      waypoints?: readonly { readonly x: number; readonly y: number }[],
+    ) =>
+      acceptCanvasFragment({
+        type: 'nodebraid.canvas-fragment',
+        nodes: [{ id: 'n1', type: 'task', position, data: null }],
+        edges: [
+          {
+            id: 'e1',
+            type: 'flow',
+            source: { nodeId: 'n1' },
+            target: { nodeId: 'n1' },
+            ...(waypoints ? { waypoints } : {}),
+            data: null,
+          },
+        ],
+        selection: { nodeIds: ['n1'], edgeIds: ['e1'] },
+      });
+
+    const overflowPairs = [
+      { point: { x: 1e308, y: 0 }, offset: { x: 1e308, y: 0 } },
+      { point: { x: -1e308, y: 0 }, offset: { x: -1e308, y: 0 } },
+      { point: { x: 0, y: 1e308 }, offset: { x: 0, y: 1e308 } },
+      { point: { x: 0, y: -1e308 }, offset: { x: 0, y: -1e308 } },
+    ] as const;
+
+    for (const { point, offset } of overflowPairs) {
+      expect(() => materializeCanvasFragment(createFragment(point), materialization, offset)).toThrow(
+        expect.objectContaining({
+          domain: 'canvas-fragment',
+          code: 'INVALID_MATERIALIZATION',
+        }),
+      );
+      expect(() => materializeCanvasFragment(createFragment({ x: 0, y: 0 }, [point]), materialization, offset)).toThrow(
+        expect.objectContaining({
+          domain: 'canvas-fragment',
+          code: 'INVALID_MATERIALIZATION',
+        }),
+      );
+    }
+
+    // Opposite-sign extreme coordinates that remain finite still materialize cleanly.
+    const cancelingFragment = createFragment({ x: 1e308, y: -1e308 }, [{ x: 1e308, y: -1e308 }]);
+    const materialized = materializeCanvasFragment(cancelingFragment, materialization, { x: -1e308, y: 1e308 });
+    expect(materialized.nodes[0]!.position).toEqual({ x: 0, y: 0 });
+    expect(materialized.edges[0]!.waypoints).toEqual([{ x: 0, y: 0 }]);
+  });
 });
