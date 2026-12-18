@@ -191,12 +191,14 @@ assert.equal(corePackage.historyDiagnosticEvents.recordFilterFault, 'nodebraid.p
 assert.ok(corePackage.interactionPlugin);
 assert.ok(corePackage.gridSnapService);
 assert.ok(corePackage.interactionHoverService);
+assert.ok(corePackage.interactionModeService);
 assert.ok(corePackage.interactionToolService);
 assert.equal(typeof corePackage.createBasicCanvasPlugin, 'function');
 assert.equal(corePackage.moveNodesCommand.id, 'interaction.nodes.move');
 assert.equal(corePackage.reconnectEdgeCommand.id, 'interaction.edge.reconnect');
 assert.equal(corePackage.selectAllCommand.id, 'interaction.selection.select-all');
 assert.equal(corePackage.interactionDiagnosticEvents.inputRejected, 'nodebraid.plugin.interaction.input.rejected');
+assert.equal(corePackage.interactionDiagnosticEvents.modeFault, 'nodebraid.plugin.interaction.mode.fault');
 assert.equal(corePackage.undoCommand.id, 'history.undo');
 assert.equal(corePackage.redoCommand.id, 'history.redo');
 assert.equal(typeof corePackage.createLayoutInput, 'function');

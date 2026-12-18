@@ -309,11 +309,11 @@ Renderer Input Subscription 在行为入队前通过同步控制相位产生的 
 _Avoid_: Event.preventDefault, Listener Boolean, Native Event Control
 
 **Input Rejection**:
-Interaction 已识别一条 Renderer Input，但因当前 Active Gesture、重复输入、Pointer 所有权或目标能力暂不可用而明确不应用它的结果；它可观察，但不是结构失败或 Gesture Cancellation。
+Interaction 已识别一条 Renderer Input，但因当前 Interaction Mode 为 `'read-only'`、Active Gesture、重复输入、Pointer 所有权或目标能力暂不可用而明确不应用它的结果；它可观察，但不是结构失败或 Gesture Cancellation。
 _Avoid_: Ignored Input, Silent Fallback, Input Fault
 
 **Interaction Shortcut Binding**:
-一份由 Plugin Activation 拥有、将规范化 Keyboard Input 条件关联到无输入强类型 Command 调用的不可变快捷键贡献；它不直接订阅 Renderer Input、不定义 Command 的稳定行为，相同 Binding 同时只能有一个 Registration，释放时立即停止新匹配并等待已发起调用结束。
+一份由 Plugin Activation 拥有、将规范化 Keyboard Input 条件关联到无输入强类型 Command 调用的不可变快捷键贡献；可选 `allowInReadOnly` 默认为 `false` 以便在 `'read-only'` 模式下默认阻断写入快捷键。它不直接订阅 Renderer Input、不定义 Command 的稳定行为，相同 Binding 同时只能有一个 Registration，释放时立即停止新匹配并等待已发起调用结束。
 _Avoid_: Native Key Listener, Behavior Plugin, Tool Registration
 
 **Renderer Input Subscription**:
@@ -400,6 +400,14 @@ _Avoid_: Global Mode Store, Tool Broadcast Bus, Second Projection Writer
 **Interaction Hover Service**:
 `plugin-interaction` 提供的 Activation-scoped 只读 Runtime Service，在单一输入权威下于空闲 `pointer.move` 时通过 `renderer.hitTest` 维护并去重发布不可变 `HoverSnapshot`（当前悬停 `HitResult | null` 与 `ScreenPoint | null`），并在 `pointer.leave`、`focus.lost`、Document `reset`、活动手势期间与释放时清零。
 _Avoid_: Hover Store, DOM Hover Listener, Pointer Target Cache
+
+**Interaction Mode**:
+Interaction 解释用户输入时的写门控模式（`'edit' | 'read-only'`），默认 `'edit'`；`'read-only'` 模式下允许平移、缩放、选择、框选、全选与显式标记只读安全的快捷键（如复制），同时阻断拖拽、连线、改接、放置节点、删除与默认写入快捷键，但不阻断宿主直接调用 `kernel.transact` 或 `commands.execute`。
+_Avoid_: Session Mode, Document Lock, Canvas Readonly Flag
+
+**Interaction Mode Service**:
+`plugin-interaction` 提供的 Activation-scoped Runtime Service（`interactionModeService`），提供 `getSnapshot()`、`subscribe(listener)` 与 `set(next)`，用于读取与切换当前 Interaction Mode，不改变 `SessionSnapshot`；从 `'edit'` 切换为 `'read-only'` 时同步取消进行中的编辑手势与待放置态、清空投影并释放指针，同时保留进行中的平移与框选。
+_Avoid_: Global Readonly Store, Session Mode Service, Kernel Lock Service
 
 **Projection Baseline**:
 Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport，Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。

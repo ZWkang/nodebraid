@@ -12,6 +12,9 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
 
   const renderer = {} as CanvasRenderer;
   const options: BasicCanvasPluginOptions = {
+    interaction: {
+      mode: 'read-only',
+    },
     history: {
       maxEntries: 100,
       now: () => 0,
@@ -41,6 +44,10 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
     createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
       // @ts-expect-error Invalid session option type is rejected.
       session: { zoomLimits: { minZoom: '0.5' } },
+    });
+    createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
+      // @ts-expect-error Invalid interaction mode option type is rejected.
+      interaction: { mode: 'readonly' },
     });
   };
   void verifyInvalidInstallations;

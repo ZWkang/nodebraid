@@ -22,6 +22,7 @@ import type { EffectiveInteractionConfig, MoveNodeInput } from './contracts';
 import { interactionDiagnosticEvents } from './diagnostic-events';
 import { snapCoordinate, type GridSnap } from './grid-snap';
 import { InteractionError } from './interaction-error';
+import type { InteractionMode } from './interaction-mode';
 import type { NodeMaterializer, NodePlacementResult, NodePlacementService } from './node-placement';
 import {
   connectionAnchorAvailable,
@@ -54,6 +55,8 @@ interface SelectionGesture {
   readonly startScreenPoint: Point;
   currentScreenPoint: Point;
   completeClick?: () => void;
+  readOnlyDragCandidate?: boolean;
+  readOnlyDragRejected?: boolean;
 }
 
 interface NodeDragGesture {
@@ -151,6 +154,7 @@ export interface SelectModeOptions {
   readonly rules: ConnectionRules | undefined;
   readonly publishFeedback: (next: ConnectionFeedbackSnapshot) => void;
   readonly getGridSnap: () => GridSnap;
+  readonly getMode: () => InteractionMode;
   readonly handleShortcutInput: (input: KeyboardInput) => InputDisposition | undefined;
   readonly isClosing: () => boolean;
   readonly beforePlacementBegin: () => void;
@@ -164,6 +168,7 @@ export interface SelectModeHandler {
   onKernelCommit(commit: CanvasCommit): void;
   onPortsChanged(): void;
   onSessionChanged(): void;
+  cancelEditingForReadOnly(): void;
   cancelForToolSwitch(): void;
   dispose(cleanupErrors: unknown[]): void;
 }
@@ -182,6 +187,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     rules,
     publishFeedback,
     getGridSnap,
+    getMode,
     handleShortcutInput,
     isClosing,
     beforePlacementBegin,
@@ -322,11 +328,17 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       if (typeof materializeNode !== 'function') {
         throw new InteractionError('INVALID_NODE_PLACEMENT', 'Node materializer must be a function.');
       }
+      if (getMode() === 'read-only') {
+        throw new InteractionError('READ_ONLY', 'Node placement is disabled while Interaction mode is read-only.');
+      }
       if (activeGesture && activeGesture.type !== 'node-placement') {
         throw new InteractionError('PLACEMENT_BUSY', 'An active Pointer Gesture must finish before Node placement.');
       }
       beforePlacementBegin();
       if (isClosing()) throw new InteractionError('PLACEMENT_DISPOSED', 'Node Placement Service is disposed.');
+      if (getMode() === 'read-only') {
+        throw new InteractionError('READ_ONLY', 'Node placement is disabled while Interaction mode is read-only.');
+      }
       if (activeGesture && activeGesture.type !== 'node-placement') {
         throw new InteractionError('PLACEMENT_BUSY', 'An active Pointer Gesture must finish before Node placement.');
       }
@@ -350,7 +362,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
   });
 
   const commitPlacement = (request: NodePlacementRequest, worldPoint: Point): void => {
-    if (placementRequest !== request || isClosing()) return;
+    if (placementRequest !== request || isClosing() || getMode() === 'read-only') return;
     const selection = session.getSnapshot().selection;
     request.phase = 'materializing';
     let node: CanvasNode;
@@ -362,7 +374,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       failPlacement(request, error);
       return;
     }
-    if (placementRequest !== request || isClosing()) return;
+    if (placementRequest !== request || isClosing() || getMode() === 'read-only') return;
     request.phase = 'committing';
     void commands.execute(createNodeCommand, { node }).then(
       (commit) => {
@@ -599,6 +611,18 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           return preventDefaultDisposition;
         }
         if (input.type === 'key.down' && (input.key === 'Delete' || input.code === 'Delete')) {
+          if (getMode() === 'read-only') {
+            diagnostics.emit({
+              name: interactionDiagnosticEvents.inputRejected,
+              level: 'info',
+              attributes: {
+                inputType: 'key.down',
+                ...(activeGesture ? { gestureType: activeGesture.type } : {}),
+                reason: 'read-only',
+              },
+            });
+            return;
+          }
           if (activeGesture) {
             diagnostics.emit({
               name: interactionDiagnosticEvents.inputRejected,
@@ -801,6 +825,24 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         const additive = input.modifiers.shift || input.modifiers.meta || input.modifiers.control;
         const connectionHit = toConnectionAnchor(hit);
         const edgeEndpointHit = isEdgeEndpointHit(hit) ? hit : undefined;
+        const readOnlyPointerRejection = (): 'connection' | 'edge-reconnection' | undefined => {
+          if (getMode() !== 'read-only' || additive || input.button !== 'primary' || spacePressed) return undefined;
+          if (connectionHit?.role === 'source' && config.connection) return 'connection';
+          if (edgeEndpointHit) return 'edge-reconnection';
+          return undefined;
+        };
+        const emitReadOnlyPointerRejection = (gestureType: 'connection' | 'edge-reconnection'): void => {
+          diagnostics.emit({
+            name: interactionDiagnosticEvents.inputRejected,
+            level: 'info',
+            attributes: { inputType: 'pointer.down', gestureType, reason: 'read-only' },
+          });
+        };
+        const blockedBeforeFocus = readOnlyPointerRejection();
+        if (blockedBeforeFocus) {
+          emitReadOnlyPointerRejection(blockedBeforeFocus);
+          return;
+        }
         if (
           connectionHit?.role === 'source' &&
           config.connection &&
@@ -829,7 +871,23 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           return;
         }
         renderer.focus();
+        if (isClosing()) return;
+        const blockedAfterFocus = readOnlyPointerRejection();
+        if (blockedAfterFocus) {
+          emitReadOnlyPointerRejection(blockedAfterFocus);
+          return;
+        }
         renderer.capturePointer(input.pointerId);
+        if (isClosing()) {
+          renderer.releasePointer(input.pointerId);
+          return;
+        }
+        const blockedAfterCapture = readOnlyPointerRejection();
+        if (blockedAfterCapture) {
+          renderer.releasePointer(input.pointerId);
+          emitReadOnlyPointerRejection(blockedAfterCapture);
+          return;
+        }
         const selectionGesture: SelectionGesture = {
           type: 'selection',
           pointerId: input.pointerId,
@@ -915,30 +973,34 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             return;
           }
           if (hit.type === 'node') {
-            const selection = session.getSnapshot().selection;
-            const nodeIds = selection.nodeIds.includes(hit.nodeId) ? selection.nodeIds : [hit.nodeId];
-            const view = kernel.read();
-            let anchorBasePosition: Point | undefined;
-            const nodes = nodeIds.map((nodeId) => {
-              const node = view.query.getNode(nodeId);
-              if (!node) throw new Error('Node Drag candidate must exist in the current Canvas View.');
-              if (nodeId === hit.nodeId) anchorBasePosition = node.position;
-              return { nodeId, basePosition: node.position };
-            });
-            if (!anchorBasePosition) throw new Error('Node Drag anchor must exist in the current Canvas View.');
-            activeGesture = {
-              type: 'node-drag',
-              pointerId: input.pointerId,
-              pointerType: input.pointerType,
-              startScreenPoint: input.screenPoint,
-              currentScreenPoint: input.screenPoint,
-              startWorldPoint: input.worldPoint,
-              anchorNodeId: hit.nodeId,
-              anchorBasePosition,
-              gridSnap: getGridSnap(),
-              nodes,
-              active: false,
-            };
+            if (getMode() === 'read-only') {
+              selectionGesture.readOnlyDragCandidate = true;
+            } else {
+              const selection = session.getSnapshot().selection;
+              const nodeIds = selection.nodeIds.includes(hit.nodeId) ? selection.nodeIds : [hit.nodeId];
+              const view = kernel.read();
+              let anchorBasePosition: Point | undefined;
+              const nodes = nodeIds.map((nodeId) => {
+                const node = view.query.getNode(nodeId);
+                if (!node) throw new Error('Node Drag candidate must exist in the current Canvas View.');
+                if (nodeId === hit.nodeId) anchorBasePosition = node.position;
+                return { nodeId, basePosition: node.position };
+              });
+              if (!anchorBasePosition) throw new Error('Node Drag anchor must exist in the current Canvas View.');
+              activeGesture = {
+                type: 'node-drag',
+                pointerId: input.pointerId,
+                pointerType: input.pointerType,
+                startScreenPoint: input.screenPoint,
+                currentScreenPoint: input.screenPoint,
+                startWorldPoint: input.worldPoint,
+                anchorNodeId: hit.nodeId,
+                anchorBasePosition,
+                gridSnap: getGridSnap(),
+                nodes,
+                active: false,
+              };
+            }
           }
           if (hit.type === 'node' || hit.type === 'port') {
             const selection = session.getSnapshot().selection;
@@ -1004,6 +1066,24 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           reapplyGestureProjection(gesture);
         } else if (gesture.type === 'selection') {
           gesture.currentScreenPoint = input.screenPoint;
+          if (
+            getMode() === 'read-only' &&
+            gesture.readOnlyDragCandidate &&
+            !gesture.readOnlyDragRejected &&
+            !isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
+          ) {
+            gesture.readOnlyDragRejected = true;
+            gesture.completeClick = undefined;
+            diagnostics.emit({
+              name: interactionDiagnosticEvents.inputRejected,
+              level: 'info',
+              attributes: {
+                inputType: 'pointer.move',
+                gestureType: 'node-drag',
+                reason: 'read-only',
+              },
+            });
+          }
         } else if (gesture.type === 'node-placement') {
           if (!isPlacementClick(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)) {
             gesture.eligible = false;
@@ -1072,11 +1152,15 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           };
           reapplyGestureProjection(gesture);
         } else if (gesture.type === 'connection') {
-          updateConnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
+          const hit = renderer.hitTest(input.screenPoint);
+          if (activeGesture !== gesture) return;
+          updateConnectionGesture(gesture, input.worldPoint, hit);
           if (rules) refreshActiveConnection(gesture);
           else reapplyGestureProjection(gesture);
         } else if (gesture.type === 'edge-reconnection') {
-          updateReconnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
+          const hit = renderer.hitTest(input.screenPoint);
+          if (activeGesture !== gesture) return;
+          updateReconnectionGesture(gesture, input.worldPoint, hit);
           if (rules) refreshActiveConnection(gesture);
           else reapplyGestureProjection(gesture);
         } else if (gesture.type === 'box-selection') {
@@ -1155,7 +1239,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           if (latestConnection === gesture) {
             const target = gesture.target;
             publishFeedback(
-              !terminalErrors.length && target.type === 'invalid'
+              !terminalErrors.length && target.type === 'invalid' && getMode() !== 'read-only'
                 ? { type: 'rejected', source: gesture.source, target: target.anchor, reason: target.reason }
                 : { type: 'idle' },
             );
@@ -1164,13 +1248,16 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           if (terminalErrors.length > 1) {
             throw new AggregateError(terminalErrors, 'Connection Gesture terminal failed.');
           }
-          if (gesture.target.type === 'valid' && config.connection) {
+          if (getMode() === 'read-only') {
+            emitGestureCancellation(diagnostics, 'connection', 'read-only');
+          } else if (gesture.target.type === 'valid' && config.connection) {
             executeCreateEdge(
               commands,
               diagnostics,
               config.connection.materializeEdge,
               gesture,
               isClosing,
+              getMode,
               (target, error) => {
                 if (latestConnection === gesture) {
                   publishFeedback({
@@ -1205,7 +1292,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           }
           if (latestConnection === gesture) {
             const target = gesture.target;
-            if (!terminalErrors.length && target.type === 'invalid') {
+            if (!terminalErrors.length && target.type === 'invalid' && getMode() !== 'read-only') {
               const directed = reconnectionEndpoints(gesture, target.anchor);
               publishFeedback({
                 type: 'rejected',
@@ -1223,7 +1310,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           if (terminalErrors.length > 1) {
             throw new AggregateError(terminalErrors, 'Edge Reconnection Gesture terminal failed.');
           }
-          if (gesture.target.type === 'valid') {
+          if (getMode() === 'read-only') {
+            emitGestureCancellation(diagnostics, 'edge-reconnection', 'read-only');
+          } else if (gesture.target.type === 'valid') {
             if (sameAnchor(gesture.target.anchor, gesture.originalMovingAnchor)) {
               emitGestureCancellation(diagnostics, 'edge-reconnection', 'cancelled');
             } else {
@@ -1257,7 +1346,11 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         activeGesture = undefined;
         if (gesture.type === 'node-drag' && gesture.active) {
           projection.update(null);
-          if (gesture.moves) executeMoveNodes(commands, diagnostics, gesture.moves, isClosing);
+          if (getMode() === 'read-only') {
+            emitGestureCancellation(diagnostics, 'node-drag', 'read-only');
+          } else if (gesture.moves) {
+            executeMoveNodes(commands, diagnostics, gesture.moves, isClosing);
+          }
         } else if (gesture.type === 'viewport-pan' && gesture.active) {
           projection.update(null);
           if (gesture.viewport) session.setViewport(gesture.viewport);
@@ -1277,6 +1370,34 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           if (gesture.type === 'node-placement') failPlacement(gesture.request, error);
           throw error;
         }
+      }
+    },
+    cancelEditingForReadOnly(): void {
+      const errors: unknown[] = [];
+      const attempt = (operation: () => void): void => {
+        try {
+          operation();
+        } catch (error) {
+          errors.push(error);
+        }
+      };
+      if (placementRequest && placementRequest.phase !== 'committing') {
+        const request = placementRequest;
+        attempt(() => cancelPlacement(request, 'read-only'));
+      }
+      const gesture = activeGesture;
+      if (
+        gesture &&
+        (gesture.type === 'node-drag' ||
+          gesture.type === 'connection' ||
+          gesture.type === 'edge-reconnection' ||
+          gesture.type === 'node-placement')
+      ) {
+        attempt(() => cancelGesture(gesture, 'read-only', true));
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) {
+        throw new AggregateError(errors, 'Read-only mode transition cancellation failed.');
       }
     },
     cancelForToolSwitch(): void {

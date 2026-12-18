@@ -9,6 +9,7 @@ export interface InteractionKeyboardShortcut {
 export interface InteractionShortcutBinding<Output = unknown> {
   readonly shortcut: InteractionKeyboardShortcut;
   readonly command: Command<void, Output>;
+  readonly allowInReadOnly?: boolean;
 }
 
 export interface InteractionShortcutRegistration {

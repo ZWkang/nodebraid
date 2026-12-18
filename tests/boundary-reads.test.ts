@@ -43,11 +43,15 @@ import {
   defineInteractionShortcut,
   gridSnapService,
   interactionHoverService,
+  interactionModeService,
   interactionPlugin,
+  interactionShortcutService,
   interactionToolService,
   reconnectEdgeCommand,
   type GridSnapService,
   type InteractionHoverService,
+  type InteractionModeService,
+  type InteractionShortcutService,
   type InteractionToolService,
 } from '@nodebraid/plugin-interaction';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
@@ -196,6 +200,8 @@ async function activateInteraction(
   use?: (services: {
     readonly gridSnap: GridSnapService;
     readonly hover: InteractionHoverService;
+    readonly mode: InteractionModeService;
+    readonly shortcuts: InteractionShortcutService;
     readonly tools: InteractionToolService;
     readonly emit: (input: RendererInput) => void;
     readonly setHit: (hit: HitResult | null) => void;
@@ -210,6 +216,8 @@ async function activateInteraction(
   const renderer = scanRenderer();
   let gridSnap: GridSnapService | undefined;
   let hover: InteractionHoverService | undefined;
+  let mode: InteractionModeService | undefined;
+  let shortcuts: InteractionShortcutService | undefined;
   let tools: InteractionToolService | undefined;
   const installations = [
     host.install(kernelPlugin),
@@ -220,10 +228,18 @@ async function activateInteraction(
     host.install(interactionPlugin, config as never),
     host.install(
       definePlugin({
-        requires: { gridSnap: gridSnapService, hover: interactionHoverService, tools: interactionToolService },
+        requires: {
+          gridSnap: gridSnapService,
+          hover: interactionHoverService,
+          mode: interactionModeService,
+          shortcuts: interactionShortcutService,
+          tools: interactionToolService,
+        },
         setup(context) {
           gridSnap = context.services.gridSnap;
           hover = context.services.hover;
+          mode = context.services.mode;
+          shortcuts = context.services.shortcuts;
           tools = context.services.tools;
         },
       }),
@@ -231,8 +247,10 @@ async function activateInteraction(
   ];
   try {
     await Promise.all(installations.map((installation) => installation.whenActive()));
-    if (!gridSnap || !hover || !tools) throw new Error('Expected gridSnap, hover, and tools services.');
-    use?.({ gridSnap, hover, tools, emit: renderer.emit, setHit: renderer.setHit });
+    if (!gridSnap || !hover || !mode || !shortcuts || !tools) {
+      throw new Error('Expected gridSnap, hover, mode, shortcuts, and tools services.');
+    }
+    use?.({ gridSnap, hover, mode, shortcuts, tools, emit: renderer.emit, setHit: renderer.setHit });
   } finally {
     await host.dispose();
   }
@@ -821,6 +839,34 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
     (t) => activateInteraction(t({ gridSnap: { enabled: true as const, step: 16 } }, 'config')),
   ],
   [
+    'interactionPlugin mode config',
+    (t) =>
+      activateInteraction(t({ mode: 'read-only' as const }, 'config'), ({ mode }) => {
+        mode.set('edit');
+        mode.set('read-only');
+      }),
+  ],
+  [
+    'interactionShortcutService.register allowInReadOnly',
+    (t) =>
+      activateInteraction(undefined, ({ shortcuts }) => {
+        const reg = shortcuts.register(
+          t(
+            {
+              shortcut: {
+                code: 'KeyR',
+                modifierAlternatives: [{ alt: false, control: false, meta: false, shift: false }],
+              },
+              command: defineCommand<void, void>('scan.readonly-safe'),
+              allowInReadOnly: true,
+            },
+            'binding',
+          ),
+        );
+        void reg.dispose();
+      }),
+  ],
+  [
     'createBasicCanvasPlugin gridSnap config',
     async (t) => {
       const host = createPluginHost();
@@ -828,6 +874,21 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         const plugin = createBasicCanvasPlugin(
           () => scanRenderer(),
           t({ interaction: { gridSnap: { enabled: true as const, step: 16 } } }, 'options'),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin mode config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t({ interaction: { mode: 'read-only' as const } }, 'options'),
         );
         await host.install(plugin).whenActive();
       } finally {

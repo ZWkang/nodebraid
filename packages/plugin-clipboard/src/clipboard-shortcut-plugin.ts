@@ -35,6 +35,7 @@ export function createClipboardShortcutPlugin(options: CreateClipboardShortcutPl
       const copyRegistration = context.services.shortcuts.register({
         shortcut: accepted.copyShortcut,
         command: copySelectionToClipboardCommand,
+        allowInReadOnly: true,
       });
       context.own(() => copyRegistration.dispose());
       const pasteRegistration = context.services.shortcuts.register({

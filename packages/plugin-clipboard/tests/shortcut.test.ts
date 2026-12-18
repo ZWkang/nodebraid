@@ -1,11 +1,21 @@
 import { expect, test } from 'bun:test';
 
 import type { CanvasFragment } from '@nodebraid/canvas-fragment';
+import type { DiagnosticEvent } from '@nodebraid/diagnostics';
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import { nodeId } from '@nodebraid/kernel';
-import { commandPlugin } from '@nodebraid/plugin-command';
+import { commandPlugin, commandService, type CommandService } from '@nodebraid/plugin-command';
+import {
+  createDuplicateSelectionPlugin,
+  createDuplicateSelectionShortcutPlugin,
+} from '@nodebraid/plugin-duplicate-selection';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
-import { interactionPlugin } from '@nodebraid/plugin-interaction';
+import {
+  interactionDiagnosticEvents,
+  interactionModeService,
+  interactionPlugin,
+  type InteractionModeService,
+} from '@nodebraid/plugin-interaction';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
 import { sessionPlugin, sessionService, type SessionService } from '@nodebraid/plugin-session';
@@ -22,7 +32,7 @@ import type {
 import type { SessionSnapshot } from '@nodebraid/session-api';
 import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 
-import { createClipboardPlugin, createClipboardShortcutPlugin } from '../src';
+import { createClipboardPlugin, createClipboardShortcutPlugin, pasteClipboardCommand } from '../src';
 
 test('default Clipboard Shortcuts route exact Mod+C and Mod+V through Interaction', async () => {
   const renderer = new InputRenderer();
@@ -103,6 +113,132 @@ test('default Clipboard Shortcuts route exact Mod+C and Mod+V through Interactio
   await nextTask();
   expect(encodeCount).toBe(1);
   await host.dispose();
+});
+
+test('read-only mode allows Mod+C copy, blocks Mod+V paste and Mod+D duplicate with inputRejected, and allows programmatic paste', async () => {
+  const renderer = new InputRenderer();
+  const events: DiagnosticEvent[] = [];
+  let text = '';
+  let fragment: CanvasFragment | undefined;
+  let pasteSeq = 1;
+  let dupSeq = 1;
+  const sourceId = nodeId('ro-source');
+  let kernel!: KernelService;
+  let session!: SessionService;
+  let commands!: CommandService;
+  let mode!: InteractionModeService;
+  const consumer = definePlugin({
+    requires: {
+      kernel: kernelService,
+      session: sessionService,
+      commands: commandService,
+      mode: interactionModeService,
+    },
+    setup(context) {
+      kernel = context.services.kernel;
+      session = context.services.session;
+      commands = context.services.commands;
+      mode = context.services.mode;
+    },
+  });
+  const host = createPluginHost({ diagnostics: { sink: (event) => events.push(event) } });
+  const installations = [
+    host.install(kernelPlugin),
+    host.install(portPlugin),
+    host.install(commandPlugin),
+    host.install(sessionPlugin),
+    host.install(createRendererPlugin(() => renderer)),
+    host.install(interactionPlugin, { mode: 'read-only' }),
+    host.install(
+      createClipboardPlugin({
+        transport: {
+          async readText() {
+            return text;
+          },
+          async writeText(value) {
+            text = value;
+          },
+        },
+        codec: {
+          encode(value) {
+            fragment = value;
+            return 'nodebraid:ro-test';
+          },
+          decode() {
+            return fragment;
+          },
+        },
+        materializeIds: ({ nodeIds }) => ({
+          nodes: nodeIds.map((id) => ({ sourceId: id, materializedId: nodeId(`pasted-${pasteSeq++}`) })),
+          edges: [],
+        }),
+      }),
+    ),
+    host.install(createClipboardShortcutPlugin()),
+    host.install(
+      createDuplicateSelectionPlugin({
+        materializeIds: ({ nodeIds }) => ({
+          nodes: nodeIds.map((id) => ({ sourceId: id, duplicateId: nodeId(`dup-${dupSeq++}`) })),
+          edges: [],
+        }),
+      }),
+    ),
+    host.install(createDuplicateSelectionShortcutPlugin()),
+    host.install(consumer),
+  ];
+  try {
+    await Promise.all(installations.map((installation) => installation.whenActive()));
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: sourceId, type: 'task', position: { x: 0, y: 0 }, data: null });
+    });
+    session.setSelection({ nodeIds: [sourceId], edgeIds: [] });
+
+    // Mod+C copy is marked allowInReadOnly: true and succeeds.
+    expect(renderer.emit(modInput('KeyC'))).toEqual({ defaultAction: 'prevent' });
+    await nextTask();
+    expect(text).toBe('nodebraid:ro-test');
+    expect(events.filter((e) => e.name === interactionDiagnosticEvents.inputRejected)).toEqual([]);
+
+    // Mod+V paste is blocked in read-only mode while still preventing default.
+    expect(renderer.emit(modInput('KeyV'))).toEqual({ defaultAction: 'prevent' });
+    await nextTask();
+    expect(kernel.read().snapshot.nodes).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({
+      name: interactionDiagnosticEvents.inputRejected,
+      level: 'info',
+      attributes: { inputType: 'key.down', commandId: 'clipboard.paste', reason: 'read-only' },
+    });
+
+    // Mod+D duplicate is blocked in read-only mode while still preventing default.
+    expect(
+      renderer.emit({
+        type: 'key.down',
+        key: 'd',
+        code: 'KeyD',
+        repeat: false,
+        modifiers: { alt: false, control: false, meta: true, shift: false },
+      }),
+    ).toEqual({ defaultAction: 'prevent' });
+    await nextTask();
+    expect(kernel.read().snapshot.nodes).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({
+      name: interactionDiagnosticEvents.inputRejected,
+      level: 'info',
+      attributes: { inputType: 'key.down', commandId: 'selection.duplicate', reason: 'read-only' },
+    });
+
+    // Programmatic paste command still works in read-only mode.
+    await commands.execute(pasteClipboardCommand, undefined);
+    expect(kernel.read().snapshot.nodes).toHaveLength(2);
+
+    // Switching back to edit re-enables Mod+V paste shortcut.
+    mode.set('edit');
+    expect(renderer.emit(modInput('KeyV'))).toEqual({ defaultAction: 'prevent' });
+    await nextTask();
+    expect(kernel.read().snapshot.nodes).toHaveLength(3);
+  } finally {
+    await host.dispose();
+  }
 });
 
 class InputRenderer implements CanvasRenderer {

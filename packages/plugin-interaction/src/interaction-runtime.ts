@@ -16,6 +16,7 @@ import { interactionDiagnosticEvents } from './diagnostic-events';
 import { createGridSnap, type GridSnapService } from './grid-snap';
 import { createHoverTracker, type InteractionHoverService } from './hover-service';
 import { InteractionError } from './interaction-error';
+import { createInteractionMode, type InteractionModeService } from './interaction-mode';
 import { createMoveNodesHandler, moveNodesCommand } from './move-nodes-command';
 import type { NodePlacementService } from './node-placement';
 import { createReconnectEdgeHandler, reconnectEdgeCommand } from './reconnect-edge-command';
@@ -44,6 +45,7 @@ export function activateInteractionRuntime(
   readonly placement: NodePlacementService;
   readonly gridSnap: GridSnapService;
   readonly hover: InteractionHoverService;
+  readonly mode: InteractionModeService;
   readonly tools: InteractionToolService;
 } {
   const renderer = context.services.renderer;
@@ -79,11 +81,19 @@ export function activateInteractionRuntime(
   let selectMode!: ReturnType<typeof createSelectModeHandler>;
   let toolHost!: ReturnType<typeof createInteractionToolHost>;
 
+  const mode = createInteractionMode(
+    config.mode,
+    context.signal,
+    (error) => context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.modeFault }),
+    () => selectMode.cancelEditingForReadOnly(),
+  );
+
   const shortcutRuntime = createShortcutRuntime({
     commands,
     diagnostics: context.diagnostics,
     getActiveGestureType: () =>
       toolHost.isCustomToolActive() ? toolHost.getActiveGestureType() : selectMode.getActiveGestureType(),
+    getMode: mode.current,
   });
   context.own(() => shortcutRuntime.dispose());
 
@@ -99,6 +109,7 @@ export function activateInteractionRuntime(
     rules,
     publishFeedback: feedback.publish,
     getGridSnap: gridSnap.current,
+    getMode: mode.current,
     handleShortcutInput: shortcutRuntime.handleInput,
     isClosing: () => closing,
     beforePlacementBegin: () => {
@@ -155,6 +166,7 @@ export function activateInteractionRuntime(
     attempt(stopPorts);
     attempt(stopKernel);
     attempt(() => hover.dispose());
+    attempt(() => mode.dispose());
     attempt(() => projection.dispose());
     cleanupErrors.push(...toolHost.dispose({ clearProjection: false }));
     selectMode.dispose(cleanupErrors);
@@ -286,6 +298,7 @@ export function activateInteractionRuntime(
     placement: selectMode.placement,
     gridSnap: gridSnap.service,
     hover: hover.service,
+    mode: mode.service,
     tools: toolHost.service,
   };
 }

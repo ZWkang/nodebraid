@@ -46,6 +46,7 @@ export type {
 export { connectionFeedbackService, type ConnectionFeedbackService } from './connection-feedback';
 export { gridSnapService, type GridSnap, type GridSnapService } from './grid-snap';
 export { interactionHoverService, type HoverSnapshot, type InteractionHoverService } from './hover-service';
+export { interactionModeService, type InteractionMode, type InteractionModeService } from './interaction-mode';
 export { interactionToolService } from './tool-service';
 export type {
   InteractionTool,

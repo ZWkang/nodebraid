@@ -56,13 +56,15 @@ test('Interaction accepts explicit disabled or positive-step gridSnap config', a
   }
 });
 
-test('Interaction accepts explicit wheelMode and touchGestures config', async () => {
+test('Interaction accepts explicit wheelMode, touchGestures, and mode config', async () => {
   for (const config of [
     { wheelMode: 'zoom' as const },
     { wheelMode: 'pan-and-pinch' as const },
     { touchGestures: false },
     { touchGestures: true },
     { wheelMode: 'pan-and-pinch' as const, touchGestures: true },
+    { mode: 'edit' as const },
+    { mode: 'read-only' as const },
   ]) {
     const host = createPluginHost();
     const installations = [
@@ -165,6 +167,10 @@ test('Interaction rejects malformed numeric config without coercion', async () =
         unexpected: true,
       },
     },
+    { mode: 'readonly' },
+    { mode: '' },
+    { mode: null },
+    { mode: true },
   ];
   for (const config of invalidConfigs) {
     const interaction = host.install(interactionPlugin, config as never);

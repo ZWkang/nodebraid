@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useKernelView, useOverlayGeometry } from '@nodebraid/adapter-react';
 import { describeError, updateNodeDataCommand } from '@nodebraid/core';
 import type { ExampleRuntime } from '../example-runtime/create-example-runtime';
@@ -14,9 +14,10 @@ import {
 export function InlineNodeTitle({ runtime, lang }: { runtime: ExampleRuntime; lang: 'en' | 'zh' }) {
   const [draft, setDraft] = useState<TitleDraft>();
   const [failure, setFailure] = useState<string>();
+  const interactionMode = useSyncExternalStore(runtime.interactionMode.subscribe, runtime.interactionMode.getSnapshot);
   const view = useKernelView(runtime.kernel);
   const currentNode = draft ? view.query.getNode(draft.expectedNode.id) : undefined;
-  const activeDraft = reconcileTitleDraft(draft, currentNode);
+  const activeDraft = interactionMode === 'read-only' ? undefined : reconcileTitleDraft(draft, currentNode);
   const activeDraftRef = useRef<TitleDraft | undefined>(activeDraft);
   activeDraftRef.current = activeDraft;
   const input = useRef<HTMLInputElement>(null);
@@ -42,6 +43,7 @@ export function InlineNodeTitle({ runtime, lang }: { runtime: ExampleRuntime; la
   useEffect(() => {
     return runtime.renderer.subscribeInput((received) => {
       if (received.type !== 'double-click') return;
+      if (runtime.interactionMode.getSnapshot() === 'read-only') return;
       const current = activeDraftRef.current;
       if (current && isTitleDraftDirty(current)) {
         input.current?.focus();

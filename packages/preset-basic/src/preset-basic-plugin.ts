@@ -171,6 +171,7 @@ const interactionConfigFieldMap = {
   connection: true,
   connectionRule: true,
   gridSnap: true,
+  mode: true,
 } as const satisfies Record<keyof InteractionConfig, true>;
 
 const interactionConfigFields = new Set<PropertyKey>(Object.keys(interactionConfigFieldMap));
@@ -187,6 +188,7 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
   const connectionRule = Reflect.get(input, 'connectionRule') as InteractionConfig['connectionRule'];
   const dragThreshold = Reflect.get(input, 'dragThreshold') as InteractionConfig['dragThreshold'];
   const gridSnap = Reflect.get(input, 'gridSnap') as InteractionConfig['gridSnap'];
+  const mode = Reflect.get(input, 'mode') as InteractionConfig['mode'];
   const wheelZoomSensitivity = Reflect.get(input, 'wheelZoomSensitivity') as InteractionConfig['wheelZoomSensitivity'];
   const minZoom = Reflect.get(input, 'minZoom') as InteractionConfig['minZoom'];
   const maxZoom = Reflect.get(input, 'maxZoom') as InteractionConfig['maxZoom'];
@@ -200,6 +202,7 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
     maxZoom,
     wheelMode,
     touchGestures,
+    mode,
     connection: snapshotConnectionConfig(connection),
     gridSnap: snapshotGridSnap(gridSnap),
   });
