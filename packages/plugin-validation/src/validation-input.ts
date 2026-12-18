@@ -79,6 +79,12 @@ export function acceptRuleFindings(
   }
   const issues: ValidationIssue[] = [];
   for (let index = 0; index < length; index += 1) {
+    if (!Object.hasOwn(received, index)) {
+      throw new ValidationError('INVALID_FINDING', 'Validation rule findings array must not contain sparse holes.', {
+        ruleId,
+        scope: targetScope.scope,
+      });
+    }
     issues.push(acceptFinding(received[index], ruleId, targetScope));
   }
   return Object.freeze(issues);
