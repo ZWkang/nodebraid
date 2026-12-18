@@ -16,7 +16,7 @@ bun run agents:publish-evidence prepare <output-dir> ZWkang/nodebraid <pr-number
 
 - `agents:preview` 要求干净、已提交的工作树，将传入 base 与 HEAD 的 merge-base 作为
   实际比较起点。它构建真实 Examples Application，通过锁定版本的 `agent-browser`
-  驱动 Chromium，使用本机 ffmpeg 编码 MP4，保存 `preview.json`、PNG、MP4、可访问性快照与操作/构建日志。
+  驱动 Chromium，使用本机 ffmpeg 编码 15× 慢放 `review.mp4`，保存 `preview.json`、PNG、`review.mp4`、可访问性快照与脱敏后的操作/构建日志（不保留原始 `recording.mp4`、`ffmpeg.log` 或 `review-encoding.log`）。
   输出目录必须不存在或为空；每次尝试使用新目录，失败产物也保留。
 - `agents:report` 读取既有 run 的 `prepared-task.json`、`verification.json`、
   `publication.json`，复用执行层校验，输出 `report.md`、`report.json`、两轴原文与
@@ -39,6 +39,15 @@ symlink、hash 不符或身份不一致直接报错。只复制明确声明的�
 旧 run 缺少 `expectedParent` 时保留其原文件和已发布报告，当前报告命令明确拒绝重生成；
 另建新 run，不能给旧结果补写父提交或改变其审查起点。
 
+## 隐私与本地信息红线
+
+**硬红线：禁止将任何本机个人、机器或环境资料发布到 `pr-evidence` 分支、PR 正文或评论。**
+
+- **绝对禁止内容**：本机绝对路径（`/Users/...`、非 CI `/home/...`、`C:\Users\...`）、本机用户名、主机名（含 `.local`）、macOS 临时目录（`/var/folders/...`）、Homebrew/本机工具路径、本地 Agent/IDE 状态目录与会话/worktree UUID（`.codex/`、`.gemini/antigravity/`、`.cursor/`、`.claude/projects|sessions/`、`.local/state/`、`agy-bridge`）、本机硬件与 OS 画像（CPU/内存/macOS 版本）、非占位真实邮箱（个人或公司邮箱），以及任何凭据、Token、私钥、JWT、Cookie、认证头、代理环境变量或私网地址。
+- **结构化脱敏与 fail-closed 硬门禁**：[`evidence-privacy.ts`](../../scripts/evidence-privacy.ts) 是唯一脱敏与红线校验权威。`agents:preview` 与 `agents:report` 在写出公开产物前自动脱敏本机路径与主机画像（原始本地 `<run-dir>` 保持不变）；`agents:preview`、`agents:report` 与 `agents:publish-evidence`（含 `prepare`、直连发布与 CI publisher）均强制执行 `assertPublicEvidenceClean`，命中任意红线规则即直接失败并拒绝写入或上传，且报错不回显原始敏感值。
+- **严格产物白名单**：`review/` 仅允许 `report.json`、`report.md`、`reviews/standards.md`、`reviews/spec.md`、`logs/full-check.log` 与 `logs/behavior-<N>.log`，拒绝任何临时调试、源码转储、性能快照或原始 CI 日志目录；`preview/` 拒绝 `ffmpeg.log`、`review-encoding.log` 与冗余的原始 `recording.mp4`。
+- **受控发布与提交身份**：必须通过受信任发布工具或 GitHub API 写入 `pr-evidence`，严禁手工 `git commit` 推送未过红线校验的证据目录；本机仓库必须显式配置 repo-local `user.name` 与 `user.email`（`agents:local-check` 强制检查），禁止回退到全局 `~/.gitconfig`。
+
 ## 场景与覆盖边界
 
 可见 Canvas 变更和场景维护使用项目
@@ -52,8 +61,8 @@ Canvas metrics，再使用原生鼠标、键盘操作；截图之外还断言结
 **同一 head 上操作前后的状态**，并非 base 与 head 的视觉差异。失败会留下原因及能够取得的
 截图、快照和日志，并返回非零状态；没有选中场景时记录 `not-applicable` 及原因。
 
-原始 `recording.mp4` 保留 agent-browser 输出；`review.mp4` 将同一批真实帧的时间轴
-放慢 15 倍，便于审阅。它不改变应用操作或断言，不能用于测量性能；两份文件分别保存 hash。
+采集过程中的临时原始录屏在编码完成后立即删除，只发布 `review.mp4`（将同一批真实帧的时间轴
+放慢 15 倍，便于审阅）。它不改变应用操作或断言，不能用于测量性能；不再上传 `recording.mp4`、`ffmpeg.log` 或 `review-encoding.log`。
 
 这些场景不等于全部公共 API 覆盖。Examples Application 的手动 Auto layout 控件由
 Basic SVG 浏览器 suite 验证；这些 preview 场景不点击该按钮，不能用它们的截图宣称
@@ -103,8 +112,8 @@ type BehaviorEvidence = {
    `loadEvidenceBundle` 返回的文件键已含命名空间，不能由 artifact 自报路径选择写入另一类证据。
 3. 读取 `pr-evidence` 分支当前 ref、commit 和 tree。已有分支时用该 tree 作为
    `create_tree.base_tree_sha`，保留其他 PR/head 的所有文件；新 commit 的
-   `parent_sha` 使用刚读到的证据分支 head。首次发布创建只含证据文件的 tree，
-   使用已核验的源 head 作首父，不修改源分支。
+   `parent_sha` 使用刚读到的证据分支 head。首次发布创建只含证据文件的纯 orphan commit
+   （`parents: []`），不关联源码提交历史，也不修改源分支。
 4. 再读 PR 当前 head。已有证据分支用 `update_ref`，指定刚读到的 `expected_sha`
    和 `force: false`；首次用 `create_branch` 指向新证据 commit。租约冲突时重读
    ref/tree 并重新组合，不强推、不删除已有证据。读回 ref 和声明文件以确认实际发布。
@@ -159,11 +168,11 @@ runner 提供的 `GITHUB_OUTPUT`，不会新增登录或修改权限。
 HTML。这条 CI 路径只接受 preview，不接受 PR 代码提供的独立审查报告；没有已发布报告时，
 PR 区块明确写“独立审查与本地验证报告：未提供”。完整本地报告走前述授权发布路径。
 
-证据文件保存在独立 `pr-evidence` 分支的 `pr-<number>/<完整 head SHA>/`；其中
+证据文件保存在独立 orphan `pr-evidence` 分支的 `pr-<number>/<完整 head SHA>/`；其中
 `preview/` 属于 PR 运行产生的视觉证据，`review/` 属于独立审查与验证报告，两个命名空间
 互不覆盖。PR 自动区块展示报告入口、预览结果、失败原因和覆盖限制，链接到该 head 的预览目录。
-作者在 Evidence 中选择能证明核心行为的截图或录屏，图注说明操作及观察点。分支只追加 commit，不删除旧 head 目录；同 head
-再次发布的旧版本仍可通过此前 evidence commit 查看。源码分支与 Documentation Site
+作者在 Evidence 中选择能证明核心行为的截图或录屏，图注说明操作及观察点。常规发布只追加 commit；
+当需要回收体积或清理历史已合并 PR 证据时，可在人工确认后将 `pr-evidence` 重建为干净的 orphan 分支。源码分支与 Documentation Site
 部署不被这条流程改写，Actions artifact 也不是唯一长期存储。
 
 新 `workflow_run` publisher 必须先合入默认分支，之后才会按上述事件触发。在读取真实

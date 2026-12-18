@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { assertPublicEvidenceClean, sanitizeEvidenceText, type EvidencePrivacyOptions } from './evidence-privacy';
 import { validateVerification, type PreparedRun, type Publication, type VerifiedRun } from './local-agent-run';
 import { summarizeRisk, type RiskSummary } from './pr-risk';
 
@@ -147,8 +149,28 @@ export function renderVerificationReport(report: VerificationReportContent): str
   ].join('\n');
 }
 
-export function collectVerificationReport(runDirectory: string): CollectedVerificationReport {
+function detectWorkspaceRoot(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return process.cwd();
+  }
+}
+
+export function collectVerificationReport(
+  runDirectory: string,
+  privacyOverrides: EvidencePrivacyOptions = {},
+): CollectedVerificationReport {
   const directory = resolve(runDirectory);
+  const privacy: EvidencePrivacyOptions = {
+    workspaceRoot: detectWorkspaceRoot(),
+    runDir: directory,
+    ...privacyOverrides,
+  };
+  const clean = (value: string) => sanitizeEvidenceText(value, privacy);
   const readFile = (name: string) => readRunFile(directory, name);
   const read = <T>(name: string): T => JSON.parse(readFile(name).toString('utf8')) as T;
   const task = read<PreparedRun>('prepared-task.json');
@@ -166,10 +188,30 @@ export function collectVerificationReport(runDirectory: string): CollectedVerifi
   )
     throw new Error('Publication does not match the verified source.');
 
+  const sanitizeReview = (review: VerifiedRun['reviews']['standards']): VerifiedRun['reviews']['standards'] => ({
+    ...review,
+    report: clean(review.report),
+    ...(review.risk
+      ? {
+          risk: {
+            ...review.risk,
+            rationale: clean(review.risk.rationale),
+            evidence: clean(review.risk.evidence),
+            rollback: clean(review.risk.rollback),
+          },
+        }
+      : {}),
+  });
+  const sanitizedReviews: VerifiedRun['reviews'] = {
+    standards: sanitizeReview(verified.reviews.standards),
+    spec: sanitizeReview(verified.reviews.spec),
+  };
+  const sanitizedFullCheckLog = Buffer.from(clean(readFile(verified.checks.log).toString('utf8')), 'utf8');
+
   const files: CollectedVerificationReport['files'] = [
-    { path: 'logs/full-check.log', kind: 'log', content: readFile(verified.checks.log) },
-    { path: 'reviews/standards.md', kind: 'report', content: Buffer.from(verified.reviews.standards.report) },
-    { path: 'reviews/spec.md', kind: 'report', content: Buffer.from(verified.reviews.spec.report) },
+    { path: 'logs/full-check.log', kind: 'log', content: sanitizedFullCheckLog },
+    { path: 'reviews/standards.md', kind: 'report', content: Buffer.from(sanitizedReviews.standards.report, 'utf8') },
+    { path: 'reviews/spec.md', kind: 'report', content: Buffer.from(sanitizedReviews.spec.report, 'utf8') },
   ];
   let behaviorEvidence: BehaviorEvidence[] | null = null;
   if (lstatSync(join(directory, 'behavior-evidence.json'), { throwIfNoEntry: false })) {
@@ -181,11 +223,22 @@ export function collectVerificationReport(runDirectory: string): CollectedVerifi
       if (ids.has(item.id)) throw new Error(`Duplicate behavior evidence ID: ${item.id}`);
       ids.add(item.id);
       const { id, acceptance, command, exitCode, phase, expectedExitCode, status } = item;
-      const result: BehaviorEvidence = { id, acceptance, command, exitCode, phase, status };
+      const result: BehaviorEvidence = {
+        id,
+        acceptance: clean(acceptance),
+        command: clean(command),
+        exitCode,
+        phase,
+        status,
+      };
       if (expectedExitCode !== undefined) result.expectedExitCode = expectedExitCode;
       if (item.log) {
         result.log = `logs/behavior-${index + 1}.log`;
-        files.push({ path: result.log, kind: 'log', content: readFile(item.log) });
+        files.push({
+          path: result.log,
+          kind: 'log',
+          content: Buffer.from(clean(readFile(item.log).toString('utf8')), 'utf8'),
+        });
       }
       return result;
     });
@@ -200,21 +253,32 @@ export function collectVerificationReport(runDirectory: string): CollectedVerifi
       patch: verified.patch,
       localHead: verified.head,
     },
-    task: { run: task.run, repository: task.repository, source: task.source, request: task.request, plan: task.plan },
+    task: {
+      run: task.run,
+      repository: task.repository,
+      source: task.source,
+      request: clean(task.request),
+      plan: task.plan.map((step) => ({ ...step, acceptance: clean(step.acceptance) })),
+    },
     checks: { ...verified.checks, log: 'logs/full-check.log' },
-    reviews: verified.reviews,
+    reviews: sanitizedReviews,
     changedFiles: verified.changedFiles ?? null,
-    risk: summarizeRisk(verified.reviews, verified.changedFiles),
-    decisions: verified.decisions,
+    risk: summarizeRisk(sanitizedReviews, verified.changedFiles),
+    decisions: verified.decisions.map((decision) => ({ ...decision, reason: clean(decision.reason) })),
     behaviorEvidence,
   };
   const markdown = renderVerificationReport(report);
-  files.push({ path: 'report.md', kind: 'report', content: Buffer.from(markdown) });
+  files.push({ path: 'report.md', kind: 'report', content: Buffer.from(markdown, 'utf8') });
   const artifacts = files.map(({ path, kind, content }) => ({
     path,
     kind,
     sha256: createHash('sha256').update(content).digest('hex'),
   }));
+  const reportJson = `${JSON.stringify({ ...report, artifacts }, null, 2)}\n`;
+  assertPublicEvidenceClean(
+    [...files.map((file) => [file.path, file.content] as const), ['report.json', reportJson]],
+    privacy,
+  );
   return { ...report, artifacts, markdown, files };
 }
 
@@ -287,8 +351,14 @@ if (import.meta.main) {
   const [runDirectory, outputDirectory, ...extra] = process.argv.slice(2);
   if (!runDirectory || !outputDirectory || extra.length)
     throw new Error('Usage: verification-report.ts <run-dir> <output-dir>');
-  const { files, markdown: _markdown, ...report } = collectVerificationReport(runDirectory);
   const output = resolve(outputDirectory);
+  const {
+    files,
+    markdown: _markdown,
+    ...report
+  } = collectVerificationReport(runDirectory, {
+    evidenceOutDir: output,
+  });
   for (const path of [...files.map((file) => file.path), 'report.json']) {
     const target = inspectPath(output, path, true);
     if (lstatSync(target, { throwIfNoEntry: false })) throw new Error(`Report output already exists: ${target}`);

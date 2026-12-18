@@ -155,6 +155,8 @@ test('publishes media through Git data, updates only the evidence block and read
     });
     expect(receipt.head).toBe(head);
     expect(receipt.body).toContain('Keep my explanation.');
+    const commitWrite = writes.find((write) => write.path === '/git/commits');
+    expect(commitWrite?.body.parents).toEqual([]);
     expect(writes.find((write) => write.path === '/git/refs')?.body.ref).toBe('refs/heads/pr-evidence');
     const tree = writes.find((write) => write.path === '/git/trees')!.body.tree as { path: string }[];
     expect(tree.map((entry) => entry.path)).toEqual([
@@ -371,4 +373,89 @@ test('publish-pr-evidence rejects non-canonical, non-positive, or unsafe PR numb
   expect(plan.pr).toBe(42);
   expect(plan.prefix).toBe(`pr-42/${head}`);
   expect(plan.block).toContain(`pr-42/${head}/`);
+});
+
+test('hard privacy red line rejects local info or credentials before bundle load and before any GitHub write', async () => {
+  const { directory, manifest } = fixture();
+  const disallowedEmail = ['person', 'corp-internal.net'].join('@');
+  const syntheticToken = ['ghp', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456'].join('_');
+  const leakyLog = Buffer.from(`Failed at /Users/alice/Desktop/project/index.ts with ${disallowedEmail}\n`);
+  writeFileSync(join(directory, 'actions.log'), leakyLog);
+  manifest.artifacts.push({
+    path: 'actions.log',
+    kind: 'log',
+    sha256: createHash('sha256').update(leakyLog).digest('hex'),
+  });
+  writeFileSync(join(directory, 'preview.json'), JSON.stringify(manifest));
+  await expect(loadEvidenceBundle(directory, head)).rejects.toThrow(/privacy red line/i);
+
+  // Also verify publishEvidence itself blocks a synthetically constructed leaky bundle without making network writes.
+  const writes: string[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(request) {
+      writes.push(`${request.method} ${new URL(request.url).pathname}`);
+      return Response.json({});
+    },
+  });
+  try {
+    await expect(
+      publishEvidence(
+        {
+          source,
+          files: new Map([['review/report.md', Buffer.from(`token ${syntheticToken}`)]]),
+        },
+        { repository: 'ZWkang/nodebraid', pr: 45, token: 'test-token', api: server.url.origin },
+      ),
+    ).rejects.toThrow(/privacy red line/i);
+    expect(writes).toEqual([]);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test('rejects disallowed ad-hoc review files and redundant preview process artifacts', async () => {
+  for (const [relativePath, kind] of [
+    ['ffmpeg.log', 'log'],
+    ['viewport/ffmpeg.log', 'log'],
+    ['viewport/review-encoding.log', 'log'],
+    ['viewport/recording.mp4', 'recording'],
+  ] as const) {
+    const { directory, manifest } = fixture();
+    const bytes = Buffer.from('process artifact\n');
+    mkdirSync(join(directory, 'viewport'), { recursive: true });
+    writeFileSync(join(directory, relativePath), bytes);
+    manifest.artifacts.push({
+      path: relativePath,
+      kind,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    });
+    writeFileSync(join(directory, 'preview.json'), JSON.stringify(manifest));
+    await expect(loadEvidenceBundle(directory, head)).rejects.toThrow(/Disallowed preview process artifact/i);
+  }
+
+  const { directory } = fixture();
+  rmSync(join(directory, 'preview.json'));
+  mkdirSync(join(directory, 'performance'));
+  const reportBytes = Buffer.from('# Report\n');
+  const perfBytes = Buffer.from('{"cpuCount":12}\n');
+  writeFileSync(join(directory, 'report.md'), reportBytes);
+  writeFileSync(join(directory, 'performance/environment.json'), perfBytes);
+  writeFileSync(
+    join(directory, 'report.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      source,
+      artifacts: [
+        { path: 'report.md', kind: 'report', sha256: createHash('sha256').update(reportBytes).digest('hex') },
+        {
+          path: 'performance/environment.json',
+          kind: 'report',
+          sha256: createHash('sha256').update(perfBytes).digest('hex'),
+        },
+      ],
+    }),
+  );
+  await expect(loadEvidenceBundle(directory, head)).rejects.toThrow(/Disallowed review artifact/i);
 });
