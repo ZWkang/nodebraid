@@ -24,6 +24,9 @@ let nextServiceId = 0;
 const serviceNames = new WeakMap<object, string>();
 
 export function defineService<Service>(name: string): ServiceToken<Service> {
+  if (typeof name !== 'string') {
+    throw new PluginHostError('INVALID_DEFINITION', 'Service Token name must be a string.');
+  }
   const token = Object.freeze({ name }) as ServiceToken<Service>;
   serviceNames.set(token, `nodebraid.service.${++nextServiceId}`);
   return token;

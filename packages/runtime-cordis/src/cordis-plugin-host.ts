@@ -98,9 +98,11 @@ class CordisPluginHost implements PluginHost {
     const provides = definition.provides ?? {};
     const node = this.#graph.register(plugin.name, requires, provides);
 
+    const requiredTokens = [...new Set(Object.values(requires))];
+    const requiredServiceNames = new Set(requiredTokens.map(getServiceName));
+    let disposeServiceListener: (() => void) | undefined;
     try {
-      const getMissing = () =>
-        Object.values(requires).filter((token) => this.#context.get(getServiceName(token)) === undefined);
+      const getMissing = () => requiredTokens.filter((token) => this.#context.get(getServiceName(token)) === undefined);
       const config = definition.captureConfig ? definition.captureConfig(args[0]) : args[0];
       if (this.#closed) throw new PluginHostError('HOST_DISPOSED', 'Host disposed while capturing configuration.');
       assertParentActive?.();
@@ -116,17 +118,30 @@ class CordisPluginHost implements PluginHost {
         this.#publishService,
         this.#reportDependencyCleanupError,
         () => {
+          disposeServiceListener?.();
+          disposeServiceListener = undefined;
           this.#rootInstallations.delete(installation);
           this.#graph.remove(node);
         },
       );
       if (this.#closed) throw new PluginHostError('HOST_DISPOSED', 'Host disposed while installing Plugin.');
       assertParentActive?.();
+      if (requiredServiceNames.size > 0) {
+        disposeServiceListener = this.#context.on('internal/service', (name) => {
+          if (requiredServiceNames.has(name)) {
+            installation.syncPendingMissing();
+          }
+        });
+        installation.syncPendingMissing();
+        if (this.#closed) throw new PluginHostError('HOST_DISPOSED', 'Host disposed while installing Plugin.');
+        assertParentActive?.();
+      }
       const fiber = this.#context.plugin(getCordisPlugin(internal), installation);
       installation.attachFiber(fiber);
       if (isRoot) this.#rootInstallations.add(installation);
       return installation;
     } catch (error) {
+      disposeServiceListener?.();
       this.#graph.remove(node);
       throw error;
     }
@@ -178,7 +193,7 @@ function getCordisPlugin<Config, Requires extends ServiceBindings, Provides exte
   let plugin = cordisPlugins.get(internal);
   if (!plugin) {
     plugin = async (context, installation) => installation.activate(context as RuntimeContext);
-    plugin.inject = Object.values(internal.definition.requires ?? {}).map(getServiceName);
+    plugin.inject = [...new Set(Object.values(internal.definition.requires ?? {}).map(getServiceName))];
     cordisPlugins.set(internal, plugin);
   }
   return plugin;

@@ -3,6 +3,7 @@ import {
   DiagnosticValueError,
   diagnosticEvents,
   normalizeDiagnosticAttributes,
+  type DiagnosticAttributes,
   type DiagnosticEvent,
   type DiagnosticEventInput,
   type DiagnosticFault,
@@ -48,8 +49,22 @@ export class HostDiagnostics {
     }
     this.#hostId = hostId ?? `nodebraid.host.${++nextHostId}`;
     this.#hostScope = Object.freeze({ hostId: this.#hostId });
-    this.#sink = options.sink;
-    this.#faultReporter = options.faultReporter ?? reportFaultToPlatform;
+    const sink = options.sink;
+    if (sink !== undefined && typeof sink !== 'function') {
+      throw new DiagnosticsError('INVALID_DIAGNOSTIC_VALUE', 'Diagnostic Sink must be a function.', {
+        field: 'sink',
+        receivedType: sink === null ? 'null' : typeof sink,
+      });
+    }
+    const faultReporter = options.faultReporter;
+    if (faultReporter !== undefined && typeof faultReporter !== 'function') {
+      throw new DiagnosticsError('INVALID_DIAGNOSTIC_VALUE', 'Fault Reporter must be a function.', {
+        field: 'faultReporter',
+        receivedType: faultReporter === null ? 'null' : typeof faultReporter,
+      });
+    }
+    this.#sink = sink;
+    this.#faultReporter = faultReporter ?? reportFaultToPlatform;
   }
 
   emit(input: DiagnosticEventInput): void {
@@ -130,17 +145,29 @@ export class HostDiagnostics {
           : { field: 'level', receivedType: level === null ? 'null' : typeof level },
       );
     }
-    let attributes;
+    const rawAttributes = input.attributes;
+    let attributes: DiagnosticAttributes;
     try {
-      attributes = normalizeDiagnosticAttributes(input.attributes ?? {});
+      attributes = normalizeDiagnosticAttributes(rawAttributes === undefined ? {} : rawAttributes);
     } catch (error) {
       if (error instanceof DiagnosticValueError) {
-        throw new DiagnosticsError(
-          'INVALID_DIAGNOSTIC_VALUE',
-          'Diagnostic Event attributes must be JSON-safe.',
-          error.details,
-          { cause: error },
-        );
+        let wrapped: DiagnosticsError;
+        try {
+          wrapped = new DiagnosticsError(
+            'INVALID_DIAGNOSTIC_VALUE',
+            'Diagnostic Event attributes must be JSON-safe.',
+            error.details,
+            { cause: error },
+          );
+        } catch {
+          wrapped = new DiagnosticsError(
+            'INVALID_DIAGNOSTIC_VALUE',
+            'Diagnostic Event attributes must be JSON-safe.',
+            { path: 'attributes', issue: 'INVALID_DIAGNOSTIC_VALUE' },
+            { cause: error },
+          );
+        }
+        throw wrapped;
       }
       throw error;
     }
@@ -185,7 +212,7 @@ export class HostDiagnostics {
       name: input.name,
       level: input.level,
       scope,
-      attributes: normalizeDiagnosticAttributes(input.attributes ?? {}),
+      attributes: normalizeDiagnosticAttributes(input.attributes === undefined ? {} : input.attributes),
       ...(input.error === undefined ? {} : { error: input.error }),
     } satisfies DiagnosticEvent);
   }

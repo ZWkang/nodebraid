@@ -85,10 +85,13 @@ export class PluginActivation<Config, Requires extends ServiceBindings, Provides
     return this.#disposal;
   }
 
-  publishProvidedServices(services: BoundServices<Provides>): OwnedResourceDisposer[] {
-    return Object.entries(this.definition.provides ?? {}).map(([binding, token]) =>
-      this.publishService(getServiceName(token), services[binding]),
-    );
+  publishProvidedServices(services: BoundServices<Provides>, shouldStop?: () => boolean): OwnedResourceDisposer[] {
+    const withdrawals: OwnedResourceDisposer[] = [];
+    for (const [binding, token] of Object.entries(this.definition.provides ?? {})) {
+      if (shouldStop?.()) break;
+      withdrawals.push(this.publishService(getServiceName(token), services[binding]));
+    }
+    return withdrawals;
   }
 
   #assertActive(): void {
