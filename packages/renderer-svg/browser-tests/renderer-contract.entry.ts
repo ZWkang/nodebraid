@@ -4,6 +4,13 @@ import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
 import { runTransientOverlayCases } from './transient-overlay.entry';
 import {
+  cleanupSelectAllBrowserScenario,
+  readSelectAllBrowserScenario,
+  registerCustomSelectAllShortcut,
+  resetSelectAllBrowserScenario,
+  setupSelectAllBrowserScenario,
+} from './select-all.entry';
+import {
   runInteractionGeometryValueCases,
   runInteractionGeometryArrayCases,
   runInteractionGeometryMetadataCases,
@@ -21,12 +28,22 @@ declare global {
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
+  var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
+  var __nodebraidSelectAllReset: typeof resetSelectAllBrowserScenario;
+  var __nodebraidSelectAllRegisterCustom: typeof registerCustomSelectAllShortcut;
+  var __nodebraidSelectAllRead: typeof readSelectAllBrowserScenario;
+  var __nodebraidSelectAllCleanup: typeof cleanupSelectAllBrowserScenario;
 }
 globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
 globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardeningCases;
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
+globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;
+globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;
+globalThis.__nodebraidSelectAllRegisterCustom = registerCustomSelectAllShortcut;
+globalThis.__nodebraidSelectAllRead = readSelectAllBrowserScenario;
+globalThis.__nodebraidSelectAllCleanup = cleanupSelectAllBrowserScenario;
 // Public-seam browser scenarios for the complete SVG Renderer contract.
 import { createCanvasKernel, edgeId, nodeId, type EdgeEndpoint } from '@nodebraid/kernel';
 import type { DiagnosticEvent, DiagnosticFault } from '@nodebraid/diagnostics';
