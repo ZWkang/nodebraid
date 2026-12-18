@@ -6,10 +6,38 @@ import {
   canvasNodesEqual,
   captureCanvasEdgeValue,
   captureCanvasNodeValue,
+  freezeCanvasEdge,
+  freezeCanvasNode,
   isRecord,
 } from './entity-values';
 import type { EdgeId, NodeId } from './identifiers';
 import { KernelError } from './kernel-error';
+
+type PreflightedChange =
+  | {
+      readonly entity: 'node';
+      readonly change: Extract<GraphChange, { readonly entity: 'node' }>;
+      readonly expectedActual: CanvasNode | null;
+    }
+  | {
+      readonly entity: 'edge';
+      readonly change: Extract<GraphChange, { readonly entity: 'edge' }>;
+      readonly expectedActual: CanvasEdge | null;
+    };
+
+type PreparedWrite =
+  | {
+      readonly entity: 'node';
+      readonly id: NodeId;
+      readonly source: CanvasNode | null;
+      readonly target: CanvasNode | null;
+    }
+  | {
+      readonly entity: 'edge';
+      readonly id: EdgeId;
+      readonly source: CanvasEdge | null;
+      readonly target: CanvasEdge | null;
+    };
 
 export function applyChangeSetToDraft(
   changeSet: ChangeSet,
@@ -21,32 +49,93 @@ export function applyChangeSetToDraft(
 ): void {
   const changes = validateChangeSet(changeSet, direction);
 
-  // Preflight every affected entity before writing so one stale entry cannot cause partial replay.
+  // Preflight every affected entity before writing and retain the matched Draft baseline
+  // (a Kernel-owned frozen entity or null) while reading source.data at most once.
   // Always read the live Draft Maps through getters because lazy Draft cloning can swap Map references mid-transaction.
+  const preflighted: PreflightedChange[] = [];
   for (const change of changes) {
     if (change.entity === 'node') {
       const expected = direction === 'forward' ? change.before : change.after;
       const actual = getDraftNodes().get(change.id) ?? null;
       if (!canvasNodesEqual(actual, expected)) throwChangeSetConflict(change, direction, expected, actual);
+      preflighted.push({ entity: 'node', change, expectedActual: actual });
     } else {
       const expected = direction === 'forward' ? change.before : change.after;
       const actual = getDraftEdges().get(change.id) ?? null;
       if (!canvasEdgesEqual(actual, expected)) throwChangeSetConflict(change, direction, expected, actual);
+      preflighted.push({ entity: 'edge', change, expectedActual: actual });
     }
   }
 
-  // Reverse replay also reverses entity order; final graph validation still happens once at commit.
+  // Re-verify Draft consistency without invoking caller getters so reentrant source.data
+  // mutations fail with CHANGE_SET_CONFLICT before any target.data getter runs.
+  assertDraftMatchesPreflight(preflighted, direction, getDraftNodes(), getDraftEdges());
+
+  // Reverse replay also reverses entity order; materialize all target entities (including
+  // target.data) before mutating Draft so a throwing target.data leaves Draft untouched.
   const orderedChanges = direction === 'forward' ? changes : [...changes].reverse();
-  for (const change of orderedChanges) {
+  const preparedWrites: PreparedWrite[] = orderedChanges.map((change): PreparedWrite => {
+    if (change.entity === 'node') {
+      const source = direction === 'forward' ? change.before : change.after;
+      const target = direction === 'forward' ? change.after : change.before;
+      return {
+        entity: 'node',
+        id: change.id,
+        source,
+        target: target === null ? null : freezeCanvasNode(target, change.id),
+      };
+    }
     const source = direction === 'forward' ? change.before : change.after;
     const target = direction === 'forward' ? change.after : change.before;
-    const writer = change.entity === 'node' ? nodeWriter : edgeWriter;
-    if (source === null && target !== null) {
-      writer.add(target as never);
-    } else if (source !== null && target === null) {
-      writer.remove(change.id as never);
-    } else if (target !== null) {
-      writer.replace(change.id as never, target as never);
+    return {
+      entity: 'edge',
+      id: change.id,
+      source,
+      target: target === null ? null : freezeCanvasEdge(target, change.id),
+    };
+  });
+
+  // Re-verify Draft consistency after target.data reads without invoking any caller getters
+  // so reentrant target.data mutations cannot bypass conflict checks or cause partial writes.
+  assertDraftMatchesPreflight(preflighted, direction, getDraftNodes(), getDraftEdges());
+
+  // Apply pre-frozen writes; final graph validation still happens once at commit.
+  for (const write of preparedWrites) {
+    if (write.entity === 'node') {
+      if (write.source === null && write.target !== null) {
+        nodeWriter.add(write.target);
+      } else if (write.source !== null && write.target === null) {
+        nodeWriter.remove(write.id);
+      } else if (write.target !== null) {
+        nodeWriter.replace(write.id, write.target);
+      }
+    } else if (write.source === null && write.target !== null) {
+      edgeWriter.add(write.target);
+    } else if (write.source !== null && write.target === null) {
+      edgeWriter.remove(write.id);
+    } else if (write.target !== null) {
+      edgeWriter.replace(write.id, write.target);
+    }
+  }
+}
+
+function assertDraftMatchesPreflight(
+  preflighted: readonly PreflightedChange[],
+  direction: ChangeDirection,
+  draftNodes: ReadonlyMap<NodeId, CanvasNode>,
+  draftEdges: ReadonlyMap<EdgeId, CanvasEdge>,
+): void {
+  for (const entry of preflighted) {
+    if (entry.entity === 'node') {
+      const current = draftNodes.get(entry.change.id) ?? null;
+      if (!canvasNodesEqual(current, entry.expectedActual)) {
+        throwChangeSetConflict(entry.change, direction, entry.expectedActual, current);
+      }
+    } else {
+      const current = draftEdges.get(entry.change.id) ?? null;
+      if (!canvasEdgesEqual(current, entry.expectedActual)) {
+        throwChangeSetConflict(entry.change, direction, entry.expectedActual, current);
+      }
     }
   }
 }

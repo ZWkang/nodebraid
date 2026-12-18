@@ -42,13 +42,36 @@ export interface InvalidWaypointIssue {
   readonly value: number;
 }
 
+export type InvalidTypeIssue =
+  | {
+      readonly code: 'INVALID_TYPE';
+      readonly entity: 'node';
+      readonly id: NodeId;
+      readonly value: unknown;
+    }
+  | {
+      readonly code: 'INVALID_TYPE';
+      readonly entity: 'edge';
+      readonly id: EdgeId;
+      readonly value: unknown;
+    };
+
+export interface InvalidPortIdIssue {
+  readonly code: 'INVALID_PORT_ID';
+  readonly edgeId: EdgeId;
+  readonly endpoint: 'source' | 'target';
+  readonly value: unknown;
+}
+
 export type GraphIssue =
   | InvalidPositionIssue
   | MissingEdgeEndpointIssue
   | MissingParentIssue
   | ParentCycleIssue
   | InvalidSizeIssue
-  | InvalidWaypointIssue;
+  | InvalidWaypointIssue
+  | InvalidTypeIssue
+  | InvalidPortIdIssue;
 
 export interface Point {
   readonly x: number;

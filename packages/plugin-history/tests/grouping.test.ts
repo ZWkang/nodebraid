@@ -266,6 +266,86 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
     }
   });
 
+  test('preserves grouped -0 to +0 Node geometry and Edge waypoint transitions without breaking Undo', async () => {
+    const { commands, history, historyGroup, host, kernel } = await activateHistory();
+    try {
+      const id = nodeId('geom');
+      const targetId = nodeId('geom-target');
+      const eId = edgeId('geom-edge');
+      const initial: CanvasNode = {
+        id,
+        type: 'task',
+        position: { x: 5, y: 0 },
+        size: { width: 10, height: 10 },
+        data: null,
+      };
+      const initialEdge = {
+        id: eId,
+        type: 'flow',
+        source: { nodeId: id },
+        target: { nodeId: targetId },
+        waypoints: [{ x: 5, y: 0 }],
+        data: null,
+      };
+      kernel.transact((tx) => {
+        tx.nodes.add(initial);
+        tx.nodes.add({ id: targetId, type: 'task', position: { x: 100, y: 0 }, data: null });
+        tx.edges.add(initialEdge);
+      });
+
+      // Entry 1 moves position.x, size.width, and edge waypoint x to -0.
+      const negZero: CanvasNode = {
+        ...initial,
+        position: { x: -0, y: 0 },
+        size: { width: -0, height: 10 },
+      };
+      kernel.transact((tx) => {
+        tx.nodes.replace(id, negZero);
+        tx.edges.replace(eId, { ...initialEdge, waypoints: [{ x: -0, y: 0 }] });
+      });
+
+      // Entry 2 folds through an intermediate move and lands on +0: must NOT collapse as net-zero.
+      const group = historyGroup.begin();
+      kernel.transact((tx) => {
+        tx.nodes.replace(id, { ...initial, position: { x: 20, y: 0 }, size: { width: 30, height: 10 } });
+        tx.edges.replace(eId, { ...initialEdge, waypoints: [{ x: 20, y: 0 }] });
+      });
+      kernel.transact((tx) => {
+        tx.nodes.replace(id, { ...initial, position: { x: 0, y: 0 }, size: { width: 0, height: 10 } });
+        tx.edges.replace(eId, { ...initialEdge, waypoints: [{ x: 0, y: 0 }] });
+      });
+      group.close();
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 3,
+        redoCount: 0,
+        isDirty: true,
+      });
+
+      // Undo Entry 2 restores -0, then Undo Entry 1 restores 5 without CHANGE_SET_CONFLICT.
+      await commands.execute(undoCommand, undefined);
+      expect(Object.is(kernel.read().query.getNode(id)?.position.x, -0)).toBeTrue();
+      expect(Object.is(kernel.read().query.getNode(id)?.size?.width, -0)).toBeTrue();
+      expect(Object.is(kernel.read().query.getEdge(eId)?.waypoints?.[0]?.x, -0)).toBeTrue();
+
+      await commands.execute(undoCommand, undefined);
+      expect(kernel.read().query.getNode(id)?.position.x).toBe(5);
+      expect(kernel.read().query.getNode(id)?.size?.width).toBe(10);
+      expect(kernel.read().query.getEdge(eId)?.waypoints?.[0]?.x).toBe(5);
+
+      await commands.execute(redoCommand, undefined);
+      expect(Object.is(kernel.read().query.getNode(id)?.position.x, -0)).toBeTrue();
+      expect(Object.is(kernel.read().query.getEdge(eId)?.waypoints?.[0]?.x, -0)).toBeTrue();
+      await commands.execute(redoCommand, undefined);
+      expect(Object.is(kernel.read().query.getNode(id)?.position.x, 0)).toBeTrue();
+      expect(Object.is(kernel.read().query.getNode(id)?.size?.width, 0)).toBeTrue();
+      expect(Object.is(kernel.read().query.getEdge(eId)?.waypoints?.[0]?.x, 0)).toBeTrue();
+    } finally {
+      await host.dispose();
+    }
+  });
+
   test('folds remove-then-readd on an existing node into a minimal replace without losing prior entry', async () => {
     const { commands, history, historyGroup, host, kernel } = await activateHistory();
     try {
