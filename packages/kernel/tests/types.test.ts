@@ -3,11 +3,23 @@ import { test } from 'bun:test';
 import {
   createCanvasKernel,
   edgeId,
+  findDirectedCycles,
+  getConnectedComponents,
+  getEdgesBetween,
+  getEdgesByPort,
+  getNodeAncestors,
+  getNodeDescendants,
+  getNodeParent,
+  getPredecessors,
+  getRootNodes,
+  getSuccessors,
   nodeId,
+  topologicalSort,
   type CanvasEdge,
   type CanvasNode,
   type ChangeSet,
   type NodeId,
+  type TopologicalSortResult,
 } from '../src';
 
 test('keeps the public Kernel contract type-safe', () => {
@@ -55,6 +67,25 @@ test('keeps the public Kernel contract type-safe', () => {
     // @ts-expect-error Node IDs cannot be assigned from ordinary strings.
     const forgedId: NodeId = 'node';
     void forgedId;
+
+    const parent: CanvasNode | undefined = getNodeParent(view, node.id);
+    const ancestors: readonly CanvasNode[] = getNodeAncestors(view, node.id);
+    const descendants: readonly CanvasNode[] = getNodeDescendants(view, node.id);
+    const roots: readonly CanvasNode[] = getRootNodes(view);
+    const preds: readonly CanvasNode[] = getPredecessors(view, node.id);
+    const succs: readonly CanvasNode[] = getSuccessors(view, node.id);
+    const portEdges: readonly CanvasEdge[] = getEdgesByPort(view, node.id, 'out');
+    const between: readonly CanvasEdge[] = getEdgesBetween(view, node.id, node.id);
+    const topo: TopologicalSortResult = topologicalSort(view);
+    const cycles: readonly (readonly NodeId[])[] = findDirectedCycles(view);
+    const components: readonly (readonly NodeId[])[] = getConnectedComponents(view);
+    // @ts-expect-error Topological sort results stay readonly.
+    topo.order.push(node.id);
+    // @ts-expect-error Topology helpers reject EdgeId where NodeId is required.
+    getNodeParent(view, edge.id);
+    // @ts-expect-error Cycle results stay readonly.
+    cycles[0]?.push(node.id);
+    void [parent, ancestors, descendants, roots, preds, succs, portEdges, between, components];
 
     const spatialHits = view.query.queryNodesInRect({ minX: 0, minY: 0, maxX: 100, maxY: 100 });
     const unsizedHits = view.query.queryNodesInRect(

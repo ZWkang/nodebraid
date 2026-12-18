@@ -12,7 +12,7 @@ This name describes the source module. Use a source checkout through [Quick Star
 ## Complete graph files
 
 `serializeCanvasDocument(snapshot, codec)` encodes a committed Canvas Snapshot as text.
-`deserializeCanvasDocument(text, codec)` returns a complete, valid `DecodedCanvasDocument`.
+`deserializeCanvasDocument(text, codec, options?)` returns a complete, valid `DecodedCanvasDocument`.
 Both are pure functions: they do not access files or a Runtime or mutate the current Canvas.
 
 Serialization writes the version-2 envelope `{ type: 'nodebraid/document', version: 2, dataFormat, nodes, edges }`, while deserialization remains backward-compatible with both `version: 1` and `version: 2`.
@@ -39,10 +39,13 @@ const codec: CanvasDocumentDataCodec = {
 };
 ```
 
-Each entity's file `data` is the string returned by the codec. The application may encode dates,
+Each entity's file `data` is the string returned by the codec. Both `encode(data, context?)` and
+`decode(text, context?)` receive a frozen `CanvasDocumentCodecContext` (`entity`, `id`, `type`);
+existing 1-argument codecs remain 100% compatible. The application may encode dates,
 special values or domain objects; the framework does not apply generic JSON conversion to `unknown`.
-The application's format identifier and codec own business-format evolution. An incompatible
-`dataFormat` or file version fails before calling the decoder. Codec exceptions preserve their identity.
+The application's format identifier and codec own business-format evolution, and optional `options.migrations`
+upcast older envelope versions in strictly ascending order up to `version: 2` (or stop at `version: 1` when no `migrations[1]` handler is registered). An incompatible
+`dataFormat` or unmigrated file version fails before calling the decoder. Codec exceptions preserve their identity.
 
 ## Atomic restore and fresh History
 
@@ -70,12 +73,14 @@ missing selected IDs and retains IDs that still exist.
 
 ## Failures and verification
 
-The file layer validates the envelope, fields and data types, then uses an independent Kernel's public
-Transaction to validate the complete graph, including duplicate IDs, geometry, Endpoint/parent references
-and parent cycles. These failures occur before changing the active Canvas.
-`CanvasDocumentError` represents file or codec-contract errors; JSON syntax errors, Kernel errors and
-application codec exceptions retain their original types. There is no silent repair, unknown-version
-fallback or cross-version migration.
+The file layer validates migration options and JSON syntax first (wrapping malformed JSON as
+`CanvasDocumentError('INVALID_DOCUMENT', ...)` with the original `SyntaxError` as `cause`), runs optional
+ascending version migrations, then validates the supported envelope, fields, data types and `dataFormat`, and delegates
+complete-graph invariants to an independent Kernel's public Transaction, including duplicate IDs, geometry,
+Endpoint/parent references and parent cycles. These failures occur before changing the active Canvas.
+`CanvasDocumentError` represents file, migration (`INVALID_MIGRATION`, preserving failure `cause`), and
+codec-contract errors; Kernel errors and application codec exceptions retain their original types. There is no
+silent repair or unknown-version fallback.
 
 Package tests and artifact checks cover pure functions and package-name imports; public History
 composition tests cover atomic Transactions and the new recording baseline.

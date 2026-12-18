@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { formatViewportCssTransform } from '@nodebraid/adapter-react';
 import { acceptCanvasFragment, captureCanvasFragment, materializeCanvasFragment } from '@nodebraid/canvas-fragment';
-import { serializeCanvasDocument } from '@nodebraid/document';
+import { deserializeCanvasDocument, serializeCanvasDocument } from '@nodebraid/document';
 import {
   distanceToEdgeRoute,
   formatEdgeRouteArrowSvgPath,
@@ -9,7 +9,24 @@ import {
   routeEdge,
 } from '@nodebraid/edge-routing';
 import { createWorldRect } from '@nodebraid/interaction-api';
-import { canvasEdgesEqual, canvasNodesEqual, createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
+import {
+  canvasEdgesEqual,
+  canvasNodesEqual,
+  createCanvasKernel,
+  edgeId,
+  findDirectedCycles,
+  getConnectedComponents,
+  getEdgesBetween,
+  getEdgesByPort,
+  getNodeAncestors,
+  getNodeDescendants,
+  getNodeParent,
+  getPredecessors,
+  getRootNodes,
+  getSuccessors,
+  nodeId,
+  topologicalSort,
+} from '@nodebraid/kernel';
 import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@nodebraid/layout-api';
 import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
@@ -406,8 +423,64 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
     (t) =>
       serializeCanvasDocument(
         view().snapshot,
-        t({ format: 'scan/v1', encode: (value: unknown) => JSON.stringify(value), decode: JSON.parse }, 'codec'),
+        t(
+          {
+            format: 'scan/v1',
+            encode: (value: unknown) => JSON.stringify(value),
+            decode: (text: string) => JSON.parse(text),
+          },
+          'codec',
+        ),
       ),
+  ],
+  [
+    'deserializeCanvasDocument options and migrations',
+    (t) => {
+      const legacy = JSON.stringify({
+        type: 'nodebraid/document',
+        version: 0,
+        dataFormat: 'scan/v1',
+        nodes: [{ id: 'a', type: 'task', position: { x: 10, y: 20 }, data: 'null' }],
+        edges: [],
+      });
+      return deserializeCanvasDocument(
+        legacy,
+        t(
+          {
+            format: 'scan/v1',
+            encode: (value: unknown) => JSON.stringify(value),
+            decode: (text: string) => JSON.parse(text),
+          },
+          'codec',
+        ),
+        t(
+          {
+            migrations: {
+              0: (envelope: Readonly<Record<string, unknown>>) => t({ ...envelope, version: 1 }, 'migrated'),
+            },
+          },
+          'options',
+        ),
+      );
+    },
+  ],
+  [
+    'kernel topology helpers',
+    (t) => {
+      const current = view();
+      const tracked = () => t({ snapshot: current.snapshot, query: current.query }, 'view');
+      getNodeParent(tracked(), a);
+      getNodeAncestors(tracked(), a);
+      getNodeDescendants(tracked(), a);
+      getRootNodes(tracked());
+      getPredecessors(tracked(), b);
+      getSuccessors(tracked(), a);
+      getEdgesByPort(tracked(), a, 'out');
+      getEdgesBetween(tracked(), a, b);
+      topologicalSort(tracked());
+      findDirectedCycles(tracked());
+      getConnectedComponents(tracked());
+    },
   ],
   [
     'defineInteractionShortcut',
