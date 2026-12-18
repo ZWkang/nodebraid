@@ -84,7 +84,7 @@ $ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts
 $ bun run ./artifacts/check-declarations.ts
 [build] @nodebraid/examples
 $ vite build
-vite v8.2.2 building client environment for production...
+[36mvite v8.2.2 [32mbuilding client environment for production...[36m[39m
 transforming...
 ✓ 2260 modules transformed.
 rendering chunks...
@@ -102,9 +102,9 @@ dist/assets/preload-helper-z_TiTAoB.js                      35.02 kB │ gzip:  
 dist/assets/index-DflpQNuZ.js                              348.57 kB │ gzip: 113.60 kB
 dist/assets/basic-svg-Chq3x-1-.js                          511.89 kB │ gzip: 149.77 kB
 
-✓ built in 591ms
-[plugin builtin:vite-reporter] 
+[32m✓ built in 1.32s[39m
+[33m[plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
-- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
