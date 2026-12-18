@@ -32,6 +32,7 @@ import {
   executeDeleteSelection,
   executeMoveNodes,
   executeReconnectEdge,
+  executeSelectAll,
   invalidSelfLoop,
   isEdgeEndpointHit,
   reconnectionEndpoints,
@@ -520,8 +521,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         placementRequest &&
         placementRequest.phase !== 'committing'
       ) {
-        return { defaultAction: 'prevent' };
+        return preventDefaultDisposition;
       }
+      if (isSelectAllKey(input)) return preventDefaultDisposition;
       return undefined;
     },
     handleInput(input: RendererInput): void | InputDisposition {
@@ -534,6 +536,22 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         }
         const shortcutDisposition = handleShortcutInput(input);
         if (shortcutDisposition) return shortcutDisposition;
+        if (isSelectAllKey(input)) {
+          if (input.repeat || activeGesture) {
+            diagnostics.emit({
+              name: interactionDiagnosticEvents.inputRejected,
+              level: 'info',
+              attributes: {
+                inputType: input.type,
+                ...(activeGesture ? { gestureType: activeGesture.type } : {}),
+                reason: input.repeat ? 'repeat' : 'active-gesture',
+              },
+            });
+            return preventDefaultDisposition;
+          }
+          executeSelectAll(commands, diagnostics, isClosing);
+          return preventDefaultDisposition;
+        }
         if (input.type === 'key.down' && (input.key === 'Delete' || input.code === 'Delete')) {
           if (activeGesture) {
             diagnostics.emit({
@@ -1092,6 +1110,14 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       }
     },
   };
+}
+
+const preventDefaultDisposition: InputDisposition = Object.freeze({ defaultAction: 'prevent' });
+
+function isSelectAllKey(input: RendererInput): boolean {
+  if (input.type !== 'key.down' || input.code !== 'KeyA') return false;
+  const { alt, control, meta, shift } = input.modifiers;
+  return !alt && !shift && control !== meta;
 }
 
 function hasPreview(gesture: ActiveGesture): boolean {

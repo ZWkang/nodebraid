@@ -26,13 +26,28 @@ export class DiagnosticValueError extends TypeError {
 export function normalizeDiagnosticAttributes<Attributes extends DiagnosticAttributes>(
   attributes: Attributes,
 ): Attributes {
-  return copyAndFreezeDiagnosticValue(attributes, 'attributes', new Map()) as Attributes;
+  return normalizeDiagnosticRecord(attributes, 'attributes') as Attributes;
 }
 
 export function copyAndFreezeDiagnosticDetails<Attributes extends DiagnosticAttributes>(
   attributes: Attributes,
 ): Attributes {
-  return copyAndFreezeDiagnosticValue(attributes, 'details', new Map()) as Attributes;
+  return normalizeDiagnosticRecord(attributes, 'details') as Attributes;
+}
+
+function normalizeDiagnosticRecord(value: unknown, path: 'attributes' | 'details'): DiagnosticAttributes {
+  const isArray = Array.isArray(value);
+  if (typeof value !== 'object' || value === null || isArray) {
+    const received = isArray ? 'Array' : value === null ? 'null' : typeof value;
+    const details: DiagnosticAttributes = isArray
+      ? { path, issue: 'NON_PLAIN_OBJECT', receivedClass: 'Array' }
+      : { path, issue: 'NON_PLAIN_OBJECT', receivedType: received };
+    throw new DiagnosticValueError(
+      `Diagnostic value at ${path} must be a plain record; received ${received}.`,
+      details,
+    );
+  }
+  return copyAndFreezeDiagnosticValue(value, path, new Map()) as DiagnosticAttributes;
 }
 
 function copyAndFreezeDiagnosticValue(value: unknown, path: string, ancestors: Map<object, string>): DiagnosticValue {
@@ -55,14 +70,13 @@ function copyAndFreezeDiagnosticValue(value: unknown, path: string, ancestors: M
         );
       }
       if (Array.isArray(value)) {
-        const copy = new Array<DiagnosticValue>(value.length);
-        for (let index = 0; index < value.length; index += 1) {
-          let descriptor: PropertyDescriptor | undefined;
-          for (let owner: object | null = value; owner !== null; owner = Object.getPrototypeOf(owner)) {
-            descriptor = Object.getOwnPropertyDescriptor(owner, index);
-            if (descriptor) break;
+        const copy = Array.from<DiagnosticValue>({ length: value.length });
+        for (let index = 0; index < copy.length; index += 1) {
+          const descriptor = getPropertyDescriptor(value, index);
+          if (!descriptor) {
+            delete copy[index];
+            continue;
           }
-          if (!descriptor) continue;
           const propertyPath = `${path}[${index}]`;
           if (!('value' in descriptor)) {
             throw new DiagnosticValueError(
@@ -76,7 +90,7 @@ function copyAndFreezeDiagnosticValue(value: unknown, path: string, ancestors: M
       }
       const prototype = Object.getPrototypeOf(value);
       if (prototype !== Object.prototype && prototype !== null) {
-        const constructorName = prototype?.constructor?.name || 'object';
+        const constructorName = describeNonPlainPrototype(prototype);
         throw new DiagnosticValueError(
           `Diagnostic value at ${path} must be a plain record; received ${constructorName}.`,
           { path, issue: 'NON_PLAIN_OBJECT', receivedClass: constructorName },
@@ -119,4 +133,39 @@ function copyAndFreezeDiagnosticValue(value: unknown, path: string, ancestors: M
     issue: 'UNSAFE_TYPE',
     receivedType: typeof value,
   });
+}
+
+function isObjectLike(value: unknown): value is object {
+  return (typeof value === 'object' || typeof value === 'function') && value !== null;
+}
+
+function getPropertyDescriptor(target: object, key: PropertyKey): PropertyDescriptor | undefined {
+  const ownDescriptor = Object.getOwnPropertyDescriptor(target, key);
+  if (ownDescriptor) return ownDescriptor;
+  const seen = new Set<object>([target]);
+  for (
+    let owner: object | null = Object.getPrototypeOf(target);
+    owner !== null && !seen.has(owner);
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    seen.add(owner);
+    const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+    if (descriptor) return descriptor;
+  }
+  return undefined;
+}
+
+function describeNonPlainPrototype(prototype: unknown): string {
+  if (!isObjectLike(prototype)) return 'object';
+  const constructorDescriptor = getPropertyDescriptor(prototype, 'constructor');
+  if (!constructorDescriptor || !('value' in constructorDescriptor)) return 'object';
+  const constructorValue: unknown = constructorDescriptor.value;
+  if (!isObjectLike(constructorValue)) return 'object';
+  const nameDescriptor = getPropertyDescriptor(constructorValue, 'name');
+  return nameDescriptor &&
+    'value' in nameDescriptor &&
+    typeof nameDescriptor.value === 'string' &&
+    nameDescriptor.value.length > 0
+    ? nameDescriptor.value
+    : 'object';
 }

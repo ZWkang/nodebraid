@@ -104,6 +104,11 @@ test('clipboard and preview maintenance select their real scenes, with uncovered
   expect(selectPreviewScenes(['packages/plugin-clipboard/src/index.ts']).map((scene) => scene.id)).toEqual([
     'clipboard',
   ]);
+  expect(selectPreviewScenes(['packages/canvas-fragment/src/index.ts']).map((scene) => scene.id)).toEqual([
+    'selection-history',
+    'clipboard',
+    'document-files',
+  ]);
   expect(selectPreviewScenes(['scripts/collect-preview.ts']).map((scene) => scene.id)).toEqual([
     'viewport',
     'selection-history',

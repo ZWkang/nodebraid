@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import type {
   DisposableRuntime,
@@ -8,6 +8,7 @@ import type {
   RuntimeMountFailureReporter,
   RuntimeMountSnapshot,
 } from './contracts';
+import { useIsomorphicLayoutEffect } from './isomorphic-layout-effect';
 
 const pendingSnapshot = Object.freeze({ status: 'pending' } as const);
 
@@ -127,7 +128,7 @@ export function useRuntimeMount<Target, Runtime extends DisposableRuntime>(
   reportFailure: RuntimeMountFailureReporter,
 ): RuntimeMount<Target, Runtime> {
   const reportFailureRef = useRef(reportFailure);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     reportFailureRef.current = reportFailure;
   }, [reportFailure]);
   const [target, setTarget] = useState<Target | null>(null);
@@ -149,7 +150,7 @@ export function useRuntimeMount<Target, Runtime extends DisposableRuntime>(
     setTarget(nextTarget);
   }, []);
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (target === null) {
       setPublication(Object.freeze({ identity: undefined, snapshot: pendingSnapshot }));
       return;

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { describeError } from '../src';
+import { describeError, NodeBraidError } from '../src';
 
 test('AggregateError member map cannot replace descriptions with raw Errors', () => {
   const original = new Error('actual cleanup failure');
@@ -126,5 +126,51 @@ test('malformed AggregateError collections fail instead of becoming an empty des
     const aggregate = new AggregateError([], 'cleanup failed');
     aggregate.errors = errors as never;
     expect(() => describeError(aggregate)).toThrow(TypeError);
+  }
+});
+
+test('describeError reads stack and cause once across Error, NodeBraidError, and AggregateError', () => {
+  class SampleError extends NodeBraidError<'sample', 'FAIL'> {
+    constructor() {
+      super('sample', 'FAIL', 'sample failed', { details: { step: 1 } });
+    }
+  }
+
+  const cases: readonly { create: () => Error; expectedKind: 'error' | 'nodebraid' | 'aggregate' }[] = [
+    { create: () => new Error('plain'), expectedKind: 'error' },
+    { create: () => new SampleError(), expectedKind: 'nodebraid' },
+    {
+      create: () => new AggregateError([new Error('child')], 'aggregate'),
+      expectedKind: 'aggregate',
+    },
+  ];
+
+  for (const { create, expectedKind } of cases) {
+    const error = create();
+    let stackReads = 0;
+    let causeReads = 0;
+    Object.defineProperty(error, 'stack', {
+      configurable: true,
+      get() {
+        stackReads += 1;
+        return stackReads === 1 ? 'first-stack' : (12345 as never);
+      },
+    });
+    Object.defineProperty(error, 'cause', {
+      configurable: true,
+      get() {
+        causeReads += 1;
+        return causeReads === 1 ? new Error('first-cause') : undefined;
+      },
+    });
+
+    const description = describeError(error);
+    expect(stackReads).toBe(1);
+    expect(causeReads).toBe(1);
+    expect(description).toMatchObject({
+      kind: expectedKind,
+      stack: 'first-stack',
+      cause: { kind: 'error', name: 'Error', message: 'first-cause' },
+    });
   }
 });
