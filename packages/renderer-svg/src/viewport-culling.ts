@@ -9,7 +9,7 @@ import {
   type EdgeGeometry,
   type EdgeGeometryErrorCode,
 } from './edge-geometry';
-import { createRoutedEdgeElement } from './edge-projection';
+import { createRoutedEdgeElement, updateRoutedEdgeElement } from './edge-projection';
 import type { NodeContentBuilder } from './node-content';
 import {
   getNodeDepth,
@@ -29,15 +29,16 @@ import {
   type CommitDomDelta,
   type SvgProjectionIndex,
 } from './projection-index';
-import type { CapturedCanvasCommit } from './renderer-state';
+import type { CapturedCanvasCommit, ReadonlyEntityLookup } from './renderer-state';
 import {
+  applyPreparedStraightEdge,
   assertMountedNodesInExpectedLayers,
-  copyEdgeProjection,
   createConnectionTargetElements,
   createEdgeElement,
   createNodeElement,
   DomMutationJournal,
   lookupLiveEntityElement,
+  prepareStraightEdge,
   ProjectionRollbackError,
   reconcileMountedNodeLayers,
   reconcileNodeConnectionTargets,
@@ -46,6 +47,7 @@ import {
   updateNodeElement,
   updateNodePosition,
   validateNodeGeometry,
+  type PreparedStraightEdge,
   type ResetDomResult,
   type VisibleEdgeIdLookup,
 } from './svg-projection';
@@ -357,8 +359,8 @@ export function syncViewportCulling(input: ViewportCullingSyncInput): {
 /** @internal */
 export interface CulledCommitProjectionInput {
   readonly commit: CapturedCanvasCommit;
-  readonly afterNodesById: ReadonlyMap<NodeId, CanvasNode>;
-  readonly afterEdgesById: ReadonlyMap<EdgeId, CanvasEdge>;
+  readonly afterNodesById: ReadonlyEntityLookup<NodeId, CanvasNode>;
+  readonly afterEdgesById: ReadonlyEntityLookup<EdgeId, CanvasEdge>;
   readonly cullingBounds: WorldBounds | undefined;
   readonly document: Document;
   readonly projection: SVGGElement;
@@ -557,11 +559,10 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     nextReconnectingEdgeId,
     'INVALID_DOCUMENT_UPDATE',
   );
-  const validatedDirtyEdges = prepareSurvivingDirtyEdges(
+  const preparedDirtyEdges = prepareSurvivingDirtyEdges(
     edgePartition.survivingDirtyIds,
     effectiveAfterEdge,
     effectiveAfterNode,
-    document,
     ports,
     portsByNode,
     geometriesOverlay,
@@ -609,10 +610,13 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
 
     if (addedEdges.size > 0 || edgePartition.removedIds.size > 0) journal.captureLayer(edgesLayer);
     for (const id of edgePartition.removedIds) projectionIndex.edgeElements.get(id)!.remove();
-    for (const [edgeId, validated] of validatedDirtyEdges) {
-      const existing = projectionIndex.edgeElements.get(edgeId)!;
-      const nextElement = copyEdgeProjection(validated, existing, edgesLayer, journal);
-      if (nextElement !== existing) replacedEdges.set(edgeId, nextElement);
+    for (const entry of preparedDirtyEdges.routed) {
+      updateRoutedEdgeElement(projectionIndex.edgeElements.get(entry.edgeId)!, entry.geometry, document, journal);
+    }
+    for (const entry of preparedDirtyEdges.straight) {
+      const existing = projectionIndex.edgeElements.get(entry.edgeId)!;
+      const nextElement = applyPreparedStraightEdge(entry.prepared, existing, edgesLayer, document, journal);
+      if (nextElement !== existing) replacedEdges.set(entry.edgeId, nextElement);
     }
     insertElementsInCanonicalOrder(edgesLayer, 'data-nodebraid-edge-id', addedEdges);
 
@@ -791,11 +795,10 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     nextReconnectingEdgeId,
     errorCode,
   );
-  const validatedDirtyEdges = prepareSurvivingDirtyEdges(
+  const preparedDirtyEdges = prepareSurvivingDirtyEdges(
     edgePartition.survivingDirtyIds,
     nextEffectiveEdge,
     nextEffectiveNode,
-    document,
     ports,
     portsByNode,
     geometriesOverlay,
@@ -823,10 +826,13 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
   const replacedEdges = new Map<EdgeId, SVGElement>();
   if (edgePartition.removedIds.size > 0 || addedEdges.size > 0) journal.captureLayer(edgesLayer);
   for (const id of edgePartition.removedIds) projectionIndex.edgeElements.get(id)!.remove();
-  for (const [edgeId, validated] of validatedDirtyEdges) {
-    const existing = projectionIndex.edgeElements.get(edgeId)!;
-    const nextElement = copyEdgeProjection(validated, existing, edgesLayer, journal);
-    if (nextElement !== existing) replacedEdges.set(edgeId, nextElement);
+  for (const entry of preparedDirtyEdges.routed) {
+    updateRoutedEdgeElement(projectionIndex.edgeElements.get(entry.edgeId)!, entry.geometry, document, journal);
+  }
+  for (const entry of preparedDirtyEdges.straight) {
+    const existing = projectionIndex.edgeElements.get(entry.edgeId)!;
+    const nextElement = applyPreparedStraightEdge(entry.prepared, existing, edgesLayer, document, journal);
+    if (nextElement !== existing) replacedEdges.set(entry.edgeId, nextElement);
   }
   insertElementsInCanonicalOrder(edgesLayer, 'data-nodebraid-edge-id', addedEdges);
 
@@ -842,7 +848,6 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     updateDirtyDragConnectionTargets(
       new Set<NodeId>(nodePartition.survivingDirtyIds),
       nextEffectiveNode,
-      document,
       ports,
       portsByNode,
       projectionIndex.connectionTargetElements,
@@ -1086,24 +1091,31 @@ function prepareSurvivingDirtyEdges(
   survivingDirtyEdgeIds: readonly EdgeId[],
   getEdge: (id: EdgeId) => CanvasEdge | undefined,
   getNode: (id: NodeId) => CanvasNode | undefined,
-  document: Document,
   ports: PortSnapshot,
   portsByNode: PortsByNode,
   geometries: EdgeGeometries | undefined,
   errorCode: EdgeGeometryErrorCode,
-): Map<EdgeId, SVGElement> {
-  const validated = new Map<EdgeId, SVGElement>();
+): {
+  readonly routed: Array<{ readonly edgeId: EdgeId; readonly geometry: EdgeGeometry }>;
+  readonly straight: Array<{ readonly edgeId: EdgeId; readonly prepared: PreparedStraightEdge }>;
+} {
+  const routed: Array<{ readonly edgeId: EdgeId; readonly geometry: EdgeGeometry }> = [];
+  const straight: Array<{ readonly edgeId: EdgeId; readonly prepared: PreparedStraightEdge }> = [];
   for (const id of survivingDirtyEdgeIds) {
     const edge = getEdge(id);
     if (!edge) continue;
-    validated.set(id, buildEdgeElement(edge, getNode, document, ports, portsByNode, geometries, errorCode));
+    if (geometries) {
+      routed.push({ edgeId: id, geometry: requireEdgeGeometry(geometries, id) });
+    } else {
+      straight.push({ edgeId: id, prepared: prepareStraightEdge(edge, getNode, ports, portsByNode, errorCode) });
+    }
   }
-  return validated;
+  return { routed, straight };
 }
 
 function buildEdgeElement(
   edge: CanvasEdge,
-  nodesLookup: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  nodesLookup: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   document: Document,
   ports: PortSnapshot,
   portsByNode: PortsByNode,

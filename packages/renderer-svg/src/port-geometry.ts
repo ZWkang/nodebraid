@@ -9,6 +9,7 @@ import {
   type PortSnapshot,
 } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
+import type { ReadonlyEntityLookup } from './renderer-state';
 
 export interface SvgPortGeometry {
   readonly nodeId: NodeId;
@@ -24,10 +25,12 @@ export interface ResolvedEndpointGeometry {
   readonly side: PortSide;
 }
 
-export type PortsByNode = ReadonlyMap<NodeId, NodePortSnapshot>;
+export type PortsByNode = Readonly<{ get(id: NodeId): NodePortSnapshot | undefined }>;
 
 export function buildPortsByNode(ports: PortSnapshot): Map<NodeId, NodePortSnapshot> {
-  return new Map(ports.nodes.map((entry) => [entry.nodeId, entry]));
+  const map = new Map<NodeId, NodePortSnapshot>();
+  for (const entry of ports.nodes) map.set(entry.nodeId, entry);
+  return map;
 }
 
 export function lookupNodePortSnapshot(
@@ -115,7 +118,7 @@ export function resolveConnectionAnchorGeometry(
   document: CanvasSnapshot,
   ports: PortSnapshot,
   anchor: ConnectionAnchorIdentity,
-  nodesById?: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById?: ReadonlyEntityLookup<NodeId, CanvasNode>,
   portsByNode?: PortsByNode,
 ): ResolvedEndpointGeometry {
   const node = nodesById
@@ -159,14 +162,14 @@ export function resolveConnectionAnchorPoint(
   document: CanvasSnapshot,
   ports: PortSnapshot,
   anchor: ConnectionAnchorIdentity,
-  nodesById?: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById?: ReadonlyEntityLookup<NodeId, CanvasNode>,
   portsByNode?: PortsByNode,
 ): Point {
   return resolveConnectionAnchorGeometry(document, ports, anchor, nodesById, portsByNode).point;
 }
 
 export function resolveEdgeEndpointGeometry(
-  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
   endpoint: EdgeEndpoint,
   role: PortRole,
@@ -208,7 +211,7 @@ export function resolveEdgeEndpointGeometry(
 }
 
 export function resolveEdgeEndpointPoint(
-  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
   endpoint: EdgeEndpoint,
   role: PortRole,

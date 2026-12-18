@@ -135,6 +135,7 @@ try {
     'straight-large-graph-drag-hit-test',
     'routed-out-of-sync-commit-validation',
     'extreme-finite-coordinates-and-viewport-hit-test',
+    'in-place-dom-and-immutable-baseline-guards',
   ]);
   console.info('SVG large graph indexing: 2,000-node / 4,000-edge commit, drag and Hit Test passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgViewportCullingCases()', [

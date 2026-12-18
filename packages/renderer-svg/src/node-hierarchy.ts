@@ -1,6 +1,7 @@
 import type { CanvasNode, GraphChange, NodeId } from '@nodebraid/kernel';
 
 import { compareIds } from './projection-index';
+import type { ReadonlyEntityLookup } from './renderer-state';
 import type { DomMutationJournal } from './svg-projection';
 
 /** @internal Derived parent-child depth and container topology for one accepted Document snapshot. */
@@ -20,7 +21,7 @@ export const FLAT_NODE_HIERARCHY: NodeHierarchy = Object.freeze({
 /** @internal Computes sparse ancestry depths (depth > 0) and container node IDs in O(V) time. */
 export function computeNodeHierarchy(
   nodes: readonly CanvasNode[],
-  nodesById: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode>,
 ): NodeHierarchy {
   let hasParent = false;
   for (const node of nodes) {

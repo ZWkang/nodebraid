@@ -36,6 +36,12 @@ export interface CommitLanePlan {
   readonly affectedEdgeIds: ReadonlySet<EdgeId>;
 }
 
+export interface PortSnapshotDelta {
+  readonly updated: ReadonlyMap<NodeId, NodePortSnapshot>;
+  readonly removed: ReadonlySet<NodeId>;
+  readonly changedNodeIds: ReadonlySet<NodeId>;
+}
+
 /** Authoritative DOM element maps, graph adjacency, routing lanes, and AABB spatial indexes for one SVG Renderer. */
 export class SvgProjectionIndex {
   nodeElements = new Map<NodeId, SVGElement>();
@@ -208,7 +214,7 @@ export class SvgProjectionIndex {
     domDelta: CommitDomDelta,
     lanePlan: CommitLanePlan,
     nextPorts: PortSnapshot,
-    nextPortsByNode: Map<NodeId, NodePortSnapshot>,
+    portDelta: PortSnapshotDelta,
     nextDrag: NodeDragInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
@@ -257,7 +263,8 @@ export class SvgProjectionIndex {
     }
     for (const [id, info] of lanePlan.updatedLanes) this.laneInfo.set(id, info);
 
-    this.portsByNode = nextPortsByNode;
+    for (const id of portDelta.removed) this.portsByNode.delete(id);
+    for (const [id, entry] of portDelta.updated) this.portsByNode.set(id, entry);
     this.syncDragOverlay(nextDrag);
 
     for (const nodeId of dirtyNodeIds) {
@@ -284,7 +291,7 @@ export class SvgProjectionIndex {
       const geometry = edgeGeometries?.get(edgeId);
       const bounds = geometry
         ? computeRoutedEdgeBounds(geometry)
-        : computeStraightEdgeBounds(edge, this.getEffectiveNode, nextPorts, nextPortsByNode);
+        : computeStraightEdgeBounds(edge, this.getEffectiveNode, nextPorts, this.portsByNode);
       this.edgeSpatial.update({ id: edgeId, bounds });
     }
   }
@@ -392,19 +399,49 @@ export function collectIncidentEdgeIds(
   return result;
 }
 
-export function collectPortChangedNodeIds(
-  previous: ReadonlyMap<NodeId, NodePortSnapshot>,
-  next: ReadonlyMap<NodeId, NodePortSnapshot>,
-): Set<NodeId> {
-  const changed = new Set<NodeId>();
-  for (const [nodeId, prevSnapshot] of previous) {
-    const nextSnapshot = next.get(nodeId);
-    if (!nodePortSnapshotsEqual(prevSnapshot, nextSnapshot)) changed.add(nodeId);
+export function diffPortSnapshots(previous: PortSnapshot | undefined, next: PortSnapshot): PortSnapshotDelta {
+  const updated = new Map<NodeId, NodePortSnapshot>();
+  const removed = new Set<NodeId>();
+  const changedNodeIds = new Set<NodeId>();
+  const prevNodes = previous?.nodes ?? [];
+  const nextNodes = next.nodes;
+  let pi = 0;
+  let ni = 0;
+  while (pi < prevNodes.length && ni < nextNodes.length) {
+    const prevEntry = prevNodes[pi]!;
+    const nextEntry = nextNodes[ni]!;
+    if (prevEntry.nodeId === nextEntry.nodeId) {
+      if (prevEntry !== nextEntry) {
+        updated.set(nextEntry.nodeId, nextEntry);
+        if (!nodePortSnapshotsEqual(prevEntry, nextEntry)) {
+          changedNodeIds.add(nextEntry.nodeId);
+        }
+      }
+      pi += 1;
+      ni += 1;
+    } else if (prevEntry.nodeId < nextEntry.nodeId) {
+      removed.add(prevEntry.nodeId);
+      changedNodeIds.add(prevEntry.nodeId);
+      pi += 1;
+    } else {
+      updated.set(nextEntry.nodeId, nextEntry);
+      changedNodeIds.add(nextEntry.nodeId);
+      ni += 1;
+    }
   }
-  for (const nodeId of next.keys()) {
-    if (!previous.has(nodeId)) changed.add(nodeId);
+  while (pi < prevNodes.length) {
+    const prevEntry = prevNodes[pi]!;
+    removed.add(prevEntry.nodeId);
+    changedNodeIds.add(prevEntry.nodeId);
+    pi += 1;
   }
-  return changed;
+  while (ni < nextNodes.length) {
+    const nextEntry = nextNodes[ni]!;
+    updated.set(nextEntry.nodeId, nextEntry);
+    changedNodeIds.add(nextEntry.nodeId);
+    ni += 1;
+  }
+  return { updated, removed, changedNodeIds };
 }
 
 export function computeNodeBounds(node: CanvasNode): WorldBounds {

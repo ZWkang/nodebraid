@@ -99,16 +99,19 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         currentSession: SessionSnapshot,
         targetView: CanvasView,
       ): boolean =>
-        pendingUpdates.some(
-          (update) =>
-            update.type === 'session' &&
+        pendingUpdates.some((update) => {
+          if (update.type !== 'session') return false;
+          const nextNodeIds = new Set(update.snapshot.selection.nodeIds);
+          const nextEdgeIds = new Set(update.snapshot.selection.edgeIds);
+          return (
             currentSession.selection.nodeIds.every(
-              (id) => targetView.query.getNode(id) !== undefined || !update.snapshot.selection.nodeIds.includes(id),
+              (id) => targetView.query.getNode(id) !== undefined || !nextNodeIds.has(id),
             ) &&
             currentSession.selection.edgeIds.every(
-              (id) => targetView.query.getEdge(id) !== undefined || !update.snapshot.selection.edgeIds.includes(id),
-            ),
-        );
+              (id) => targetView.query.getEdge(id) !== undefined || !nextEdgeIds.has(id),
+            )
+          );
+        });
 
       const resetToCurrentState = (subsumesQueuedCommits = false): void => {
         const view = kernel.read();
