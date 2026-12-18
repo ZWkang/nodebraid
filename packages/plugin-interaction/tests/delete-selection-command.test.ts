@@ -363,7 +363,7 @@ test('Delete Selection rejects same-value ABA replacement of selected Nodes and 
   }
 });
 
-test('Delete Selection keeps Selection and History unchanged when the Kernel rejects the Transaction', async () => {
+test('Delete Selection atomically cascade-deletes a selected parent Node and its child as one undoable Commit', async () => {
   const runtime = await activateDeleteCommandRuntime();
   const parentId = nodeId('parent');
   const childId = nodeId('child');
@@ -381,15 +381,48 @@ test('Delete Selection keeps Selection and History unchanged when the Kernel rej
   const before = runtime.kernel.read();
   const historyBefore = runtime.history.getSnapshot();
 
-  await expect(
-    runtime.commands.execute(deleteSelectionCommand, {
+  const commit = await runtime.commands.execute(deleteSelectionCommand, {
+    selection: runtime.session.getSnapshot().selection,
+    evidence: before.snapshot,
+  });
+
+  expect(commit?.changeSet).toMatchObject({
+    origin: 'interaction',
+    commandId: deleteSelectionCommand.id,
+  });
+  expect(runtime.kernel.read().snapshot.nodes).toEqual([]);
+  expect(runtime.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+  expect(runtime.history.getSnapshot().undoCount).toBe(historyBefore.undoCount + 1);
+
+  await runtime.commands.execute(undoCommand, undefined);
+  expect(runtime.kernel.read().snapshot.nodes).toEqual(before.snapshot.nodes);
+  await runtime.commands.execute(redoCommand, undefined);
+  expect(runtime.kernel.read().snapshot.nodes).toEqual([]);
+  await runtime.host.dispose();
+});
+
+test('Delete Selection keeps Selection and History unchanged when the Kernel rejects the Transaction', async () => {
+  const runtime = await activateDeleteCommandRuntime();
+  const targetId = nodeId('reentrant-target');
+  runtime.kernel.transact((transaction) => {
+    transaction.nodes.add({ id: targetId, type: 'task', position: { x: 0, y: 0 }, data: null });
+  });
+  runtime.session.setSelection({ nodeIds: [targetId], edgeIds: [] });
+  const before = runtime.kernel.read();
+  const historyBefore = runtime.history.getSnapshot();
+
+  let pendingDelete: Promise<unknown> | undefined;
+  runtime.kernel.transact(() => {
+    pendingDelete = runtime.commands.execute(deleteSelectionCommand, {
       selection: runtime.session.getSnapshot().selection,
       evidence: before.snapshot,
-    }),
-  ).rejects.toMatchObject({ domain: 'kernel', code: 'INVALID_GRAPH' });
+    });
+  });
+  if (!pendingDelete) throw new Error('Expected Delete Selection execution inside active Kernel Transaction.');
 
+  await expect(pendingDelete).rejects.toMatchObject({ domain: 'kernel', code: 'TRANSACTION_REENTRANT' });
   expect(runtime.kernel.read()).toBe(before);
-  expect(runtime.session.getSnapshot().selection).toEqual({ nodeIds: [parentId], edgeIds: [] });
+  expect(runtime.session.getSnapshot().selection).toEqual({ nodeIds: [targetId], edgeIds: [] });
   expect(runtime.history.getSnapshot()).toBe(historyBefore);
   await runtime.host.dispose();
 });

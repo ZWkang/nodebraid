@@ -12,6 +12,7 @@ import {
   resolveEdgeEndpointHandles,
   type EdgeGeometries,
 } from './edge-geometry';
+import { compareNodePaintOrder, getNodeDepth, isContainerNode, type NodeHierarchy } from './node-hierarchy';
 import { getNodePortGeometries, resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
 import { readTargetMatrix } from './target-mapping';
 
@@ -34,6 +35,7 @@ export interface HitTestScene {
   readonly connectionAnchorHitTolerance: number;
   readonly edgeGeometries?: EdgeGeometries;
   readonly includeEdgeEndpoints: boolean;
+  readonly hierarchy: NodeHierarchy;
 }
 
 /** @internal */
@@ -55,6 +57,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
     connectionAnchorHitTolerance,
     edgeGeometries,
     includeEdgeEndpoints,
+    hierarchy,
   } = scene;
   const viewport = sessionSnapshot.viewport;
   const worldPoint = {
@@ -65,7 +68,11 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
   let bestHandleHit: HitResult | undefined;
   let bestHandleDistance = Number.POSITIVE_INFINITY;
   const handleWorldTolerance = broadPhaseWorldTolerance(connectionAnchorHitTolerance, viewport.zoom, worldPoint);
-  const handleNodeCandidates = queryPointCandidates(nodeSpatial, worldPoint, handleWorldTolerance);
+  const rawHandleNodeCandidates = queryPointCandidates(nodeSpatial, worldPoint, handleWorldTolerance);
+  const handleNodeCandidates =
+    hierarchy.hasNesting && rawHandleNodeCandidates.length > 1
+      ? [...rawHandleNodeCandidates].sort((left, right) => compareNodePaintOrder(left, right, hierarchy))
+      : rawHandleNodeCandidates;
   for (let index = handleNodeCandidates.length - 1; index >= 0; index -= 1) {
     const node = getNode(handleNodeCandidates[index]!);
     if (!node?.size || node.size.width <= 0 || node.size.height <= 0) continue;
@@ -139,6 +146,10 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
   if (bestHandleHit) return bestHandleHit;
 
   const nodeCandidates = queryPointCandidates(nodeSpatial, worldPoint, 0);
+  let bestLeafId: NodeId | undefined;
+  let bestLeafDepth = -1;
+  let bestContainerId: NodeId | undefined;
+  let bestContainerDepth = -1;
   for (let index = nodeCandidates.length - 1; index >= 0; index -= 1) {
     const node = getNode(nodeCandidates[index]!);
     if (!node?.size) continue;
@@ -148,8 +159,23 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
       worldPoint.y >= node.position.y &&
       worldPoint.y <= node.position.y + node.size.height
     ) {
-      return { type: 'node', nodeId: node.id, worldPoint };
+      if (!hierarchy.hasNesting) {
+        return { type: 'node', nodeId: node.id, worldPoint };
+      }
+      const depth = getNodeDepth(hierarchy, node.id);
+      if (isContainerNode(hierarchy, node.id)) {
+        if (bestContainerId === undefined || depth > bestContainerDepth) {
+          bestContainerId = node.id;
+          bestContainerDepth = depth;
+        }
+      } else if (bestLeafId === undefined || depth > bestLeafDepth) {
+        bestLeafId = node.id;
+        bestLeafDepth = depth;
+      }
     }
+  }
+  if (bestLeafId !== undefined) {
+    return { type: 'node', nodeId: bestLeafId, worldPoint };
   }
 
   const edgeWorldTolerance = broadPhaseWorldTolerance(edgeHitTolerance, viewport.zoom, worldPoint);
@@ -175,7 +201,10 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
         nearest = { type: 'edge', edgeId, worldPoint };
       }
     }
-    return nearest ?? { type: 'canvas', worldPoint };
+    if (nearest) return nearest;
+    return bestContainerId !== undefined
+      ? { type: 'node', nodeId: bestContainerId, worldPoint }
+      : { type: 'canvas', worldPoint };
   }
 
   for (let index = edgeCandidates.length - 1; index >= 0; index -= 1) {
@@ -211,7 +240,9 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
       return { type: 'edge', edgeId: edge.id, worldPoint };
     }
   }
-  return { type: 'canvas', worldPoint };
+  return bestContainerId !== undefined
+    ? { type: 'node', nodeId: bestContainerId, worldPoint }
+    : { type: 'canvas', worldPoint };
 }
 
 function queryPointCandidates<Id extends string>(

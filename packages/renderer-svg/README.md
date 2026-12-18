@@ -27,7 +27,7 @@ target focus before applying `input.keyboard` policy, and `setCursor` updates
 inline cursor only on change and restores the target's initial inline cursor on
 `dispose()`, without exposing browser event objects.
 
-The Provider writes geometry plus stable classes and data attributes, but no
+The Provider writes geometry plus stable classes and data attributes (including `data-nodebraid-depth` and optional `data-nodebraid-parent-id` for nested graphs, mounting container Nodes in `.nodebraid-renderer-svg__containers` below `.nodebraid-renderer-svg__edges` and leaf Nodes in `.nodebraid-renderer-svg__nodes` above it sorted by `(ancestryDepth asc, canonical id asc)` with matching depth-aware Hit Testing, while keeping flat graphs 100% unchanged in 3-layer DOM order and behavior), but no
 runtime theme. A minimal application stylesheet can start with:
 
 ```css

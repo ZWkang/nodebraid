@@ -6,7 +6,14 @@ import {
   type ConnectionFeedbackSnapshot,
   type WorldRect,
 } from '@nodebraid/interaction-api';
-import type { CanvasCommit, CanvasNode, EdgeId, NodeId, Point } from '@nodebraid/kernel';
+import {
+  getNodeDescendants,
+  type CanvasCommit,
+  type CanvasNode,
+  type EdgeId,
+  type NodeId,
+  type Point,
+} from '@nodebraid/kernel';
 import { isConnectionTargetDefined } from '@nodebraid/port-api';
 import type { CommandService } from '@nodebraid/plugin-command';
 import type { KernelService } from '@nodebraid/plugin-kernel';
@@ -73,7 +80,8 @@ interface NodeDragGesture {
   readonly anchorNodeId: NodeId;
   readonly anchorBasePosition: Point;
   readonly gridSnap: GridSnap;
-  readonly nodes: readonly Readonly<{ nodeId: NodeId; basePosition: Point }>[];
+  readonly nodes: readonly Readonly<{ nodeId: NodeId; basePosition: Point; baseParentId: NodeId | undefined }>[];
+  readonly nodeIdSet: ReadonlySet<NodeId>;
   active: boolean;
   moves?: readonly MoveNodeInput[];
   selectOnActivate?: () => void;
@@ -519,7 +527,18 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       if (gesture.type === 'node-drag') {
         const stale = gesture.nodes.some((evidence) => {
           const node = commit.after.query.getNode(evidence.nodeId);
-          return !node || node.position.x !== evidence.basePosition.x || node.position.y !== evidence.basePosition.y;
+          if (
+            !node ||
+            node.position.x !== evidence.basePosition.x ||
+            node.position.y !== evidence.basePosition.y ||
+            node.parentId !== evidence.baseParentId
+          ) {
+            return true;
+          }
+          for (const child of commit.after.query.getChildren(evidence.nodeId)) {
+            if (!gesture.nodeIdSet.has(child.id)) return true;
+          }
+          return false;
         });
         if (stale) cancelGesture(gesture, 'stale', true);
         else reapplyGestureProjection(gesture);
@@ -999,14 +1018,26 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
               selectionGesture.readOnlyDragCandidate = true;
             } else {
               const selection = session.getSnapshot().selection;
-              const nodeIds = selection.nodeIds.includes(hit.nodeId) ? selection.nodeIds : [hit.nodeId];
+              const seedNodeIds = selection.nodeIds.includes(hit.nodeId) ? selection.nodeIds : [hit.nodeId];
               const view = kernel.read();
+              const expandedIds = new Set<NodeId>();
+              for (const id of seedNodeIds) {
+                if (!view.query.getNode(id)) {
+                  throw new Error('Node Drag candidate must exist in the current Canvas View.');
+                }
+                if (expandedIds.has(id)) continue;
+                expandedIds.add(id);
+                for (const descendant of getNodeDescendants(view, id)) {
+                  expandedIds.add(descendant.id);
+                }
+              }
+              const nodeIds = [...expandedIds].sort(compareIds);
               let anchorBasePosition: Point | undefined;
               const nodes = nodeIds.map((nodeId) => {
                 const node = view.query.getNode(nodeId);
                 if (!node) throw new Error('Node Drag candidate must exist in the current Canvas View.');
                 if (nodeId === hit.nodeId) anchorBasePosition = node.position;
-                return { nodeId, basePosition: node.position };
+                return { nodeId, basePosition: node.position, baseParentId: node.parentId };
               });
               if (!anchorBasePosition) throw new Error('Node Drag anchor must exist in the current Canvas View.');
               activeGesture = {
@@ -1020,6 +1051,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
                 anchorBasePosition,
                 gridSnap: getGridSnap(),
                 nodes,
+                nodeIdSet: expandedIds,
                 active: false,
               };
             }
@@ -1579,4 +1611,8 @@ function normalizeZero(value: number): number {
 
 function viewportsEqual(left: Viewport, right: Viewport): boolean {
   return left.x === right.x && left.y === right.y && left.zoom === right.zoom;
+}
+
+function compareIds(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }

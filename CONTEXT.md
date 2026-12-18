@@ -458,7 +458,7 @@ _Avoid_: Document Filtering, Virtual Graph, Spatial Query Mode
 _Avoid_: Lasso, Marquee State, Preselection
 
 **Node Drag**:
-为一个或多个已选 Node 产生绝对候选 World position，并以稳定 Document 结果或取消结束的 Active Gesture。
+为一个或多个已选 Node（交互拖拽启动时自动展开并去重包含其全部传递子孙闭包，而 `moveNodesCommand` 编程调用保持显式）产生绝对候选 World position，并以稳定 Document 结果或取消结束的 Active Gesture。
 _Avoid_: Node Transaction, Renderer Drag, Position Stream
 
 **Viewport Pan**:
@@ -518,11 +518,11 @@ _Avoid_: Rewire Patch, Edge Recreate, Delete-and-Create
 _Avoid_: Port Entity Store, Generic Registry, Tool Registry
 
 **Delete Selection Command**:
-将一份 Selection 中显式选中的 Edge，以及显式选中 Node 与其全部 incident Edge，作为一个原子、可撤销的 Document 变化提交。
+将一份 Selection 中显式选中的 Edge，以及显式选中 Node、其全部传递子孙 Node 闭包与对应全部 incident Edge，作为一个原子、可撤销的 Document 变化提交。
 _Avoid_: Direct Delete, Soft Delete, Cascade Tool
 
 **Stale Selection**:
-Delete Selection Command 的目标实体或 incident Edge 闭包已不再与发起删除时的证据一致，因而不能把原意图安全应用到当前 Document。
+Delete Selection Command 的目标实体、传递子孙闭包或 incident Edge 闭包已不再与发起删除时的证据一致，因而不能把原意图安全应用到当前 Document。
 _Avoid_: Stale Gesture, Global Revision Conflict, Missing Selection
 
 **Duplicate Selection**:

@@ -11,6 +11,15 @@ import {
 } from './edge-geometry';
 import { createRoutedEdgeElement } from './edge-projection';
 import type { NodeContentBuilder } from './node-content';
+import {
+  getNodeDepth,
+  getNodeLayer,
+  insertNodeElementsInRenderOrder,
+  isContainerNode,
+  partitionNodeElementsByHierarchy,
+  syncContainersLayerMount,
+  type NodeHierarchy,
+} from './node-hierarchy';
 import type { PortsByNode } from './port-geometry';
 import {
   clampFiniteCoordinate,
@@ -22,6 +31,7 @@ import {
 } from './projection-index';
 import type { CapturedCanvasCommit } from './renderer-state';
 import {
+  assertMountedNodesInExpectedLayers,
   copyEdgeProjection,
   createConnectionTargetElements,
   createEdgeElement,
@@ -29,6 +39,7 @@ import {
   DomMutationJournal,
   lookupLiveEntityElement,
   ProjectionRollbackError,
+  reconcileMountedNodeLayers,
   reconcileNodeConnectionTargets,
   throwBaselineEntityConflict,
   updateDirtyDragConnectionTargets,
@@ -158,11 +169,14 @@ export function renderCulledReset(
   }>,
   cullingBounds: WorldBounds | undefined,
   document: Document,
+  projection: SVGGElement,
+  containersLayer: SVGGElement,
   edgesLayer: SVGGElement,
   nodesLayer: SVGGElement,
   interactionLayer: SVGGElement,
   ports: PortSnapshot,
   portsByNode: PortsByNode,
+  hierarchy: NodeHierarchy,
   journal: DomMutationJournal,
   nodeContent?: NodeContentBuilder,
   edgeGeometries?: EdgeGeometries,
@@ -170,7 +184,6 @@ export function renderCulledReset(
   const nodeElements = new Map<NodeId, SVGElement>();
   const edgeElements = new Map<EdgeId, SVGElement>();
   const connectionTargetElements = new Map<NodeId, SVGCircleElement[]>();
-  const nodes: SVGElement[] = [];
   const edges: SVGElement[] = [];
   const targets: SVGCircleElement[] = [];
 
@@ -178,9 +191,8 @@ export function renderCulledReset(
     for (const entry of spatialEntries.nodeEntries) {
       if (!worldBoundsIntersect(entry.bounds, cullingBounds)) continue;
       const node = nodesById.get(entry.id)!;
-      const element = createNodeElement(document, node, nodeContent);
+      const element = createNodeElement(document, node, getNodeDepth(hierarchy, node.id), nodeContent);
       nodeElements.set(node.id, element);
-      nodes.push(element);
       const circles = [...createConnectionTargetElements(document, node, ports, portsByNode)];
       if (circles.length > 0) {
         connectionTargetElements.set(node.id, circles);
@@ -195,10 +207,14 @@ export function renderCulledReset(
       edges.push(element);
     }
   }
+  const { containers, leaves: nodes } = partitionNodeElementsByHierarchy(nodeElements, hierarchy);
 
+  journal.captureLayer(containersLayer);
   journal.captureLayer(edgesLayer);
   journal.captureLayer(nodesLayer);
   journal.captureLayer(interactionLayer);
+  syncContainersLayerMount(projection, containersLayer, edgesLayer, hierarchy.hasNesting, journal);
+  containersLayer.replaceChildren(...containers);
   edgesLayer.replaceChildren(...edges);
   nodesLayer.replaceChildren(...nodes);
   interactionLayer.replaceChildren(...targets);
@@ -209,6 +225,7 @@ export function renderCulledReset(
 export interface ViewportCullingSyncInput {
   readonly cullingBounds: WorldBounds;
   readonly document: Document;
+  readonly containersLayer: SVGGElement;
   readonly edgesLayer: SVGGElement;
   readonly nodesLayer: SVGGElement;
   readonly interactionLayer: SVGGElement;
@@ -232,6 +249,7 @@ export function syncViewportCulling(input: ViewportCullingSyncInput): {
   const {
     cullingBounds,
     document,
+    containersLayer,
     edgesLayer,
     nodesLayer,
     interactionLayer,
@@ -247,13 +265,19 @@ export function syncViewportCulling(input: ViewportCullingSyncInput): {
     journal,
   } = input;
 
+  const hierarchy = projectionIndex.hierarchy;
   const visibleNodeIds = projectionIndex.nodeSpatial.queryRect(cullingBounds);
   const visibleEdgeIds = projectionIndex.edgeSpatial.queryRect(cullingBounds);
   const visibleNodeSet = new Set<NodeId>(visibleNodeIds);
   const visibleEdgeSet = new Set<EdgeId>(visibleEdgeIds);
 
-  const removedNodeIds = collectLeavingIds('node', projectionIndex.nodeElements, nodesLayer, visibleNodeSet);
-  const removedEdgeIds = collectLeavingIds('edge', projectionIndex.edgeElements, edgesLayer, visibleEdgeSet);
+  const removedNodeIds = collectLeavingIds(
+    'node',
+    projectionIndex.nodeElements,
+    (id) => getNodeLayer(hierarchy, id, containersLayer, nodesLayer),
+    visibleNodeSet,
+  );
+  const removedEdgeIds = collectLeavingIds('edge', projectionIndex.edgeElements, () => edgesLayer, visibleEdgeSet);
   const enteringNodeIds = visibleNodeIds.filter((id) => !projectionIndex.nodeElements.has(id));
   const enteringEdgeIds = visibleEdgeIds.filter((id) => !projectionIndex.edgeElements.has(id));
 
@@ -262,6 +286,7 @@ export function syncViewportCulling(input: ViewportCullingSyncInput): {
     enteringNodeIds,
     projectionIndex.getEffectiveNode,
     document,
+    hierarchy,
     nodeContent,
     selectedNodeIds,
   );
@@ -289,12 +314,13 @@ export function syncViewportCulling(input: ViewportCullingSyncInput): {
     projectionIndex.connectionTargetElements,
   );
 
-  applyLayerVisibilityChanges(
+  applyNodeVisibilityChanges(
+    containersLayer,
     nodesLayer,
-    'data-nodebraid-node-id',
     projectionIndex.nodeElements,
     removedNodeIds,
     addedNodes,
+    hierarchy,
     journal,
   );
   applyLayerVisibilityChanges(
@@ -335,12 +361,16 @@ export interface CulledCommitProjectionInput {
   readonly afterEdgesById: ReadonlyMap<EdgeId, CanvasEdge>;
   readonly cullingBounds: WorldBounds | undefined;
   readonly document: Document;
+  readonly projection: SVGGElement;
+  readonly containersLayer: SVGGElement;
   readonly edgesLayer: SVGGElement;
   readonly nodesLayer: SVGGElement;
   readonly interactionLayer: SVGGElement;
   readonly ports: PortSnapshot;
   readonly portsByNode: PortsByNode;
   readonly projectionIndex: SvgProjectionIndex;
+  readonly nextHierarchy: NodeHierarchy;
+  readonly hierarchyChanged: boolean;
   readonly nodeContent: NodeContentBuilder | undefined;
   readonly geometriesOverlay: EdgeGeometries | undefined;
   readonly changedNodeIds: ReadonlySet<NodeId>;
@@ -372,12 +402,16 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     afterEdgesById,
     cullingBounds,
     document,
+    projection,
+    containersLayer,
     edgesLayer,
     nodesLayer,
     interactionLayer,
     ports,
     portsByNode,
     projectionIndex,
+    nextHierarchy,
+    hierarchyChanged,
     nodeContent,
     geometriesOverlay,
     changedNodeIds,
@@ -392,6 +426,8 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     nextReconnectingEdgeId,
     completeProjection,
   } = input;
+
+  const previousHierarchy = projectionIndex.hierarchy;
 
   // Phase 1: Always preflight-validate geometry and compute updated bounds for all changed/dirty entities.
   const nextNodeBounds = new Map<NodeId, WorldBounds>();
@@ -419,6 +455,16 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
   );
 
   if (cullingBounds === undefined) {
+    if (hierarchyChanged && previousHierarchy.hasNesting !== nextHierarchy.hasNesting) {
+      const journal = new DomMutationJournal();
+      try {
+        syncContainersLayerMount(projection, containersLayer, edgesLayer, nextHierarchy.hasNesting, journal);
+      } catch (error) {
+        const rollbackErrors = journal.rollback();
+        if (rollbackErrors.length > 0) throw new ProjectionRollbackError([error, ...rollbackErrors]);
+        throw error;
+      }
+    }
     return { domDelta: createEmptyDomDelta(), nextNodeBounds, nextEdgeBounds };
   }
 
@@ -440,7 +486,7 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
       restoredDragNodeIds,
     ),
     existingElements: projectionIndex.nodeElements,
-    layer: nodesLayer,
+    expectedLayer: (id) => getNodeLayer(previousHierarchy, id, containersLayer, nodesLayer),
     existsAfter: (id) => afterNodesById.has(id),
     nextBounds: nextNodeBounds,
     queriedVisible: queriedVisibleNodes,
@@ -451,13 +497,23 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     entity: 'edge',
     candidateIds: collectCandidateIds(projectionIndex.edgeElements, queriedVisibleEdges, changedEdgeIds, dirtyEdgeIds),
     existingElements: projectionIndex.edgeElements,
-    layer: edgesLayer,
+    expectedLayer: () => edgesLayer,
     existsAfter: (id) => afterEdgesById.has(id),
     nextBounds: nextEdgeBounds,
     queriedVisible: queriedVisibleEdges,
     cullingBounds,
     isSurvivingDirty: (id) => dirtyEdgeIds.has(id),
   });
+
+  if (hierarchyChanged) {
+    assertMountedNodesInExpectedLayers(
+      projectionIndex.nodeElements,
+      nodePartition.removedIds,
+      previousHierarchy,
+      containersLayer,
+      nodesLayer,
+    );
+  }
 
   const replacedNodeIds: NodeId[] = [];
   const survivingRestoredNodeIds: NodeId[] = [];
@@ -471,6 +527,7 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     nodePartition.enteringIds,
     effectiveAfterNode,
     document,
+    nextHierarchy,
     nodeContent,
     selectedNodeIds,
   );
@@ -479,7 +536,13 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     return {
       id,
       after: effective,
-      validated: createNodeElement(document, effective, nodeContent, projectionIndex.baselineNodes.get(id)),
+      validated: createNodeElement(
+        document,
+        effective,
+        getNodeDepth(nextHierarchy, id),
+        nodeContent,
+        projectionIndex.baselineNodes.get(id),
+      ),
     };
   });
   const addedEdges = prepareEnteringEdges(
@@ -509,11 +572,9 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
   const replacedEdges = new Map<EdgeId, SVGElement>();
   const journal = new DomMutationJournal();
   try {
-    if (addedNodes.size > 0 || nodePartition.removedIds.size > 0) journal.captureLayer(nodesLayer);
-    for (const id of nodePartition.removedIds) projectionIndex.nodeElements.get(id)!.remove();
     for (const entry of replacedNodeChanges) {
       const existing = projectionIndex.nodeElements.get(entry.id)!;
-      updateNodeElement(existing, entry.after, journal);
+      updateNodeElement(existing, entry.after, getNodeDepth(nextHierarchy, entry.id), journal);
       if (existing.localName === 'g' && entry.validated.firstChild) {
         journal.replaceChildren(existing, [...entry.validated.childNodes]);
       }
@@ -521,7 +582,30 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     for (const id of survivingRestoredNodeIds) {
       updateNodePosition(projectionIndex.nodeElements.get(id)!, effectiveAfterNode(id)!.position, journal);
     }
-    insertElementsInCanonicalOrder(nodesLayer, 'data-nodebraid-node-id', addedNodes);
+    if (hierarchyChanged) {
+      reconcileMountedNodeLayers({
+        projection,
+        containersLayer,
+        edgesLayer,
+        nodesLayer,
+        existingElements: projectionIndex.nodeElements,
+        removedNodeIds: nodePartition.removedIds,
+        addedNodes,
+        getAfterNode: effectiveAfterNode,
+        nextHierarchy,
+        journal,
+      });
+    } else {
+      applyNodeVisibilityChanges(
+        containersLayer,
+        nodesLayer,
+        projectionIndex.nodeElements,
+        nodePartition.removedIds,
+        addedNodes,
+        nextHierarchy,
+        journal,
+      );
+    }
 
     if (addedEdges.size > 0 || edgePartition.removedIds.size > 0) journal.captureLayer(edgesLayer);
     for (const id of edgePartition.removedIds) projectionIndex.edgeElements.get(id)!.remove();
@@ -584,6 +668,7 @@ export interface CulledDragProjectionInput {
   readonly nextEffectiveNode: (id: NodeId) => CanvasNode | undefined;
   readonly nextEffectiveEdge: (id: EdgeId) => CanvasEdge | undefined;
   readonly document: Document;
+  readonly containersLayer: SVGGElement;
   readonly edgesLayer: SVGGElement;
   readonly nodesLayer: SVGGElement;
   readonly interactionLayer: SVGGElement;
@@ -614,6 +699,7 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     nextEffectiveNode,
     nextEffectiveEdge,
     document,
+    containersLayer,
     edgesLayer,
     nodesLayer,
     interactionLayer,
@@ -630,6 +716,7 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     errorCode,
   } = input;
 
+  const hierarchy = projectionIndex.hierarchy;
   const nextNodeBounds = new Map<NodeId, WorldBounds>();
   for (const id of dirtyNodeIds) {
     const node = nextEffectiveNode(id);
@@ -657,7 +744,7 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     entity: 'node',
     candidateIds: collectCandidateIds(projectionIndex.nodeElements, queriedVisibleNodes, dirtyNodeIds),
     existingElements: projectionIndex.nodeElements,
-    layer: nodesLayer,
+    expectedLayer: (id) => getNodeLayer(hierarchy, id, containersLayer, nodesLayer),
     existsAfter: () => true,
     nextBounds: nextNodeBounds,
     queriedVisible: queriedVisibleNodes,
@@ -668,7 +755,7 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     entity: 'edge',
     candidateIds: collectCandidateIds(projectionIndex.edgeElements, queriedVisibleEdges, dirtyEdgeIds),
     existingElements: projectionIndex.edgeElements,
-    layer: edgesLayer,
+    expectedLayer: () => edgesLayer,
     existsAfter: () => true,
     nextBounds: nextEdgeBounds,
     queriedVisible: queriedVisibleEdges,
@@ -681,6 +768,7 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     nodePartition.enteringIds,
     nextEffectiveNode,
     document,
+    hierarchy,
     nodeContent,
     selectedNodeIds,
   );
@@ -719,12 +807,18 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
   );
 
   // Apply DOM mutations via caller's journal.
-  if (nodePartition.removedIds.size > 0 || addedNodes.size > 0) journal.captureLayer(nodesLayer);
-  for (const id of nodePartition.removedIds) projectionIndex.nodeElements.get(id)!.remove();
+  applyNodeVisibilityChanges(
+    containersLayer,
+    nodesLayer,
+    projectionIndex.nodeElements,
+    nodePartition.removedIds,
+    addedNodes,
+    hierarchy,
+    journal,
+  );
   for (const id of nodePartition.survivingDirtyIds) {
     updateNodePosition(projectionIndex.nodeElements.get(id)!, nextEffectiveNode(id)!.position, journal);
   }
-  insertElementsInCanonicalOrder(nodesLayer, 'data-nodebraid-node-id', addedNodes);
 
   const replacedEdges = new Map<EdgeId, SVGElement>();
   if (edgePartition.removedIds.size > 0 || addedEdges.size > 0) journal.captureLayer(edgesLayer);
@@ -862,13 +956,13 @@ function collectCandidateIds<Id extends string>(
 function collectLeavingIds<Id extends string>(
   entity: 'node' | 'edge',
   existingElements: ReadonlyMap<Id, SVGElement>,
-  layer: SVGGElement,
+  expectedLayer: (id: Id) => SVGGElement,
   visibleSet: ReadonlySet<Id>,
 ): Set<Id> {
   const removed = new Set<Id>();
   for (const [id, existing] of existingElements) {
     if (visibleSet.has(id)) continue;
-    if (existing.parentNode !== layer) throwBaselineEntityConflict(entity, id, 'present', 'missing');
+    if (existing.parentNode !== expectedLayer(id)) throwBaselineEntityConflict(entity, id, 'present', 'missing');
     removed.add(id);
   }
   return removed;
@@ -878,7 +972,7 @@ function partitionEntityVisibility<Id extends string>(input: {
   readonly entity: 'node' | 'edge';
   readonly candidateIds: ReadonlySet<Id>;
   readonly existingElements: ReadonlyMap<Id, SVGElement>;
-  readonly layer: SVGGElement;
+  readonly expectedLayer: (id: Id) => SVGGElement;
   readonly existsAfter: (id: Id) => boolean;
   readonly nextBounds: ReadonlyMap<Id, WorldBounds>;
   readonly queriedVisible: ReadonlySet<Id> | undefined;
@@ -893,7 +987,7 @@ function partitionEntityVisibility<Id extends string>(input: {
     entity,
     candidateIds,
     existingElements,
-    layer,
+    expectedLayer,
     existsAfter,
     nextBounds,
     queriedVisible,
@@ -905,7 +999,7 @@ function partitionEntityVisibility<Id extends string>(input: {
   const survivingDirtyIds: Id[] = [];
   for (const id of candidateIds) {
     const wasMounted = existingElements.has(id);
-    if (wasMounted && !lookupLiveEntityElement(existingElements, layer, id)) {
+    if (wasMounted && !lookupLiveEntityElement(existingElements, expectedLayer(id), id)) {
       throwBaselineEntityConflict(entity, id, 'present', 'missing');
     }
     const bounds = nextBounds.get(id);
@@ -932,6 +1026,7 @@ function prepareEnteringNodes(
   enteringNodeIds: readonly NodeId[],
   getNode: (id: NodeId) => CanvasNode | undefined,
   document: Document,
+  hierarchy: NodeHierarchy,
   nodeContent: NodeContentBuilder | undefined,
   selectedNodeIds: ReadonlySet<NodeId>,
 ): Map<NodeId, SVGElement> {
@@ -939,7 +1034,7 @@ function prepareEnteringNodes(
   for (const id of enteringNodeIds) {
     const node = getNode(id);
     if (!node) continue;
-    const element = createNodeElement(document, node, nodeContent);
+    const element = createNodeElement(document, node, getNodeDepth(hierarchy, id), nodeContent);
     if (selectedNodeIds.has(id)) element.setAttribute('data-nodebraid-selected', 'true');
     addedNodes.set(id, element);
   }
@@ -1030,6 +1125,46 @@ function collectRemovedConnectionTargetNodeIds(
     if (circles && circles.length > 0) removed.add(id);
   }
   return removed;
+}
+
+function applyNodeVisibilityChanges(
+  containersLayer: SVGGElement,
+  nodesLayer: SVGGElement,
+  existingElements: ReadonlyMap<NodeId, SVGElement>,
+  removedIds: ReadonlySet<NodeId>,
+  addedElements: ReadonlyMap<NodeId, SVGElement>,
+  hierarchy: NodeHierarchy,
+  journal: DomMutationJournal,
+): void {
+  if (removedIds.size === 0 && addedElements.size === 0) return;
+  if (!hierarchy.hasNesting) {
+    journal.captureLayer(nodesLayer);
+    for (const id of removedIds) existingElements.get(id)!.remove();
+    insertElementsInCanonicalOrder(nodesLayer, 'data-nodebraid-node-id', addedElements);
+    return;
+  }
+  const removedContainers: NodeId[] = [];
+  const removedLeaves: NodeId[] = [];
+  for (const id of removedIds) {
+    if (isContainerNode(hierarchy, id)) removedContainers.push(id);
+    else removedLeaves.push(id);
+  }
+  const addedContainers = new Map<NodeId, SVGElement>();
+  const addedLeaves = new Map<NodeId, SVGElement>();
+  for (const [id, element] of addedElements) {
+    if (isContainerNode(hierarchy, id)) addedContainers.set(id, element);
+    else addedLeaves.set(id, element);
+  }
+  if (removedContainers.length > 0 || addedContainers.size > 0) {
+    journal.captureLayer(containersLayer);
+    for (const id of removedContainers) existingElements.get(id)!.remove();
+    insertNodeElementsInRenderOrder(containersLayer, addedContainers, hierarchy);
+  }
+  if (removedLeaves.length > 0 || addedLeaves.size > 0) {
+    journal.captureLayer(nodesLayer);
+    for (const id of removedLeaves) existingElements.get(id)!.remove();
+    insertNodeElementsInRenderOrder(nodesLayer, addedLeaves, hierarchy);
+  }
 }
 
 function applyLayerVisibilityChanges<Id extends string>(
