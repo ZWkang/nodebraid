@@ -67,9 +67,11 @@ test('allows safe public CI/repo content without false positives', () => {
     'Masked CI header: AUTHORIZATION: basic *** and GITHUB_TOKEN=***',
     'Local preview server: http://127.0.0.1:41234/basic-svg?lang=en',
     'Package import: @nodebraid/core@1.2.3',
+    'Prose and code identifiers: user/home/worktree, docs/Users/guide, options.local, parsed.local, https://example.com/home/page',
   ].join('\n');
 
   expect(findEvidencePrivacyViolations('logs/full-check.log', safe, syntheticRuntime)).toEqual([]);
+  expect(sanitizeEvidenceText(safe, syntheticRuntime)).toBe(safe);
   expect(() => assertPublicEvidenceClean([['logs/full-check.log', safe]], syntheticRuntime)).not.toThrow();
 });
 

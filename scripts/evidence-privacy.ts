@@ -95,12 +95,18 @@ const REPO_TOP_DIRS = '(?:packages|scripts|tests|examples|docs|website|benchmark
 
 const PATH_BOUNDARY = '(?=$|[\\\\/:"\'\\s,;)}\\]`])';
 
+const MDNS_HOSTNAME_PATTERN =
+  /(?:(?<=:\/\/|@|\b(?:[Hh]ost(?:[Nn]ame)?|HOST(?:NAME)?)\s*[:=]\s*)[A-Za-z0-9][A-Za-z0-9-]{1,62}\.local\b|\b[A-Za-z0-9]+-[A-Za-z0-9-]+\.local\b|\b(?:MacBook|MacMini|MacStudio|MacPro|iMac|Mac)[A-Za-z0-9-]*\.local\b|\b(?:macbook|macmini|macstudio|macpro|imac)[a-z0-9-]*\.local\b)/g;
+
 const STATIC_VIOLATION_RULES: readonly { readonly rule: string; readonly pattern: RegExp }[] = [
-  { rule: 'local-macos-user-path', pattern: /\/Users\/[A-Za-z0-9._-]+/g },
-  { rule: 'local-linux-user-path', pattern: /\/home\/(?!runner\b)[A-Za-z0-9._-]+/g },
-  { rule: 'local-windows-user-path', pattern: /[A-Za-z]:\\{1,2}Users\\{1,2}[A-Za-z0-9._-]+/g },
-  { rule: 'local-macos-temp-path', pattern: /(?:\/private)?\/var\/folders\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+/g },
-  { rule: 'local-tool-path', pattern: /(?:\/opt\/homebrew|\/usr\/local\/Cellar)\//g },
+  { rule: 'local-macos-user-path', pattern: /(?<![A-Za-z0-9._-])\/Users\/[A-Za-z0-9._-]+/g },
+  { rule: 'local-linux-user-path', pattern: /(?<![A-Za-z0-9._-])\/home\/(?!runner\b)[A-Za-z0-9._-]+/g },
+  { rule: 'local-windows-user-path', pattern: /(?<![A-Za-z0-9._-])[A-Za-z]:\\{1,2}Users\\{1,2}[A-Za-z0-9._-]+/g },
+  {
+    rule: 'local-macos-temp-path',
+    pattern: /(?<![A-Za-z0-9._-])(?:\/private)?\/var\/folders\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+/g,
+  },
+  { rule: 'local-tool-path', pattern: /(?<![A-Za-z0-9._-])(?:\/opt\/homebrew|\/usr\/local\/Cellar)\//g },
   { rule: 'local-personal-folder-path', pattern: /\/(?:Desktop|Documents|Downloads|Library\/Application Support)\//g },
   {
     rule: 'local-agent-state-path',
@@ -112,7 +118,7 @@ const STATIC_VIOLATION_RULES: readonly { readonly rule: string; readonly pattern
     pattern:
       /(?:-\s+\*\*Host\*\*:\s+[^\r\n]*(?:GiB|GB)\s+RAM|\b(?:MacBook(?:\s+(?:Air|Pro))?|Mac\s+(?:Studio|mini|Pro)|iMac|Apple\s+M[1-9](?:\s+(?:Pro|Max|Ultra))?)\b|\b(?:arm64|x86_64)-apple-darwin\S*|\bmacOS-\d+\.\d+(?:\.\d+)?-(?:arm64|x86_64)\S*)/g,
   },
-  { rule: 'local-mdns-hostname', pattern: /\b[A-Za-z0-9][A-Za-z0-9-]{1,62}\.local\b/g },
+  { rule: 'local-mdns-hostname', pattern: MDNS_HOSTNAME_PATTERN },
   { rule: 'secret-github-token', pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g },
   {
     rule: 'secret-api-key',
@@ -293,13 +299,19 @@ export function sanitizeEvidenceText(input: string, options: EvidencePrivacyOpti
   );
 
   // Strip local toolchain/runtime installation paths.
-  output = output.replace(/(?:\/Users|\/home)\/[^/\s"'<>`,;)}\]]+\/\.bun\/bin\/bun\b/g, 'bun');
-  output = output.replace(/(?:\/opt\/homebrew|\/usr\/local\/Cellar)\/[^\s"'<>`,;)}\]]*/g, '<LOCAL_TOOL>');
+  output = output.replace(/(?<![A-Za-z0-9._-])(?:\/Users|\/home)\/[^/\s"'<>`,;)}\]]+\/\.bun\/bin\/bun\b/g, 'bun');
+  output = output.replace(
+    /(?<![A-Za-z0-9._-])(?:\/opt\/homebrew|\/usr\/local\/Cellar)\/[^\s"'<>`,;)}\]]*/g,
+    '<LOCAL_TOOL>',
+  );
 
   // Strip any remaining local user home or personal folder paths.
-  output = output.replace(/\/Users\/[A-Za-z0-9._-]+(?:\/[^\s"'<>`,;)}\]]*)?/g, '<LOCAL_PATH>');
-  output = output.replace(/\/home\/(?!runner\b)[A-Za-z0-9._-]+(?:\/[^\s"'<>`,;)}\]]*)?/g, '<LOCAL_PATH>');
-  output = output.replace(/[A-Za-z]:\\{1,2}Users\\{1,2}[^\s"'<>`,;)}\]]+/g, '<LOCAL_PATH>');
+  output = output.replace(/(?<![A-Za-z0-9._-])\/Users\/[A-Za-z0-9._-]+(?:\/[^\s"'<>`,;)}\]]*)?/g, '<LOCAL_PATH>');
+  output = output.replace(
+    /(?<![A-Za-z0-9._-])\/home\/(?!runner\b)[A-Za-z0-9._-]+(?:\/[^\s"'<>`,;)}\]]*)?/g,
+    '<LOCAL_PATH>',
+  );
+  output = output.replace(/(?<![A-Za-z0-9._-])[A-Za-z]:\\{1,2}Users\\{1,2}[^\s"'<>`,;)}\]]+/g, '<LOCAL_PATH>');
   for (const homeRoot of identity.homes) {
     output = replacePathLiteral(output, homeRoot, '<HOME>');
   }
@@ -321,7 +333,7 @@ export function sanitizeEvidenceText(input: string, options: EvidencePrivacyOpti
   for (const host of identity.hostnames) {
     output = output.replace(new RegExp(`\\b${escapeRegExp(host)}\\b`, 'gi'), '<LOCAL_HOST>');
   }
-  output = output.replace(/\b[A-Za-z0-9][A-Za-z0-9-]{1,62}\.local\b/g, '<LOCAL_HOST>');
+  output = output.replace(MDNS_HOSTNAME_PATTERN, '<LOCAL_HOST>');
   for (const user of identity.usernames) {
     output = output.replace(new RegExp(`([/\\\\])${escapeRegExp(user)}${PATH_BOUNDARY}`, 'g'), '$1<LOCAL_USER>');
   }
