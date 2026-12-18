@@ -21,6 +21,7 @@ import {
   nodeId,
   nodePlacementService,
   rendererService,
+  type RendererFactory,
   type RendererService,
   sessionService,
   type ClipboardErrorCode,
@@ -37,9 +38,11 @@ import {
   type SessionService,
 } from '@nodebraid/core';
 import { dagreLayoutEngine, type DagreDirection, type DagreLayoutConfig } from '@nodebraid/layout-dagre';
+import { createCanvas2dRenderer } from '@nodebraid/renderer-canvas2d';
 import { createSvgRenderer } from '@nodebraid/renderer-svg';
 
 import { arrowNudgePlugin } from './arrow-nudge-plugin';
+import { renderExampleCanvas2dNode } from './canvas2d-node-renderer';
 import { createNavigatorClipboardTransport, exampleCanvasFragmentTextCodec } from './clipboard-adapters';
 import { openExampleDraft, type DraftFailure } from './document-adapters';
 import { defineExampleNodePorts } from './example-compatibility';
@@ -83,8 +86,53 @@ export interface ExampleRuntime {
   dispose(): Promise<void>;
 }
 
-export async function createExampleRuntime(
+const exampleEdgeConfig = Object.freeze({
+  previewPath: 'bezier' as const,
+  resolve(edge: Readonly<{ type: string; data: unknown }>) {
+    const data = acceptExampleData(edge.data);
+    return {
+      path: edge.type === 'sequence' ? ('orthogonal' as const) : ('bezier' as const),
+      ...(data === null ? {} : { label: data.label }),
+    };
+  },
+});
+
+export function createExampleRuntime(
   target: SVGSVGElement,
+  onDraftFailure: (failure?: DraftFailure) => void,
+): Promise<ExampleRuntime> {
+  return createSharedExampleRuntime(
+    createSvgRenderer,
+    {
+      target,
+      connectionAnchorHitTolerance: 12,
+      createNodeContent: createExampleNodeContent,
+      edges: exampleEdgeConfig,
+    },
+    onDraftFailure,
+  );
+}
+
+export function createCanvas2dExampleRuntime(
+  target: HTMLElement,
+  onDraftFailure: (failure?: DraftFailure) => void,
+): Promise<ExampleRuntime> {
+  return createSharedExampleRuntime(
+    createCanvas2dRenderer,
+    {
+      target,
+      connectionAnchorHitTolerance: 12,
+      frameBatching: true,
+      renderNode: renderExampleCanvas2dNode,
+      edges: exampleEdgeConfig,
+    },
+    onDraftFailure,
+  );
+}
+
+async function createSharedExampleRuntime<Config>(
+  rendererFactory: RendererFactory<Config>,
+  rendererConfig: Config,
   onDraftFailure: (failure?: DraftFailure) => void,
 ): Promise<ExampleRuntime> {
   let clipboardFailure: ClipboardFailureSnapshot | undefined;
@@ -123,7 +171,7 @@ export async function createExampleRuntime(
   let kernel: KernelService | undefined;
   let session: SessionService | undefined;
   let placement: NodePlacementService | undefined;
-  const basicCanvasPlugin = createBasicCanvasPlugin(createSvgRenderer, {
+  const basicCanvasPlugin = createBasicCanvasPlugin(rendererFactory, {
     interaction: {
       ...exampleZoomRange,
       wheelZoomSensitivity: Math.log(2) / 100,
@@ -198,21 +246,7 @@ export async function createExampleRuntime(
     },
   });
   const stepPorts = host.install(stepPortsPlugin);
-  const composition = host.install(basicCanvasPlugin, {
-    target,
-    connectionAnchorHitTolerance: 12,
-    createNodeContent: createExampleNodeContent,
-    edges: {
-      previewPath: 'bezier',
-      resolve(edge) {
-        const data = acceptExampleData(edge.data);
-        return {
-          path: edge.type === 'sequence' ? 'orthogonal' : 'bezier',
-          ...(data === null ? {} : { label: data.label }),
-        };
-      },
-    },
-  });
+  const composition = host.install(basicCanvasPlugin, rendererConfig);
   const layout = host.install(createLayoutPlugin({ engine: dagreLayoutEngine, command: exampleLayoutCommand }));
   const duplicateSelection = host.install(duplicateSelectionPlugin);
   const duplicateSelectionShortcut = host.install(duplicateSelectionShortcutPlugin);

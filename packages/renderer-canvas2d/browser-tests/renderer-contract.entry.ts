@@ -1,0 +1,1538 @@
+import { createCanvasKernel, edgeId, nodeId, type CanvasSnapshot } from '@nodebraid/kernel';
+import type { PortSnapshot } from '@nodebraid/port-api';
+import { RendererError, type RendererInput } from '@nodebraid/renderer-api';
+import type { SessionSnapshot } from '@nodebraid/session-api';
+import { createSvgRenderer } from '@nodebraid/renderer-svg';
+
+import {
+  Canvas2dRendererError,
+  createCanvas2dRenderer,
+  type Canvas2dContextRecoveryEvent,
+  type Canvas2dNodeRenderContext,
+} from '../src';
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
+}
+
+async function waitFrames(count = 2): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    await nextFrame();
+  }
+}
+
+function createTargetDiv(width = 400, height = 300): HTMLDivElement {
+  const host = document.createElement('div');
+  host.style.width = `${width}px`;
+  host.style.height = `${height}px`;
+  host.style.position = 'relative';
+  document.body.append(host);
+  return host;
+}
+
+function makeSession(overrides?: Partial<SessionSnapshot>): SessionSnapshot {
+  return {
+    selection: overrides?.selection ?? { nodeIds: [], edgeIds: [] },
+    viewport: overrides?.viewport ?? { x: 0, y: 0, zoom: 1 },
+  };
+}
+
+function readCanvasPixel(
+  canvas: HTMLCanvasElement,
+  physicalX: number,
+  physicalY: number,
+): readonly [number, number, number, number] {
+  const ctx = canvas.getContext('2d');
+  assert(ctx, 'Expected 2D context for pixel inspection.');
+  const pixel = ctx.getImageData(Math.round(physicalX), Math.round(physicalY), 1, 1).data;
+  return [pixel[0]!, pixel[1]!, pixel[2]!, pixel[3]!];
+}
+
+async function runOwnershipAndLifecycleCases(): Promise<string[]> {
+  const passed: string[] = [];
+
+  // 1. Rejects HTMLCanvasElement, detached element, zero-size element, occupied target, and unknown keys.
+  const rawCanvas = document.createElement('canvas');
+  rawCanvas.width = 400;
+  rawCanvas.height = 300;
+  document.body.append(rawCanvas);
+  try {
+    let caught: unknown;
+    try {
+      createCanvas2dRenderer({ target: rawCanvas });
+    } catch (error) {
+      caught = error;
+    }
+    assert(
+      caught instanceof Canvas2dRendererError && caught.code === 'INVALID_TARGET',
+      'Must reject HTMLCanvasElement target.',
+    );
+
+    const detached = document.createElement('div');
+    caught = undefined;
+    try {
+      createCanvas2dRenderer({ target: detached });
+    } catch (error) {
+      caught = error;
+    }
+    assert(caught instanceof Canvas2dRendererError && caught.code === 'INVALID_TARGET', 'Must reject detached target.');
+
+    const zero = document.createElement('div');
+    zero.style.width = '0px';
+    zero.style.height = '0px';
+    document.body.append(zero);
+    try {
+      caught = undefined;
+      try {
+        createCanvas2dRenderer({ target: zero });
+      } catch (error) {
+        caught = error;
+      }
+      assert(
+        caught instanceof Canvas2dRendererError && caught.code === 'INVALID_TARGET',
+        'Must reject zero-size target.',
+      );
+    } finally {
+      zero.remove();
+    }
+  } finally {
+    rawCanvas.remove();
+  }
+  passed.push('target-validation');
+
+  // 2. Preserves caller-owned siblings, occupies target exclusively, restores tabindex/cursor/style on idempotent dispose.
+  const target = createTargetDiv(400, 300);
+  const sibling = document.createElement('span');
+  sibling.dataset.callerOwned = 'true';
+  sibling.style.position = 'absolute';
+  sibling.style.top = '0';
+  sibling.style.left = '0';
+  target.append(sibling);
+  try {
+    const renderer = createCanvas2dRenderer({ target, frameBatching: true });
+    assert(target.contains(sibling), 'Caller sibling must remain attached.');
+    const ownedCanvases = target.querySelectorAll(':scope > canvas[data-nodebraid-renderer-canvas2d-root]');
+    assert(ownedCanvases.length === 1, 'Expected exactly one owned canvas.');
+    assert(target.getAttribute('tabindex') === '-1', 'Expected tabindex=-1 applied when absent.');
+
+    let occupiedError: unknown;
+    try {
+      createCanvas2dRenderer({ target });
+    } catch (error) {
+      occupiedError = error;
+    }
+    assert(
+      occupiedError instanceof Canvas2dRendererError && occupiedError.code === 'TARGET_OCCUPIED',
+      'Must reject second renderer on occupied target.',
+    );
+
+    assert(typeof renderer.setCursor === 'function', 'Expected setCursor method.');
+    renderer.setCursor('grabbing');
+    assert(target.style.getPropertyValue('cursor') === 'grabbing', 'Expected inline cursor applied.');
+
+    const firstDispose = renderer.dispose();
+    const secondDispose = renderer.dispose();
+    assert(firstDispose === secondDispose, 'dispose() must be idempotent and return same promise.');
+    await firstDispose;
+
+    assert(target.contains(sibling), 'Caller sibling must survive dispose.');
+    assert(
+      target.querySelectorAll(':scope > canvas[data-nodebraid-renderer-canvas2d-root]').length === 0,
+      'Owned canvas must be removed on dispose.',
+    );
+    assert(!target.hasAttribute('tabindex'), 'Added tabindex must be removed on dispose.');
+    assert(target.style.getPropertyValue('cursor') === '', 'Modified cursor must be restored on dispose.');
+
+    let disposedError: unknown;
+    try {
+      renderer.focus();
+    } catch (error) {
+      disposedError = error;
+    }
+    assert(
+      disposedError instanceof RendererError && disposedError.code === 'RENDERER_DISPOSED',
+      'Must reject calls after dispose.',
+    );
+
+    // Re-creating a fresh renderer on the released container succeeds cleanly.
+    const second = createCanvas2dRenderer({ target });
+    await second.dispose();
+  } finally {
+    target.remove();
+  }
+  passed.push('ownership-and-idempotent-dispose');
+
+  return passed;
+}
+
+async function runHidpiAndResizeCases(): Promise<string[]> {
+  const passed: string[] = [];
+  const target = createTargetDiv(400, 300);
+  try {
+    const dpr = window.devicePixelRatio;
+    assert(dpr >= 2, `Expected emulated HiDPI devicePixelRatio >= 2, received ${dpr}.`);
+
+    const paintedSamples: Array<{ dpr: number; zoom: number }> = [];
+    const renderer = createCanvas2dRenderer({
+      target,
+      frameBatching: false,
+      renderNode(context) {
+        paintedSamples.push({ dpr: context.devicePixelRatio, zoom: context.zoom });
+        context.ctx.fillStyle = '#cc2244';
+        context.ctx.fillRect(0, 0, context.size.width, context.size.height);
+      },
+    });
+    try {
+      const canvas = target.querySelector<HTMLCanvasElement>(':scope > canvas[data-nodebraid-renderer-canvas2d-root]');
+      assert(canvas, 'Expected owned canvas element.');
+      assert(
+        canvas.width === Math.round(400 * dpr),
+        `Expected backing width ${Math.round(400 * dpr)}, got ${canvas.width}.`,
+      );
+      assert(
+        canvas.height === Math.round(300 * dpr),
+        `Expected backing height ${Math.round(300 * dpr)}, got ${canvas.height}.`,
+      );
+
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('n1'),
+          type: 'box',
+          position: { x: 40, y: 50 },
+          size: { width: 120, height: 60 },
+          data: null,
+        });
+      });
+      renderer.updateDocument({ type: 'reset', view: kernel.read() });
+      renderer.updateSession(makeSession({ viewport: { x: 20, y: 10, zoom: 1.5 } }));
+
+      const snap = renderer.getProjectionSnapshot();
+      assert(
+        snap.targetSize.width === 400 && snap.targetSize.height === 300,
+        'targetSize must stay in logical CSS pixels.',
+      );
+      assert(
+        paintedSamples.length === 1 && paintedSamples[0]!.dpr === dpr && paintedSamples[0]!.zoom === 1.5,
+        'renderNode must receive effective dpr and zoom.',
+      );
+
+      // Logical screen center of n1: world (100, 80) -> screen (100*1.5 + 20, 80*1.5 + 10) = (170, 130).
+      const hit = renderer.hitTest({ x: 170, y: 130 });
+      assert(hit?.type === 'node' && hit.nodeId === nodeId('n1'), 'hitTest must use logical CSS pixels at HiDPI.');
+
+      const overlay = renderer.resolveOverlayGeometry({ type: 'node', nodeId: nodeId('n1') });
+      assert(
+        overlay !== null &&
+          Math.abs(overlay.screenPoint.x - 170) < 0.01 &&
+          Math.abs(overlay.screenPoint.y - 130) < 0.01 &&
+          Math.abs(overlay.screenRect.width - 180) < 0.01,
+        'resolveOverlayGeometry must stay in logical CSS pixels.',
+      );
+
+      // Verify actual painted pixel at physical coordinate (170 * dpr, 130 * dpr) is #cc2244 (204, 34, 68, 255).
+      const [r, g, b, a] = readCanvasPixel(canvas, 170 * dpr, 130 * dpr);
+      assert(
+        r > 190 && g < 50 && b < 85 && a === 255,
+        `Expected painted red node pixel at HiDPI physical coords, got [${r},${g},${b},${a}].`,
+      );
+
+      // Verify maxDevicePixelRatio caps physical backing store while keeping logical targetSize unchanged.
+      let notifications = 0;
+      const stopSub = renderer.subscribeProjection(() => {
+        notifications += 1;
+      });
+      target.style.width = '520px';
+      target.style.height = '360px';
+      await waitFrames(3);
+      stopSub();
+
+      assert(notifications >= 1, 'Expected projection subscriber notified after container resize.');
+      assert(
+        canvas.width === Math.round(520 * dpr),
+        `Expected resized backing width ${Math.round(520 * dpr)}, got ${canvas.width}.`,
+      );
+      assert(
+        canvas.height === Math.round(360 * dpr),
+        `Expected resized backing height ${Math.round(360 * dpr)}, got ${canvas.height}.`,
+      );
+      const resizedSnap = renderer.getProjectionSnapshot();
+      assert(
+        resizedSnap.targetSize.width === 520 && resizedSnap.targetSize.height === 360,
+        'Expected resized logical targetSize.',
+      );
+
+      // Post-resize hitTest, overlay geometry, and physical pixel alignment check.
+      const hitAfterResize = renderer.hitTest({ x: 170, y: 130 });
+      assert(
+        hitAfterResize?.type === 'node' && hitAfterResize.nodeId === nodeId('n1'),
+        'hitTest must stay accurate in logical CSS pixels after container resize.',
+      );
+      const overlayAfterResize = renderer.resolveOverlayGeometry({ type: 'node', nodeId: nodeId('n1') });
+      assert(
+        overlayAfterResize !== null &&
+          Math.abs(overlayAfterResize.screenPoint.x - 170) < 0.01 &&
+          Math.abs(overlayAfterResize.screenPoint.y - 130) < 0.01,
+        'resolveOverlayGeometry must stay accurate after container resize.',
+      );
+      const [rr, rg, rb, ra] = readCanvasPixel(canvas, 170 * dpr, 130 * dpr);
+      assert(
+        rr > 190 && rg < 50 && rb < 85 && ra === 255,
+        `Expected painted red pixel aligned at HiDPI coords after resize, got [${rr},${rg},${rb},${ra}].`,
+      );
+    } finally {
+      await renderer.dispose();
+    }
+
+    // Auto-height min-height container at HiDPI: must neither inflate nor freeze on subsequent grow/shrink resizes.
+    const minHeightTarget = document.createElement('div');
+    minHeightTarget.style.width = '400px';
+    minHeightTarget.style.minHeight = '300px';
+    minHeightTarget.style.position = 'relative';
+    document.body.append(minHeightTarget);
+    try {
+      const minHeightRenderer = createCanvas2dRenderer({ target: minHeightTarget, frameBatching: false });
+      try {
+        const minCanvas = minHeightTarget.querySelector<HTMLCanvasElement>(
+          ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+        )!;
+        assert(
+          Math.abs(minCanvas.getBoundingClientRect().height - 300) <= 1 && minCanvas.height === Math.round(300 * dpr),
+          `Expected min-height container canvas 300px / backing ${Math.round(300 * dpr)}, got css=${minCanvas.getBoundingClientRect().height} backing=${minCanvas.height}.`,
+        );
+
+        const minKernel = createCanvasKernel();
+        minKernel.transact((tx) => {
+          tx.nodes.add({
+            id: nodeId('m1'),
+            type: 'box',
+            position: { x: 80, y: 200 },
+            size: { width: 100, height: 60 },
+            data: null,
+          });
+        });
+        minHeightRenderer.updateDocument({ type: 'reset', view: minKernel.read() });
+        minHeightRenderer.updateSession(makeSession());
+
+        // Grow min-height -> canvas must grow too.
+        minHeightTarget.style.minHeight = '420px';
+        await waitFrames(3);
+        assert(
+          Math.abs(minCanvas.getBoundingClientRect().height - 420) <= 1 && minCanvas.height === Math.round(420 * dpr),
+          `Expected grown min-height canvas 420px / backing ${Math.round(420 * dpr)}, got css=${minCanvas.getBoundingClientRect().height} backing=${minCanvas.height}.`,
+        );
+        const hitGrown = minHeightRenderer.hitTest({ x: 130, y: 230 });
+        assert(hitGrown?.type === 'node' && hitGrown.nodeId === nodeId('m1'), 'Expected accurate hitTest after grow.');
+
+        // Shrink via explicit height -> canvas must shrink cleanly.
+        minHeightTarget.style.minHeight = '0px';
+        minHeightTarget.style.height = '240px';
+        await waitFrames(3);
+        assert(
+          Math.abs(minCanvas.getBoundingClientRect().height - 240) <= 1 && minCanvas.height === Math.round(240 * dpr),
+          `Expected shrunk canvas 240px / backing ${Math.round(240 * dpr)}, got css=${minCanvas.getBoundingClientRect().height} backing=${minCanvas.height}.`,
+        );
+        const hitShrunk = minHeightRenderer.hitTest({ x: 130, y: 220 });
+        assert(
+          hitShrunk?.type === 'node' && hitShrunk.nodeId === nodeId('m1'),
+          'Expected accurate hitTest after shrink.',
+        );
+      } finally {
+        await minHeightRenderer.dispose();
+      }
+    } finally {
+      minHeightTarget.remove();
+    }
+
+    // Explicit maxDevicePixelRatio clamp check
+    const clampedRenderer = createCanvas2dRenderer({
+      target,
+      maxDevicePixelRatio: 1.5,
+      frameBatching: false,
+    });
+    try {
+      const canvas = target.querySelector<HTMLCanvasElement>(':scope > canvas[data-nodebraid-renderer-canvas2d-root]')!;
+      assert(
+        canvas.width === Math.round(520 * 1.5),
+        `Expected clamped backing width ${Math.round(520 * 1.5)}, got ${canvas.width}.`,
+      );
+      assert(
+        canvas.height === Math.round(360 * 1.5),
+        `Expected clamped backing height ${Math.round(360 * 1.5)}, got ${canvas.height}.`,
+      );
+    } finally {
+      await clampedRenderer.dispose();
+    }
+  } finally {
+    target.remove();
+  }
+  passed.push('hidpi-backing-store-and-resize');
+  return passed;
+}
+
+async function runFrameBatchingAndCustomRenderRollbackCases(): Promise<string[]> {
+  const passed: string[] = [];
+
+  // 1. Frame batching coalesces multiple updates into a single rAF while hitTest/snapshot remain synchronous.
+  const batchTarget = createTargetDiv(400, 300);
+  try {
+    let paintCalls = 0;
+    const renderer = createCanvas2dRenderer({
+      target: batchTarget,
+      frameBatching: true,
+      renderNode(context) {
+        paintCalls += 1;
+        context.ctx.fillStyle = '#2266cc';
+        context.ctx.fillRect(0, 0, context.size.width, context.size.height);
+      },
+    });
+    try {
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('n1'),
+          type: 'box',
+          position: { x: 10, y: 10 },
+          size: { width: 80, height: 40 },
+          data: null,
+        });
+      });
+      renderer.updateDocument({ type: 'reset', view: kernel.read() });
+      renderer.updateSession(makeSession());
+
+      // Perform 10 synchronous interaction drag updates before any rAF fires.
+      for (let step = 1; step <= 10; step += 1) {
+        renderer.updateInteraction({
+          type: 'node-drag',
+          nodes: [{ nodeId: nodeId('n1'), basePosition: { x: 10, y: 10 }, position: { x: 10 + step * 15, y: 20 } }],
+        });
+      }
+
+      const getPaintCalls = () => paintCalls;
+      // Synchronously BEFORE rAF: paintCalls is still 0, yet hitTest/snapshot/overlay reflect position (160, 20)!
+      assert(getPaintCalls() === 0, `Expected 0 paint calls before rAF, got ${getPaintCalls()}.`);
+      const hitBeforeRaf = renderer.hitTest({ x: 190, y: 35 });
+      assert(
+        hitBeforeRaf?.type === 'node' && hitBeforeRaf.nodeId === nodeId('n1'),
+        'hitTest must read latest synchronous state before rAF.',
+      );
+      const overlayBeforeRaf = renderer.resolveOverlayGeometry({ type: 'node', nodeId: nodeId('n1') });
+      assert(
+        overlayBeforeRaf?.worldRect.x === 160 && overlayBeforeRaf.worldRect.y === 20,
+        'overlay geometry must be synchronous before rAF.',
+      );
+      assert(
+        renderer.getProjectionSnapshot().interactive === true,
+        'projection snapshot must be synchronous before rAF.',
+      );
+
+      await waitFrames(2);
+      assert(getPaintCalls() === 1, `Expected 10 updates coalesced into 1 rAF paint, got ${getPaintCalls()}.`);
+
+      // Cancel pending rAF cleanly on dispose:
+      renderer.updateSession(makeSession({ viewport: { x: 30, y: 30, zoom: 1 } }));
+      await renderer.dispose();
+      await waitFrames(2);
+      assert(
+        getPaintCalls() === 1,
+        `Expected pending rAF cancelled on dispose (still 1 paint), got ${getPaintCalls()}.`,
+      );
+    } finally {
+      await renderer.dispose();
+    }
+  } finally {
+    batchTarget.remove();
+  }
+  passed.push('frame-batching-coalescing-and-sync-reads');
+
+  // 2. Custom renderNode ctx.save()/ctx.restore() isolation + atomic rollback when frameBatching: false.
+  const customTarget = createTargetDiv(400, 300);
+  try {
+    const seenContexts: Canvas2dNodeRenderContext[] = [];
+    const renderer = createCanvas2dRenderer({
+      target: customTarget,
+      frameBatching: false,
+      renderNode(context) {
+        seenContexts.push(context);
+        if (context.data === 'BAD') {
+          throw new Error('Synthetic renderNode failure');
+        }
+        // Deliberately pollute canvas state to verify Provider isolates via ctx.save()/ctx.restore().
+        context.ctx.fillStyle = context.nodeId === nodeId('a') ? '#00aa55' : '#2255dd';
+        context.ctx.fillRect(0, 0, context.size.width, context.size.height);
+        context.ctx.translate(999, 999);
+        context.ctx.rotate(1.2);
+        context.ctx.globalAlpha = 0.05;
+        context.ctx.setLineDash([12, 12]);
+      },
+    });
+    try {
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('a'),
+          type: 'step',
+          position: { x: 20, y: 20 },
+          size: { width: 80, height: 60 },
+          data: 'A',
+        });
+        tx.nodes.add({
+          id: nodeId('b'),
+          type: 'step',
+          position: { x: 160, y: 20 },
+          size: { width: 80, height: 60 },
+          data: 'B',
+        });
+      });
+      renderer.updateDocument({ type: 'reset', view: kernel.read() });
+      renderer.updateSession(makeSession());
+
+      const canvas = customTarget.querySelector<HTMLCanvasElement>(
+        ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+      )!;
+      const dpr = window.devicePixelRatio || 1;
+      const [ra, ga, ba, aa] = readCanvasPixel(canvas, 60 * dpr, 50 * dpr);
+      const [rb, gb, bb, ab] = readCanvasPixel(canvas, 200 * dpr, 50 * dpr);
+      assert(ga > 150 && ra < 40 && aa === 255, `Expected node A green pixel, got [${ra},${ga},${ba},${aa}].`);
+      assert(
+        bb > 180 && rb < 60 && ab === 255,
+        `Expected node B blue pixel (uncorrupted by A's polluted ctx), got [${rb},${gb},${bb},${ab}].`,
+      );
+
+      // Now trigger a throwing commit on node B and verify atomic rollback of state and canvas pixels!
+      const existingB = kernel.read().query.getNode(nodeId('b'))!;
+      const badCommit = kernel.transact((tx) => {
+        tx.nodes.replace(nodeId('b'), { ...existingB, position: { x: 260, y: 120 }, data: 'BAD' });
+      });
+      assert(badCommit, 'Expected kernel commit.');
+      let caught: unknown;
+      try {
+        renderer.updateDocument({ type: 'commit', commit: badCommit });
+      } catch (error) {
+        caught = error;
+      }
+      assert(
+        caught instanceof Error && caught.message === 'Synthetic renderNode failure',
+        'Expected original renderNode error.',
+      );
+
+      // Committed state must still be at previous revision & position!
+      assert(
+        renderer.getProjectionSnapshot().documentRevision === 1,
+        'Document revision must roll back on failed renderNode.',
+      );
+      const hitOldB = renderer.hitTest({ x: 200, y: 50 });
+      assert(
+        hitOldB?.type === 'node' && hitOldB.nodeId === nodeId('b'),
+        'Node B hitTest must remain at old position after rollback.',
+      );
+      const hitNewB = renderer.hitTest({ x: 300, y: 150 });
+      assert(hitNewB?.type === 'canvas', 'New position must not be committed after rollback.');
+      const [rb2, , bb2, ab2] = readCanvasPixel(canvas, 200 * dpr, 50 * dpr);
+      assert(bb2 > 180 && rb2 < 60 && ab2 === 255, 'Rolled-back pixels for node B must be restored.');
+
+      // 3. Resize followed by rejected updateDocument/updateInteraction must NOT wipe the painted canvas!
+      customTarget.style.width = '460px';
+      let rejectedDocError: unknown;
+      try {
+        renderer.updateDocument({
+          type: 'reset',
+          view: kernel.read(),
+          ports: { documentRevision: 999, generation: 0, nodes: [] },
+        });
+      } catch (error) {
+        rejectedDocError = error;
+      }
+      assert(
+        rejectedDocError instanceof RendererError && rejectedDocError.code === 'INVALID_DOCUMENT_UPDATE',
+        'Expected INVALID_DOCUMENT_UPDATE on mismatched ports.',
+      );
+      const [rbAfterDocReject, , bbAfterDocReject, abAfterDocReject] = readCanvasPixel(canvas, 200 * dpr, 50 * dpr);
+      assert(
+        bbAfterDocReject > 180 && rbAfterDocReject < 60 && abAfterDocReject === 255,
+        'Rejected updateDocument after resize must not wipe painted pixels.',
+      );
+
+      let rejectedInteractionError: unknown;
+      try {
+        renderer.updateInteraction({
+          type: 'connection-preview',
+          source: { nodeId: nodeId('missing-node'), role: 'source' },
+          pointerWorldPoint: { x: 100, y: 100 },
+          target: { type: 'none' },
+        });
+      } catch (error) {
+        rejectedInteractionError = error;
+      }
+      assert(
+        rejectedInteractionError instanceof RendererError &&
+          rejectedInteractionError.code === 'INTERACTION_OUT_OF_SYNC',
+        'Expected INTERACTION_OUT_OF_SYNC on missing preview node.',
+      );
+      const [rbAfterIntReject, , bbAfterIntReject, abAfterIntReject] = readCanvasPixel(canvas, 200 * dpr, 50 * dpr);
+      assert(
+        bbAfterIntReject > 180 && rbAfterIntReject < 60 && abAfterIntReject === 255,
+        'Rejected updateInteraction after resize must not wipe painted pixels.',
+      );
+    } finally {
+      await renderer.dispose();
+    }
+
+    // 4. Commit with retained connection-preview whose routed geometry overflows must throw INVALID_DOCUMENT_UPDATE.
+    const previewOverflowTarget = createTargetDiv(400, 300);
+    try {
+      const overflowRenderer = createCanvas2dRenderer({
+        target: previewOverflowTarget,
+        frameBatching: false,
+        edges: {
+          resolve: () => ({ path: 'orthogonal' }),
+          previewPath: 'orthogonal',
+        },
+      });
+      try {
+        const overflowKernel = createCanvasKernel();
+        overflowKernel.transact((tx) => {
+          tx.nodes.add({
+            id: nodeId('pa'),
+            type: 'box',
+            position: { x: 20, y: 20 },
+            size: { width: 80, height: 40 },
+            data: null,
+          });
+        });
+        overflowRenderer.updateDocument({ type: 'reset', view: overflowKernel.read() });
+        overflowRenderer.updateSession(makeSession());
+        overflowRenderer.updateInteraction({
+          type: 'connection-preview',
+          source: { nodeId: nodeId('pa'), role: 'source' },
+          pointerWorldPoint: { x: -Number.MAX_VALUE / 2, y: 40 },
+          target: { type: 'none' },
+        });
+        const overflowCommit = overflowKernel.transact((tx) => {
+          tx.nodes.replace(nodeId('pa'), {
+            id: nodeId('pa'),
+            type: 'box',
+            position: { x: Number.MAX_VALUE, y: 20 },
+            size: { width: 80, height: 40 },
+            data: null,
+          });
+        });
+        assert(overflowCommit, 'Expected overflow commit.');
+        let overflowErr: unknown;
+        try {
+          overflowRenderer.updateDocument({ type: 'commit', commit: overflowCommit });
+        } catch (error) {
+          overflowErr = error;
+        }
+        assert(
+          overflowErr instanceof RendererError && overflowErr.code === 'INVALID_DOCUMENT_UPDATE',
+          `Expected INVALID_DOCUMENT_UPDATE on commit preview overflow, got ${String(overflowErr)}.`,
+        );
+        assert(
+          overflowRenderer.getProjectionSnapshot().documentRevision === 1,
+          'Overflow commit must roll back revision.',
+        );
+      } finally {
+        await overflowRenderer.dispose();
+      }
+    } finally {
+      previewOverflowTarget.remove();
+    }
+
+    // 5. Reentrant update inside synchronous resize repaint must be blocked and failed resize must not notify subscribers.
+    const reentrantTarget = createTargetDiv(400, 300);
+    try {
+      let attemptReentry = false;
+      let reentryError: unknown;
+      let resizeRendererRef: ReturnType<typeof createCanvas2dRenderer> | undefined;
+      const reentrantRenderer = createCanvas2dRenderer({
+        target: reentrantTarget,
+        frameBatching: false,
+        renderNode() {
+          if (!attemptReentry) return;
+          try {
+            resizeRendererRef?.updateSession(makeSession({ viewport: { x: 5, y: 5, zoom: 1 } }));
+          } catch (error) {
+            reentryError = error;
+            throw error;
+          }
+        },
+      });
+      resizeRendererRef = reentrantRenderer;
+      try {
+        const reentrantKernel = createCanvasKernel();
+        reentrantKernel.transact((tx) => {
+          tx.nodes.add({
+            id: nodeId('r1'),
+            type: 'box',
+            position: { x: 10, y: 10 },
+            size: { width: 60, height: 40 },
+            data: null,
+          });
+        });
+        reentrantRenderer.updateDocument({ type: 'reset', view: reentrantKernel.read() });
+        reentrantRenderer.updateSession(makeSession());
+        let resizeNotifications = 0;
+        const stopResizeSub = reentrantRenderer.subscribeProjection(() => {
+          resizeNotifications += 1;
+        });
+        attemptReentry = true;
+        reentrantTarget.style.width = '480px';
+        await waitFrames(3);
+        stopResizeSub();
+        assert(
+          reentryError instanceof RendererError && reentryError.code === 'DOCUMENT_OUT_OF_SYNC',
+          `Expected reentrant renderNode call during resize repaint to fail with DOCUMENT_OUT_OF_SYNC, got ${String(reentryError)}.`,
+        );
+        assert(
+          resizeNotifications === 0,
+          `Failed synchronous resize repaint must not notify projection subscribers, got ${resizeNotifications}.`,
+        );
+      } finally {
+        await reentrantRenderer.dispose();
+      }
+    } finally {
+      reentrantTarget.remove();
+    }
+  } finally {
+    customTarget.remove();
+  }
+  passed.push('custom-render-node-isolation-and-rollback');
+
+  return passed;
+}
+
+async function runContextLossRecoveryCases(): Promise<string[]> {
+  const passed: string[] = [];
+  const target = createTargetDiv(400, 300);
+  try {
+    const lostEvents: Canvas2dContextRecoveryEvent[] = [];
+    const restoredEvents: Canvas2dContextRecoveryEvent[] = [];
+    let paintCount = 0;
+
+    const renderer = createCanvas2dRenderer({
+      target,
+      frameBatching: true,
+      renderNode(context) {
+        paintCount += 1;
+        context.ctx.fillStyle = context.nodeId === nodeId('added-while-lost') ? '#ee8800' : '#3355cc';
+        context.ctx.fillRect(0, 0, context.size.width, context.size.height);
+      },
+      onContextLost(event) {
+        lostEvents.push(event);
+      },
+      onContextRestored(event) {
+        restoredEvents.push(event);
+      },
+    });
+    try {
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('initial'),
+          type: 'step',
+          position: { x: 20, y: 20 },
+          size: { width: 80, height: 60 },
+          data: null,
+        });
+      });
+      renderer.updateDocument({ type: 'reset', view: kernel.read() });
+      renderer.updateSession(makeSession());
+      await waitFrames(2);
+      assert(paintCount === 1, 'Expected initial frame painted.');
+
+      const canvas = target.querySelector<HTMLCanvasElement>(':scope > canvas[data-nodebraid-renderer-canvas2d-root]')!;
+      const lostEvent = new Event('contextlost', { cancelable: true });
+      canvas.dispatchEvent(lostEvent);
+      assert(lostEvent.defaultPrevented === true, 'Renderer must call event.preventDefault() on contextlost.');
+      assert(
+        lostEvents.length === 1 && lostEvents[0]!.lostCount === 1 && lostEvents[0]!.documentRevision === 1,
+        'Expected onContextLost callback.',
+      );
+
+      // Commit a new node while context is lost: must succeed non-fatally and update semantic state without painting.
+      const commitWhileLost = kernel.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('added-while-lost'),
+          type: 'step',
+          position: { x: 180, y: 100 },
+          size: { width: 100, height: 60 },
+          data: null,
+        });
+      });
+      assert(commitWhileLost, 'Expected commit while lost.');
+      const getPaintCount = () => paintCount;
+      renderer.updateDocument({ type: 'commit', commit: commitWhileLost });
+      await waitFrames(2);
+      assert(getPaintCount() === 1, `Must not paint while context is lost, got ${getPaintCount()}.`);
+      assert(
+        renderer.getProjectionSnapshot().documentRevision === 2,
+        'Semantic revision must advance while context is lost.',
+      );
+      const hitWhileLost = renderer.hitTest({ x: 220, y: 130 });
+      assert(
+        hitWhileLost?.type === 'node' && hitWhileLost.nodeId === nodeId('added-while-lost'),
+        'hitTest must work while context is lost.',
+      );
+
+      // Restore context: must repaint latest accepted state including node added during loss!
+      canvas.dispatchEvent(new Event('contextrestored'));
+      assert(
+        restoredEvents.length === 1 &&
+          restoredEvents[0]!.restoredCount === 1 &&
+          restoredEvents[0]!.documentRevision === 2,
+        'Expected onContextRestored callback with latest revision.',
+      );
+      assert(
+        getPaintCount() === 3,
+        `Expected immediate repaint of both nodes on restore (total 3), got ${getPaintCount()}.`,
+      );
+
+      const dpr = window.devicePixelRatio || 1;
+      const [r, g, b, a] = readCanvasPixel(canvas, 230 * dpr, 130 * dpr);
+      assert(
+        r > 210 && g > 110 && g < 160 && b < 40 && a === 255,
+        `Expected orange node painted after restore, got [${r},${g},${b},${a}].`,
+      );
+    } finally {
+      await renderer.dispose();
+    }
+
+    // If renderNode disposes the renderer during contextrestored repaint, onContextRestored must NOT fire post-disposal.
+    let postDisposeRestoreCallbacks = 0;
+    let disposeOnPaint = false;
+    let disposeRendererRef: ReturnType<typeof createCanvas2dRenderer> | undefined;
+    const disposeOnRestoreRenderer = createCanvas2dRenderer({
+      target,
+      frameBatching: false,
+      renderNode() {
+        if (disposeOnPaint) {
+          void disposeRendererRef?.dispose();
+        }
+      },
+      onContextRestored() {
+        postDisposeRestoreCallbacks += 1;
+      },
+    });
+    disposeRendererRef = disposeOnRestoreRenderer;
+    try {
+      const k2 = createCanvasKernel();
+      k2.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('d1'),
+          type: 'step',
+          position: { x: 10, y: 10 },
+          size: { width: 50, height: 40 },
+          data: null,
+        });
+      });
+      disposeOnRestoreRenderer.updateDocument({ type: 'reset', view: k2.read() });
+      disposeOnRestoreRenderer.updateSession(makeSession());
+      const c2 = target.querySelector<HTMLCanvasElement>(':scope > canvas[data-nodebraid-renderer-canvas2d-root]')!;
+      c2.dispatchEvent(new Event('contextlost', { cancelable: true }));
+      disposeOnPaint = true;
+      c2.dispatchEvent(new Event('contextrestored'));
+      assert(
+        postDisposeRestoreCallbacks === 0,
+        `Expected onContextRestored suppressed after disposal during restore repaint, got ${postDisposeRestoreCallbacks}.`,
+      );
+    } finally {
+      await disposeOnRestoreRenderer.dispose();
+    }
+  } finally {
+    target.remove();
+  }
+  passed.push('context-lost-and-restored-recovery');
+  return passed;
+}
+
+async function runFullRendererApiParityCases(): Promise<string[]> {
+  const passed: string[] = [];
+  const target = createTargetDiv(500, 360);
+  try {
+    const renderer = createCanvas2dRenderer({
+      target,
+      frameBatching: false,
+      edgeHitTolerance: 6,
+      connectionAnchorHitTolerance: 10,
+      edges: {
+        previewPath: 'bezier',
+        resolve(edge) {
+          return {
+            path: edge.type === 'avoid' ? 'orthogonal-avoid' : edge.type === 'ortho' ? 'orthogonal' : 'bezier',
+            label: typeof edge.data === 'string' ? edge.data : undefined,
+          };
+        },
+      },
+      inputPolicies: {
+        wheel: { preventDefault: true },
+        contextMenu: { preventDefault: true },
+      },
+    });
+    try {
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('n1'),
+          type: 'step',
+          position: { x: 40, y: 80 },
+          size: { width: 120, height: 80 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: nodeId('n2'),
+          type: 'step',
+          position: { x: 300, y: 80 },
+          size: { width: 120, height: 80 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: nodeId('n3'),
+          type: 'note',
+          position: { x: 170, y: 210 },
+          size: { width: 100, height: 60 },
+          data: null,
+        });
+        tx.edges.add({
+          id: edgeId('e1'),
+          type: 'ortho',
+          source: { nodeId: nodeId('n1'), portId: 'p-right' },
+          target: { nodeId: nodeId('n2'), portId: 'p-left' },
+          data: 'Flow',
+        });
+        tx.edges.add({
+          id: edgeId('e-self'),
+          type: 'avoid',
+          source: { nodeId: nodeId('n1'), portId: 'p-top' },
+          target: { nodeId: nodeId('n1'), portId: 'p-bottom' },
+          data: 'Loop',
+        });
+      });
+
+      const ports: PortSnapshot = {
+        documentRevision: 1,
+        generation: 1,
+        nodes: [
+          {
+            nodeId: nodeId('n1'),
+            ports: [
+              { id: 'p-bottom', role: 'target', side: 'bottom', offset: 0.5, label: 'B' },
+              { id: 'p-right', role: 'source', side: 'right', offset: 0.5, label: 'R' },
+              { id: 'p-top', role: 'source', side: 'top', offset: 0.5, label: 'T' },
+            ],
+          },
+          {
+            nodeId: nodeId('n2'),
+            ports: [{ id: 'p-left', role: 'target', side: 'left', offset: 0.5, label: 'L' }],
+          },
+        ],
+      };
+
+      renderer.updateDocument({ type: 'reset', view: kernel.read(), ports });
+      renderer.updateSession(makeSession({ selection: { nodeIds: [nodeId('n1')], edgeIds: [edgeId('e1')] } }));
+
+      // 4-side port hit tests
+      const topPortHit = renderer.hitTest({ x: 100, y: 80 });
+      assert(topPortHit?.type === 'port' && topPortHit.portId === 'p-top', 'Expected top port hit.');
+      const bottomPortHit = renderer.hitTest({ x: 100, y: 160 });
+      assert(bottomPortHit?.type === 'port' && bottomPortHit.portId === 'p-bottom', 'Expected bottom port hit.');
+      const rightPortHit = renderer.hitTest({ x: 160, y: 120 });
+      assert(rightPortHit?.type === 'port' && rightPortHit.portId === 'p-right', 'Expected right port hit.');
+      const leftPortHit = renderer.hitTest({ x: 300, y: 120 });
+      assert(leftPortHit?.type === 'port' && leftPortHit.portId === 'p-left', 'Expected left port hit.');
+
+      // Node-level connection anchor hit on n3 (no ports)
+      const anchorHit = renderer.hitTest({ x: 270, y: 240 });
+      assert(
+        anchorHit?.type === 'connection-anchor' && anchorHit.nodeId === nodeId('n3') && anchorHit.role === 'source',
+        'Expected node-level source anchor hit.',
+      );
+
+      // Overlay geometry for node, port, edge-label
+      const portOverlay = renderer.resolveOverlayGeometry({ type: 'port', nodeId: nodeId('n1'), portId: 'p-top' });
+      assert(portOverlay?.worldPoint.x === 100 && portOverlay.worldPoint.y === 80, 'Expected port overlay geometry.');
+      const edgeOverlay = renderer.resolveOverlayGeometry({ type: 'edge-label', edgeId: edgeId('e1') });
+      assert(edgeOverlay !== null && edgeOverlay.visible, 'Expected edge-label overlay geometry.');
+
+      // Exercise ALL 6 InteractionProjection variants without throwing!
+      renderer.updateInteraction({
+        type: 'viewport-pan',
+        baseViewport: { x: 0, y: 0, zoom: 1 },
+        viewport: { x: 15, y: 10, zoom: 1 },
+      });
+      assert(renderer.getProjectionSnapshot().viewport.x === 15, 'Expected viewport-pan reflected in snapshot.');
+
+      renderer.updateInteraction({
+        type: 'node-drag',
+        nodes: [{ nodeId: nodeId('n3'), basePosition: { x: 170, y: 210 }, position: { x: 200, y: 230 } }],
+      });
+      const draggedHit = renderer.hitTest({ x: 240, y: 255 });
+      assert(draggedHit?.type === 'node' && draggedHit.nodeId === nodeId('n3'), 'Expected dragged node hit.');
+
+      renderer.updateInteraction({
+        type: 'box-selection',
+        rect: { x: 20, y: 20, width: 200, height: 150 },
+      });
+
+      renderer.updateInteraction({
+        type: 'connection-preview',
+        source: { nodeId: nodeId('n1'), portId: 'p-right', role: 'source' },
+        pointerWorldPoint: { x: 295, y: 120 },
+        target: { type: 'valid', anchor: { nodeId: nodeId('n2'), portId: 'p-left', role: 'target' } },
+      });
+
+      renderer.updateInteraction({
+        type: 'edge-reconnection',
+        edgeId: edgeId('e1'),
+        endpoint: 'target',
+        fixedAnchor: { nodeId: nodeId('n1'), portId: 'p-right', role: 'source' },
+        pointerWorldPoint: { x: 170, y: 240 },
+        target: { type: 'invalid', anchor: { nodeId: nodeId('n3'), role: 'target' } },
+      });
+
+      renderer.updateInteraction({
+        type: 'transient-overlay',
+        paths: [
+          {
+            kind: 'lasso',
+            closed: true,
+            points: [
+              { x: 10, y: 10 },
+              { x: 120, y: 10 },
+              { x: 120, y: 120 },
+            ],
+          },
+        ],
+      });
+
+      renderer.updateInteraction(null);
+
+      // Selected-edge endpoint handle hit test (inset slightly from port)
+      const edgeMidHit = renderer.hitTest({ x: 230, y: 120 });
+      assert(edgeMidHit?.type === 'edge' && edgeMidHit.edgeId === edgeId('e1'), 'Expected routed edge hit.');
+
+      // Semantic inputs, InputDisposition, keyboard isComposing, focus/blur
+      const inputs: RendererInput[] = [];
+      const stopInputs = renderer.subscribeInput(
+        (input) => {
+          inputs.push(input);
+        },
+        (input) => (input.type === 'key.down' ? { defaultAction: 'prevent' } : undefined),
+      );
+      renderer.focus();
+      const rect = target.getBoundingClientRect();
+      const keyEvent = new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', bubbles: true, cancelable: true });
+      target.dispatchEvent(keyEvent);
+      assert(keyEvent.defaultPrevented === true, 'Expected InputDisposition defaultAction: prevent.');
+
+      const wheelEvent = new WheelEvent('wheel', {
+        clientX: rect.left + 100,
+        clientY: rect.top + 100,
+        deltaY: -100,
+        bubbles: true,
+        cancelable: true,
+      });
+      target.dispatchEvent(wheelEvent);
+      assert(wheelEvent.defaultPrevented === true, 'Expected wheel inputPolicy preventDefault.');
+
+      target.dispatchEvent(
+        new MouseEvent('dblclick', { clientX: rect.left + 80, clientY: rect.top + 100, button: 0, bubbles: true }),
+      );
+      const ctxEvent = new MouseEvent('contextmenu', {
+        clientX: rect.left + 80,
+        clientY: rect.top + 100,
+        bubbles: true,
+        cancelable: true,
+      });
+      target.dispatchEvent(ctxEvent);
+      assert(ctxEvent.defaultPrevented === true, 'Expected contextMenu inputPolicy preventDefault.');
+      target.dispatchEvent(new PointerEvent('pointerleave', { pointerId: 1, pointerType: 'mouse', bubbles: true }));
+      stopInputs();
+
+      const types = new Set(inputs.map((item) => item.type));
+      assert(types.has('key.down'), 'Expected key.down input.');
+      assert(types.has('wheel'), 'Expected wheel input.');
+      assert(types.has('double-click'), 'Expected double-click input.');
+      assert(types.has('context-menu'), 'Expected context-menu input.');
+      assert(types.has('pointer.leave'), 'Expected pointer.leave input.');
+
+      // Error semantics checks
+      let invalidCursor: unknown;
+      try {
+        renderer.setCursor?.('bogus' as never);
+      } catch (error) {
+        invalidCursor = error;
+      }
+      assert(
+        invalidCursor instanceof RendererError && invalidCursor.code === 'INVALID_CURSOR',
+        'Expected INVALID_CURSOR.',
+      );
+
+      let invalidPoint: unknown;
+      try {
+        renderer.hitTest({ x: Number.NaN, y: 0 });
+      } catch (error) {
+        invalidPoint = error;
+      }
+      assert(
+        invalidPoint instanceof RendererError && invalidPoint.code === 'INVALID_SCREEN_POINT',
+        'Expected INVALID_SCREEN_POINT.',
+      );
+
+      let invalidPointer: unknown;
+      try {
+        renderer.capturePointer(999);
+      } catch (error) {
+        invalidPointer = error;
+      }
+      assert(
+        invalidPointer instanceof RendererError && invalidPointer.code === 'INVALID_POINTER',
+        'Expected INVALID_POINTER.',
+      );
+
+      // Verify full-graph envelope fast path stays sound across commit add, out-of-bounds drag, drag cancel, and delete.
+      const addedCommit = kernel.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('n-far'),
+          type: 'step',
+          position: { x: 1600, y: 1100 },
+          size: { width: 120, height: 60 },
+          data: null,
+        });
+      });
+      assert(addedCommit, 'Expected n-far add commit.');
+      renderer.updateDocument({
+        type: 'commit',
+        commit: addedCommit,
+        ports: { ...ports, documentRevision: addedCommit.after.snapshot.revision, generation: 2 },
+      });
+      renderer.updateSession(makeSession({ viewport: { x: 20, y: 20, zoom: 0.2 } }));
+      const parityCanvas = target.querySelector<HTMLCanvasElement>(
+        ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+      )!;
+      const parityDpr = window.devicePixelRatio || 1;
+      const farHit = renderer.hitTest({ x: 20 + 1660 * 0.2, y: 20 + 1130 * 0.2 });
+      assert(farHit?.type === 'node' && farHit.nodeId === nodeId('n-far'), 'Expected hit on n-far after commit add.');
+      assert(
+        readCanvasPixel(parityCanvas, (20 + 1660 * 0.2) * parityDpr, (20 + 1130 * 0.2) * parityDpr)[3] > 0,
+        'Expected n-far painted after commit add.',
+      );
+      renderer.updateInteraction({
+        type: 'node-drag',
+        nodes: [{ nodeId: nodeId('n-far'), basePosition: { x: 1600, y: 1100 }, position: { x: 2100, y: 1300 } }],
+      });
+      const draggedFarHit = renderer.hitTest({ x: 20 + 2160 * 0.2, y: 20 + 1330 * 0.2 });
+      assert(
+        draggedFarHit?.type === 'node' && draggedFarHit.nodeId === nodeId('n-far'),
+        'Expected hit on n-far after out-of-bounds drag.',
+      );
+      assert(
+        readCanvasPixel(parityCanvas, (20 + 2160 * 0.2) * parityDpr, (20 + 1330 * 0.2) * parityDpr)[3] > 0,
+        'Expected n-far painted at dragged coordinates.',
+      );
+      renderer.updateInteraction(null);
+      const restoredFarHit = renderer.hitTest({ x: 20 + 1660 * 0.2, y: 20 + 1130 * 0.2 });
+      assert(
+        restoredFarHit?.type === 'node' && restoredFarHit.nodeId === nodeId('n-far'),
+        'Expected hit on n-far restored after drag cancel.',
+      );
+      const removedCommit = kernel.transact((tx) => {
+        tx.nodes.remove(nodeId('n-far'));
+      });
+      assert(removedCommit, 'Expected n-far delete commit.');
+      renderer.updateDocument({
+        type: 'commit',
+        commit: removedCommit,
+        ports: { ...ports, documentRevision: removedCommit.after.snapshot.revision, generation: 3 },
+      });
+      assert(
+        renderer.hitTest({ x: 20 + 1660 * 0.2, y: 20 + 1130 * 0.2 })?.type === 'canvas',
+        'Expected canvas hit after n-far delete.',
+      );
+      assert(
+        readCanvasPixel(parityCanvas, (20 + 1660 * 0.2) * parityDpr, (20 + 1130 * 0.2) * parityDpr)[3] === 0,
+        'Expected n-far erased from canvas after delete.',
+      );
+    } finally {
+      await renderer.dispose();
+    }
+  } finally {
+    target.remove();
+  }
+  passed.push('full-renderer-api-parity');
+  return passed;
+}
+
+interface OverviewBenchmarkHandle {
+  readonly domNodeCount: number;
+  readonly resetJsMs: number;
+  readonly overviewZoom: number;
+}
+
+interface OverviewBenchmarkState {
+  readonly view: ReturnType<ReturnType<typeof createCanvasKernel>['read']>;
+  readonly targetNodeId: ReturnType<typeof nodeId>;
+  readonly targetPosition: Readonly<{ x: number; y: number }>;
+  readonly overviewZoom: number;
+  readonly overviewViewport: Readonly<{ x: number; y: number; zoom: number }>;
+  readonly style: HTMLStyleElement;
+  renderer?: ReturnType<typeof createCanvas2dRenderer> | ReturnType<typeof createSvgRenderer>;
+  host?: Element;
+}
+
+let overviewBenchmarkState: OverviewBenchmarkState | undefined;
+
+function ensureOverviewBenchmarkState(): OverviewBenchmarkState {
+  if (overviewBenchmarkState) return overviewBenchmarkState;
+  const nodeCount = 5000;
+  const edgeCount = 10000;
+  const { kernel, targetNodeId } = buildLargeGraphKernel(nodeCount, edgeCount);
+  const view = kernel.read();
+  const targetNode = view.query.getNode(targetNodeId)!;
+  assert(view.snapshot.nodes.length === nodeCount, 'Expected 5,000 nodes.');
+  assert(view.snapshot.edges.length === edgeCount, 'Expected 10,000 edges.');
+
+  // Style SVG elements equivalently to Canvas 2D so Chromium actually paints all 5k nodes, 10k edges, and 10k anchors.
+  const style = document.createElement('style');
+  style.textContent = `
+    .nodebraid-renderer-svg__node { fill: #f8faff; stroke: #4263eb; stroke-width: 2; }
+    .nodebraid-renderer-svg__edge { stroke: #7180a0; stroke-width: 2; fill: none; }
+    .nodebraid-renderer-svg__connection-anchor { r: 4px; fill: #ffffff; stroke: #7180a0; stroke-width: 1.5; }
+  `;
+  document.head.append(style);
+
+  // True overview zoom: 15,960 x 4,960 world graph scaled by 0.055 -> 878 x 273 CSS px (all 5,000N / 10,000E visible inside 960x640).
+  const overviewZoom = 0.055;
+  overviewBenchmarkState = {
+    view,
+    targetNodeId,
+    targetPosition: targetNode.position,
+    overviewZoom,
+    overviewViewport: { x: 40, y: 180, zoom: overviewZoom },
+    style,
+  };
+  return overviewBenchmarkState;
+}
+
+async function setupOverviewBenchmark(backend: 'canvas2d' | 'svg'): Promise<OverviewBenchmarkHandle> {
+  const state = ensureOverviewBenchmarkState();
+  if (state.renderer) {
+    await state.renderer.dispose();
+    state.renderer = undefined;
+  }
+  if (state.host) {
+    state.host.remove();
+    state.host = undefined;
+  }
+
+  let host: Element;
+  if (backend === 'canvas2d') {
+    host = createTargetDiv(960, 640);
+  } else {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '960');
+    svg.setAttribute('height', '640');
+    svg.style.display = 'block';
+    document.body.append(svg);
+    host = svg;
+  }
+  state.host = host;
+
+  const start = performance.now();
+  const renderer =
+    backend === 'canvas2d'
+      ? createCanvas2dRenderer({ target: host as HTMLElement, frameBatching: true })
+      : createSvgRenderer({ target: host as SVGSVGElement });
+  state.renderer = renderer;
+  renderer.updateDocument({ type: 'reset', view: state.view });
+  renderer.updateSession(makeSession({ viewport: state.overviewViewport }));
+  const resetJsMs = Number((performance.now() - start).toFixed(2));
+  const domNodeCount = host.querySelectorAll('*').length;
+  return { domNodeCount, resetJsMs, overviewZoom: state.overviewZoom };
+}
+
+function stepOverviewPanZoom(step: number): void {
+  const state = ensureOverviewBenchmarkState();
+  assert(state.renderer, 'Overview benchmark renderer not initialized.');
+  state.renderer.updateSession(
+    makeSession({
+      viewport: {
+        x: state.overviewViewport.x + (step % 2 === 0 ? 12 : -12),
+        y: state.overviewViewport.y + (step % 2 === 0 ? 8 : -8),
+        zoom: state.overviewZoom + (step % 5) * 0.001,
+      },
+    }),
+  );
+}
+
+function resetOverviewViewport(): void {
+  const state = ensureOverviewBenchmarkState();
+  assert(state.renderer, 'Overview benchmark renderer not initialized.');
+  state.renderer.updateInteraction(null);
+  state.renderer.updateSession(makeSession({ viewport: state.overviewViewport }));
+}
+
+function stepOverviewDrag(step: number): void {
+  const state = ensureOverviewBenchmarkState();
+  assert(state.renderer, 'Overview benchmark renderer not initialized.');
+  state.renderer.updateInteraction({
+    type: 'node-drag',
+    nodes: [
+      {
+        nodeId: state.targetNodeId,
+        basePosition: state.targetPosition,
+        position: { x: state.targetPosition.x + step * 40, y: state.targetPosition.y + step * 25 },
+      },
+    ],
+  });
+}
+
+async function flushOverviewFrame(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    window.requestAnimationFrame(() => {
+      document.body.getBoundingClientRect();
+      resolve();
+    });
+  });
+}
+
+async function runOverviewPanZoomBurst(startStep: number, frames: number): Promise<void> {
+  for (let offset = 0; offset < frames; offset += 1) {
+    stepOverviewPanZoom(startStep + offset);
+    await flushOverviewFrame();
+  }
+}
+
+async function runOverviewDragBurst(startStep: number, frames: number): Promise<void> {
+  for (let offset = 0; offset < frames; offset += 1) {
+    stepOverviewDrag(startStep + offset);
+    await flushOverviewFrame();
+  }
+}
+
+function verifyOverviewHitTest(): number {
+  const state = ensureOverviewBenchmarkState();
+  assert(state.renderer, 'Overview benchmark renderer not initialized.');
+  // Verify Canvas 2D actually painted overview pixels on the backing store before zooming in for hitTest.
+  const canvas = state.host?.querySelector<HTMLCanvasElement>(':scope > canvas[data-nodebraid-renderer-canvas2d-root]');
+  if (canvas) {
+    const ctx = canvas.getContext('2d');
+    assert(ctx, 'Expected 2D context on overview benchmark canvas.');
+    const sample = ctx.getImageData(
+      Math.round(state.overviewViewport.x),
+      Math.round(state.overviewViewport.y),
+      Math.min(400, canvas.width - Math.round(state.overviewViewport.x)),
+      Math.min(200, canvas.height - Math.round(state.overviewViewport.y)),
+    ).data;
+    let nonEmptyPixels = 0;
+    for (let index = 3; index < sample.length; index += 4) {
+      if (sample[index]! > 0) nonEmptyPixels += 1;
+    }
+    assert(nonEmptyPixels > 100, `Expected visible painted pixels on Canvas 2D overview, got ${nonEmptyPixels}.`);
+  }
+  state.renderer.updateInteraction(null);
+  state.renderer.updateSession(
+    makeSession({
+      viewport: { x: 200 - state.targetPosition.x, y: 200 - state.targetPosition.y, zoom: 1 },
+    }),
+  );
+  const start = performance.now();
+  const hit = state.renderer.hitTest({ x: 260, y: 230 });
+  const hitTestMs = Number((performance.now() - start).toFixed(3));
+  assert(hit?.type === 'node' && hit.nodeId === state.targetNodeId, `Expected hit on ${state.targetNodeId}.`);
+  return hitTestMs;
+}
+
+async function teardownOverviewBenchmark(): Promise<void> {
+  const state = overviewBenchmarkState;
+  overviewBenchmarkState = undefined;
+  if (!state) return;
+  try {
+    await state.renderer?.dispose();
+  } finally {
+    state.host?.remove();
+    state.style.remove();
+  }
+}
+
+function buildLargeGraphKernel(
+  nodeCount: number,
+  edgeCount: number,
+): {
+  readonly kernel: ReturnType<typeof createCanvasKernel>;
+  readonly snapshot: CanvasSnapshot;
+  readonly targetNodeId: ReturnType<typeof nodeId>;
+} {
+  const kernel = createCanvasKernel();
+  const cols = 100;
+  const spacingX = 160;
+  const spacingY = 100;
+  kernel.transact((tx) => {
+    for (let index = 0; index < nodeCount; index += 1) {
+      const col = index % cols;
+      const row = Math.floor(index / cols);
+      tx.nodes.add({
+        id: nodeId(`n-${String(index).padStart(5, '0')}`),
+        type: 'step',
+        position: { x: col * spacingX, y: row * spacingY },
+        size: { width: 120, height: 60 },
+        data: null,
+      });
+    }
+    let addedEdges = 0;
+    for (let index = 0; index < nodeCount && addedEdges < edgeCount; index += 1) {
+      const col = index % cols;
+      const row = Math.floor(index / cols);
+      if (col + 1 < cols && addedEdges < edgeCount) {
+        tx.edges.add({
+          id: edgeId(`e-${String(addedEdges).padStart(5, '0')}`),
+          type: 'flow',
+          source: { nodeId: nodeId(`n-${String(index).padStart(5, '0')}`) },
+          target: { nodeId: nodeId(`n-${String(index + 1).padStart(5, '0')}`) },
+          data: null,
+        });
+        addedEdges += 1;
+      }
+      if (row + 1 < Math.ceil(nodeCount / cols) && index + cols < nodeCount && addedEdges < edgeCount) {
+        tx.edges.add({
+          id: edgeId(`e-${String(addedEdges).padStart(5, '0')}`),
+          type: 'flow',
+          source: { nodeId: nodeId(`n-${String(index).padStart(5, '0')}`) },
+          target: { nodeId: nodeId(`n-${String(index + cols).padStart(5, '0')}`) },
+          data: null,
+        });
+        addedEdges += 1;
+      }
+    }
+    // Fill any remaining edges deterministically across consecutive nodes.
+    let cursor = 0;
+    while (addedEdges < edgeCount) {
+      const sourceIndex = cursor % (nodeCount - 2);
+      const targetIndex = (sourceIndex + 2) % nodeCount;
+      tx.edges.add({
+        id: edgeId(`e-${String(addedEdges).padStart(5, '0')}`),
+        type: 'flow',
+        source: { nodeId: nodeId(`n-${String(sourceIndex).padStart(5, '0')}`) },
+        target: { nodeId: nodeId(`n-${String(targetIndex).padStart(5, '0')}`) },
+        data: null,
+      });
+      addedEdges += 1;
+      cursor += 1;
+    }
+  });
+  return {
+    kernel,
+    snapshot: kernel.read().snapshot,
+    targetNodeId: nodeId('n-02550'),
+  };
+}
+
+let dynamicDprCleanup: (() => Promise<void>) | undefined;
+let dynamicDprVerify: ((expectedDpr: number) => Promise<void>) | undefined;
+
+async function startDynamicDprCheck(): Promise<void> {
+  const target = createTargetDiv(400, 300);
+  const renderer = createCanvas2dRenderer({
+    target,
+    frameBatching: false,
+    renderNode(context) {
+      context.ctx.fillStyle = '#cc2244';
+      context.ctx.fillRect(0, 0, context.size.width, context.size.height);
+    },
+  });
+  const canvas = target.querySelector<HTMLCanvasElement>(':scope > canvas[data-nodebraid-renderer-canvas2d-root]')!;
+  const kernel = createCanvasKernel();
+  kernel.transact((tx) => {
+    tx.nodes.add({
+      id: nodeId('dpr-node'),
+      type: 'box',
+      position: { x: 40, y: 50 },
+      size: { width: 120, height: 60 },
+      data: null,
+    });
+  });
+  renderer.updateDocument({ type: 'reset', view: kernel.read() });
+  renderer.updateSession(makeSession({ viewport: { x: 20, y: 10, zoom: 1.5 } }));
+  dynamicDprVerify = async (expectedDpr: number) => {
+    window.dispatchEvent(new Event('resize'));
+    await waitFrames(2);
+    assert(
+      Math.abs(window.devicePixelRatio - expectedDpr) < 0.01,
+      `Expected window.devicePixelRatio ${expectedDpr}, got ${window.devicePixelRatio}.`,
+    );
+    assert(
+      canvas.width === Math.round(400 * expectedDpr) && canvas.height === Math.round(300 * expectedDpr),
+      `Expected backing ${Math.round(400 * expectedDpr)}x${Math.round(300 * expectedDpr)}, got ${canvas.width}x${canvas.height}.`,
+    );
+    const snap = renderer.getProjectionSnapshot();
+    assert(
+      snap.targetSize.width === 400 && snap.targetSize.height === 300,
+      'targetSize must remain in logical CSS pixels after DPR change.',
+    );
+    const hit = renderer.hitTest({ x: 170, y: 130 });
+    assert(
+      hit?.type === 'node' && hit.nodeId === nodeId('dpr-node'),
+      'hitTest must stay accurate in logical CSS pixels after DPR change.',
+    );
+    const [r, g, b, a] = readCanvasPixel(canvas, 170 * expectedDpr, 130 * expectedDpr);
+    assert(
+      r > 190 && g < 50 && b < 85 && a === 255,
+      `Expected red pixel aligned at new DPR (${expectedDpr}), got [${r},${g},${b},${a}].`,
+    );
+  };
+  dynamicDprCleanup = async () => {
+    dynamicDprVerify = undefined;
+    dynamicDprCleanup = undefined;
+    await renderer.dispose();
+    target.remove();
+  };
+}
+
+async function verifyDynamicDpr(expectedDpr: number): Promise<void> {
+  assert(dynamicDprVerify, 'Dynamic DPR check not started.');
+  await dynamicDprVerify(expectedDpr);
+}
+
+async function finishDynamicDprCheck(): Promise<void> {
+  await dynamicDprCleanup?.();
+}
+
+declare global {
+  var __nodebraidCanvas2dOwnershipAndLifecycle: () => Promise<string[]>;
+  var __nodebraidCanvas2dHidpiAndResize: () => Promise<string[]>;
+  var __nodebraidCanvas2dDynamicDprStart: () => Promise<void>;
+  var __nodebraidCanvas2dDynamicDprVerify: (expectedDpr: number) => Promise<void>;
+  var __nodebraidCanvas2dDynamicDprFinish: () => Promise<void>;
+  var __nodebraidCanvas2dBatchingAndCustomRender: () => Promise<string[]>;
+  var __nodebraidCanvas2dContextLossRecovery: () => Promise<string[]>;
+  var __nodebraidCanvas2dFullParity: () => Promise<string[]>;
+  var __nodebraidCanvas2dOverviewBenchSetup: (backend: 'canvas2d' | 'svg') => Promise<OverviewBenchmarkHandle>;
+  var __nodebraidCanvas2dOverviewBenchFlushFrame: () => Promise<void>;
+  var __nodebraidCanvas2dOverviewBenchPanZoomBurst: (startStep: number, frames: number) => Promise<void>;
+  var __nodebraidCanvas2dOverviewBenchResetViewport: () => void;
+  var __nodebraidCanvas2dOverviewBenchDragBurst: (startStep: number, frames: number) => Promise<void>;
+  var __nodebraidCanvas2dOverviewBenchVerifyHitTest: () => number;
+  var __nodebraidCanvas2dOverviewBenchTeardown: () => Promise<void>;
+}
+
+globalThis.__nodebraidCanvas2dOwnershipAndLifecycle = runOwnershipAndLifecycleCases;
+globalThis.__nodebraidCanvas2dHidpiAndResize = runHidpiAndResizeCases;
+globalThis.__nodebraidCanvas2dDynamicDprStart = startDynamicDprCheck;
+globalThis.__nodebraidCanvas2dDynamicDprVerify = verifyDynamicDpr;
+globalThis.__nodebraidCanvas2dDynamicDprFinish = finishDynamicDprCheck;
+globalThis.__nodebraidCanvas2dBatchingAndCustomRender = runFrameBatchingAndCustomRenderRollbackCases;
+globalThis.__nodebraidCanvas2dContextLossRecovery = runContextLossRecoveryCases;
+globalThis.__nodebraidCanvas2dFullParity = runFullRendererApiParityCases;
+globalThis.__nodebraidCanvas2dOverviewBenchSetup = setupOverviewBenchmark;
+globalThis.__nodebraidCanvas2dOverviewBenchFlushFrame = flushOverviewFrame;
+globalThis.__nodebraidCanvas2dOverviewBenchPanZoomBurst = runOverviewPanZoomBurst;
+globalThis.__nodebraidCanvas2dOverviewBenchResetViewport = resetOverviewViewport;
+globalThis.__nodebraidCanvas2dOverviewBenchDragBurst = runOverviewDragBurst;
+globalThis.__nodebraidCanvas2dOverviewBenchVerifyHitTest = verifyOverviewHitTest;
+globalThis.__nodebraidCanvas2dOverviewBenchTeardown = teardownOverviewBenchmark;

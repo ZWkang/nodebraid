@@ -14,11 +14,11 @@ bun install
 bun run example:dev
 ```
 
-打开终端输出的 `/basic-svg` 地址，即可体验 Selection、Box Selection、真实 Clipboard Ctrl/Cmd+C / Ctrl/Cmd+V、Ctrl/Cmd+D Duplicate、Node Drag（含网格吸附开关）、方向键微调（Arrow / Shift+Arrow）、多节点对齐与分布、Pan、Zoom、Port-aware Edge Connection 与 Edge Reconnection、Dagre `LR`/`TB` 手动自动布局、Undo、Redo、Fit View、缩略图 Minimap、节点标题搜索定位、双击内联节点标题编辑、节点与连线属性面板、JSON 文档导入导出与 `localStorage` 草稿恢复、独立 SVG 导出，以及完整 Runtime Reset。
+打开终端输出的 `/basic-svg`（SVG 后端）或 `/canvas2d`（零依赖原生 HTML5 Canvas 2D 后端）地址，即可体验 Selection、Box Selection、真实 Clipboard Ctrl/Cmd+C / Ctrl/Cmd+V、Ctrl/Cmd+D Duplicate、Node Drag（含网格吸附开关）、方向键微调（Arrow / Shift+Arrow）、多节点对齐与分布、Pan、Zoom、Port-aware Edge Connection 与 Edge Reconnection、Dagre `LR`/`TB` 手动自动布局、Undo、Redo、Fit View、缩略图 Minimap、节点标题搜索定位、双击内联节点标题编辑、节点与连线属性面板、JSON 文档导入导出与 `localStorage` 草稿恢复、独立 SVG 导出（`/basic-svg`），以及完整 Runtime Reset。`/canvas2d` 复用与 `/basic-svg` 完全相同的 Runtime、Plugin 与交互面板，仅替换传入 `createBasicCanvasPlugin` 的 `RendererFactory`。
 
 示例显式启用 SVG 可读连线：初始 Discover→Compose 是带方向箭头和文本标签的正交路径，从 Compose output 拖向 Ship input 会创建贝塞尔路径。重复连接相同 Port 会分道显示，每条 Edge 可分别选中并通过端点手柄改接；Undo/Redo 与布局保持端点和应用标签。标签来自现有应用 data，随 Document 文件往返保存；路径由应用 Edge type 映射，Renderer 配置不进入文件。选中单条 Edge 时，右侧连线属性面板（Edge properties）通过 `updateEdgeDataCommand` 以严格源 Edge 冲突保护更新连线标签。
 
-示例只依赖 `@nodebraid/adapter-react`、`@nodebraid/core` 和显式选择的 `@nodebraid/renderer-svg`、`@nodebraid/layout-dagre` 公共入口。React Adapter 拥有 Runtime mount/remount 与稳定 Snapshot projection；应用继续拥有 Runtime Factory、Toolbar 和 Clipboard 状态。当前示例暂不独立部署；本页始终提供有效的能力说明和本地启动入口。
+示例只依赖 `@nodebraid/adapter-react`、`@nodebraid/core` 和显式选择的 `@nodebraid/renderer-svg`、`@nodebraid/renderer-canvas2d`、`@nodebraid/layout-dagre` 公共入口。React Adapter 拥有 Runtime mount/remount 与稳定 Snapshot projection；应用继续拥有 Runtime Factory、Toolbar 和 Clipboard 状态。当前示例暂不独立部署；本页始终提供有效的能力说明和本地启动入口。
 
 ## 手动自动布局
 

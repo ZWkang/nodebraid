@@ -22,7 +22,7 @@ Document/Session 投影方法和 dispose authority 保持私有。Interaction �
 - Interaction Plugin 需要订阅输入、Hit Test、Pointer Capture、Focus 或发布瞬态 Projection；
 - 你需要让 Renderer、订阅与 Target 资源随 Canvas Runtime Activation 清理。
 
-当前官方 concrete Provider 是 [`@nodebraid/renderer-svg`](/modules/renderer-svg)；本模块自身仍只负责 Runtime integration，不绘制可见画布。
+当前官方 concrete Provider 是 [`@nodebraid/renderer-svg`](/modules/renderer-svg) 与 [`@nodebraid/renderer-canvas2d`](/modules/renderer-canvas2d)；本模块自身仍只负责 Runtime integration，不绘制可见画布。
 
 ## 提供的能力
 
@@ -65,7 +65,7 @@ try {
 }
 ```
 
-当前可将 `@nodebraid/renderer-svg` 的 `createSvgRenderer` 作为 `providerFactory`；其他后端仍由应用显式选择并提供。
+当前可将 `@nodebraid/renderer-svg` 的 `createSvgRenderer` 或 `@nodebraid/renderer-canvas2d` 的 `createCanvas2dRenderer` 作为 `providerFactory`；其他后端仍由应用显式选择并提供。
 
 ## 公共入口
 
@@ -104,7 +104,7 @@ Activation 结束时，Runtime 先标记 Service disposed、清空待交付更�
 
 ## 限制与非目标
 
-- 本 package 不实现 concrete Provider；官方 SVG 实现在独立 `@nodebraid/renderer-svg` package 中；
+- 本 package 不实现 concrete Provider；官方 SVG 与 Canvas 2D 实现分别在独立的 `@nodebraid/renderer-svg` 和 `@nodebraid/renderer-canvas2d` package 中；
 - 不选择默认 Provider，也不提供动态 Factory Registry；
 - 不允许 Consumer 更新 Document/Session Renderer 状态或释放实例；只有唯一 Interaction Binding 可更新瞬态 Projection；
 - 不解释输入、不修改 Selection、不执行 Command；这些属于 Interaction；

@@ -42,7 +42,7 @@ When a Document update call returns, the Renderer's logical state must have acce
 
 This package depends on Canvas View/Commit and entity identity from `@nodebraid/kernel`, the shared Session Snapshot from `@nodebraid/session-api`, Projection values from `@nodebraid/interaction-api`, Port Snapshots from `@nodebraid/port-api`, and structured errors from `@nodebraid/diagnostics`. It does not depend on Runtime, the Plugin Host, a concrete backend, a framework, or `@nodebraid/core`.
 
-A Provider package should depend only on this contract and export a named Factory plus its concrete Config. The current [`@nodebraid/renderer-svg`](/en/modules/renderer-svg) package is the official implementation of this boundary. An application can then connect the Factory to the Runtime through [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer).
+A Provider package should depend only on this contract and export a named Factory plus its concrete Config. Both [`@nodebraid/renderer-svg`](/en/modules/renderer-svg) and [`@nodebraid/renderer-canvas2d`](/en/modules/renderer-canvas2d) are official implementations of this boundary. An application can then connect either Factory to the Runtime through [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer).
 
 ## Public entry points
 
@@ -102,7 +102,7 @@ Concrete Providers implement these constraints. Structural validation must happe
 
 ## Limitations and non-goals
 
-- The current release ships one reference SVG Provider, with no other backend or default-selection policy;
+- The current release ships two official Providers — SVG (`@nodebraid/renderer-svg`) and native HTML5 Canvas 2D (`@nodebraid/renderer-canvas2d`) — with no default-selection policy;
 - No default Provider, Factory Registry, universal Config schema, or config merging;
 - No DOM, SVG, Canvas, WebGL, or framework types;
 - Does not expose Document/Session write authority, Command execution, or native events; Interaction updates accept only transient semantic Projections;
@@ -111,4 +111,4 @@ Concrete Providers implement these constraints. Structural validation must happe
 
 ## Verification evidence
 
-Package type tests lock down Factory config, Document/Session update types, the absence of a universal mount operation, and the absence of backend-type leakage. Runtime tests lock down standardized Input values and the domain/code/details of `RendererError`. The accepted Renderer ADR further defines continuous Commits, Target ownership, input ordering, and the disposal contract. Real-Chromium tests for the SVG Provider prove that a browser backend consumes this complete contract.
+Package type tests lock down Factory config, Document/Session update types, the absence of a universal mount operation, and the absence of backend-type leakage. Runtime tests lock down standardized Input values and the domain/code/details of `RendererError`. The accepted Renderer ADR further defines continuous Commits, Target ownership, input ordering, and the disposal contract. Real-Chromium tests for both the SVG and Canvas 2D Providers, together with the parameterized cross-backend parity suite, prove that multiple browser backends consume this complete contract identically.

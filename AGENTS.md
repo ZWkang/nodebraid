@@ -104,6 +104,8 @@ GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订�
 - `bun run --filter '@nodebraid/plugin-clipboard' build:test-dependencies`：在生产依赖之外生成 Clipboard 联合公共 seam 测试所需的 Duplicate Selection 与 History Plugin workspace 声明。
 - `bun run --filter '@nodebraid/renderer-svg' build:dependencies`：生成 SVG Renderer Provider 生产构建所需的 Renderer API 及其传递 workspace 声明。
 - `bun run --filter '@nodebraid/renderer-svg' build:test-dependencies`：生成 Renderer Plugin、Interaction、History 与 Renderer 公共 seam 浏览器场景所需的全部 workspace 声明。
+- `bun run --filter '@nodebraid/renderer-canvas2d' build:dependencies`：生成 Canvas 2D Renderer Provider 生产构建所需的 Renderer API 及其传递 workspace 声明。
+- `bun run --filter '@nodebraid/renderer-canvas2d' build:test-dependencies`：生成 Canvas 2D 契约、HiDPI、context loss/restore、大规模图基准与跨后端对等浏览器场景所需的全部 workspace 声明。
 - `bun run --filter '@nodebraid/plugin-node-editing' build:dependencies`：生成 Node Editing 所需的 Kernel、Command 与 Plugin Host workspace 声明。
 - `bun run --filter '@nodebraid/plugin-node-editing' build:test-dependencies`：另准备公共 Command/History 组合测试所需的 History workspace 声明。
 - `bun run --filter '@nodebraid/plugin-grouping' build:dependencies`：生成 Node Grouping 所需的 Diagnostics、Kernel、Command 与 Plugin Host workspace 声明。
@@ -114,14 +116,14 @@ GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订�
 - `bun run --filter '@nodebraid/adapter-react' test:browser`：构建 React Adapter 并通过真实 Chromium 验证 Runtime mount/unmount/remount、Strict Mode、竞态取消、失败与 Snapshot projection。
 - `bun run format`：使用 Prettier 格式化支持的文件。
 - `bun run test`：运行 Bun 测试。
-- `bun run test:browser`：通过仓库锁定的 `agent-browser` 在真实 Chromium 中运行 React Adapter、SVG Renderer 公共 seam 测试以及性能基线浏览器 smoke。
+- `bun run test:browser`：通过仓库锁定的 `agent-browser` 在真实 Chromium 中运行 React Adapter、SVG Renderer、Canvas 2D Renderer 公共 seam 与跨后端对等测试以及性能基线浏览器 smoke。
 - `bun run perf:baseline [-- --layer headless|browser|all --tier small|medium|large|xlarge|all --scenario <id,...> --out <path.json>]`：构建所需 workspace 并运行 Headless 与真实 Chromium/CDP 性能基线集成套件（默认跑 `small`/`medium`/`large`，`xlarge` 为按需压力档），输出结构化 JSON（默认 `.tmp/perf/`）与 Markdown 摘要。
 - `bun run perf:compare <base.json> <head.json> [-- --threshold <pct> --fail-on-regression]`：比较同机同环境采集的两份基线报告并标注提升、回归与高方差噪声。
 - `bun run perf:smoke`：构建所需 workspace 并以极小图（`12N/18E`）运行全部 Headless 与浏览器性能基线场景以校验正确性。
 - `bun run check:affected`：默认比较 `HEAD`，包含暂存、未暂存和未跟踪文件，按影响范围运行开发检查。
 - `bun run check:affected --base main`：从 `main` 与 `HEAD` 的 merge-base 比较分支及工作区变更。
 - `bun run check:affected --plan`：只展示变更、受影响包、测试与检查范围，不执行检查；可与 `--base` 组合。
-- `bun run check`：依次运行 lint、格式检查、一次 workspace 拓扑构建、根入口构建、类型检查、Bun 测试、React Adapter／SVG Renderer／Example 真实浏览器测试和 Documentation Site 检查。
+- `bun run check`：依次运行 lint、格式检查、一次 workspace 拓扑构建、根入口构建、类型检查、Bun 测试、React Adapter／SVG Renderer／Canvas 2D Renderer／Example 真实浏览器测试和 Documentation Site 检查。
 
 `check:affected` 沿 workspace 的生产和开发依赖纳入消费者，并从根组合测试的静态 import（含本地 fixture）选择相关测试。`website/` 变更或影响到 `@nodebraid/core` 时检查文档；共享工具、workflow、无法映射到 workspace 的非 Markdown 文件，以及 Agent 工作流 Markdown、`AGENTS.md` 变更运行全量。workspace 和 website 之外的其他 Markdown 只检查格式。
 

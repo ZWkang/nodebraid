@@ -1,0 +1,1799 @@
+import type { InteractionProjection } from '@nodebraid/interaction-api';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, NodeId, Point, Size } from '@nodebraid/kernel';
+import type { PortSnapshot } from '@nodebraid/port-api';
+import {
+  RendererError,
+  type CanvasRenderer,
+  type InputDisposition,
+  type OverlayAnchorTarget,
+  type RendererCursor,
+  type RendererDocumentUpdate,
+  type RendererInput,
+  type RendererInputDispositionListener,
+  type RendererInputListener,
+  type RendererProjectionSnapshot,
+  type ScreenPoint,
+} from '@nodebraid/renderer-api';
+import type { SessionSnapshot } from '@nodebraid/session-api';
+import type { WorldBounds } from '@nodebraid/spatial-index';
+
+import { validateConfig } from './canvas2d-config';
+import { paintCanvas2dScene, type Canvas2dPaintScene, type Canvas2dSurfaceMetrics } from './canvas2d-paint';
+import { Canvas2dRendererError } from './canvas2d-renderer-error';
+import type { Canvas2dRendererConfig } from './contracts';
+import {
+  computeRoutedEdgeBounds,
+  createEdgeGeometries,
+  createEdgeGeometriesForIds,
+  resolveEdgePresentations,
+  resolveIncrementalEdgePresentations,
+  resolveInteractionPreview,
+  type EdgeGeometry,
+  type EdgePresentations,
+} from './edge-geometry';
+import { hitTestProjection } from './hit-test';
+import {
+  applyDomEventPolicy,
+  assertActivePointer,
+  assertValidRendererCursor,
+  normalizeContextMenuInput,
+  normalizeDoubleClickInput,
+  normalizeKeyboardInput,
+  normalizePointerInput,
+  normalizePointerLeaveInput,
+  normalizeWheelInput,
+  releaseNativePointerCapture,
+} from './input-normalization';
+import { acceptInteractionProjection, isInteractionCompatibleWithDocument } from './interaction-projection';
+import {
+  buildProjectionSnapshot,
+  captureOverlayAnchorTarget,
+  projectionSnapshotsEqual,
+  resolveOverlayGeometryValue,
+  sessionSnapshotsEqual,
+} from './overlay-geometry';
+import { buildPortsByNode } from './port-geometry';
+import {
+  boundsIntersect,
+  Canvas2dProjectionIndex,
+  collectIncidentEdgeIds,
+  collectPortChangedNodeIds,
+  compareIds,
+  computeNodeBounds,
+  computeStraightEdgeBounds,
+  planCommitLaneChanges,
+  preflightResetSpatialEntries,
+} from './projection-index';
+import {
+  acceptPortSnapshot,
+  acceptRendererDocumentUpdate,
+  acceptSessionSnapshot,
+  showsEdgeEndpoints,
+  translateEdgeForDrag,
+  validateCommitAgainstBaseline,
+  validateNodeGeometry,
+  validateSessionSnapshot,
+} from './renderer-state';
+
+const targetReservations = new WeakSet<HTMLElement>();
+
+export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>): CanvasRenderer {
+  const {
+    target,
+    edgeHitTolerance,
+    connectionAnchorHitTolerance,
+    devicePixelRatio: configuredDpr,
+    maxDevicePixelRatio,
+    frameBatching,
+    overscan,
+    inputPolicies,
+    renderNode,
+    edges,
+    onContextLost,
+    onContextRestored,
+  } = validateConfig(config);
+
+  if (targetReservations.has(target) || target.querySelector(':scope > [data-nodebraid-renderer-canvas2d-root]')) {
+    throw new Canvas2dRendererError('TARGET_OCCUPIED', 'Canvas 2D Renderer Target is already reserved.');
+  }
+
+  const document = target.ownerDocument;
+  const window = document.defaultView;
+  if (!window?.ResizeObserver) {
+    throw new Canvas2dRendererError('INVALID_TARGET', 'Canvas 2D Renderer Target environment requires ResizeObserver.');
+  }
+
+  readLogicalTargetSize(target, 'INVALID_TARGET');
+
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('class', 'nodebraid-renderer-canvas2d');
+  canvas.setAttribute('data-nodebraid-renderer-canvas2d-root', '');
+  canvas.style.display = 'block';
+  canvas.style.width = '100%';
+  canvas.style.height = '100%';
+  canvas.style.minWidth = '0';
+  canvas.style.minHeight = '0';
+
+  const initialContext = canvas.getContext('2d');
+  if (!initialContext) {
+    throw new Canvas2dRendererError('CONTEXT_UNAVAILABLE', 'Canvas 2D Renderer could not acquire a 2D context.');
+  }
+  let activeCtx: CanvasRenderingContext2D = initialContext;
+
+  const addedTabIndex = !target.hasAttribute('tabindex');
+  const hadInlineStyleAttribute = target.hasAttribute('style');
+  const initialInlineCursor = target.style.getPropertyValue('cursor');
+  const initialInlineCursorPriority = target.style.getPropertyPriority('cursor');
+  let cursorModified = false;
+
+  const projectionIndex = new Canvas2dProjectionIndex();
+  let disposed = false;
+  let updatingProjection = false;
+  let acceptedSession: SessionSnapshot | undefined;
+  let acceptedInteraction: InteractionProjection | null = null;
+  let baselineSnapshot: CanvasSnapshot | undefined;
+  let acceptedPorts: PortSnapshot | undefined;
+  let acceptedEdgePresentations: EdgePresentations | undefined;
+  let acceptedEdgeGeometries: Map<EdgeId, EdgeGeometry> | undefined;
+  let projectionSnapshot: RendererProjectionSnapshot | undefined;
+  let projectionOutOfSync = false;
+  let observedResizeError: unknown;
+  let disposePromise: Promise<void> | undefined;
+  let pendingRafId: number | null = null;
+  let contextLost = false;
+  let contextLostCount = 0;
+  let contextRestoredCount = 0;
+  let lastSyncedDpr = resolveEffectiveDpr(window, configuredDpr, maxDevicePixelRatio);
+  let lastBackingWidth = 0;
+  let lastBackingHeight = 0;
+  let pinnedCssWidth = false;
+  let pinnedCssHeight = false;
+
+  const inputListeners = new Set<{
+    readonly listener: RendererInputListener;
+    readonly decideDisposition?: RendererInputDispositionListener;
+  }>();
+  const projectionListeners = new Set<{ readonly listener: () => void }>();
+  const inputQueue: Array<{
+    readonly input: RendererInput;
+    readonly applyDisposition?: (disposition: InputDisposition) => void;
+  }> = [];
+  const activePointerIds = new Set<number>();
+  const capturedPointerIds = new Set<number>();
+  let inputDraining = false;
+
+  const assertActive = (): void => {
+    if (disposed) throw new RendererError('RENDERER_DISPOSED', 'Canvas 2D Renderer Instance has been disposed.');
+  };
+
+  const assertNotUpdatingProjection = (): void => {
+    if (updatingProjection) {
+      throw new RendererError(
+        'DOCUMENT_OUT_OF_SYNC',
+        'Canvas 2D Renderer does not allow reentrant projection updates.',
+        { issue: 'REENTRANT_PROJECTION_UPDATE' },
+      );
+    }
+  };
+
+  const throwProjectionOutOfSync = (receivedRevision?: number): never => {
+    throw new RendererError(
+      'DOCUMENT_OUT_OF_SYNC',
+      'Canvas 2D Renderer requires reset after projection rollback failure.',
+      {
+        issue: 'PROJECTION_ROLLBACK_FAILED',
+        expectedRevision: baselineSnapshot?.revision ?? null,
+        ...(receivedRevision === undefined ? {} : { receivedRevision }),
+      },
+    );
+  };
+
+  const assertProjectionSynchronized = (): void => {
+    if (projectionOutOfSync) throwProjectionOutOfSync();
+  };
+
+  const cancelScheduledPaint = (): void => {
+    if (pendingRafId !== null) {
+      window.cancelAnimationFrame(pendingRafId);
+      pendingRafId = null;
+    }
+  };
+
+  const hasPendingSurfaceChange = (targetSize: Size): boolean => {
+    const dpr = resolveEffectiveDpr(window, configuredDpr, maxDevicePixelRatio);
+    return (
+      dpr !== lastSyncedDpr ||
+      projectionSnapshot === undefined ||
+      projectionSnapshot.targetSize.width !== targetSize.width ||
+      projectionSnapshot.targetSize.height !== targetSize.height
+    );
+  };
+
+  const syncSurfaceMetrics = (
+    code: 'INVALID_TARGET' | 'TARGET_UNAVAILABLE',
+  ): {
+    readonly surface: Canvas2dSurfaceMetrics;
+    readonly surfaceChanged: boolean;
+  } => {
+    const prevStyleWidth = canvas.style.width;
+    const prevStyleHeight = canvas.style.height;
+    let targetBounds: DOMRect;
+    let contentSize: Size;
+    try {
+      if (pinnedCssWidth) canvas.style.width = '0px';
+      if (pinnedCssHeight) canvas.style.height = '0px';
+      targetBounds = readTargetRect(target, code);
+      contentSize = readTargetContentSize(window, target, targetBounds);
+    } catch (error) {
+      if (pinnedCssWidth) canvas.style.width = prevStyleWidth;
+      if (pinnedCssHeight) canvas.style.height = prevStyleHeight;
+      throw error;
+    }
+
+    if (pinnedCssWidth) canvas.style.width = `${contentSize.width}px`;
+    if (pinnedCssHeight) canvas.style.height = `${contentSize.height}px`;
+
+    let canvasBounds = canvas.getBoundingClientRect();
+    let adjustedInlineSize = false;
+    if (target.children.length === 1) {
+      if (!pinnedCssWidth && contentSize.width > 0 && Math.abs(canvasBounds.width - contentSize.width) > 1) {
+        pinnedCssWidth = true;
+        canvas.style.width = `${contentSize.width}px`;
+        adjustedInlineSize = true;
+      }
+      if (!pinnedCssHeight && contentSize.height > 0 && Math.abs(canvasBounds.height - contentSize.height) > 1) {
+        pinnedCssHeight = true;
+        canvas.style.height = `${contentSize.height}px`;
+        adjustedInlineSize = true;
+      }
+    }
+    if (adjustedInlineSize) {
+      canvasBounds = canvas.getBoundingClientRect();
+    }
+
+    const hasCanvasLayout =
+      Number.isFinite(canvasBounds.width) &&
+      Number.isFinite(canvasBounds.height) &&
+      canvasBounds.width > 0 &&
+      canvasBounds.height > 0;
+    const canvasCssWidth = hasCanvasLayout ? canvasBounds.width : targetBounds.width;
+    const canvasCssHeight = hasCanvasLayout ? canvasBounds.height : targetBounds.height;
+    const offsetX = hasCanvasLayout ? targetBounds.left - canvasBounds.left : 0;
+    const offsetY = hasCanvasLayout ? targetBounds.top - canvasBounds.top : 0;
+    const dpr = resolveEffectiveDpr(window, configuredDpr, maxDevicePixelRatio);
+    const backingWidth = Math.max(1, Math.round(canvasCssWidth * dpr));
+    const backingHeight = Math.max(1, Math.round(canvasCssHeight * dpr));
+
+    let surfaceChanged = false;
+    if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
+      canvas.width = backingWidth;
+      canvas.height = backingHeight;
+      surfaceChanged = true;
+      if (hasCanvasLayout) {
+        const afterBounds = canvas.getBoundingClientRect();
+        if (Math.abs(afterBounds.width - canvasCssWidth) > 1) {
+          pinnedCssWidth = true;
+          canvas.style.width = `${canvasCssWidth}px`;
+        }
+        if (Math.abs(afterBounds.height - canvasCssHeight) > 1) {
+          pinnedCssHeight = true;
+          canvas.style.height = `${canvasCssHeight}px`;
+        }
+      }
+    }
+    if (dpr !== lastSyncedDpr || backingWidth !== lastBackingWidth || backingHeight !== lastBackingHeight) {
+      lastSyncedDpr = dpr;
+      lastBackingWidth = backingWidth;
+      lastBackingHeight = backingHeight;
+      surfaceChanged = true;
+    }
+
+    return {
+      surface: {
+        targetSize: Object.freeze({ width: targetBounds.width, height: targetBounds.height }),
+        canvasCssSize: { width: canvasCssWidth, height: canvasCssHeight },
+        offsetX,
+        offsetY,
+        dpr,
+      },
+      surfaceChanged,
+    };
+  };
+
+  const commitProjectionSnapshot = (next: RendererProjectionSnapshot): boolean => {
+    if (projectionSnapshotsEqual(projectionSnapshot, next)) return false;
+    projectionSnapshot = next;
+    return true;
+  };
+
+  const notifyProjectionListeners = (): void => {
+    const errors: unknown[] = [];
+    for (const subscription of Array.from(projectionListeners)) {
+      if (disposed || !projectionListeners.has(subscription)) continue;
+      try {
+        subscription.listener();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, 'Canvas 2D Renderer Projection listeners failed.');
+  };
+
+  const createPaintScene = (
+    parts: Omit<Canvas2dPaintScene, 'edgeConfig' | 'renderNode' | 'isDisposed'>,
+  ): Canvas2dPaintScene => ({
+    ...parts,
+    edgeConfig: edges,
+    renderNode,
+    isDisposed: () => disposed,
+  });
+
+  const createCommittedPaintScene = (): Canvas2dPaintScene =>
+    createPaintScene({
+      baseline: baselineSnapshot!,
+      ports: acceptedPorts!,
+      portsByNode: projectionIndex.portsByNode,
+      session: acceptedSession!,
+      interaction: acceptedInteraction,
+      getEffectiveNode: projectionIndex.getEffectiveNode,
+      getEffectiveEdge: projectionIndex.getEffectiveEdge,
+      getAllEffectiveNodes: projectionIndex.getAllEffectiveNodes,
+      queryVisibleNodes: projectionIndex.queryVisibleNodes,
+      queryVisibleEdges: projectionIndex.queryVisibleEdges,
+      selectedNodeIds: projectionIndex.selectedNodeIds,
+      selectedEdgeIds: projectionIndex.selectedEdgeIds,
+      reconnectingEdgeId: projectionIndex.reconnectingEdgeId,
+      edgeGeometries: acceptedEdgeGeometries,
+      edgePresentations: acceptedEdgePresentations,
+    });
+
+  const isContextCurrentlyLost = (): boolean => contextLost || Boolean(activeCtx.isContextLost?.());
+
+  const paintCommittedNow = (providedSurface?: Canvas2dSurfaceMetrics): void => {
+    if (
+      disposed ||
+      updatingProjection ||
+      projectionOutOfSync ||
+      !baselineSnapshot ||
+      !acceptedPorts ||
+      !acceptedSession
+    ) {
+      return;
+    }
+    if (isContextCurrentlyLost()) return;
+    const surface = providedSurface ?? syncSurfaceMetrics('TARGET_UNAVAILABLE').surface;
+    updatingProjection = true;
+    try {
+      paintCanvas2dScene(activeCtx, createCommittedPaintScene(), surface, overscan);
+    } finally {
+      updatingProjection = false;
+    }
+  };
+
+  const schedulePaint = (): void => {
+    if (disposed || projectionOutOfSync || !baselineSnapshot || !acceptedPorts || !acceptedSession) return;
+    if (isContextCurrentlyLost()) return;
+    if (pendingRafId !== null) return;
+    pendingRafId = window.requestAnimationFrame(() => {
+      pendingRafId = null;
+      if (disposed || projectionOutOfSync || !baselineSnapshot || !acceptedPorts || !acceptedSession) return;
+      if (isContextCurrentlyLost()) return;
+      let surface: Canvas2dSurfaceMetrics;
+      try {
+        surface = syncSurfaceMetrics('TARGET_UNAVAILABLE').surface;
+      } catch (error) {
+        if (isTargetUnavailableError(error)) {
+          observedResizeError = error;
+          return;
+        }
+        throw error;
+      }
+      paintCommittedNow(surface);
+    });
+  };
+
+  const paintCandidateWithRollback = (candidateScene: Canvas2dPaintScene, surface: Canvas2dSurfaceMetrics): void => {
+    if (isContextCurrentlyLost()) return;
+    try {
+      paintCanvas2dScene(activeCtx, candidateScene, surface, overscan);
+    } catch (error) {
+      if (disposed) throw error;
+      if (baselineSnapshot && acceptedPorts && acceptedSession) {
+        try {
+          paintCanvas2dScene(activeCtx, createCommittedPaintScene(), surface, overscan);
+        } catch (rollbackError) {
+          projectionOutOfSync = true;
+          throw new AggregateError(
+            [error, rollbackError],
+            'Canvas 2D Renderer Projection update and rollback both failed.',
+          );
+        }
+      } else {
+        activeCtx.setTransform(surface.dpr, 0, 0, surface.dpr, 0, 0);
+        activeCtx.clearRect(0, 0, surface.canvasCssSize.width, surface.canvasCssSize.height);
+      }
+      throw error;
+    }
+  };
+
+  const assertNoObservedResizeError = (): void => {
+    if (observedResizeError === undefined) return;
+    const error = observedResizeError;
+    if (isTargetUnavailableError(error)) {
+      try {
+        readLogicalTargetSize(target, 'TARGET_UNAVAILABLE');
+      } catch {
+        throw error;
+      }
+      observedResizeError = undefined;
+      return;
+    }
+    observedResizeError = undefined;
+    throw error;
+  };
+
+  const refreshTargetMetrics = (): Size => {
+    assertProjectionSynchronized();
+    const { surface, surfaceChanged } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
+    if (updatingProjection || !acceptedSession || !baselineSnapshot || !acceptedPorts) return surface.targetSize;
+    const nextSnapshot = buildProjectionSnapshot(
+      baselineSnapshot,
+      acceptedSession,
+      acceptedInteraction,
+      surface.targetSize,
+    );
+    const willChangeSnapshot = !projectionSnapshotsEqual(projectionSnapshot, nextSnapshot);
+    if (surfaceChanged || willChangeSnapshot) {
+      if (frameBatching) {
+        schedulePaint();
+      } else {
+        paintCommittedNow(surface);
+        if (disposed) return surface.targetSize;
+      }
+    }
+    const snapshotChanged = commitProjectionSnapshot(nextSnapshot);
+    if (!disposed && snapshotChanged) notifyProjectionListeners();
+    return surface.targetSize;
+  };
+
+  const handleSurfaceResize = (): void => {
+    if (
+      disposed ||
+      updatingProjection ||
+      !acceptedSession ||
+      !baselineSnapshot ||
+      !acceptedPorts ||
+      projectionOutOfSync
+    ) {
+      return;
+    }
+    let snapshotChanged = false;
+    try {
+      const { surface, surfaceChanged } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
+      const nextSnapshot = buildProjectionSnapshot(
+        baselineSnapshot,
+        acceptedSession,
+        acceptedInteraction,
+        surface.targetSize,
+      );
+      const willChangeSnapshot = !projectionSnapshotsEqual(projectionSnapshot, nextSnapshot);
+      if (surfaceChanged || willChangeSnapshot) {
+        if (frameBatching) {
+          schedulePaint();
+        } else {
+          paintCommittedNow(surface);
+          if (disposed) return;
+        }
+      }
+      if (isTargetUnavailableError(observedResizeError)) observedResizeError = undefined;
+      snapshotChanged = commitProjectionSnapshot(nextSnapshot);
+    } catch (error) {
+      observedResizeError =
+        observedResizeError === undefined || isTargetUnavailableError(observedResizeError)
+          ? error
+          : new AggregateError(
+              [observedResizeError, error],
+              'Multiple Canvas 2D Renderer ResizeObserver updates failed.',
+            );
+    }
+    if (!disposed && snapshotChanged) notifyProjectionListeners();
+  };
+
+  const emitInput = (input: RendererInput, applyDisposition?: (disposition: InputDisposition) => void): void => {
+    const errors: unknown[] = [];
+    if (applyDisposition) {
+      let immediateDisposition: InputDisposition | undefined;
+      for (const subscription of Array.from(inputListeners)) {
+        if (disposed) break;
+        if (!subscription.decideDisposition) continue;
+        try {
+          const received = subscription.decideDisposition(input);
+          if (received === undefined) continue;
+          if (!isInputDisposition(received)) {
+            throw new RendererError('INVALID_INPUT_DISPOSITION', 'Renderer Input disposition is malformed.', {
+              receivedType: typeof received,
+            });
+          }
+          immediateDisposition = received;
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (!disposed && immediateDisposition) applyDisposition(immediateDisposition);
+    }
+    if (!disposed) {
+      inputQueue.push({ input, applyDisposition });
+      if (!inputDraining) {
+        inputDraining = true;
+        try {
+          while (!disposed && inputQueue.length > 0) {
+            const queued = inputQueue.shift();
+            if (!queued) continue;
+            let disposition: InputDisposition | undefined;
+            for (const subscription of Array.from(inputListeners)) {
+              if (disposed) break;
+              try {
+                const received = subscription.listener(queued.input);
+                if (received === undefined) continue;
+                if (!isInputDisposition(received)) {
+                  throw new RendererError('INVALID_INPUT_DISPOSITION', 'Renderer Input disposition is malformed.', {
+                    receivedType: typeof received,
+                  });
+                }
+                disposition = received;
+              } catch (error) {
+                errors.push(error);
+              }
+            }
+            if (!disposed && disposition) queued.applyDisposition?.(disposition);
+          }
+        } finally {
+          inputDraining = false;
+        }
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, 'Canvas 2D Renderer Input listeners failed.');
+  };
+
+  const handlePointer = (event: PointerEvent): void => {
+    if (disposed) return;
+    const endsPointer = event.type === 'pointerup' || event.type === 'pointercancel';
+    let handlingFailed = false;
+    let handlingError: unknown;
+    try {
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      applyDomEventPolicy(event, inputPolicies.pointer);
+      if (!baselineSnapshot || !acceptedSession) {
+        throw new RendererError(
+          'INVALID_SESSION_SNAPSHOT',
+          'Canvas 2D Renderer Input requires Document and Session state.',
+          {
+            issue: 'RENDERER_STATE_INCOMPLETE',
+          },
+        );
+      }
+      refreshTargetMetrics();
+      if (event.type === 'pointerdown') activePointerIds.add(event.pointerId);
+      emitInput(
+        normalizePointerInput(event, target, createEffectiveSession(acceptedSession, acceptedInteraction)),
+        () => event.preventDefault(),
+      );
+    } catch (error) {
+      handlingFailed = true;
+      handlingError = error;
+    }
+    let cleanupFailed = false;
+    let cleanupError: unknown;
+    if (endsPointer) {
+      try {
+        releaseNativePointerCapture(target, event.pointerId, capturedPointerIds);
+      } catch (error) {
+        cleanupFailed = true;
+        cleanupError = error;
+      } finally {
+        activePointerIds.delete(event.pointerId);
+      }
+    }
+    if (handlingFailed && cleanupFailed) {
+      throw new AggregateError(
+        [handlingError, cleanupError],
+        'Canvas 2D Renderer Pointer handling and cleanup both failed.',
+      );
+    }
+    if (handlingFailed) throw handlingError;
+    if (cleanupFailed) throw cleanupError;
+  };
+
+  const handleLostPointerCapture = (event: PointerEvent): void => {
+    if (disposed || !capturedPointerIds.has(event.pointerId)) return;
+    capturedPointerIds.delete(event.pointerId);
+    if (!activePointerIds.has(event.pointerId)) return;
+    try {
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (!baselineSnapshot || !acceptedSession) {
+        throw new RendererError(
+          'INVALID_SESSION_SNAPSHOT',
+          'Canvas 2D Renderer Input requires Document and Session state.',
+          {
+            issue: 'RENDERER_STATE_INCOMPLETE',
+          },
+        );
+      }
+      refreshTargetMetrics();
+      emitInput(
+        normalizePointerInput(
+          event,
+          target,
+          createEffectiveSession(acceptedSession, acceptedInteraction),
+          'pointer.cancel',
+        ),
+      );
+    } finally {
+      activePointerIds.delete(event.pointerId);
+    }
+  };
+
+  const handleWheel = (event: WheelEvent): void => {
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
+    applyDomEventPolicy(event, inputPolicies.wheel);
+    if (!baselineSnapshot || !acceptedSession) {
+      throw new RendererError(
+        'INVALID_SESSION_SNAPSHOT',
+        'Canvas 2D Renderer Input requires Document and Session state.',
+        {
+          issue: 'RENDERER_STATE_INCOMPLETE',
+        },
+      );
+    }
+    refreshTargetMetrics();
+    emitInput(normalizeWheelInput(event, target, createEffectiveSession(acceptedSession, acceptedInteraction)), () =>
+      event.preventDefault(),
+    );
+  };
+
+  const handleKeyboard = (event: KeyboardEvent): void => {
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
+    if (!isTargetFocused(target)) return;
+    applyDomEventPolicy(event, inputPolicies.keyboard);
+    if (!baselineSnapshot || !acceptedSession) {
+      throw new RendererError(
+        'INVALID_SESSION_SNAPSHOT',
+        'Canvas 2D Renderer Input requires Document and Session state.',
+        {
+          issue: 'RENDERER_STATE_INCOMPLETE',
+        },
+      );
+    }
+    refreshTargetMetrics();
+    emitInput(normalizeKeyboardInput(event), () => event.preventDefault());
+  };
+
+  const handleDoubleClick = (event: MouseEvent): void => {
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
+    if (!baselineSnapshot || !acceptedSession) {
+      throw new RendererError(
+        'INVALID_SESSION_SNAPSHOT',
+        'Canvas 2D Renderer Input requires Document and Session state.',
+        {
+          issue: 'RENDERER_STATE_INCOMPLETE',
+        },
+      );
+    }
+    refreshTargetMetrics();
+    const normalized = normalizeDoubleClickInput(
+      event,
+      target,
+      createEffectiveSession(acceptedSession, acceptedInteraction),
+    );
+    if (!normalized) return;
+    emitInput(normalized, () => event.preventDefault());
+  };
+
+  const handleContextMenu = (event: MouseEvent): void => {
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
+    applyDomEventPolicy(event, inputPolicies.contextMenu);
+    if (!baselineSnapshot || !acceptedSession) {
+      throw new RendererError(
+        'INVALID_SESSION_SNAPSHOT',
+        'Canvas 2D Renderer Input requires Document and Session state.',
+        {
+          issue: 'RENDERER_STATE_INCOMPLETE',
+        },
+      );
+    }
+    refreshTargetMetrics();
+    emitInput(
+      normalizeContextMenuInput(event, target, createEffectiveSession(acceptedSession, acceptedInteraction)),
+      () => event.preventDefault(),
+    );
+  };
+
+  const handlePointerLeave = (event: PointerEvent): void => {
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
+    emitInput(normalizePointerLeaveInput(event));
+  };
+
+  const handleFocus = (event: FocusEvent): void => {
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
+    emitInput(Object.freeze({ type: event.type === 'focus' ? 'focus.gained' : 'focus.lost' }));
+  };
+
+  const handleContextLost = (event: Event): void => {
+    if (disposed) return;
+    event.preventDefault();
+    contextLost = true;
+    contextLostCount += 1;
+    cancelScheduledPaint();
+    onContextLost?.(
+      Object.freeze({
+        lostCount: contextLostCount,
+        restoredCount: contextRestoredCount,
+        documentRevision: baselineSnapshot?.revision ?? null,
+      }),
+    );
+  };
+
+  const handleContextRestored = (): void => {
+    if (disposed) return;
+    const refreshed = canvas.getContext('2d');
+    if (!refreshed) {
+      contextLost = true;
+      return;
+    }
+    activeCtx = refreshed;
+    contextLost = false;
+    contextRestoredCount += 1;
+    if (baselineSnapshot && acceptedPorts && acceptedSession && !projectionOutOfSync) {
+      if (updatingProjection) {
+        schedulePaint();
+      } else {
+        try {
+          const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
+          paintCommittedNow(surface);
+        } catch (error) {
+          if (isTargetUnavailableError(error)) {
+            observedResizeError = error;
+          } else {
+            throw error;
+          }
+        }
+      }
+    }
+    if (disposed) return;
+    onContextRestored?.(
+      Object.freeze({
+        lostCount: contextLostCount,
+        restoredCount: contextRestoredCount,
+        documentRevision: baselineSnapshot?.revision ?? null,
+      }),
+    );
+  };
+
+  const removeListeners: Array<() => void> = [];
+  const addTargetListener = <K extends keyof HTMLElementEventMap>(
+    type: K,
+    listener: (event: HTMLElementEventMap[K]) => void,
+    options?: AddEventListenerOptions,
+  ): void => {
+    target.addEventListener(type, listener, options);
+    removeListeners.push(() => target.removeEventListener(type, listener));
+  };
+
+  let tabIndexApplied = false;
+  let canvasAppended = false;
+  let resizeObserver: ResizeObserver | undefined;
+  targetReservations.add(target);
+  try {
+    if (addedTabIndex) {
+      target.setAttribute('tabindex', '-1');
+      tabIndexApplied = true;
+    }
+    target.append(canvas);
+    canvasAppended = true;
+    syncSurfaceMetrics('INVALID_TARGET');
+
+    resizeObserver = new window.ResizeObserver(handleSurfaceResize);
+    resizeObserver.observe(target);
+
+    window.addEventListener('resize', handleSurfaceResize);
+    removeListeners.push(() => window.removeEventListener('resize', handleSurfaceResize));
+
+    canvas.addEventListener('contextlost', handleContextLost);
+    removeListeners.push(() => canvas.removeEventListener('contextlost', handleContextLost));
+    canvas.addEventListener('contextrestored', handleContextRestored);
+    removeListeners.push(() => canvas.removeEventListener('contextrestored', handleContextRestored));
+
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const) {
+      addTargetListener(type, handlePointer);
+    }
+    addTargetListener('lostpointercapture', handleLostPointerCapture);
+    addTargetListener('wheel', handleWheel, { passive: false });
+    addTargetListener('keydown', handleKeyboard);
+    addTargetListener('keyup', handleKeyboard);
+    addTargetListener('contextmenu', handleContextMenu);
+    addTargetListener('focus', handleFocus);
+    addTargetListener('blur', handleFocus);
+    addTargetListener('pointerleave', handlePointerLeave);
+    addTargetListener('dblclick', handleDoubleClick);
+  } catch (error) {
+    const rollbackErrors: unknown[] = [];
+    for (const removeListener of [...removeListeners].reverse()) {
+      attemptCleanup(rollbackErrors, removeListener);
+    }
+    const observer = resizeObserver;
+    if (observer) attemptCleanup(rollbackErrors, () => observer.disconnect());
+    if (canvasAppended) attemptCleanup(rollbackErrors, () => canvas.remove());
+    if (tabIndexApplied) attemptCleanup(rollbackErrors, () => target.removeAttribute('tabindex'));
+    if (rollbackErrors.length > 0) {
+      throw new AggregateError(
+        [error, ...rollbackErrors],
+        'Canvas 2D Renderer initialization and cleanup both failed.',
+      );
+    }
+    targetReservations.delete(target);
+    throw error;
+  }
+  const activeResizeObserver = resizeObserver;
+
+  const renderer: CanvasRenderer = Object.freeze({
+    updateDocument(update: RendererDocumentUpdate): void {
+      assertActive();
+      assertNotUpdatingProjection();
+      updatingProjection = true;
+      let shouldNotify = false;
+      try {
+        const acceptedUpdate = acceptRendererDocumentUpdate(update);
+        assertActive();
+        assertNoObservedResizeError();
+
+        if (acceptedUpdate.type === 'reset') {
+          const nextBaseline = acceptedUpdate.snapshot;
+          const nextNodesById = new Map(nextBaseline.nodes.map((node) => [node.id, node]));
+          const nextEdgesById = new Map(nextBaseline.edges.map((edge) => [edge.id, edge]));
+          if (acceptedSession) validateSessionSnapshot(acceptedSession, nextBaseline, nextNodesById, nextEdgesById);
+          const preflightTargetSize = readLogicalTargetSize(target, 'TARGET_UNAVAILABLE');
+          const nextPorts = acceptPortSnapshot(update.ports, nextBaseline, nextNodesById);
+          assertActive();
+          const nextPortsByNode = buildPortsByNode(nextPorts);
+          const nextPresentations = edges ? resolveEdgePresentations(nextBaseline, edges, assertActive) : undefined;
+          const nextGeometries = nextPresentations
+            ? createEdgeGeometries(
+                nextBaseline,
+                nextPorts,
+                nextPresentations,
+                nextPortsByNode,
+                'INVALID_DOCUMENT_UPDATE',
+              )
+            : undefined;
+          const resetSpatialEntries = preflightResetSpatialEntries(
+            nextBaseline,
+            nextNodesById,
+            nextPorts,
+            nextPortsByNode,
+            nextGeometries,
+          );
+          let resolvedTargetSize = preflightTargetSize;
+
+          if (!frameBatching && acceptedSession) {
+            const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
+            resolvedTargetSize = surface.targetSize;
+            const candidateScene = createPaintScene({
+              baseline: nextBaseline,
+              ports: nextPorts,
+              portsByNode: nextPortsByNode,
+              session: acceptedSession,
+              interaction: null,
+              getEffectiveNode: (id) => nextNodesById.get(id),
+              getEffectiveEdge: (id) => nextEdgesById.get(id),
+              getAllEffectiveNodes: () => nextBaseline.nodes,
+              queryVisibleNodes: (bounds) =>
+                resetSpatialEntries.nodeEntries
+                  .filter((entry) => boundsIntersect(entry.bounds, bounds))
+                  .map((entry) => entry.id),
+              queryVisibleEdges: (bounds) =>
+                resetSpatialEntries.edgeEntries
+                  .filter((entry) => boundsIntersect(entry.bounds, bounds))
+                  .map((entry) => entry.id),
+              selectedNodeIds: new Set(acceptedSession.selection.nodeIds),
+              selectedEdgeIds: new Set(acceptedSession.selection.edgeIds),
+              reconnectingEdgeId: null,
+              edgeGeometries: nextGeometries,
+              edgePresentations: nextPresentations,
+            });
+            paintCandidateWithRollback(candidateScene, surface);
+            assertActive();
+          }
+
+          const nextSnapshot = acceptedSession
+            ? buildProjectionSnapshot(nextBaseline, acceptedSession, null, resolvedTargetSize)
+            : undefined;
+
+          baselineSnapshot = nextBaseline;
+          acceptedPorts = nextPorts;
+          acceptedEdgePresentations = nextPresentations;
+          acceptedEdgeGeometries = nextGeometries;
+          acceptedInteraction = null;
+          projectionIndex.reset(
+            nextBaseline,
+            nextPorts,
+            resetSpatialEntries,
+            nextPresentations,
+            acceptedSession?.selection.nodeIds,
+            acceptedSession?.selection.edgeIds,
+          );
+          projectionOutOfSync = false;
+          observedResizeError = undefined;
+          if (nextSnapshot) {
+            commitProjectionSnapshot(nextSnapshot);
+            shouldNotify = true;
+          }
+          if (frameBatching && acceptedSession) schedulePaint();
+        } else {
+          const capturedCommit = acceptedUpdate.commit;
+          if (projectionOutOfSync) throwProjectionOutOfSync(capturedCommit.before.revision);
+          const session = acceptedSession;
+          const nextBaseline = capturedCommit.after;
+          const afterNodesById = new Map(nextBaseline.nodes.map((node) => [node.id, node]));
+          const afterEdgesById = new Map(nextBaseline.edges.map((edge) => [edge.id, edge]));
+          validateCommitAgainstBaseline(capturedCommit, baselineSnapshot, session, afterNodesById, afterEdgesById);
+          const preflightTargetSize = readLogicalTargetSize(target, 'TARGET_UNAVAILABLE');
+          const nextPorts = acceptPortSnapshot(update.ports, nextBaseline, afterNodesById);
+          assertActive();
+          const nextPortsByNode = buildPortsByNode(nextPorts);
+          const nextInteraction = isInteractionCompatibleWithDocument(acceptedInteraction, nextBaseline, nextPorts, {
+            nodesById: afterNodesById,
+            edgesById: afterEdgesById,
+            portsByNode: nextPortsByNode,
+          })
+            ? acceptedInteraction
+            : null;
+
+          const changedNodeIds = new Set<NodeId>();
+          const removedNodeIds = new Set<NodeId>();
+          const changedEdgeIds = new Set<EdgeId>();
+          const removedEdgeIds = new Set<EdgeId>();
+          for (const change of capturedCommit.changeSet.changes) {
+            if (change.entity === 'node') {
+              changedNodeIds.add(change.id);
+              if (change.after === null) removedNodeIds.add(change.id);
+              else validateNodeGeometry(change.after);
+            } else {
+              changedEdgeIds.add(change.id);
+              if (change.after === null) removedEdgeIds.add(change.id);
+            }
+          }
+
+          const portChangedNodeIds = collectPortChangedNodeIds(projectionIndex.portsByNode, nextPortsByNode);
+          const restoredDragNodeIds = new Set<NodeId>();
+          if (acceptedInteraction?.type === 'node-drag' && nextInteraction?.type !== 'node-drag') {
+            for (const candidate of acceptedInteraction.nodes) {
+              if (afterNodesById.has(candidate.nodeId)) restoredDragNodeIds.add(candidate.nodeId);
+            }
+          }
+
+          const dragNodeOverrides = new Map<NodeId, CanvasNode>();
+          const dragEdgeOverrides = new Map<EdgeId, CanvasEdge>();
+          if (nextInteraction?.type === 'node-drag') {
+            const dragCandidates = new Map<NodeId, Readonly<{ basePosition: Point; position: Point }>>();
+            for (const candidate of nextInteraction.nodes) {
+              dragCandidates.set(candidate.nodeId, candidate);
+              const base = afterNodesById.get(candidate.nodeId);
+              if (base) dragNodeOverrides.set(candidate.nodeId, { ...base, position: candidate.position });
+            }
+            for (const edge of nextBaseline.edges) {
+              if (edge.waypoints === undefined || edge.waypoints.length === 0) continue;
+              const translated = translateEdgeForDrag(edge, dragCandidates);
+              if (translated !== edge) dragEdgeOverrides.set(edge.id, translated);
+            }
+          }
+
+          const effectiveAfterNode = (id: NodeId): CanvasNode | undefined =>
+            dragNodeOverrides.get(id) ?? afterNodesById.get(id);
+          const effectiveAfterEdge = (id: EdgeId): CanvasEdge | undefined =>
+            dragEdgeOverrides.get(id) ?? afterEdgesById.get(id);
+
+          const lanePlan = planCommitLaneChanges(projectionIndex, capturedCommit.changeSet.changes);
+          const presentationResult =
+            edges && acceptedEdgePresentations
+              ? resolveIncrementalEdgePresentations(
+                  acceptedEdgePresentations,
+                  capturedCommit.changeSet.changes,
+                  edges,
+                  assertActive,
+                )
+              : undefined;
+          const nextPresentations = presentationResult?.presentations;
+
+          const dirtyVisualNodeIds = new Set<NodeId>();
+          for (const id of changedNodeIds) if (afterNodesById.has(id)) dirtyVisualNodeIds.add(id);
+          for (const id of portChangedNodeIds) if (afterNodesById.has(id)) dirtyVisualNodeIds.add(id);
+          for (const id of restoredDragNodeIds) dirtyVisualNodeIds.add(id);
+
+          const dirtyEdgeIds = new Set<EdgeId>();
+          for (const id of changedEdgeIds) if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+          for (const id of lanePlan.affectedEdgeIds) if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+          for (const id of collectIncidentEdgeIds(projectionIndex.incidentEdges, dirtyVisualNodeIds)) {
+            if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+          }
+          if (changedNodeIds.size > 0 || restoredDragNodeIds.size > 0) {
+            for (const id of projectionIndex.orthogonalAvoidEdgeIds) {
+              if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+            }
+            if (presentationResult && nextPresentations) {
+              for (const id of presentationResult.changedPresentationIds) {
+                if (nextPresentations.get(id)?.path === 'orthogonal-avoid') dirtyEdgeIds.add(id);
+              }
+            }
+          }
+
+          const effectiveLanes = createOverlayLookup(
+            projectionIndex.laneInfo,
+            lanePlan.updatedLanes,
+            lanePlan.removedEdgeIds,
+          );
+          const dirtyEdgeGeometries =
+            edges && nextPresentations
+              ? createEdgeGeometriesForIds(
+                  dirtyEdgeIds,
+                  effectiveAfterEdge,
+                  effectiveAfterNode,
+                  nextPorts,
+                  nextPortsByNode,
+                  nextPresentations,
+                  effectiveLanes,
+                  () =>
+                    dragNodeOverrides.size === 0
+                      ? nextBaseline.nodes
+                      : nextBaseline.nodes.map((node) => dragNodeOverrides.get(node.id) ?? node),
+                  'INVALID_DOCUMENT_UPDATE',
+                )
+              : undefined;
+
+          // Preflight bounds for every dirty node and edge before mutating projectionIndex.
+          const nextNodeBounds = new Map<NodeId, WorldBounds>();
+          for (const nodeId of dirtyVisualNodeIds) {
+            const node = effectiveAfterNode(nodeId);
+            if (!node) continue;
+            validateNodeGeometry(node);
+            nextNodeBounds.set(nodeId, computeNodeBounds(node));
+          }
+          const nextEdgeBounds = new Map<EdgeId, WorldBounds>();
+          for (const edgeId of dirtyEdgeIds) {
+            const edge = effectiveAfterEdge(edgeId);
+            if (!edge) continue;
+            const geometry = dirtyEdgeGeometries?.get(edgeId);
+            nextEdgeBounds.set(
+              edgeId,
+              geometry
+                ? computeRoutedEdgeBounds(geometry)
+                : computeStraightEdgeBounds(
+                    edge,
+                    effectiveAfterNode,
+                    nextPorts,
+                    nextPortsByNode,
+                    'INVALID_DOCUMENT_UPDATE',
+                  ),
+            );
+          }
+
+          const effectiveEdgeGeometries =
+            acceptedEdgeGeometries && dirtyEdgeGeometries
+              ? createOverlayLookup(acceptedEdgeGeometries, dirtyEdgeGeometries, lanePlan.removedEdgeIds)
+              : (dirtyEdgeGeometries ?? acceptedEdgeGeometries);
+
+          if (
+            edges &&
+            (nextInteraction?.type === 'connection-preview' || nextInteraction?.type === 'edge-reconnection')
+          ) {
+            resolveInteractionPreview(
+              nextInteraction,
+              nextBaseline,
+              nextPorts,
+              nextPortsByNode,
+              effectiveAfterNode,
+              () => nextBaseline.nodes,
+              nextInteraction.type === 'edge-reconnection'
+                ? (nextPresentations?.get(nextInteraction.edgeId)?.path ?? edges.previewPath)
+                : edges.previewPath,
+              'INVALID_DOCUMENT_UPDATE',
+            );
+          }
+
+          let resolvedTargetSize = preflightTargetSize;
+          if (!frameBatching && session) {
+            const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
+            resolvedTargetSize = surface.targetSize;
+            const candidateScene = createPaintScene({
+              baseline: nextBaseline,
+              ports: nextPorts,
+              portsByNode: nextPortsByNode,
+              session,
+              interaction: nextInteraction,
+              getEffectiveNode: effectiveAfterNode,
+              getEffectiveEdge: effectiveAfterEdge,
+              getAllEffectiveNodes: () =>
+                dragNodeOverrides.size === 0
+                  ? nextBaseline.nodes
+                  : nextBaseline.nodes.map((node) => dragNodeOverrides.get(node.id) ?? node),
+              queryVisibleNodes: (bounds) =>
+                mergeCandidateSpatialQuery(
+                  projectionIndex.queryVisibleNodes(bounds),
+                  removedNodeIds,
+                  nextNodeBounds,
+                  bounds,
+                ),
+              queryVisibleEdges: (bounds) =>
+                mergeCandidateSpatialQuery(
+                  projectionIndex.queryVisibleEdges(bounds),
+                  removedEdgeIds,
+                  nextEdgeBounds,
+                  bounds,
+                ),
+              selectedNodeIds: projectionIndex.selectedNodeIds,
+              selectedEdgeIds: projectionIndex.selectedEdgeIds,
+              reconnectingEdgeId: nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null,
+              edgeGeometries: effectiveEdgeGeometries,
+              edgePresentations: nextPresentations,
+            });
+            paintCandidateWithRollback(candidateScene, surface);
+            assertActive();
+          }
+
+          const nextSnapshot = session
+            ? buildProjectionSnapshot(nextBaseline, session, nextInteraction, resolvedTargetSize)
+            : undefined;
+
+          if (acceptedEdgeGeometries && dirtyEdgeGeometries) {
+            for (const id of lanePlan.removedEdgeIds) acceptedEdgeGeometries.delete(id);
+            for (const [id, geometry] of dirtyEdgeGeometries) acceptedEdgeGeometries.set(id, geometry);
+          } else if (dirtyEdgeGeometries) {
+            acceptedEdgeGeometries = new Map(dirtyEdgeGeometries);
+          }
+          baselineSnapshot = nextBaseline;
+          acceptedPorts = nextPorts;
+          acceptedEdgePresentations = nextPresentations;
+          acceptedInteraction = nextInteraction;
+          projectionIndex.reconnectingEdgeId =
+            nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
+          projectionIndex.applyCommitDelta(
+            capturedCommit.changeSet.changes,
+            lanePlan,
+            nextPortsByNode,
+            nextInteraction?.type === 'node-drag' ? nextInteraction : null,
+            dirtyVisualNodeIds,
+            dirtyEdgeIds,
+            nextNodeBounds,
+            nextEdgeBounds,
+            nextPresentations,
+          );
+          if (nextSnapshot) {
+            commitProjectionSnapshot(nextSnapshot);
+            shouldNotify = true;
+          }
+          if (frameBatching && session) schedulePaint();
+        }
+      } finally {
+        updatingProjection = false;
+      }
+      if (shouldNotify) notifyProjectionListeners();
+    },
+
+    updateSession(snapshot: SessionSnapshot): void {
+      assertActive();
+      assertNotUpdatingProjection();
+      updatingProjection = true;
+      let shouldNotify = false;
+      try {
+        assertNoObservedResizeError();
+        assertProjectionSynchronized();
+        if (!baselineSnapshot || !acceptedPorts) {
+          throw new RendererError(
+            'INVALID_SESSION_SNAPSHOT',
+            'Canvas 2D Renderer Session requires a Document Baseline.',
+            { issue: 'DOCUMENT_BASELINE_MISSING' },
+          );
+        }
+        const accepted = acceptSessionSnapshot(
+          snapshot,
+          baselineSnapshot,
+          projectionIndex.baselineNodes,
+          projectionIndex.baselineEdges,
+        );
+        assertActive();
+        let resolvedTargetSize = readLogicalTargetSize(target, 'TARGET_UNAVAILABLE');
+        const nextInteraction =
+          acceptedInteraction?.type === 'viewport-pan' &&
+          (accepted.viewport.x !== acceptedInteraction.baseViewport.x ||
+            accepted.viewport.y !== acceptedInteraction.baseViewport.y ||
+            accepted.viewport.zoom !== acceptedInteraction.baseViewport.zoom)
+            ? null
+            : acceptedInteraction;
+        const nextSelectedNodeIds = new Set<NodeId>(accepted.selection.nodeIds);
+        const nextSelectedEdgeIds = new Set<EdgeId>(accepted.selection.edgeIds);
+
+        if (!frameBatching) {
+          const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
+          resolvedTargetSize = surface.targetSize;
+          const candidateScene = createPaintScene({
+            baseline: baselineSnapshot,
+            ports: acceptedPorts,
+            portsByNode: projectionIndex.portsByNode,
+            session: accepted,
+            interaction: nextInteraction,
+            getEffectiveNode: projectionIndex.getEffectiveNode,
+            getEffectiveEdge: projectionIndex.getEffectiveEdge,
+            getAllEffectiveNodes: projectionIndex.getAllEffectiveNodes,
+            queryVisibleNodes: projectionIndex.queryVisibleNodes,
+            queryVisibleEdges: projectionIndex.queryVisibleEdges,
+            selectedNodeIds: nextSelectedNodeIds,
+            selectedEdgeIds: nextSelectedEdgeIds,
+            reconnectingEdgeId: nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null,
+            edgeGeometries: acceptedEdgeGeometries,
+            edgePresentations: acceptedEdgePresentations,
+          });
+          paintCandidateWithRollback(candidateScene, surface);
+          assertActive();
+        }
+
+        const nextSnapshot = buildProjectionSnapshot(baselineSnapshot, accepted, nextInteraction, resolvedTargetSize);
+        const sessionChanged = !sessionSnapshotsEqual(acceptedSession, accepted);
+        const interactionChanged = acceptedInteraction !== nextInteraction;
+        const surfacePending = hasPendingSurfaceChange(resolvedTargetSize);
+        acceptedSession = accepted;
+        acceptedInteraction = nextInteraction;
+        projectionIndex.reconnectingEdgeId =
+          nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
+        projectionIndex.setSelection(nextSelectedNodeIds, nextSelectedEdgeIds);
+        const snapshotChanged = commitProjectionSnapshot(nextSnapshot);
+        shouldNotify = sessionChanged || interactionChanged || snapshotChanged;
+        if (frameBatching && (shouldNotify || surfacePending)) schedulePaint();
+      } finally {
+        updatingProjection = false;
+      }
+      if (shouldNotify) notifyProjectionListeners();
+    },
+
+    updateInteraction(projection: InteractionProjection | null): void {
+      assertActive();
+      assertNotUpdatingProjection();
+      updatingProjection = true;
+      let shouldNotify = false;
+      try {
+        assertNoObservedResizeError();
+        assertProjectionSynchronized();
+        if (!baselineSnapshot || !acceptedPorts || !acceptedSession) {
+          throw new RendererError(
+            'INVALID_SESSION_SNAPSHOT',
+            'Canvas 2D Renderer Interaction Projection requires Document and Session state.',
+            { issue: 'RENDERER_STATE_INCOMPLETE' },
+          );
+        }
+        const accepted =
+          projection === null
+            ? null
+            : acceptInteractionProjection(projection, baselineSnapshot, acceptedPorts, acceptedSession, {
+                nodesById: projectionIndex.baselineNodes,
+                edgesById: projectionIndex.baselineEdges,
+                portsByNode: projectionIndex.portsByNode,
+              });
+        assertActive();
+        let resolvedTargetSize = readLogicalTargetSize(target, 'TARGET_UNAVAILABLE');
+
+        const previous = acceptedInteraction;
+        const dirtyNodeIds = collectDirtyDragNodeIds(previous, accepted);
+        const worldChanged = dirtyNodeIds.size > 0;
+
+        const nextDragNodes = new Map<NodeId, CanvasNode>();
+        const nextDragEdges = new Map<EdgeId, CanvasEdge>();
+        if (accepted?.type === 'node-drag') {
+          const candidates = new Map<NodeId, Readonly<{ basePosition: Point; position: Point }>>();
+          for (const candidate of accepted.nodes) {
+            candidates.set(candidate.nodeId, candidate);
+            const base = projectionIndex.baselineNodes.get(candidate.nodeId);
+            if (base) nextDragNodes.set(candidate.nodeId, { ...base, position: candidate.position });
+          }
+          for (const edgeId of collectIncidentEdgeIds(projectionIndex.incidentEdges, candidates.keys())) {
+            const baseEdge = projectionIndex.baselineEdges.get(edgeId);
+            if (!baseEdge || baseEdge.waypoints === undefined || baseEdge.waypoints.length === 0) continue;
+            const translated = translateEdgeForDrag(baseEdge, candidates);
+            if (translated !== baseEdge) nextDragEdges.set(edgeId, translated);
+          }
+        }
+
+        const effectiveNextNode = (id: NodeId): CanvasNode | undefined =>
+          nextDragNodes.get(id) ?? projectionIndex.baselineNodes.get(id);
+        const effectiveNextEdge = (id: EdgeId): CanvasEdge | undefined =>
+          nextDragEdges.get(id) ?? projectionIndex.baselineEdges.get(id);
+
+        const dirtyEdgeIds = new Set<EdgeId>();
+        let dirtyEdgeGeometries: Map<EdgeId, EdgeGeometry> | undefined;
+        const nextNodeBounds = new Map<NodeId, WorldBounds>();
+        const nextEdgeBounds = new Map<EdgeId, WorldBounds>();
+
+        if (worldChanged) {
+          for (const edgeId of collectIncidentEdgeIds(projectionIndex.incidentEdges, dirtyNodeIds)) {
+            dirtyEdgeIds.add(edgeId);
+          }
+          for (const edgeId of projectionIndex.orthogonalAvoidEdgeIds) {
+            dirtyEdgeIds.add(edgeId);
+          }
+          if (edges && acceptedEdgePresentations && dirtyEdgeIds.size > 0) {
+            dirtyEdgeGeometries = createEdgeGeometriesForIds(
+              dirtyEdgeIds,
+              effectiveNextEdge,
+              effectiveNextNode,
+              acceptedPorts,
+              projectionIndex.portsByNode,
+              acceptedEdgePresentations,
+              projectionIndex.laneInfo,
+              () =>
+                nextDragNodes.size === 0
+                  ? projectionIndex.baselineNodes.values()
+                  : baselineSnapshot!.nodes.map((node) => nextDragNodes.get(node.id) ?? node),
+              'INVALID_INTERACTION_PROJECTION',
+            );
+          }
+          for (const nodeId of dirtyNodeIds) {
+            const node = effectiveNextNode(nodeId);
+            if (node?.size) nextNodeBounds.set(nodeId, computeNodeBounds(node));
+          }
+          for (const edgeId of dirtyEdgeIds) {
+            const edge = effectiveNextEdge(edgeId);
+            if (!edge) continue;
+            const geometry = dirtyEdgeGeometries?.get(edgeId);
+            nextEdgeBounds.set(
+              edgeId,
+              geometry
+                ? computeRoutedEdgeBounds(geometry)
+                : computeStraightEdgeBounds(
+                    edge,
+                    effectiveNextNode,
+                    acceptedPorts,
+                    projectionIndex.portsByNode,
+                    'INVALID_INTERACTION_PROJECTION',
+                  ),
+            );
+          }
+        }
+
+        if (edges && (accepted?.type === 'connection-preview' || accepted?.type === 'edge-reconnection')) {
+          resolveInteractionPreview(
+            accepted,
+            baselineSnapshot,
+            acceptedPorts,
+            projectionIndex.portsByNode,
+            effectiveNextNode,
+            () => projectionIndex.baselineNodes.values(),
+            accepted.type === 'edge-reconnection'
+              ? (acceptedEdgePresentations?.get(accepted.edgeId)?.path ?? edges.previewPath)
+              : edges.previewPath,
+            'INVALID_INTERACTION_PROJECTION',
+          );
+        }
+
+        const effectiveEdgeGeometries =
+          acceptedEdgeGeometries && dirtyEdgeGeometries
+            ? createOverlayLookup(acceptedEdgeGeometries, dirtyEdgeGeometries)
+            : acceptedEdgeGeometries;
+
+        if (!frameBatching) {
+          const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
+          resolvedTargetSize = surface.targetSize;
+          const emptyRemovedNodes = new Set<NodeId>();
+          const emptyRemovedEdges = new Set<EdgeId>();
+          const candidateScene = createPaintScene({
+            baseline: baselineSnapshot,
+            ports: acceptedPorts,
+            portsByNode: projectionIndex.portsByNode,
+            session: acceptedSession,
+            interaction: accepted,
+            getEffectiveNode: worldChanged ? effectiveNextNode : projectionIndex.getEffectiveNode,
+            getEffectiveEdge: worldChanged ? effectiveNextEdge : projectionIndex.getEffectiveEdge,
+            getAllEffectiveNodes: worldChanged
+              ? () =>
+                  nextDragNodes.size === 0
+                    ? projectionIndex.baselineNodes.values()
+                    : baselineSnapshot!.nodes.map((node) => nextDragNodes.get(node.id) ?? node)
+              : projectionIndex.getAllEffectiveNodes,
+            queryVisibleNodes: worldChanged
+              ? (bounds) =>
+                  mergeCandidateSpatialQuery(
+                    projectionIndex.queryVisibleNodes(bounds),
+                    emptyRemovedNodes,
+                    nextNodeBounds,
+                    bounds,
+                  )
+              : projectionIndex.queryVisibleNodes,
+            queryVisibleEdges: worldChanged
+              ? (bounds) =>
+                  mergeCandidateSpatialQuery(
+                    projectionIndex.queryVisibleEdges(bounds),
+                    emptyRemovedEdges,
+                    nextEdgeBounds,
+                    bounds,
+                  )
+              : projectionIndex.queryVisibleEdges,
+            selectedNodeIds: projectionIndex.selectedNodeIds,
+            selectedEdgeIds: projectionIndex.selectedEdgeIds,
+            reconnectingEdgeId: accepted?.type === 'edge-reconnection' ? accepted.edgeId : null,
+            edgeGeometries: effectiveEdgeGeometries,
+            edgePresentations: acceptedEdgePresentations,
+          });
+          paintCandidateWithRollback(candidateScene, surface);
+          assertActive();
+        }
+
+        const nextSnapshot = buildProjectionSnapshot(baselineSnapshot, acceptedSession, accepted, resolvedTargetSize);
+
+        const hadInteraction = previous !== null;
+        acceptedInteraction = accepted;
+        projectionIndex.reconnectingEdgeId = accepted?.type === 'edge-reconnection' ? accepted.edgeId : null;
+        if (worldChanged) {
+          if (acceptedEdgeGeometries && dirtyEdgeGeometries) {
+            for (const [id, geometry] of dirtyEdgeGeometries) acceptedEdgeGeometries.set(id, geometry);
+          }
+          projectionIndex.applyDragDelta(
+            accepted?.type === 'node-drag' ? accepted : null,
+            dirtyNodeIds,
+            dirtyEdgeIds,
+            nextNodeBounds,
+            nextEdgeBounds,
+          );
+        }
+        const snapshotChanged = commitProjectionSnapshot(nextSnapshot);
+        shouldNotify = hadInteraction || accepted !== null || snapshotChanged;
+        if (frameBatching) schedulePaint();
+      } finally {
+        updatingProjection = false;
+      }
+      if (shouldNotify) notifyProjectionListeners();
+    },
+
+    getProjectionSnapshot(): RendererProjectionSnapshot {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (!baselineSnapshot || !acceptedPorts || !acceptedSession || !projectionSnapshot) {
+        throw new RendererError(
+          'INVALID_SESSION_SNAPSHOT',
+          'Canvas 2D Renderer Projection Snapshot requires Document and Session state.',
+          { issue: 'RENDERER_STATE_INCOMPLETE' },
+        );
+      }
+      return projectionSnapshot;
+    },
+
+    subscribeProjection(listener: () => void): () => void {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (typeof listener !== 'function') {
+        throw new RendererError(
+          'INVALID_PROJECTION_SUBSCRIBER',
+          'Canvas 2D Renderer Projection listener must be a function.',
+        );
+      }
+      const subscription = { listener };
+      projectionListeners.add(subscription);
+      let subscribed = true;
+      return () => {
+        if (!subscribed) return;
+        subscribed = false;
+        projectionListeners.delete(subscription);
+      };
+    },
+
+    resolveOverlayGeometry(anchorTarget: OverlayAnchorTarget) {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (!baselineSnapshot || !acceptedPorts || !acceptedSession || !projectionSnapshot) {
+        throw new RendererError(
+          'INVALID_SESSION_SNAPSHOT',
+          'Canvas 2D Renderer Overlay Geometry requires Document and Session state.',
+          { issue: 'RENDERER_STATE_INCOMPLETE' },
+        );
+      }
+      const captured = captureOverlayAnchorTarget(anchorTarget);
+      return resolveOverlayGeometryValue(
+        captured,
+        {
+          getNode: projectionIndex.getEffectiveNode,
+          getEdge: projectionIndex.getEffectiveEdge,
+          portsByNode: projectionIndex.portsByNode,
+        },
+        acceptedPorts,
+        projectionSnapshot,
+        acceptedEdgeGeometries,
+      );
+    },
+
+    subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (typeof listener !== 'function') {
+        throw new RendererError('INVALID_INPUT_SUBSCRIBER', 'Canvas 2D Renderer Input listener must be a function.');
+      }
+      if (decideDisposition !== undefined && typeof decideDisposition !== 'function') {
+        throw new RendererError(
+          'INVALID_INPUT_SUBSCRIBER',
+          'Canvas 2D Renderer disposition listener must be a function.',
+        );
+      }
+      const subscription = { listener, decideDisposition };
+      inputListeners.add(subscription);
+      let subscribed = true;
+      return () => {
+        if (!subscribed) return;
+        subscribed = false;
+        inputListeners.delete(subscription);
+      };
+    },
+
+    hitTest(point: ScreenPoint) {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (!baselineSnapshot || !acceptedPorts || !acceptedSession) {
+        throw new RendererError(
+          'INVALID_SESSION_SNAPSHOT',
+          'Canvas 2D Renderer Hit Test requires Document and Session state.',
+          { issue: 'RENDERER_STATE_INCOMPLETE' },
+        );
+      }
+      const targetSize = refreshTargetMetrics();
+      return hitTestProjection(point, targetSize, {
+        getNode: projectionIndex.getEffectiveNode,
+        getEdge: projectionIndex.getEffectiveEdge,
+        nodeSpatial: projectionIndex.nodeSpatial,
+        edgeSpatial: projectionIndex.edgeSpatial,
+        portSnapshot: acceptedPorts,
+        portsByNode: projectionIndex.portsByNode,
+        sessionSnapshot: createEffectiveSession(acceptedSession, acceptedInteraction),
+        edgeHitTolerance,
+        connectionAnchorHitTolerance,
+        edgeGeometries: acceptedEdgeGeometries,
+        includeEdgeEndpoints: showsEdgeEndpoints(acceptedInteraction),
+      });
+    },
+
+    capturePointer(pointerId: number): void {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      assertActivePointer(pointerId, activePointerIds);
+      if (capturedPointerIds.has(pointerId)) return;
+      target.setPointerCapture(pointerId);
+      capturedPointerIds.add(pointerId);
+    },
+
+    releasePointer(pointerId: number): void {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      assertActivePointer(pointerId, activePointerIds);
+      releaseNativePointerCapture(target, pointerId, capturedPointerIds);
+    },
+
+    focus(): void {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      readLogicalTargetSize(target, 'TARGET_UNAVAILABLE');
+      target.focus({ preventScroll: true });
+      if (!isTargetFocused(target)) {
+        throw new Canvas2dRendererError('TARGET_UNAVAILABLE', 'Canvas 2D Renderer Target could not receive Focus.');
+      }
+    },
+
+    setCursor(cursor: RendererCursor): void {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      assertValidRendererCursor(cursor);
+      if (target.style.getPropertyValue('cursor') === cursor && target.style.getPropertyPriority('cursor') === '') {
+        return;
+      }
+      target.style.setProperty('cursor', cursor);
+      cursorModified = true;
+    },
+
+    dispose(): Promise<void> {
+      if (disposePromise) return disposePromise;
+      disposed = true;
+      cancelScheduledPaint();
+      inputQueue.length = 0;
+      inputListeners.clear();
+      projectionListeners.clear();
+      disposePromise = Promise.resolve().then(() => {
+        const cleanupErrors: unknown[] = [];
+        for (const pointerId of Array.from(capturedPointerIds)) {
+          attemptCleanup(cleanupErrors, () => releaseNativePointerCapture(target, pointerId, capturedPointerIds));
+        }
+        activePointerIds.clear();
+        for (const removeListener of removeListeners) {
+          attemptCleanup(cleanupErrors, removeListener);
+        }
+        attemptCleanup(cleanupErrors, () => activeResizeObserver.disconnect());
+        attemptCleanup(cleanupErrors, () => canvas.remove());
+        if (addedTabIndex) attemptCleanup(cleanupErrors, () => target.removeAttribute('tabindex'));
+        if (cursorModified) {
+          attemptCleanup(cleanupErrors, () => {
+            if (initialInlineCursor.length > 0) {
+              target.style.setProperty('cursor', initialInlineCursor, initialInlineCursorPriority);
+            } else {
+              target.style.removeProperty('cursor');
+              if (!hadInlineStyleAttribute && target.style.length === 0) {
+                target.getAttribute('style');
+                target.removeAttribute('style');
+              }
+            }
+          });
+        }
+        if (cleanupErrors.length > 0) {
+          throw new AggregateError(cleanupErrors, 'Canvas 2D Renderer cleanup failed.');
+        }
+        targetReservations.delete(target);
+      });
+      return disposePromise;
+    },
+  });
+
+  return renderer;
+}
+
+function readTargetRect(target: HTMLElement, code: 'INVALID_TARGET' | 'TARGET_UNAVAILABLE'): DOMRect {
+  const bounds = target.getBoundingClientRect();
+  if (
+    !target.isConnected ||
+    !Number.isFinite(bounds.width) ||
+    !Number.isFinite(bounds.height) ||
+    bounds.width <= 0 ||
+    bounds.height <= 0
+  ) {
+    throw new Canvas2dRendererError(code, 'Canvas 2D Renderer Target must be connected and have positive size.');
+  }
+  return bounds;
+}
+
+function readLogicalTargetSize(target: HTMLElement, code: 'INVALID_TARGET' | 'TARGET_UNAVAILABLE'): Size {
+  const bounds = readTargetRect(target, code);
+  return Object.freeze({ width: bounds.width, height: bounds.height });
+}
+
+function readTargetContentSize(window: Window, target: HTMLElement, bounds: DOMRect): Size {
+  const style = window.getComputedStyle(target);
+  const horizontalChrome =
+    parseCssPixels(style.paddingLeft) +
+    parseCssPixels(style.paddingRight) +
+    parseCssPixels(style.borderLeftWidth) +
+    parseCssPixels(style.borderRightWidth);
+  const verticalChrome =
+    parseCssPixels(style.paddingTop) +
+    parseCssPixels(style.paddingBottom) +
+    parseCssPixels(style.borderTopWidth) +
+    parseCssPixels(style.borderBottomWidth);
+  const width = bounds.width - horizontalChrome;
+  const height = bounds.height - verticalChrome;
+  return {
+    width: Number.isFinite(width) && width > 0 ? width : bounds.width,
+    height: Number.isFinite(height) && height > 0 ? height : bounds.height,
+  };
+}
+
+function parseCssPixels(value: string): number {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function resolveEffectiveDpr(
+  window: Window,
+  configuredDpr: number | undefined,
+  maxDevicePixelRatio: number | undefined,
+): number {
+  const raw =
+    configuredDpr ??
+    (Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1);
+  return maxDevicePixelRatio !== undefined ? Math.min(raw, maxDevicePixelRatio) : raw;
+}
+
+function mergeCandidateSpatialQuery<Id extends string>(
+  existingVisible: readonly Id[],
+  removedIds: ReadonlySet<Id>,
+  updatedBounds: ReadonlyMap<Id, WorldBounds>,
+  queryBounds: WorldBounds,
+): Id[] {
+  const result = new Set<Id>();
+  for (const id of existingVisible) {
+    if (!removedIds.has(id) && !updatedBounds.has(id)) result.add(id);
+  }
+  for (const [id, bounds] of updatedBounds) {
+    if (boundsIntersect(bounds, queryBounds)) result.add(id);
+  }
+  return [...result].sort(compareIds);
+}
+
+function collectDirtyDragNodeIds(
+  previous: InteractionProjection | null,
+  next: InteractionProjection | null,
+): Set<NodeId> {
+  const prevPositions = new Map<NodeId, Point>();
+  if (previous?.type === 'node-drag') {
+    for (const candidate of previous.nodes) prevPositions.set(candidate.nodeId, candidate.position);
+  }
+  const nextPositions = new Map<NodeId, Point>();
+  if (next?.type === 'node-drag') {
+    for (const candidate of next.nodes) nextPositions.set(candidate.nodeId, candidate.position);
+  }
+  const dirty = new Set<NodeId>();
+  for (const [id, prevPos] of prevPositions) {
+    const nextPos = nextPositions.get(id);
+    if (!nextPos || prevPos.x !== nextPos.x || prevPos.y !== nextPos.y) dirty.add(id);
+  }
+  for (const [id, nextPos] of nextPositions) {
+    const prevPos = prevPositions.get(id);
+    if (!prevPos || prevPos.x !== nextPos.x || prevPos.y !== nextPos.y) dirty.add(id);
+  }
+  return dirty;
+}
+
+function createOverlayLookup<Key, Value>(
+  base: Readonly<{ get(key: Key): Value | undefined }>,
+  overrides: ReadonlyMap<Key, Value>,
+  deleted?: ReadonlySet<Key>,
+): Readonly<{ get(key: Key): Value | undefined }> {
+  return {
+    get(key: Key) {
+      if (deleted?.has(key)) return undefined;
+      return overrides.get(key) ?? base.get(key);
+    },
+  };
+}
+
+function isTargetFocused(target: HTMLElement): boolean {
+  const root = target.getRootNode();
+  return 'activeElement' in root && (root as Document | ShadowRoot).activeElement === target;
+}
+
+function attemptCleanup(errors: unknown[], cleanup: () => void): void {
+  try {
+    cleanup();
+  } catch (error) {
+    errors.push(error);
+  }
+}
+
+function isTargetUnavailableError(error: unknown): error is Canvas2dRendererError {
+  return error instanceof Canvas2dRendererError && error.code === 'TARGET_UNAVAILABLE';
+}
+
+function isInputDisposition(value: unknown): value is InputDisposition {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const keys = Reflect.ownKeys(value);
+  return keys.length === 1 && keys[0] === 'defaultAction' && Reflect.get(value, 'defaultAction') === 'prevent';
+}
+
+function createEffectiveSession(baseline: SessionSnapshot, interaction: InteractionProjection | null): SessionSnapshot {
+  if (interaction?.type !== 'viewport-pan') return baseline;
+  return {
+    selection: baseline.selection,
+    viewport: interaction.viewport,
+  };
+}
