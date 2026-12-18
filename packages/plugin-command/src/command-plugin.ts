@@ -88,6 +88,16 @@ export const commandPlugin = definePlugin({
       ): CommandRegistration {
         assertActive();
         const commandId = getCommandId(command);
+        if (typeof handler !== 'function') {
+          throw new CommandError(
+            'INVALID_COMMAND',
+            'Command handler must be a function.',
+            Object.freeze({
+              commandId,
+              receivedType: handler === null ? 'null' : typeof handler,
+            }),
+          );
+        }
         if (registrations.has(command as AnyCommand) || commandsById.has(commandId)) {
           throw new CommandError(
             'COMMAND_ALREADY_REGISTERED',

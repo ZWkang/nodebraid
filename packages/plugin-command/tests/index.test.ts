@@ -635,6 +635,88 @@ describe('@nodebraid/plugin-command', () => {
     await expect(secondService.execute(identity, 'second')).resolves.toBe('second');
     await host.dispose();
   });
+
+  test('rejects non-function handlers in register() with INVALID_COMMAND without polluting registrations', async () => {
+    const command = defineCommand<number, number>('number.validate-handler');
+    const forged = Object.freeze({ id: 'forged' }) as Command<void, void>;
+    const { host, provider, service } = await activateCommandService();
+
+    try {
+      const invalidHandlers: ReadonlyArray<readonly [unknown, string]> = [
+        [null, 'null'],
+        [undefined, 'undefined'],
+        [{ secret: 'domain-data' }, 'object'],
+        [42, 'number'],
+        ['not-a-function', 'string'],
+      ];
+      for (const [invalidHandler, receivedType] of invalidHandlers) {
+        let caught: unknown;
+        try {
+          service.register(command, invalidHandler as never);
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught).toBeInstanceOf(CommandError);
+        expect(caught).toBeInstanceOf(NodeBraidError);
+        expect(caught).toMatchObject({
+          domain: 'plugin.command',
+          code: 'INVALID_COMMAND',
+          message: 'Command handler must be a function.',
+          details: { commandId: 'number.validate-handler', receivedType },
+        });
+        expect(Object.isFrozen((caught as CommandError).details)).toBeTrue();
+        expect(Object.keys((caught as CommandError).details)).toEqual(['commandId', 'receivedType']);
+      }
+
+      // Invalid-command check retains precedence over invalid-handler check.
+      let forgedError: unknown;
+      try {
+        service.register(forged, null as never);
+      } catch (error) {
+        forgedError = error;
+      }
+      expect(forgedError).toBeInstanceOf(CommandError);
+      expect(forgedError).toMatchObject({
+        domain: 'plugin.command',
+        code: 'INVALID_COMMAND',
+        message: 'Command must be created with defineCommand().',
+      });
+      expect((forgedError as CommandError).details).toEqual({});
+      expect(Object.keys((forgedError as CommandError).details)).toEqual([]);
+
+      // Rejected registrations leave the command unregistered and reusable.
+      await expect(service.execute(command, 1)).rejects.toMatchObject({
+        domain: 'plugin.command',
+        code: 'COMMAND_NOT_FOUND',
+      });
+      const registration = service.register(command, (value) => value + 1);
+
+      // Invalid-handler check retains precedence over duplicate registration without disturbing the active handler.
+      let activeInvalidHandlerError: unknown;
+      try {
+        service.register(command, null as never);
+      } catch (error) {
+        activeInvalidHandlerError = error;
+      }
+      expect(activeInvalidHandlerError).toBeInstanceOf(CommandError);
+      expect(activeInvalidHandlerError).toMatchObject({
+        domain: 'plugin.command',
+        code: 'INVALID_COMMAND',
+        message: 'Command handler must be a function.',
+        details: { commandId: 'number.validate-handler', receivedType: 'null' },
+      });
+      expect(Object.keys((activeInvalidHandlerError as CommandError).details)).toEqual(['commandId', 'receivedType']);
+
+      await expect(service.execute(command, 41)).resolves.toBe(42);
+      await registration.dispose();
+
+      // Post-disposal check retains precedence over handler validation.
+      await provider.dispose();
+      expectCommandError(() => service.register(command, null as never), 'SERVICE_DISPOSED');
+    } finally {
+      await host.dispose();
+    }
+  });
 });
 
 function expectCommandError(callback: () => unknown, code: CommandError['code']): void {
