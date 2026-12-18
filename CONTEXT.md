@@ -449,6 +449,10 @@ _Avoid_: DOMRect, ClientRect, Viewport Bounds
 位于 Document 权威状态之外、后端无关的增量 AABB 空间检索结构，按唯一 ID 索引 `WorldBounds` 并始终以规范 ID 升序返回与闭区间相交的候选集合；它只作为派生加速层，不改变权威图状态或命中语义。
 _Avoid_: Kernel Spatial Store, Scene Graph, Hit-Test Authority
 
+**Viewport Culling**:
+Renderer Provider 显式开启的可选显示优化模式，仅将包围盒与有效可视世界矩形（含以 Target 局部逻辑 CSS 像素度量并按 `overscan / zoom` 换算的外扩余量）相交的实体投影挂载到后端视图树；它不改变权威 Document、Session、空间索引、Hit Test 或 Overlay Geometry 语义。
+_Avoid_: Document Filtering, Virtual Graph, Spatial Query Mode
+
 **Box Selection**:
 从空白 Canvas 开始、以瞬态 World Rect 表达候选范围，并在结束时选择与该范围相交 Node 的 Active Gesture；它不选择 Edge、Port 或 Connection Anchor。
 _Avoid_: Lasso, Marquee State, Preselection

@@ -53,6 +53,7 @@ import {
   type SvgDomEventPolicy,
   type SvgInputPolicies,
   type SvgRendererConfig,
+  type SvgViewportCullingConfig,
   type SvgNodeContentContext,
   type SvgNodeContentFactory,
   type SvgEdgePath,
@@ -80,7 +81,7 @@ try {
 }
 ```
 
-Factory config is an immutable Provider-specific value. `target` is required; `edgeHitTolerance` and `connectionAnchorHitTolerance` are non-negative CSS-pixel values; and `input` controls `preventDefault` / `stopPropagation` policies separately for Pointer, Wheel, Keyboard, and Context Menu events.
+Factory config is an immutable Provider-specific value. `target` is required; `edgeHitTolerance` and `connectionAnchorHitTolerance` are non-negative CSS-pixel values; `input` controls `preventDefault` / `stopPropagation` policies separately for Pointer, Wheel, Keyboard, and Context Menu events; and optional `viewportCulling` enables viewport culling with a CSS-pixel overscan margin (default `120`).
 
 ## DOM and styling seam
 
@@ -127,14 +128,14 @@ These attributes are stable seams for CSS, tests, and light DOM integration, not
 
 An available Target can host only one SVG Renderer Instance at a time. The Factory synchronously validates config, Target type, connection state, dimensions, coordinate transforms, and occupancy. The Target remains reserved from creation until asynchronous cleanup finishes so two instances cannot interleave ownership of one projection.
 
-| Code                        | Applicable failure                                                       |
-| --------------------------- | ------------------------------------------------------------------------ |
-| `INVALID_CONFIG`            | Unknown config keys, an invalid tolerance, or invalid input policies     |
-| `INVALID_NODE_CONTENT`      | Invalid, mounted or already-owned SVG content                            |
-| `INVALID_EDGE_PRESENTATION` | An application returns an invalid path or non-text label                 |
-| `INVALID_TARGET`            | `target` is not a valid `SVGSVGElement`                                  |
-| `TARGET_OCCUPIED`           | Another active or still-cleaning-up Instance owns the Target             |
-| `TARGET_UNAVAILABLE`        | The Target is disconnected, has no usable size, or has no invertible CTM |
+| Code                        | Applicable failure                                                                     |
+| --------------------------- | -------------------------------------------------------------------------------------- |
+| `INVALID_CONFIG`            | Unknown config keys, an invalid tolerance, input policies, or `viewportCulling` config |
+| `INVALID_NODE_CONTENT`      | Invalid, mounted or already-owned SVG content                                          |
+| `INVALID_EDGE_PRESENTATION` | An application returns an invalid path or non-text label                               |
+| `INVALID_TARGET`            | `target` is not a valid `SVGSVGElement`                                                |
+| `TARGET_OCCUPIED`           | Another active or still-cleaning-up Instance owns the Target                           |
+| `TARGET_UNAVAILABLE`        | The Target is disconnected, has no usable size, or has no invertible CTM               |
 
 Document revision, Session, Input subscriber, Pointer, and disposed-state failures continue to use `RendererError` from `@nodebraid/renderer-api`. The Provider does not swallow failures. Structural validation occurs before projection changes, and a failure that cannot be rolled back safely explicitly requires the next `reset` to rebuild the Baseline.
 
@@ -149,7 +150,7 @@ Document revision, Session, Input subscriber, Pointer, and disposed-state failur
 
 ## Verification evidence
 
-Type tests lock down the named synchronous Factory, Config, and error entry points. Bun tests cover config and value semantics. Real-Chromium tests cover SVG and Interaction projection, live Projection Snapshots and Overlay Geometry, DOM identity, continuous Commits, indexed incremental updates and 2,000-node / 4,000-edge hit-testing and drag scaling, Session, Hit Testing, screen-to-SVG coordinate conversion, ResizeObserver, native input policies, Pointer Capture, lost capture, Focus, Runtime Plugin composition, Target reservation, rollback, and disposal. Declaration-artifact checks also ensure that public entry points do not leak implementation details.
+Type tests lock down the named synchronous Factory, Config, and error entry points. Bun tests cover config, viewport-culling bounds math, and value semantics. Real-Chromium tests cover SVG and Interaction projection, live Projection Snapshots and Overlay Geometry, DOM identity, continuous Commits, indexed incremental updates and 2,000-node / 4,000-edge hit-testing and drag scaling, opt-in `viewportCulling` (pan/zoom/resize convergence, cross-viewport edges with offscreen endpoints, lazy `createNodeContent`, offscreen preflight validation, and atomic rollback), Session, Hit Testing, screen-to-SVG coordinate conversion, ResizeObserver, native input policies, Pointer Capture, lost capture, Focus, Runtime Plugin composition, Target reservation, rollback, and disposal. Declaration-artifact checks also ensure that public entry points do not leak implementation details.
 
 ## Readable connections
 
@@ -189,3 +190,24 @@ Without the callback the original rectangle DOM is retained. A reset reconstruct
 All candidate content is prepared before live DOM mutation, and child replacement participates in rollback. Invalid output and original callback failures are exposed. This Renderer atomicity cannot undo a Kernel Commit already consumed by Runtime; application validation belongs before data submission.
 
 Every reset also reconstructs content when Runtime independently registers or disposes a Port Contribution, or refreshes via `portService.invalidate()`, at the same Document revision. This keeps the existing Renderer protocol: an incremental Port geometry change is distinct from a Port-only Runtime reset.
+
+## Opt-in viewport culling
+
+Large graphs can opt into viewport culling through `SvgRendererConfig.viewportCulling` (`SvgViewportCullingConfig`):
+
+```ts
+const renderer = createSvgRenderer({
+  target,
+  viewportCulling: {
+    enabled: true,
+    overscan: 120, // optional Target-local CSS pixels, default 120 (finite >= 0)
+  },
+});
+```
+
+When omitted or `enabled: false`, the Provider preserves full SVG DOM mounting, DOM identity stability, and full-graph SVG export unchanged. When `enabled: true`:
+
+- Only Nodes, routed/straight Edges (including Edges whose endpoints are both offscreen while their path bounds cross the viewport), Ports/Connection Anchors of visible Nodes, and selected-Edge endpoint handles intersecting the effective culling world rect (the visible world rect expanded by `overscan / zoom` on each side) are mounted, retaining canonical ascending ID order per layer;
+- Custom `createNodeContent` is deferred for offscreen Nodes until they enter the culling rect and discarded on exit, while missing Node sizes, unavailable Port references, invalid `edges.resolve` presentations, and non-finite Edge geometry still fail deterministically during Document/Interaction preflight;
+- Visibility mount/unmount transitions during pan/zoom, live `viewport-pan` / `node-drag` previews, Commits, and `ResizeObserver` target resizes are applied and rolled back atomically via the internal DOM mutation journal;
+- `hitTest()`, `getProjectionSnapshot()` (with unexpanded `visibleWorldRect`), and `resolveOverlayGeometry()` continue to operate on the complete accepted graph and spatial indexes with identical semantics.

@@ -7,6 +7,7 @@ import { runOverlayProjectionCases } from './overlay-projection.entry';
 import { runPortPlacementCases } from './port-placement.entry';
 import { runTransientOverlayCases } from './transient-overlay.entry';
 import { runSemanticInputCursorCases } from './semantic-input-cursor.entry';
+import { runViewportCullingCases } from './viewport-culling.entry';
 import {
   cleanupSelectAllBrowserScenario,
   readSelectAllBrowserScenario,
@@ -43,6 +44,7 @@ declare global {
   var __nodebraidRendererSvgPortPlacementCases: typeof runPortPlacementCases;
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
   var __nodebraidRendererSvgSemanticInputCursorCases: typeof runSemanticInputCursorCases;
+  var __nodebraidRendererSvgViewportCullingCases: typeof runViewportCullingCases;
   var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
   var __nodebraidSelectAllReset: typeof resetSelectAllBrowserScenario;
   var __nodebraidSelectAllRegisterCustom: typeof registerCustomSelectAllShortcut;
@@ -63,6 +65,7 @@ globalThis.__nodebraidRendererSvgOverlayProjectionCases = runOverlayProjectionCa
 globalThis.__nodebraidRendererSvgPortPlacementCases = runPortPlacementCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
 globalThis.__nodebraidRendererSvgSemanticInputCursorCases = runSemanticInputCursorCases;
+globalThis.__nodebraidRendererSvgViewportCullingCases = runViewportCullingCases;
 globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllRegisterCustom = registerCustomSelectAllShortcut;

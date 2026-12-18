@@ -190,6 +190,29 @@ This atomicity protects accepted Renderer state, not a Kernel Commit that has
 already happened; Runtime synchronization failures retain their existing explicit
 fault and recovery behavior.
 
+## Opt-in viewport culling
+
+Large graphs can enable `viewportCulling` on `SvgRendererConfig` (`SvgViewportCullingConfig`):
+
+```ts
+const renderer = createSvgRenderer({
+  target,
+  viewportCulling: {
+    enabled: true,
+    overscan: 120, // optional Target-local CSS pixels (default 120, finite >= 0)
+  },
+});
+```
+
+When omitted or `enabled: false`, the Provider retains full DOM mounting, keyed identity, and full-graph SVG export semantics unchanged.
+
+When `viewportCulling.enabled === true`:
+
+- Only Nodes, routed/straight Edges (including Edges whose endpoints are both offscreen while their routed/straight bounds cross the viewport), Ports/Connection Anchors of visible Nodes, and selected-Edge endpoint handles intersecting the effective culling world rect (the visible world rect expanded by `overscan / zoom` on every side) are mounted in the SVG DOM, preserving canonical ascending ID order per layer.
+- Custom `createNodeContent` construction is deferred for offscreen Nodes until they enter the culling rect and discarded when they leave, while missing Node sizes, unavailable Port references, invalid `edges.resolve` presentations, and non-finite Edge geometry still fail deterministically during Document/Interaction preflight.
+- Visibility mount/unmount updates during `reset`, `commit`, `updateSession`, live `viewport-pan` and `node-drag` previews, and `ResizeObserver` target resizes are applied and rolled back atomically via the internal DOM mutation journal.
+- `hitTest()`, `getProjectionSnapshot()`, and `resolveOverlayGeometry()` continue to query the complete accepted graph and spatial indexes with identical semantics.
+
 ## Development
 
 Run package scripts from the monorepo root:
