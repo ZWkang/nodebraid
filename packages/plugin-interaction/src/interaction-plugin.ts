@@ -9,7 +9,7 @@ import { definePlugin } from '@nodebraid/runtime-cordis';
 import type { InteractionConfig } from './contracts';
 import { gridSnapService } from './grid-snap';
 import { interactionHoverService } from './hover-service';
-import { resolveInteractionConfig } from './interaction-config';
+import { isValidInteractionConfigObject, resolveInteractionConfig } from './interaction-config';
 import { interactionModeService } from './interaction-mode';
 import { activateInteractionRuntime } from './interaction-runtime';
 import { interactionShortcutService } from './shortcut-service';
@@ -20,7 +20,7 @@ import { interactionToolService } from './tool-service';
 class InstallationConfig implements InteractionConfig {
   readonly connectionRule: InteractionConfig['connectionRule'];
   constructor(readonly original: InteractionConfig | undefined) {
-    this.connectionRule = original?.connectionRule;
+    this.connectionRule = isValidInteractionConfigObject(original) ? original.connectionRule : undefined;
   }
 }
 

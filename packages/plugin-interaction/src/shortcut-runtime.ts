@@ -31,6 +31,7 @@ const preventDefaultDisposition = Object.freeze({ defaultAction: 'prevent' as co
 export function createShortcutRuntime(options: {
   readonly commands: CommandService;
   readonly diagnostics: PluginDiagnostics;
+  readonly signal: AbortSignal;
   readonly getActiveGestureType: () => string | undefined;
   readonly getMode: () => InteractionMode;
 }): {
@@ -42,6 +43,7 @@ export function createShortcutRuntime(options: {
   const entries = new Set<ShortcutEntry>();
   const entriesByKey = new Map<string, ShortcutEntry>();
   let disposed = false;
+  const isDisposed = (): boolean => disposed || options.signal.aborted;
 
   const disposeEntry = (entry: ShortcutEntry): Promise<void> => {
     if (entry.disposePromise) return entry.disposePromise;
@@ -62,7 +64,7 @@ export function createShortcutRuntime(options: {
 
   const service: InteractionShortcutService = Object.freeze({
     register<Output>(binding: InteractionShortcutBinding<Output>): InteractionShortcutRegistration {
-      if (disposed) throw new InteractionError('SHORTCUT_DISPOSED', 'Interaction Shortcut Service is disposed.');
+      if (isDisposed()) throw new InteractionError('SHORTCUT_DISPOSED', 'Interaction Shortcut Service is disposed.');
       const accepted = acceptBinding(binding);
       const keys = new Set<string>();
       for (const modifiers of accepted.binding.shortcut.modifierAlternatives) {
@@ -90,7 +92,7 @@ export function createShortcutRuntime(options: {
   });
 
   const handleInput = (input: KeyboardInput): InputDisposition | undefined => {
-    if (disposed || input.type !== 'key.down' || input.isComposing === true) return undefined;
+    if (isDisposed() || input.type !== 'key.down' || input.isComposing === true) return undefined;
     const entry = entriesByKey.get(bindingKey(input.code, input.modifiers));
     if (!entry) return undefined;
     if (entry.disposePromise) return preventDefaultDisposition;
@@ -124,7 +126,7 @@ export function createShortcutRuntime(options: {
   };
 
   const decideDisposition = (input: KeyboardInput): InputDisposition | undefined => {
-    if (disposed || input.type !== 'key.down' || input.isComposing === true) return undefined;
+    if (isDisposed() || input.type !== 'key.down' || input.isComposing === true) return undefined;
     return entriesByKey.has(bindingKey(input.code, input.modifiers)) ? preventDefaultDisposition : undefined;
   };
 

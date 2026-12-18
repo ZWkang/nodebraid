@@ -6,7 +6,7 @@ import {
   type ConnectionFeedbackSnapshot,
   type WorldRect,
 } from '@nodebraid/interaction-api';
-import type { CanvasCommit, CanvasNode, NodeId, Point } from '@nodebraid/kernel';
+import type { CanvasCommit, CanvasNode, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import { isConnectionTargetDefined } from '@nodebraid/port-api';
 import type { CommandService } from '@nodebraid/plugin-command';
 import type { KernelService } from '@nodebraid/plugin-kernel';
@@ -48,12 +48,16 @@ import {
 } from './select-connection-helpers';
 import { computeClickSelection } from './selection-transition';
 
+type SelectionTargetEntity =
+  { readonly kind: 'node'; readonly id: NodeId } | { readonly kind: 'edge'; readonly id: EdgeId };
+
 interface SelectionGesture {
   readonly type: 'selection';
   readonly pointerId: number;
   readonly pointerType: PointerType;
   readonly startScreenPoint: Point;
   currentScreenPoint: Point;
+  readonly targetEntity?: SelectionTargetEntity;
   completeClick?: () => void;
   readOnlyDragCandidate?: boolean;
   readOnlyDragRejected?: boolean;
@@ -157,6 +161,7 @@ export interface SelectModeOptions {
   readonly getMode: () => InteractionMode;
   readonly handleShortcutInput: (input: KeyboardInput) => InputDisposition | undefined;
   readonly isClosing: () => boolean;
+  readonly isSelectModeActive: () => boolean;
   readonly beforePlacementBegin: () => void;
 }
 
@@ -190,6 +195,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     getMode,
     handleShortcutInput,
     isClosing,
+    isSelectModeActive,
     beforePlacementBegin,
   } = options;
 
@@ -523,6 +529,12 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         refreshActiveConnection(gesture);
       } else if (gesture.type === 'box-selection') {
         reapplyGestureProjection(gesture);
+      } else if (gesture.type === 'selection' && gesture.completeClick && gesture.targetEntity) {
+        const exists =
+          gesture.targetEntity.kind === 'node'
+            ? commit.after.query.getNode(gesture.targetEntity.id) !== undefined
+            : commit.after.query.getEdge(gesture.targetEntity.id) !== undefined;
+        if (!exists) cancelGesture(gesture, 'stale', true);
       }
     },
     onPortsChanged(): void {
@@ -575,8 +587,8 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       if (
         input.type === 'key.down' &&
         input.code === 'Escape' &&
-        placementRequest &&
-        placementRequest.phase !== 'committing'
+        ((placementRequest && placementRequest.phase !== 'committing') ||
+          (input.key !== 'Delete' && isEscapeCancellableGesture(activeGesture)))
       ) {
         return preventDefaultDisposition;
       }
@@ -586,10 +598,14 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     handleInput(input: RendererInput): void | InputDisposition {
       if (input.type === 'key.down' || input.type === 'key.up') {
         if (input.isComposing === true) return;
-        if (input.type === 'key.down' && input.code === 'Escape' && placementRequest?.phase !== 'committing') {
-          if (placementRequest) {
+        if (input.type === 'key.down' && input.code === 'Escape') {
+          if (placementRequest && placementRequest.phase !== 'committing') {
             cancelPlacement(placementRequest, 'escape');
-            return;
+            return preventDefaultDisposition;
+          }
+          if (input.key !== 'Delete' && isEscapeCancellableGesture(activeGesture)) {
+            cancelGesture(activeGesture, 'escape', true);
+            return preventDefaultDisposition;
           }
         }
         const shortcutDisposition = handleShortcutInput(input);
@@ -641,16 +657,6 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           return;
         }
         if (input.code === 'Space') spacePressed = input.type === 'key.down';
-        if (
-          input.type === 'key.down' &&
-          input.code === 'Escape' &&
-          (activeGesture?.type === 'connection' ||
-            activeGesture?.type === 'edge-reconnection' ||
-            activeGesture?.type === 'box-selection' ||
-            activeGesture?.type === 'node-drag')
-        ) {
-          cancelGesture(activeGesture, 'escape', true);
-        }
         return;
       }
       if (input.type === 'focus.lost') {
@@ -792,11 +798,14 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         if (hit === null) return;
         if (placementRequest?.phase === 'armed' && input.button === 'primary' && !spacePressed) {
           const request = placementRequest;
+          let captured = false;
           try {
             renderer.focus();
-            if (isClosing() || placementRequest !== request) return;
+            if (!isSelectModeActive() || placementRequest !== request || activeGesture !== undefined) return;
             renderer.capturePointer(input.pointerId);
-            if (isClosing() || placementRequest !== request) {
+            captured = true;
+            if (!isSelectModeActive() || placementRequest !== request || activeGesture !== undefined) {
+              captured = false;
               renderer.releasePointer(input.pointerId);
               return;
             }
@@ -809,14 +818,16 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
               eligible: hit.type === 'canvas',
             };
           } catch (error) {
-            try {
-              renderer.releasePointer(input.pointerId);
-            } catch (cleanupError) {
-              failPlacement(
-                request,
-                new AggregateError([error, cleanupError], 'Node placement and capture cleanup failed.'),
-              );
-              return;
+            if (captured) {
+              try {
+                renderer.releasePointer(input.pointerId);
+              } catch (cleanupError) {
+                failPlacement(
+                  request,
+                  new AggregateError([error, cleanupError], 'Node placement and capture cleanup failed.'),
+                );
+                return;
+              }
             }
             failPlacement(request, error);
           }
@@ -847,6 +858,8 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           connectionHit?.role === 'source' &&
           config.connection &&
           !additive &&
+          input.button === 'primary' &&
+          !spacePressed &&
           !isSupportedConnectionPointer(input.pointerType, config.touchGestures)
         ) {
           diagnostics.emit({
@@ -870,15 +883,16 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           });
           return;
         }
+        const initialPlacement = placementRequest;
         renderer.focus();
-        if (isClosing()) return;
+        if (!isSelectModeActive() || placementRequest !== initialPlacement || activeGesture !== undefined) return;
         const blockedAfterFocus = readOnlyPointerRejection();
         if (blockedAfterFocus) {
           emitReadOnlyPointerRejection(blockedAfterFocus);
           return;
         }
         renderer.capturePointer(input.pointerId);
-        if (isClosing()) {
+        if (!isSelectModeActive() || placementRequest !== initialPlacement || activeGesture !== undefined) {
           renderer.releasePointer(input.pointerId);
           return;
         }
@@ -894,6 +908,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           pointerType: input.pointerType,
           startScreenPoint: input.screenPoint,
           currentScreenPoint: input.screenPoint,
+          targetEntity: selectionTargetEntity(hit),
         };
         activeGesture = selectionGesture;
         try {
@@ -1344,18 +1359,29 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           return;
         }
         activeGesture = undefined;
+        const terminalErrors: unknown[] = [];
+        const attemptCleanup = (cleanup: () => void): void => {
+          try {
+            cleanup();
+          } catch (error) {
+            terminalErrors.push(error);
+          }
+        };
+        if (hasPreview(gesture)) attemptCleanup(() => projection.update(null));
+        attemptCleanup(() => renderer.releasePointer(gesture.pointerId));
+        if (terminalErrors.length === 1) throw terminalErrors[0];
+        if (terminalErrors.length > 1) {
+          throw new AggregateError(terminalErrors, 'Interaction Gesture terminal cleanup failed.');
+        }
         if (gesture.type === 'node-drag' && gesture.active) {
-          projection.update(null);
           if (getMode() === 'read-only') {
             emitGestureCancellation(diagnostics, 'node-drag', 'read-only');
           } else if (gesture.moves) {
             executeMoveNodes(commands, diagnostics, gesture.moves, isClosing);
           }
         } else if (gesture.type === 'viewport-pan' && gesture.active) {
-          projection.update(null);
           if (gesture.viewport) session.setViewport(gesture.viewport);
         } else if (gesture.type === 'box-selection' && gesture.active) {
-          projection.update(null);
           const rect = createWorldRect(gesture.startWorldPoint, input.worldPoint);
           session.setSelection(
             computeBoxSelection(session.getSnapshot().selection, kernel.read().snapshot.nodes, rect, gesture.additive),
@@ -1478,6 +1504,29 @@ function midpointOf(first: Point, second: Point): Point {
     x: (first.x + second.x) / 2,
     y: (first.y + second.y) / 2,
   };
+}
+
+function selectionTargetEntity(hit: HitResult): SelectionTargetEntity | undefined {
+  switch (hit.type) {
+    case 'node':
+    case 'port':
+    case 'connection-anchor':
+      return { kind: 'node', id: hit.nodeId };
+    case 'edge':
+    case 'edge-endpoint':
+      return { kind: 'edge', id: hit.edgeId };
+    case 'canvas':
+      return undefined;
+  }
+}
+
+function isEscapeCancellableGesture(gesture: ActiveGesture | undefined): gesture is ActiveGesture {
+  return (
+    gesture?.type === 'connection' ||
+    gesture?.type === 'edge-reconnection' ||
+    gesture?.type === 'box-selection' ||
+    gesture?.type === 'node-drag'
+  );
 }
 
 function hasPreview(gesture: ActiveGesture): boolean {
