@@ -62,7 +62,7 @@ import {
 } from '@/example-runtime/document-adapters';
 import { canExportSvg, downloadExampleSvg } from '@/example-runtime/svg-export';
 import { useClipboardFailure } from '@/example-runtime/use-clipboard-failure';
-import { fitViewport, zoomViewportAtCenter } from '@/example-runtime/viewport';
+import { fitViewport, hasPositiveTargetSize, zoomViewportAtCenter } from '@/example-runtime/viewport';
 
 type Language = 'en' | 'zh';
 
@@ -100,6 +100,13 @@ function BasicSvgExample() {
     queueMicrotask(() => {
       throw error;
     });
+  };
+  const reportViewportError = (error: unknown) => {
+    if (error instanceof RangeError) {
+      setErrorMessage(describeExampleError(error));
+      return;
+    }
+    reportFailure(error);
   };
   const reportMountFailure = useCallback<RuntimeMountFailureReporter>(({ error }) => {
     queueMicrotask(() => {
@@ -148,6 +155,7 @@ function BasicSvgExample() {
                   setGeneration((value) => value + 1);
                 }}
                 onError={reportFailure}
+                onViewportError={reportViewportError}
                 onFileError={(error) => setErrorMessage(error === undefined ? undefined : describeExampleError(error))}
               />
             </Fragment>
@@ -161,7 +169,13 @@ function BasicSvgExample() {
         </section>
         <aside className="example-sidebar">
           {ready ? (
-            <NodeSearch key={`node-search-${generation}`} runtime={ready.runtime} target={ready.target} lang={lang} />
+            <NodeSearch
+              key={`node-search-${generation}`}
+              runtime={ready.runtime}
+              target={ready.target}
+              lang={lang}
+              onError={reportViewportError}
+            />
           ) : null}
           {ready && <EdgeLabelEditor runtime={ready.runtime} lang={lang} />}
           {ready ? <NodeDataEditor key={generation} runtime={ready.runtime} lang={lang} /> : null}
@@ -205,10 +219,20 @@ interface CanvasToolbarProps {
   readonly target: SVGSVGElement;
   readonly onResetExample: () => void;
   readonly onError: (error: unknown) => void;
+  readonly onViewportError: (error: unknown) => void;
   readonly onFileError: (error: unknown) => void;
 }
 
-function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, onFileError }: CanvasToolbarProps) {
+function CanvasToolbar({
+  copy,
+  lang,
+  runtime,
+  target,
+  onResetExample,
+  onError,
+  onViewportError,
+  onFileError,
+}: CanvasToolbarProps) {
   const [layoutDirection, setLayoutDirection] = useState<ExampleLayoutDirection>(defaultExampleLayoutDirection);
   const [clipboardShortcutsEnabled, setClipboardShortcutsEnabled] = useState(true);
   const [duplicateShortcutEnabled, setDuplicateShortcutEnabled] = useState(true);
@@ -267,13 +291,21 @@ function CanvasToolbar({ copy, lang, runtime, target, onResetExample, onError, o
       <Separator orientation="vertical" className="toolbar-separator" />
       <SelectionArrange runtime={runtime} lang={lang} onError={onError} />
       <Separator orientation="vertical" className="toolbar-separator" />
-      <ToolbarButton label={copy.zoomIn} icon={<Plus />} onClick={() => zoomAtCenter(runtime, target, 1.2)} />
-      <ToolbarButton label={copy.zoomOut} icon={<Minus />} onClick={() => zoomAtCenter(runtime, target, 1 / 1.2)} />
+      <ToolbarButton
+        label={copy.zoomIn}
+        icon={<Plus />}
+        onClick={() => zoomAtCenter(runtime, target, 1.2, onViewportError)}
+      />
+      <ToolbarButton
+        label={copy.zoomOut}
+        icon={<Minus />}
+        onClick={() => zoomAtCenter(runtime, target, 1 / 1.2, onViewportError)}
+      />
       <ToolbarButton
         label={copy.fitView}
         icon={<Maximize2 />}
         disabled={!hasNodes}
-        onClick={() => fitView(runtime, target)}
+        onClick={() => fitView(runtime, target, onViewportError)}
       />
       <ToolbarButton
         label={copy.resetView}
@@ -454,17 +486,32 @@ function Metric({
   );
 }
 
-function zoomAtCenter(runtime: ExampleRuntime, target: SVGSVGElement, factor: number) {
-  const current = runtime.session.getSnapshot().viewport;
+function zoomAtCenter(
+  runtime: ExampleRuntime,
+  target: SVGSVGElement,
+  factor: number,
+  onError: (error: unknown) => void,
+) {
   const bounds = target.getBoundingClientRect();
-  runtime.session.setViewport(zoomViewportAtCenter(current, bounds, factor));
+  if (!hasPositiveTargetSize(bounds)) return;
+  try {
+    const current = runtime.session.getSnapshot().viewport;
+    runtime.session.setViewport(zoomViewportAtCenter(current, bounds, factor));
+  } catch (error) {
+    onError(error);
+  }
 }
 
-function fitView(runtime: ExampleRuntime, target: SVGSVGElement) {
-  const nodes = runtime.kernel.read().snapshot.nodes;
+function fitView(runtime: ExampleRuntime, target: SVGSVGElement, onError: (error: unknown) => void) {
   const bounds = target.getBoundingClientRect();
-  const viewport = fitViewport(nodes, bounds);
-  if (viewport) runtime.session.setViewport(viewport);
+  if (!hasPositiveTargetSize(bounds)) return;
+  try {
+    const nodes = runtime.kernel.read().snapshot.nodes;
+    const viewport = fitViewport(nodes, bounds);
+    if (viewport) runtime.session.setViewport(viewport);
+  } catch (error) {
+    onError(error);
+  }
 }
 
 function describeExampleError(error: unknown): string {

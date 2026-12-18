@@ -183,6 +183,39 @@ try {
     },
   );
 
+  // Reject an SVG/port-incompatible fragment before committing so the live Renderer stays healthy.
+  await evaluate(
+    client,
+    page,
+    `navigator.clipboard.writeText(${JSON.stringify(
+      JSON.stringify({
+        type: 'nodebraid.examples/canvas-fragment',
+        version: 1,
+        fragment: {
+          type: 'nodebraid.canvas-fragment',
+          nodes: [{ id: 'unsized-paste', type: 'step', position: { x: 0, y: 0 }, data: null }],
+          edges: [],
+          selection: { nodeIds: ['unsized-paste'], edgeIds: [] },
+        },
+      }),
+    )})`,
+  );
+  await dispatchModKey(client, page, 'v');
+  assert.deepEqual(
+    await readMetrics(client, page, {
+      revision: '4',
+      nodes: '4',
+      selection: 'None',
+      'clipboard-failure': 'CODEC_DECODE_FAILED:Error',
+    }),
+    {
+      revision: '4',
+      nodes: '4',
+      selection: 'None',
+      'clipboard-failure': 'CODEC_DECODE_FAILED:Error',
+    },
+  );
+
   await setClipboardPermission(client, browserContextId, 'denied');
   await installKeyObservation(client, page, 'denied', 'KeyV');
   await dispatchModKey(client, page, 'v');
@@ -227,6 +260,68 @@ try {
     trusted: true,
     defaultPrevented: false,
   });
+
+  // Verify the app still mounts cleanly when navigator.clipboard is unavailable and reports transport failure lazily.
+  const noClipboardTarget = (await client.send('Target.createTarget', {
+    url: 'about:blank',
+    browserContextId,
+  })) as Readonly<{ targetId: string }>;
+  const noClipboardAttachment = (await client.send('Target.attachToTarget', {
+    targetId: noClipboardTarget.targetId,
+    flatten: true,
+  })) as Readonly<{ sessionId: string }>;
+  const noClipboardPage = noClipboardAttachment.sessionId;
+  await client.send('Page.enable', {}, noClipboardPage);
+  await client.send(
+    'Page.addScriptToEvaluateOnNewDocument',
+    {
+      source: `Object.defineProperty(Navigator.prototype, 'clipboard', { configurable: true, get() { return undefined; } });`,
+    },
+    noClipboardPage,
+  );
+  await client.send(
+    'Emulation.setDeviceMetricsOverride',
+    { width: 1280, height: 960, deviceScaleFactor: 1, mobile: false },
+    noClipboardPage,
+  );
+  await client.send('Page.navigate', { url: `${server.url.origin}/basic-svg?lang=en` }, noClipboardPage);
+  await client.send('Page.bringToFront', {}, noClipboardPage);
+  await evaluate(
+    client,
+    noClipboardPage,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + 5000;
+      const read = () => {
+        const status = document.querySelector('[data-example-status]')?.getAttribute('data-example-status');
+        if (status === 'ready') return resolve(true);
+        if (Date.now() >= deadline) return reject(new Error('App did not mount when navigator.clipboard is unavailable.'));
+        setTimeout(read, 25);
+      };
+      read();
+    })`,
+  );
+  const noClipboardCenter = (await evaluate(
+    client,
+    noClipboardPage,
+    `(() => {
+      const node = document.querySelector('[data-nodebraid-node-id="example-discover"]');
+      if (!node) throw new Error('Missing node in no-clipboard page.');
+      const bounds = node.getBoundingClientRect();
+      return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+    })()`,
+  )) as Readonly<{ x: number; y: number }>;
+  await dispatchClick(client, noClipboardPage, noClipboardCenter.x, noClipboardCenter.y);
+  await dispatchModKey(client, noClipboardPage, 'c');
+  assert.deepEqual(
+    await readMetrics(client, noClipboardPage, {
+      nodes: '4',
+      'clipboard-failure': 'TRANSPORT_WRITE_FAILED:Error',
+    }),
+    {
+      nodes: '4',
+      'clipboard-failure': 'TRANSPORT_WRITE_FAILED:Error',
+    },
+  );
 } catch (error) {
   scenarioFailure = error;
 } finally {

@@ -55,48 +55,113 @@ export function computeMinimapLayout(
 ): MinimapLayout {
   const minimap = resolvePositiveSize(minimapSize, defaultMinimapSize);
   const visible = computeVisibleWorldRect(viewport, targetSize);
-  const nodeBounds = getNodesBounds(nodes);
-  const minX = nodeBounds ? Math.min(visible.x, nodeBounds.x) : visible.x;
-  const minY = nodeBounds ? Math.min(visible.y, nodeBounds.y) : visible.y;
-  const maxX = nodeBounds
-    ? Math.max(visible.x + visible.width, nodeBounds.x + nodeBounds.width)
-    : visible.x + visible.width;
-  const maxY = nodeBounds
-    ? Math.max(visible.y + visible.height, nodeBounds.y + nodeBounds.height)
-    : visible.y + visible.height;
+  let nodeBounds: WorldRect | null = null;
+  try {
+    nodeBounds = getNodesBounds(nodes);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
 
-  const worldBounds: WorldRect = Object.freeze({
-    x: normalizeZero(minX - worldPadding),
-    y: normalizeZero(minY - worldPadding),
-    width: normalizeZero(maxX - minX + worldPadding * 2),
-    height: normalizeZero(maxY - minY + worldPadding * 2),
-  });
-  const minimapViewport = fitViewportToRect(worldBounds, minimap);
+  const resolved = resolveMinimapWorld(visible, nodeBounds, minimap);
+  const { worldBounds, minimapViewport } = resolved;
   const selected = new Set(selectedNodeIds);
 
-  const projectRect = (x: number, y: number, width: number, height: number): MinimapRect => {
-    const topLeft = worldToScreen({ x, y }, minimapViewport);
-    return {
-      x: topLeft.x,
-      y: topLeft.y,
-      width: normalizeZero(width * minimapViewport.zoom),
-      height: normalizeZero(height * minimapViewport.zoom),
-    };
+  const projectRect = (x: number, y: number, width: number, height: number): MinimapRect | null => {
+    try {
+      const topLeft = worldToScreen({ x, y }, minimapViewport);
+      const projectedWidth = normalizeZero(width * minimapViewport.zoom);
+      const projectedHeight = normalizeZero(height * minimapViewport.zoom);
+      if (
+        !Number.isFinite(topLeft.x) ||
+        !Number.isFinite(topLeft.y) ||
+        !Number.isFinite(projectedWidth) ||
+        !Number.isFinite(projectedHeight)
+      ) {
+        return null;
+      }
+      return { x: topLeft.x, y: topLeft.y, width: projectedWidth, height: projectedHeight };
+    } catch (error) {
+      if (error instanceof RangeError) return null;
+      throw error;
+    }
+  };
+
+  const projectedNodes: MinimapNode[] = [];
+  for (const node of nodes) {
+    const rect = projectRect(node.position.x, node.position.y, node.size?.width ?? 0, node.size?.height ?? 0);
+    if (!rect) continue;
+    projectedNodes.push({ id: node.id, ...rect, selected: selected.has(node.id) });
+  }
+
+  const viewportRect = projectRect(visible.x, visible.y, visible.width, visible.height) ?? {
+    x: 0,
+    y: 0,
+    width: minimap.width,
+    height: minimap.height,
   };
 
   return {
     isEmpty: nodes.length === 0,
     worldBounds,
-    nodes: nodes.map((node) => ({
-      id: node.id,
-      ...projectRect(node.position.x, node.position.y, node.size?.width ?? 0, node.size?.height ?? 0),
-      selected: selected.has(node.id),
-    })),
-    viewportRect: projectRect(visible.x, visible.y, visible.width, visible.height),
+    nodes: projectedNodes,
+    viewportRect,
     worldPointFromMinimapPoint(point: Point): Point {
       return screenToWorld(point, minimapViewport);
     },
   };
+}
+
+function resolveMinimapWorld(
+  visible: WorldRect,
+  nodeBounds: WorldRect | null,
+  minimap: Size,
+): Readonly<{ worldBounds: WorldRect; minimapViewport: Viewport }> {
+  const candidates: WorldRect[] = [];
+  if (nodeBounds) {
+    const combined = createPaddedWorldRect(
+      Math.min(visible.x, nodeBounds.x),
+      Math.min(visible.y, nodeBounds.y),
+      Math.max(visible.x + visible.width, nodeBounds.x + nodeBounds.width),
+      Math.max(visible.y + visible.height, nodeBounds.y + nodeBounds.height),
+    );
+    if (combined) candidates.push(combined);
+  }
+  const paddedVisible = createPaddedWorldRect(
+    visible.x,
+    visible.y,
+    visible.x + visible.width,
+    visible.y + visible.height,
+  );
+  if (paddedVisible) candidates.push(paddedVisible);
+  candidates.push(visible);
+
+  for (const worldBounds of candidates) {
+    try {
+      return { worldBounds, minimapViewport: fitViewportToRect(worldBounds, minimap) };
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  const fallback: WorldRect = Object.freeze({ x: 0, y: 0, width: minimap.width, height: minimap.height });
+  return { worldBounds: fallback, minimapViewport: fitViewportToRect(fallback, minimap) };
+}
+
+function createPaddedWorldRect(minX: number, minY: number, maxX: number, maxY: number): WorldRect | null {
+  const x = normalizeZero(minX - worldPadding);
+  const y = normalizeZero(minY - worldPadding);
+  const width = normalizeZero(maxX - minX + worldPadding * 2);
+  const height = normalizeZero(maxY - minY + worldPadding * 2);
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return null;
+  }
+  return Object.freeze({ x, y, width, height });
 }
 
 export function centerViewportOnWorldPoint(worldPoint: Point, currentViewport: Viewport, targetSize: Size): Viewport {

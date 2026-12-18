@@ -365,6 +365,47 @@ try {
   await waitForMetrics({ nodes: '3', edges: '1', history: 'Undo / —' });
   assert.equal(await evaluate(`document.querySelector('[aria-label="Export SVG"]')?.disabled`), false);
 
+  // XML 1.0 illegal control characters in node labels are stripped so exported SVG remains well-formed XML.
+  const controlCharPath = resolve(evidence, 'control-char-fixture.json');
+  await Bun.write(
+    controlCharPath,
+    JSON.stringify({
+      type: 'nodebraid/document',
+      version: 1,
+      dataFormat: 'nodebraid.examples/data-v1',
+      nodes: [
+        {
+          id: 'control-node',
+          type: 'step',
+          position: { x: 40, y: 40 },
+          size: { width: 160, height: 88 },
+          data: JSON.stringify({ label: 'Clean\u0007Label\u000BEnd', tags: [] }),
+        },
+      ],
+      edges: [],
+    }),
+  );
+  await browser(['upload', '[aria-label="Document file"]', controlCharPath]);
+  await waitForMetrics({ nodes: '1', edges: '0' });
+  const sanitizedSvgPath = resolve(evidence, 'sanitized-export.svg');
+  await downloadBrowserFile(client!, browser, '[aria-label="Export SVG"]', sanitizedSvgPath, browserContextId);
+  const sanitizedSvgText = await Bun.file(sanitizedSvgPath).text();
+  assert.equal(
+    Array.from(sanitizedSvgText).every((char) => {
+      const code = char.charCodeAt(0);
+      return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+    }),
+    true,
+  );
+  const sanitizedParse = await evaluate<{ parserErrors: number; label: string }>(`(() => {
+    const doc = new DOMParser().parseFromString(${JSON.stringify(sanitizedSvgText)}, 'image/svg+xml');
+    return {
+      parserErrors: doc.querySelectorAll('parsererror').length,
+      label: doc.querySelector('[data-example-node-label]')?.textContent ?? '',
+    };
+  })()`);
+  assert.deepEqual(sanitizedParse, { parserErrors: 0, label: 'CleanLabelEnd' });
+
   // Chinese locale exposes the confirmed label.
   await browser(['click', '[aria-label="切换到中文"]']);
   assert.equal(
