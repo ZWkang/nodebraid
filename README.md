@@ -20,22 +20,23 @@ keep your application's node types, data, and UI under your control.
 
 ## What you can build with it
 
-| Capability         | Available today                                                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| Graph state        | Nodes and Edges, atomic Transactions, revision-bound queries, and reversible Change Sets.                                       |
-| Canvas interaction | Selection, Box Selection, multi-Node Drag, Pan, Wheel Zoom, and Port-aware or node-level Edge Connection.                       |
-| Editing            | Node creation and one-shot placement, data editing, Delete Selection, Duplicate Selection, Clipboard Copy/Paste, and Undo/Redo. |
-| Rendering          | An SVG Renderer Provider with custom SVG node content and normalized input.                                                     |
-| Layout             | Dagre full layout; ELK full and incremental layout with Fixed Node support.                                                     |
-| Document files     | Versioned complete-graph serialization with application-owned data codecs; manual export/import in the example.                 |
-| React integration  | Runtime mount/disposal and stable Kernel, Session, and History Snapshot Hooks for React 19 client rendering.                    |
-| Extensibility      | Typed Commands and Runtime Services, Plugin lifecycle ownership, and structured diagnostics.                                    |
+| Capability         | Available today                                                                                                                                                                           |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Graph state        | Nodes and Edges, atomic Transactions, revision-bound queries, reversible Change Sets, and pure geometry/Viewport helpers.                                                                 |
+| Canvas interaction | Selection, Box Selection, multi-Node Drag with optional grid snapping, Pan, Wheel Zoom, Port-aware or node-level Edge Connection/Reconnection with feedback, and an extensible Tool Host. |
+| Editing            | Node creation and one-shot placement, source-guarded Node/Edge data editing, Delete Selection, Duplicate Selection, Clipboard Copy/Paste, and bounded/coalescing Undo/Redo.               |
+| Rendering          | An SVG Renderer Provider with custom SVG node content, readable orthogonal/Bezier Edges (arrows, labels, reconnection handles), transient overlays, and normalized input.                 |
+| Layout             | Dagre full layout; ELK full and incremental layout with Fixed Node support.                                                                                                               |
+| Document files     | Versioned complete-graph serialization with application-owned data codecs and atomic History baseline restoration; local drafts and manual export/import in the example.                  |
+| React integration  | React 18/19 Runtime mount/disposal, SSR-compatible Snapshot Hooks with fine-grained selectors, and generic `useServiceSnapshot`.                                                          |
+| Extensibility      | Typed Commands and Runtime Services, Plugin lifecycle ownership, and structured diagnostics.                                                                                              |
 
 Layout arranges Nodes while preserving Port connections; Port geometry does not
 participate in the layout algorithms. Custom SVG content retains rectangular
-hit bounds. React Snapshot Hooks do not support SSR, and adapters for other
-UI frameworks are not available yet. See [Current Status](https://zwkang.github.io/nodebraid/en/status)
-for the full capability boundaries.
+hit bounds. React Snapshot Hooks support SSR while `useRuntimeMount()` remains
+pending until client mount; adapters for other UI frameworks are not available
+yet. See [Current Status](https://zwkang.github.io/nodebraid/en/status) for the
+full capability boundaries.
 
 ## Quick Start
 
@@ -50,8 +51,11 @@ bun run example:dev
 
 Open the address printed by the dev server and navigate to `/basic-svg`. The
 Examples Application builds its workspace dependencies automatically and lets you
-try node creation and editing, selection, dragging, connections, copy/paste,
-Undo/Redo, manual Dagre layout, and document export/import.
+try node/edge creation and editing (including double-click inline node titles),
+selection, grid-snapped dragging, arrow-key nudging, multi-node align/distribute,
+connections and reconnection, copy/paste, Undo/Redo, manual Dagre `LR`/`TB`
+layout, Minimap and node search, local draft recovery, JSON document
+export/import, and standalone SVG export.
 
 The example runs locally; the [Interactive Example guide](https://zwkang.github.io/nodebraid/en/guide/interactive-example)
 explains its controls. Its UI is application code,
@@ -94,18 +98,18 @@ Concrete Providers such as `@nodebraid/renderer-svg`, `@nodebraid/layout-dagre`,
 `@nodebraid/layout-elk`, plus `@nodebraid/adapter-react`, have their own imports.
 Core does not select or re-export a default Renderer or Layout Provider.
 
-| Start here                                                                                                                                                                                | Purpose                                                           |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [Core](./packages/core/README.md) · [Basic Composition](./packages/preset-basic/README.md)                                                                                                | Public APIs and a ready-to-compose set of canvas capabilities.    |
-| [Kernel](./packages/kernel/README.md) · [Document](./packages/document/README.md)                                                                                                         | Graph invariants, Transactions, and complete document files.      |
-| [Plugin Host](./packages/runtime-cordis/README.md) · [Diagnostics](./packages/diagnostics/README.md)                                                                                      | Service dependencies, lifecycle, and observable failures.         |
-| [Command](./packages/plugin-command/README.md) · [Session](./packages/plugin-session/README.md) · [History](./packages/plugin-history/README.md)                                          | Actions, Selection/Viewport, and Undo/Redo.                       |
-| [Interaction](./packages/plugin-interaction/README.md) · [Port](./packages/plugin-port/README.md)                                                                                         | Gestures, shortcuts, and node connection definitions.             |
-| [Validation API](./packages/validation-api/README.md) · [Validation Plugin](./packages/plugin-validation/README.md)                                                                       | Incremental renderer-independent graph validation rules.          |
-| [Node Editing](./packages/plugin-node-editing/README.md) · [Duplicate Selection](./packages/plugin-duplicate-selection/README.md) · [Clipboard](./packages/plugin-clipboard/README.md)    | Editing behaviors and their application-owned inputs.             |
-| [Renderer API](./packages/renderer-api/README.md) · [SVG Renderer](./packages/renderer-svg/README.md)                                                                                     | Backend-neutral rendering contracts and the SVG implementation.   |
-| [Layout API](./packages/layout-api/README.md) · [Layout Plugin](./packages/plugin-layout/README.md) · [Dagre](./packages/layout-dagre/README.md) · [ELK](./packages/layout-elk/README.md) | Layout computation and atomic application of results.             |
-| [React Adapter](./packages/adapter-react/README.md) · [Example source](./examples/app/src/)                                                                                               | React lifecycle integration and a complete reference application. |
+| Start here                                                                                                                                                                                         | Purpose                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [Core](./packages/core/README.md) · [Basic Composition](./packages/preset-basic/README.md)                                                                                                         | Public APIs and a ready-to-compose set of canvas capabilities.        |
+| [Kernel](./packages/kernel/README.md) · [Document](./packages/document/README.md)                                                                                                                  | Graph invariants, Transactions, and complete document files.          |
+| [Plugin Host](./packages/runtime-cordis/README.md) · [Diagnostics](./packages/diagnostics/README.md)                                                                                               | Service dependencies, lifecycle, and observable failures.             |
+| [Command](./packages/plugin-command/README.md) · [Session API](./packages/session-api/README.md) · [Session](./packages/plugin-session/README.md) · [History](./packages/plugin-history/README.md) | Actions, Selection/Viewport geometry helpers, and Undo/Redo.          |
+| [Interaction](./packages/plugin-interaction/README.md) · [Port](./packages/plugin-port/README.md)                                                                                                  | Gestures, grid snap, Tool Host, shortcuts, and Port definitions.      |
+| [Validation API](./packages/validation-api/README.md) · [Validation Plugin](./packages/plugin-validation/README.md)                                                                                | Incremental renderer-independent graph validation rules.              |
+| [Node Editing](./packages/plugin-node-editing/README.md) · [Duplicate Selection](./packages/plugin-duplicate-selection/README.md) · [Clipboard](./packages/plugin-clipboard/README.md)             | Node/Edge editing behaviors and application-owned inputs.             |
+| [Renderer API](./packages/renderer-api/README.md) · [SVG Renderer](./packages/renderer-svg/README.md)                                                                                              | Backend-neutral rendering contracts and the SVG implementation.       |
+| [Layout API](./packages/layout-api/README.md) · [Layout Plugin](./packages/plugin-layout/README.md) · [Dagre](./packages/layout-dagre/README.md) · [ELK](./packages/layout-elk/README.md)          | Layout computation and atomic application of results.                 |
+| [React Adapter](./packages/adapter-react/README.md) · [Example source](./examples/app/src/)                                                                                                        | React 18/19 lifecycle, selector/SSR hooks, and reference application. |
 
 The [Module Index](https://zwkang.github.io/nodebraid/en/modules/) covers all
 packages, including the standalone value contracts and Runtime adapters.

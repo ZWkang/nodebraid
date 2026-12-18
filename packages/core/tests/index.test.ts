@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  GroupingError,
   NodeBraidError,
   NodeEditingError,
   KernelError,
@@ -8,6 +9,7 @@ import {
   centerViewportOnPoint,
   commandPlugin,
   commandService,
+  computeGroupBounds,
   copySelectionToClipboardCommand,
   createClipboardPlugin,
   createClipboardShortcutPlugin,
@@ -33,6 +35,8 @@ import {
   getNodeValidationIssues,
   getNodesBounds,
   getVisibleWorldRect,
+  groupingPlugin,
+  groupNodesCommand,
   hasValidationErrors,
   historyPlugin,
   historyService,
@@ -47,7 +51,9 @@ import {
   portPlugin,
   portService,
   pasteClipboardCommand,
+  reparentNodesCommand,
   screenToWorld,
+  selectAllCommand,
   sessionPlugin,
   sessionService,
   rendererService,
@@ -61,6 +67,7 @@ import {
   type CommandService,
   redoCommand,
   undoCommand,
+  ungroupNodeCommand,
   updateEdgeDataCommand,
   updateNodeDataCommand,
   type FitViewportOptions,
@@ -126,6 +133,22 @@ describe('@nodebraid/core', () => {
     expect(duplicateSelectionCommand.id).toBe('selection.duplicate');
     expect(typeof createDuplicateSelectionPlugin).toBe('function');
     expect(typeof createDuplicateSelectionShortcutPlugin).toBe('function');
+  });
+
+  test('publishes Node Grouping through the public facade', () => {
+    const error = new GroupingError('CYCLE_DETECTED', 'Parent cycle detected.', { nodeId: 'a' });
+    expect(error).toBeInstanceOf(NodeBraidError);
+    expect(describeError(error)).toMatchObject({
+      kind: 'nodebraid',
+      domain: 'plugin.grouping',
+      code: 'CYCLE_DETECTED',
+      details: { nodeId: 'a' },
+    });
+    expect(groupingPlugin).toBeDefined();
+    expect(typeof computeGroupBounds).toBe('function');
+    expect(groupNodesCommand.id).toBe('grouping.group');
+    expect(ungroupNodeCommand.id).toBe('grouping.ungroup');
+    expect(reparentNodesCommand.id).toBe('grouping.reparent');
   });
 
   test('publishes the shared Diagnostics seam', () => {
@@ -362,6 +385,10 @@ describe('@nodebraid/core', () => {
     expect(historyService).toBeDefined();
     expect(undoCommand.id).toBe('history.undo');
     expect(redoCommand.id).toBe('history.redo');
+  });
+
+  test('publishes Interaction select-all Command through the public facade', () => {
+    expect(selectAllCommand.id).toBe('interaction.selection.select-all');
   });
 
   test('publishes Node and Edge data editing seams through the public facade', () => {

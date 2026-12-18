@@ -7,6 +7,7 @@ export * from '@nodebraid/layout-api';
 export * from '@nodebraid/plugin-command';
 export * from '@nodebraid/plugin-clipboard';
 export * from '@nodebraid/plugin-duplicate-selection';
+export * from '@nodebraid/plugin-grouping';
 export * from '@nodebraid/plugin-history';
 export * from '@nodebraid/plugin-interaction';
 export * from '@nodebraid/plugin-kernel';

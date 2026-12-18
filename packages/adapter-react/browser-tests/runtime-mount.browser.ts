@@ -139,6 +139,28 @@ try {
     await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterMultipleTarget()'),
     'Runtime Mount ref cannot be attached to more than one React Target at a time.',
   );
+
+  assert.deepEqual(await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterSelectors()'), {
+    selectionRendersDeltaDuringPan: 0,
+    gridRendersDeltaDuringUnchangedTicks: 0,
+    selectionRendersDeltaAfterSelect: 2,
+    zoomUpdated: true,
+    gridSubscriptionsAfterSwap: { primary: 0, alt: 1 },
+    finalText: 'n1|61|true:64',
+    subscriptionsAfterUnmount: { session: 0, primaryGrid: 0, altGrid: 0 },
+  });
+
+  assert.deepEqual(await evaluateBrowserScenario('globalThis.__nodebraidReactAdapterHydration()'), {
+    serverHasPending: true,
+    serverHasInitialValues: true,
+    createCallsDuringServerRender: 0,
+    createCallsAfterHydration: 1,
+    disposeCallsAfterUnmount: 1,
+    recoverableErrors: [],
+    hydratedValuesBeforeUpdate: '0|1|false|select',
+    hydratedValuesAfterUpdate: '4|2|true|lasso',
+    subscriptionsAfterUnmount: { kernel: 0, session: 0, history: 0, mode: 0 },
+  });
 } finally {
   await runAgentBrowser(['close']);
   await server.stop(true);

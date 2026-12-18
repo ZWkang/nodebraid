@@ -21,6 +21,7 @@ import {
   downloadBrowserFile,
   readAgentBrowserCdpUrl,
 } from '../examples/app/browser-tests/browser-test-harness';
+import { patchDigest } from './local-agent-run';
 import { previewLimitations, selectPreviewScenes, type PreviewScene } from './preview-scenarios';
 
 interface PreviewSource {
@@ -64,7 +65,7 @@ function sourceAt(base: string): PreviewSource {
     base,
     head: git('rev-parse', 'HEAD'),
     tree: git('rev-parse', 'HEAD^{tree}'),
-    patch: digest(execFileSync('git', ['diff', '--binary', base, 'HEAD'])),
+    patch: patchDigest(base, 'HEAD'),
   };
 }
 
