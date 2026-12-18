@@ -84,6 +84,7 @@
         "@nodebraid/canvas-fragment": "workspace:*",
         "@nodebraid/diagnostics": "workspace:*",
         "@nodebraid/document": "workspace:*",
+        "@nodebraid/edge-routing": "workspace:*",
         "@nodebraid/interaction-api": "workspace:*",
         "@nodebraid/kernel": "workspace:*",
         "@nodebraid/layout-api": "workspace:*",
@@ -119,6 +120,10 @@
         "@nodebraid/diagnostics": "workspace:*",
         "@nodebraid/kernel": "workspace:*",
       },
+    },
+    "packages/edge-routing": {
+      "name": "@nodebraid/edge-routing",
+      "version": "0.0.1",
     },
     "packages/interaction-api": {
       "name": "@nodebraid/interaction-api",
@@ -369,6 +374,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/edge-routing": "workspace:*",
         "@nodebraid/interaction-api": "workspace:*",
         "@nodebraid/kernel": "workspace:*",
         "@nodebraid/port-api": "workspace:*",
@@ -643,6 +649,8 @@
     "@nodebraid/diagnostics": ["@nodebraid/diagnostics@workspace:packages/diagnostics"],
 
     "@nodebraid/document": ["@nodebraid/document@workspace:packages/document"],
+
+    "@nodebraid/edge-routing": ["@nodebraid/edge-routing@workspace:packages/edge-routing"],
 
     "@nodebraid/examples": ["@nodebraid/examples@workspace:examples/app"],
 

@@ -753,7 +753,13 @@ declare global {
   var __nodebraidRendererSvgTicket02FirstEdge: () => Promise<FirstEdgeResult>;
   var __nodebraidRendererSvgPortProjection: () => Promise<PortProjectionResult>;
   var __nodebraidRendererSvgTicket02PortError: () => Promise<GeometryErrorResult>;
-  var __nodebraidRendererSvgTicket02SelfLoopError: () => Promise<GeometryErrorResult>;
+  var __nodebraidRendererSvgTicket02SelfLoopRouting: () => Promise<
+    Readonly<{
+      tagName: string;
+      hasPath: boolean;
+      hitEdgeId: string | null;
+    }>
+  >;
   var __nodebraidRendererSvgTicket02MissingSizeError: () => Promise<GeometryErrorResult>;
   var __nodebraidRendererSvgTicket03FirstCommit: () => Promise<FirstCommitResult>;
   var __nodebraidRendererSvgTicket03AddRemove: () => Promise<AddRemoveCommitResult>;
@@ -2330,7 +2336,7 @@ globalThis.__nodebraidRendererSvgPortProjection = async (): Promise<PortProjecti
   return result;
 };
 
-globalThis.__nodebraidRendererSvgTicket02SelfLoopError = async (): Promise<GeometryErrorResult> => {
+globalThis.__nodebraidRendererSvgTicket02SelfLoopRouting = async () => {
   const target = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   target.setAttribute('width', '400');
   target.setAttribute('height', '300');
@@ -2342,14 +2348,10 @@ globalThis.__nodebraidRendererSvgTicket02SelfLoopError = async (): Promise<Geome
     transaction.nodes.add({
       id: node,
       type: 'task',
-      position: { x: 20, y: 30 },
+      position: { x: 100, y: 120 },
       size: { width: 80, height: 40 },
       data: null,
     });
-  });
-  renderer.updateDocument({ type: 'reset', view: kernel.read() });
-  const projectionBefore = target.querySelector('.nodebraid-renderer-svg')?.innerHTML;
-  kernel.transact((transaction) => {
     transaction.edges.add({
       id: edgeId('loop-edge'),
       type: 'straight',
@@ -2358,27 +2360,15 @@ globalThis.__nodebraidRendererSvgTicket02SelfLoopError = async (): Promise<Geome
       data: null,
     });
   });
-
-  let errorResult: GeometryErrorResult['error'] = null;
-  try {
-    renderer.updateDocument({ type: 'reset', view: kernel.read() });
-  } catch (error) {
-    const structured = error as Readonly<{
-      name: string;
-      domain: string;
-      code: string;
-      details: unknown;
-    }>;
-    errorResult = {
-      name: structured.name,
-      domain: structured.domain,
-      code: structured.code,
-      details: structured.details,
-    };
-  }
-  const result: GeometryErrorResult = {
-    error: errorResult,
-    projectionUnchanged: target.querySelector('.nodebraid-renderer-svg')?.innerHTML === projectionBefore,
+  renderer.updateDocument({ type: 'reset', view: kernel.read() });
+  renderer.updateSession({ selection: { nodeIds: [], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+  const edge = target.querySelector<SVGPathElement>('[data-nodebraid-edge-id="loop-edge"]');
+  const midpoint = edge ? edge.getPointAtLength(edge.getTotalLength() / 2) : { x: 0, y: 0 };
+  const hit = renderer.hitTest({ x: midpoint.x, y: midpoint.y });
+  const result = {
+    tagName: edge?.localName ?? '',
+    hasPath: Boolean(edge && edge.getTotalLength() > 0),
+    hitEdgeId: hit?.type === 'edge' ? hit.edgeId : null,
   };
   await renderer.dispose();
   target.remove();

@@ -106,6 +106,8 @@ try {
     'bezier-port-endpoints',
     'bezier-remote-degenerate-arrow',
     'edge-reconnection-handles-and-preview',
+    'edge-routing-avoid-and-waypoints',
+    'self-loop-routing-and-hit',
   ]);
   console.info('SVG readable Edges: public paths, labels, direction and semantic Hit Test passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgNodeContentCases()', [
@@ -1729,17 +1731,10 @@ try {
     projectionUnchanged: true,
   });
 
-  await assertBrowserScenario('globalThis.__nodebraidRendererSvgTicket02SelfLoopError()', {
-    error: {
-      name: 'RendererError',
-      domain: 'renderer',
-      code: 'INVALID_DOCUMENT_UPDATE',
-      details: {
-        issue: 'UNSUPPORTED_SELF_LOOP',
-        edgeId: 'loop-edge',
-      },
-    },
-    projectionUnchanged: true,
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgTicket02SelfLoopRouting()', {
+    tagName: 'path',
+    hasPath: true,
+    hitEdgeId: 'loop-edge',
   });
 
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgTicket02MissingSizeError()', {

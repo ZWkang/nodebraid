@@ -214,7 +214,7 @@ test('corrupted draft preserves graph, History, and raw draft while pausing auto
     '{broken',
     JSON.stringify({
       type: 'nodebraid/document',
-      version: 2,
+      version: 3,
       dataFormat: exampleDataCodec.format,
       nodes: [],
       edges: [],

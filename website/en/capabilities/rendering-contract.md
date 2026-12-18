@@ -34,6 +34,7 @@ If generic SVG Geometry and the stable DOM seam meet your needs, select `@nodebr
 | Role                | Package                                                     | What it delivers                                                                                                                                                        |
 | ------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Provider contract   | [`@nodebraid/renderer-api`](/en/modules/renderer-api)       | `CanvasRenderer`, Factory, Document/Session/Interaction updates, read-only Projection/Overlay geometry contracts, standardized input, Hit Result, and structured errors |
+| Edge routing        | [`@nodebraid/edge-routing`](/en/modules/edge-routing)       | Renderer-agnostic deterministic edge routing (straight, orthogonal, Bezier, obstacle-avoiding, self-loops, waypoints)                                                   |
 | Runtime integration | [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer) | Binds a Factory as a Plugin, coordinates Kernel/Session, and exposes one exclusive Interaction Binding plus read-only Projection/Overlay queries                        |
 | SVG Provider        | [`@nodebraid/renderer-svg`](/en/modules/renderer-svg)       | Projects generic Canvas Geometry, Session, live Projection/Overlay geometry, and browser input into an existing `SVGSVGElement`                                         |
 
@@ -59,9 +60,10 @@ The Renderer has no write authority over the Document, Session, or Commands. It 
 ## Public entry points
 
 - [`@nodebraid/renderer-api`](/en/modules/renderer-api): the backend-neutral contract shared by Provider authors and the Runtime adapter;
+- [`@nodebraid/edge-routing`](/en/modules/edge-routing): zero-dependency deterministic edge routing, waypoint/parallel/obstacle-avoidance/self-loop geometry, and hit-distance helpers;
 - [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer): connects an explicitly selected Factory to the Plugin Host;
 - [`@nodebraid/renderer-svg`](/en/modules/renderer-svg): the current official SVG Factory, Config, and Provider-specific errors;
-- `@nodebraid/core`: re-exports `@nodebraid/renderer-api` and `@nodebraid/plugin-renderer` without bringing in any concrete Provider.
+- `@nodebraid/core`: re-exports `@nodebraid/renderer-api`, `@nodebraid/edge-routing`, and `@nodebraid/plugin-renderer` without bringing in any concrete Provider.
 
 The NodeBraid packages have not been publicly released. Verify them from source until the initial npm release is available.
 

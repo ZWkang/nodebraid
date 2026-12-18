@@ -2,6 +2,12 @@ import { expect, test } from 'bun:test';
 import { formatViewportCssTransform } from '@nodebraid/adapter-react';
 import { acceptCanvasFragment, captureCanvasFragment, materializeCanvasFragment } from '@nodebraid/canvas-fragment';
 import { serializeCanvasDocument } from '@nodebraid/document';
+import {
+  distanceToEdgeRoute,
+  formatEdgeRouteArrowSvgPath,
+  formatEdgeRouteSvgPath,
+  routeEdge,
+} from '@nodebraid/edge-routing';
 import { createWorldRect } from '@nodebraid/interaction-api';
 import { canvasEdgesEqual, canvasNodesEqual, createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
 import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@nodebraid/layout-api';
@@ -720,6 +726,62 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       } finally {
         await host.dispose();
       }
+    },
+  ],
+  [
+    'routeEdge',
+    (t) => {
+      routeEdge(
+        t(
+          {
+            strategy: 'orthogonal-avoid' as const,
+            source: { x: 100, y: 100 },
+            target: { x: 300, y: 150 },
+            sourceNormal: { x: 1, y: 0 },
+            targetNormal: { x: -1, y: 0 },
+            sourceBounds: { x: 0, y: 70, width: 100, height: 60 },
+            targetBounds: { x: 300, y: 120, width: 100, height: 60 },
+            waypoints: [{ x: 200, y: 120 }],
+            obstacles: [{ x: 180, y: 150, width: 40, height: 40 }],
+            parallel: { index: 0, count: 2, spacing: 24 },
+            isSelfLoop: false,
+            stubLength: 24,
+            obstaclePadding: 16,
+            handleInset: 16,
+            arrowLength: 10,
+            arrowHalfWidth: 5,
+          },
+          'input',
+        ),
+      );
+    },
+  ],
+  [
+    'distanceToEdgeRoute and SVG path formatters',
+    (t) => {
+      distanceToEdgeRoute(
+        t({ x: 50, y: 10 }, 'point'),
+        t(
+          {
+            segments: [
+              { kind: 'line' as const, start: { x: 0, y: 0 }, end: { x: 50, y: 0 } },
+              {
+                kind: 'cubic' as const,
+                start: { x: 50, y: 0 },
+                control1: { x: 70, y: 0 },
+                control2: { x: 80, y: 20 },
+                end: { x: 100, y: 20 },
+              },
+            ],
+            arrow: { tip: { x: 100, y: 20 }, left: { x: 90, y: 15 }, right: { x: 90, y: 25 } },
+          },
+          'route',
+        ),
+      );
+      formatEdgeRouteSvgPath(t([{ kind: 'line' as const, start: { x: 0, y: 0 }, end: { x: 100, y: 0 } }], 'segments'));
+      formatEdgeRouteArrowSvgPath(
+        t({ tip: { x: 100, y: 0 }, left: { x: 90, y: -5 }, right: { x: 90, y: 5 } }, 'arrow'),
+      );
     },
   ],
   [

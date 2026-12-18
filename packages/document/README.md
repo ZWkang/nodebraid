@@ -2,8 +2,8 @@
 
 Pure complete-Document text serialization for NodeBraid. The package preserves
 Node and Edge IDs, types, positions, sizes, nested parents, port-qualified
-Endpoints and application business data in canonical ID order. Empty Documents
-are supported.
+Endpoints, optional Edge waypoints, and application business data in canonical
+ID order. Empty Documents are supported.
 
 ## Application data codec
 
@@ -26,8 +26,10 @@ const text = serializeCanvasDocument(kernel.read().snapshot, codec);
 const document = deserializeCanvasDocument(text, codec);
 ```
 
-The outer JSON envelope contains `type: 'nodebraid/document'`, `version: 1`,
-`dataFormat: codec.format`, `nodes` and `edges`. Every entity's `data` field is a
+The outer JSON envelope contains `type: 'nodebraid/document'`, `version: 2`,
+`dataFormat: codec.format`, `nodes` and `edges` (with optional `waypoints` on
+edges when non-empty). Deserialization accepts both `version: 1` (without
+`waypoints`) and `version: 2`. Every entity's `data` field is a
 string produced by the application codec. The application owns its data format
 and version; there is no built-in generic JSON codec or migration registry.
 Encoding and decoding are synchronous. The framework never traverses opaque
@@ -55,7 +57,7 @@ decoded Nodes and Edges in its one synchronous Transaction.
 
 - `INVALID_DOCUMENT`: malformed graph-owned fields, missing fields, unknown
   file fields, empty entity IDs or encoded data that is not text.
-- `UNSUPPORTED_VERSION`: the envelope version is not `1`.
+- `UNSUPPORTED_VERSION`: the envelope version is neither `1` nor `2`.
 - `DATA_FORMAT_MISMATCH`: the envelope's data format differs from the codec.
 - `INVALID_CODEC`: missing codec format/functions or an encoding result that is
   not text.

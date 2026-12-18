@@ -15,8 +15,8 @@ This name describes the source module. Use a source checkout through [Quick Star
 `deserializeCanvasDocument(text, codec)` returns a complete, valid `DecodedCanvasDocument`.
 Both are pure functions: they do not access files or a Runtime or mutate the current Canvas.
 
-The version-1 envelope is `{ type: 'nodebraid/document', version: 1, dataFormat, nodes, edges }`.
-It preserves Node/Edge IDs, types, positions, sizes, parent relationships and Endpoint port IDs, including empty graphs.
+Serialization writes the version-2 envelope `{ type: 'nodebraid/document', version: 2, dataFormat, nodes, edges }`, while deserialization remains backward-compatible with both `version: 1` and `version: 2`.
+It preserves Node/Edge IDs, types, positions, sizes, parent relationships, Endpoint port IDs, and optional Edge `waypoints`, including empty graphs.
 It excludes local revision, Selection, Viewport, History and derived Port Snapshots.
 It is distinct from the in-memory subgraph contract of [Canvas Fragment](/en/modules/canvas-fragment).
 

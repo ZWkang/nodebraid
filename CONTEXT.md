@@ -17,8 +17,16 @@ Document 中可由 Edge 引用的图实体，其位置表示 Node 边界左上�
 _Avoid_: Shape, Component, Renderer Node
 
 **Edge**:
-Document 中连接两个 Endpoint 的图实体。
+Document 中连接两个 Endpoint 的图实体，可包含可选的绝对世界坐标中间折点（`waypoints`）与不透明领域数据。
 _Avoid_: Renderer Line, Connection Object
+
+**Waypoint**:
+Edge 上可选的绝对世界坐标中间路径约束点；空数组归一化为省略，由 Kernel 校验有限数值，并随双端平移、复制粘贴同步偏移，在改接边或全量自动布局时原子清空。
+_Avoid_: Control Handle, Screen Anchor, Renderer Control Point
+
+**Edge Routing**:
+渲染后端无关的确定性连线几何计算能力（`@nodebraid/edge-routing`），根据路由策略（`straight`、`orthogonal`、`bezier`、`orthogonal-avoid`）、端口出射法向、折点约束、障碍物与自环关系统一产出 `segments`、`arrow`、`sourceHandle`、`targetHandle`、`labelPoint` 与 `bounds`，供渲染与命中测试共享。
+_Avoid_: SVG Path Builder, Layout Engine, Renderer Hit Heuristic
 
 **Endpoint**:
 Edge 的一端，引用一个 Node，并可以带有由上层领域能力解释的 Port 标识。
