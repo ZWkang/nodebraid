@@ -9,6 +9,14 @@ import { runTransientOverlayCases } from './transient-overlay.entry';
 import { runSemanticInputCursorCases } from './semantic-input-cursor.entry';
 import { runViewportCullingCases } from './viewport-culling.entry';
 import {
+  readLiveNestedInteraction,
+  redoLiveNestedInteraction,
+  runNestedHierarchyCases,
+  setupLiveNestedInteraction,
+  teardownLiveNestedInteraction,
+  undoLiveNestedInteraction,
+} from './nested-hierarchy.entry';
+import {
   cleanupSelectAllBrowserScenario,
   readSelectAllBrowserScenario,
   registerCustomSelectAllShortcut,
@@ -55,6 +63,12 @@ declare global {
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
   var __nodebraidRendererSvgSemanticInputCursorCases: typeof runSemanticInputCursorCases;
   var __nodebraidRendererSvgViewportCullingCases: typeof runViewportCullingCases;
+  var __nodebraidRendererSvgNestedHierarchyCases: typeof runNestedHierarchyCases;
+  var __nodebraidNestedLiveSetup: typeof setupLiveNestedInteraction;
+  var __nodebraidNestedLiveRead: typeof readLiveNestedInteraction;
+  var __nodebraidNestedLiveUndo: typeof undoLiveNestedInteraction;
+  var __nodebraidNestedLiveRedo: typeof redoLiveNestedInteraction;
+  var __nodebraidNestedLiveTeardown: typeof teardownLiveNestedInteraction;
   var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
   var __nodebraidSelectAllReset: typeof resetSelectAllBrowserScenario;
   var __nodebraidSelectAllRegisterCustom: typeof registerCustomSelectAllShortcut;
@@ -84,6 +98,12 @@ globalThis.__nodebraidRendererSvgPortPlacementCases = runPortPlacementCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
 globalThis.__nodebraidRendererSvgSemanticInputCursorCases = runSemanticInputCursorCases;
 globalThis.__nodebraidRendererSvgViewportCullingCases = runViewportCullingCases;
+globalThis.__nodebraidRendererSvgNestedHierarchyCases = runNestedHierarchyCases;
+globalThis.__nodebraidNestedLiveSetup = setupLiveNestedInteraction;
+globalThis.__nodebraidNestedLiveRead = readLiveNestedInteraction;
+globalThis.__nodebraidNestedLiveUndo = undoLiveNestedInteraction;
+globalThis.__nodebraidNestedLiveRedo = redoLiveNestedInteraction;
+globalThis.__nodebraidNestedLiveTeardown = teardownLiveNestedInteraction;
 globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllRegisterCustom = registerCustomSelectAllShortcut;

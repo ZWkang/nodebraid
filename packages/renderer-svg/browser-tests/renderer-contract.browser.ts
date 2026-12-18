@@ -2632,6 +2632,132 @@ try {
     recoveredTransform: 'matrix(1 0 0 0.5 0 0)',
   });
 
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgNestedHierarchyCases()', [
+    'layered-order-and-attributes',
+    'depth-aware-hit-testing',
+    'commit-transitions-identity-and-rollback',
+    'viewport-culling-nested-layers',
+  ]);
+  console.info('SVG nested hierarchy layering, hit testing, transitions, rollback, and viewport culling passed.');
+
+  await assertBrowserScenario('globalThis.__nodebraidNestedLiveSetup()', {
+    layerClasses: [
+      'nodebraid-renderer-svg__containers',
+      'nodebraid-renderer-svg__edges',
+      'nodebraid-renderer-svg__nodes',
+      'nodebraid-renderer-svg__interaction',
+    ],
+    containers: ['group-z'],
+    leaves: ['child-a', 'child-b'],
+  });
+  // Real Chromium clicks inside group-z: child-a, internal edge-ab, and group-z margin
+  await dispatchMouseDown(110, 110);
+  await dispatchMouseUp(110, 110);
+  assert.deepEqual(
+    (await evaluateBrowserScenario<{ readonly selection: unknown }>('globalThis.__nodebraidNestedLiveRead()'))
+      .selection,
+    { nodeIds: ['child-a'], edgeIds: [] },
+  );
+  await dispatchMouseDown(210, 110);
+  await dispatchMouseUp(210, 110);
+  assert.deepEqual(
+    (await evaluateBrowserScenario<{ readonly selection: unknown }>('globalThis.__nodebraidNestedLiveRead()'))
+      .selection,
+    { nodeIds: [], edgeIds: ['edge-ab'] },
+  );
+  // Real Chromium drag on group-z margin moves container + both children in lockstep
+  await dispatchMouseDown(35, 35);
+  await dispatchMouseMove(75, 65);
+  assert.deepEqual(
+    (await evaluateBrowserScenario<{ readonly domPositions: unknown }>('globalThis.__nodebraidNestedLiveRead()'))
+      .domPositions,
+    {
+      'child-a': { x: '100', y: '110' },
+      'child-b': { x: '300', y: '110' },
+      'group-z': { x: '60', y: '50' },
+    },
+  );
+  await dispatchMouseUp(75, 65);
+  await assertBrowserScenario('globalThis.__nodebraidNestedLiveRead()', {
+    selection: { nodeIds: ['group-z'], edgeIds: [] },
+    nodePositions: {
+      'child-a': { x: 100, y: 110 },
+      'child-b': { x: 300, y: 110 },
+      'group-z': { x: 60, y: 50 },
+    },
+    domPositions: {
+      'child-a': { x: '100', y: '110' },
+      'child-b': { x: '300', y: '110' },
+      'group-z': { x: '60', y: '50' },
+    },
+    edgeIds: ['edge-ab'],
+    layerClasses: [
+      'nodebraid-renderer-svg__containers',
+      'nodebraid-renderer-svg__edges',
+      'nodebraid-renderer-svg__nodes',
+      'nodebraid-renderer-svg__interaction',
+    ],
+  });
+  await evaluateBrowserScenario('globalThis.__nodebraidNestedLiveUndo()');
+  assert.deepEqual(
+    (await evaluateBrowserScenario<{ readonly nodePositions: unknown }>('globalThis.__nodebraidNestedLiveRead()'))
+      .nodePositions,
+    {
+      'child-a': { x: 60, y: 80 },
+      'child-b': { x: 260, y: 80 },
+      'group-z': { x: 20, y: 20 },
+    },
+  );
+  // Real Chromium Delete key cascade-deletes group-z, child-a, child-b, and edge-ab; Undo restores all
+  await withRendererPageCdp(async (send) => {
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Delete',
+      code: 'Delete',
+      windowsVirtualKeyCode: 46,
+    });
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Delete',
+      code: 'Delete',
+      windowsVirtualKeyCode: 46,
+    });
+  });
+  await assertBrowserScenario('globalThis.__nodebraidNestedLiveRead()', {
+    selection: { nodeIds: [], edgeIds: [] },
+    nodePositions: {},
+    domPositions: {},
+    edgeIds: [],
+    layerClasses: [
+      'nodebraid-renderer-svg__edges',
+      'nodebraid-renderer-svg__nodes',
+      'nodebraid-renderer-svg__interaction',
+    ],
+  });
+  await evaluateBrowserScenario('globalThis.__nodebraidNestedLiveUndo()');
+  await assertBrowserScenario('globalThis.__nodebraidNestedLiveRead()', {
+    selection: { nodeIds: [], edgeIds: [] },
+    nodePositions: {
+      'child-a': { x: 60, y: 80 },
+      'child-b': { x: 260, y: 80 },
+      'group-z': { x: 20, y: 20 },
+    },
+    domPositions: {
+      'child-a': { x: '60', y: '80' },
+      'child-b': { x: '260', y: '80' },
+      'group-z': { x: '20', y: '20' },
+    },
+    edgeIds: ['edge-ab'],
+    layerClasses: [
+      'nodebraid-renderer-svg__containers',
+      'nodebraid-renderer-svg__edges',
+      'nodebraid-renderer-svg__nodes',
+      'nodebraid-renderer-svg__interaction',
+    ],
+  });
+  await evaluateBrowserScenario('globalThis.__nodebraidNestedLiveTeardown()');
+  console.info('SVG live Chromium nested click, internal-edge hit, linked drag, cascade delete, and undo passed.');
+
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgReviewResizeObserverMultipleErrors()', {
     aggregateName: 'AggregateError',
     aggregateMessage: 'Multiple SVG Renderer ResizeObserver updates failed.',

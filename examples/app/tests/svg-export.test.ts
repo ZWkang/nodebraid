@@ -429,6 +429,77 @@ function escapeXml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
+test('preserves nested containersLayer below edgesLayer and strips transient attributes in exported SVG', () => {
+  installFakeXmlSerializer();
+  const doc = new FakeDocument();
+  const el = (name: string, attrs: Record<string, string> = {}, text?: string) => {
+    const node = doc.createElementNS(SVG_NAMESPACE, name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const target = el('svg', { class: 'canvas-target' });
+  const root = el('g', { class: 'nodebraid-renderer-svg', 'data-nodebraid-renderer-svg-root': '' });
+  const containersLayer = el('g', { class: 'nodebraid-renderer-svg__containers' });
+  const groupNode = el('g', {
+    class: 'nodebraid-renderer-svg__node',
+    'data-nodebraid-node-id': 'group-z',
+    'data-nodebraid-depth': '0',
+    'data-nodebraid-selected': 'true',
+    transform: 'translate(10 20)',
+  });
+  groupNode.append(el('rect', { width: '300', height: '200' }), el('text', { x: '16', y: '24' }, 'Group\u0007 Title'));
+  containersLayer.append(groupNode);
+  const edgesLayer = el('g', { class: 'nodebraid-renderer-svg__edges' });
+  const nodesLayer = el('g', { class: 'nodebraid-renderer-svg__nodes' });
+  nodesLayer.append(
+    el('rect', {
+      class: 'nodebraid-renderer-svg__node',
+      'data-nodebraid-node-id': 'child-a',
+      'data-nodebraid-parent-id': 'group-z',
+      'data-nodebraid-depth': '1',
+      x: '40',
+      y: '60',
+      width: '80',
+      height: '40',
+    }),
+  );
+  root.append(containersLayer, edgesLayer, nodesLayer);
+  target.append(root);
+
+  const nodes: readonly CanvasNode[] = [
+    {
+      id: nodeId('group-z'),
+      type: 'group',
+      position: { x: 10, y: 20 },
+      size: { width: 300, height: 200 },
+      data: null,
+    },
+    {
+      id: nodeId('child-a'),
+      type: 'step',
+      position: { x: 40, y: 60 },
+      size: { width: 80, height: 40 },
+      parentId: nodeId('group-z'),
+      data: null,
+    },
+  ];
+  const exported = buildStandaloneSvg(target as unknown as SVGSVGElement, nodes);
+  expect(exported).not.toBeNull();
+  const exportedRoot = exported!.querySelector('[data-nodebraid-renderer-svg-root]')!;
+  expect(Array.from(exportedRoot.children, (child) => child.getAttribute('class'))).toEqual([
+    'nodebraid-renderer-svg__containers',
+    'nodebraid-renderer-svg__edges',
+    'nodebraid-renderer-svg__nodes',
+  ]);
+  const exportedGroup = exportedRoot.querySelector('[data-nodebraid-node-id="group-z"]')!;
+  expect(exportedGroup.getAttribute('data-nodebraid-selected')).toBeNull();
+  expect(groupNode.getAttribute('data-nodebraid-selected')).toBe('true');
+  const serialized = serializeExampleSvg(target as unknown as SVGSVGElement, nodes)!;
+  expect(serialized).toContain('Group Title');
+  expect(serialized).not.toContain('\u0007');
+});
+
 function createFakeSvgTarget() {
   const doc = new FakeDocument();
   const el = (name: string, attrs: Record<string, string> = {}, text?: string) => {

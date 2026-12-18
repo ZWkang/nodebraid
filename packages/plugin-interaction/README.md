@@ -26,13 +26,20 @@ physical `Delete` or `Backspace` keydown executes `interaction.selection.delete`
 (when not composing, not repeating, and not in `'read-only'` mode). Applications
 may override `Delete` or `Backspace` by registering a custom shortcut through
 `interactionShortcutService`. The Command removes explicitly selected Edges plus
-every incident Edge of selected Nodes before removing the Nodes, all in one
-synchronous Transaction. Selection and source Canvas Snapshot identity evidence
-rejects competing target changes, including same-value ABA replacement, without
+every incident Edge of selected Nodes and their transitive `parentId`
+descendants before removing the full deduplicated Node closure, all in one
+synchronous Transaction (preserving children remains the job of
+`ungroupNodeCommand`). Selection and source Canvas Snapshot identity evidence
+validates every deleted Node, descendant closure, direct children, and incident
+Edge against competing changes (including same-value ABA replacement) without
 blocking unrelated Commits. Empty Selection is a no-op; modified `Delete`/
-`Backspace` inputs do not trigger built-in deletion. Unmodified `Space` keydown
-synchronously requests `{ defaultAction: 'prevent' }` to prevent page scrolling
-during Space-assisted Pan. Shortcut bindings registered via
+`Backspace` inputs do not trigger built-in deletion. Interactive Node Drag on
+`pointer.down` likewise expands selected Nodes to their deduplicated,
+canonically sorted transitive descendant closure (while programmatic
+`moveNodesCommand` stays explicit) and cancels as stale if an external Commit
+alters any dragged Node's position or `parentId` membership. Unmodified `Space`
+keydown synchronously requests `{ defaultAction: 'prevent' }` to prevent page
+scrolling during Space-assisted Pan. Shortcut bindings registered via
 `interactionShortcutService` reject repeated keydown events by default unless
 `allowRepeat: true` is declared.
 

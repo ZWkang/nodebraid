@@ -43,6 +43,7 @@ import {
 } from './input-normalization';
 import { acceptInteractionProjection, isInteractionCompatibleWithDocument } from './interaction-projection';
 import { createNodeContentBuilder } from './node-content';
+import { commitChangesHierarchy, computeNodeHierarchy } from './node-hierarchy';
 import {
   buildProjectionSnapshot,
   captureOverlayAnchorTarget,
@@ -131,6 +132,8 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   const projection = createSvgElement(document, 'g');
   projection.setAttribute('class', 'nodebraid-renderer-svg');
   projection.setAttribute('data-nodebraid-renderer-svg-root', '');
+  const containersLayer = createSvgElement(document, 'g');
+  containersLayer.setAttribute('class', 'nodebraid-renderer-svg__containers');
   const edgesLayer = createSvgElement(document, 'g');
   edgesLayer.setAttribute('class', 'nodebraid-renderer-svg__edges');
   const nodesLayer = createSvgElement(document, 'g');
@@ -286,6 +289,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     syncViewportCulling({
       cullingBounds,
       document,
+      containersLayer,
       edgesLayer,
       nodesLayer,
       interactionLayer,
@@ -708,6 +712,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 'INVALID_DOCUMENT_UPDATE',
               )
             : undefined;
+          const nextHierarchy = computeNodeHierarchy(nextBaseline.nodes, nextNodesById);
           const nextSnapshot = acceptedSession
             ? buildProjectionSnapshot(nextBaseline, acceptedSession, null, targetMetrics.size)
             : undefined;
@@ -729,11 +734,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                   resetSpatialEntries,
                   nextCullingBounds,
                   document,
+                  projection,
+                  containersLayer,
                   edgesLayer,
                   nodesLayer,
                   interactionLayer,
                   nextPorts,
                   nextPortsByNode,
+                  nextHierarchy,
                   journal,
                   nodeContent,
                   nextGeometries,
@@ -741,11 +749,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               : renderReset(
                   nextBaseline,
                   document,
+                  projection,
+                  containersLayer,
                   edgesLayer,
                   nodesLayer,
                   interactionLayer,
                   nextPorts,
                   nextPortsByNode,
+                  nextHierarchy,
                   journal,
                   nodeContent,
                   nextGeometries,
@@ -807,13 +818,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             acceptedSession?.selection.nodeIds,
             acceptedSession?.selection.edgeIds,
             nextEdgeEndpoints,
-            resetSpatialEntries
-              ? {
-                  cullingBounds: nextCullingBounds,
-                  nodeEntries: resetSpatialEntries.nodeEntries,
-                  edgeEntries: resetSpatialEntries.edgeEntries,
-                }
-              : undefined,
+            {
+              hierarchy: nextHierarchy,
+              ...(resetSpatialEntries
+                ? {
+                    cullingBounds: nextCullingBounds,
+                    nodeEntries: resetSpatialEntries.nodeEntries,
+                    edgeEntries: resetSpatialEntries.edgeEntries,
+                  }
+                : {}),
+            },
           );
           projectionOutOfSync = false;
           observedResizeError = undefined;
@@ -847,6 +861,10 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             if (change.entity === 'node') changedNodeIds.add(change.id);
             else changedEdgeIds.add(change.id);
           }
+          const hierarchyChanged = commitChangesHierarchy(acceptedUpdate.commit.changeSet.changes);
+          const nextHierarchy = hierarchyChanged
+            ? computeNodeHierarchy(nextBaseline.nodes, afterNodesById)
+            : projectionIndex.hierarchy;
           const portChangedNodeIds = collectPortChangedNodeIds(projectionIndex.portsByNode, nextPortsByNode);
           const restoredDragNodeIds = new Set<NodeId>();
           if (acceptedInteraction?.type === 'node-drag' && nextInteraction === null) {
@@ -1072,12 +1090,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 afterEdgesById,
                 cullingBounds: nextCullingBounds,
                 document,
+                projection,
+                containersLayer,
                 edgesLayer,
                 nodesLayer,
                 interactionLayer,
                 ports: nextPorts,
                 portsByNode: nextPortsByNode,
                 projectionIndex,
+                nextHierarchy,
+                hierarchyChanged,
                 nodeContent,
                 geometriesOverlay,
                 changedNodeIds,
@@ -1099,12 +1121,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               domDelta = applyCommit({
                 commit: capturedCommit,
                 document,
+                projection,
+                containersLayer,
                 edgesLayer,
                 nodesLayer,
                 interactionLayer,
                 ports: nextPorts,
                 portsByNode: nextPortsByNode,
                 projectionIndex,
+                nextHierarchy,
+                hierarchyChanged,
                 nodeContent,
                 dirtyEdgeGeometries,
                 dirtyEdgeIds,
@@ -1146,13 +1172,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             dirtyEdgeIds,
             acceptedEdgeGeometries,
             nextPresentations,
-            viewportCulling.enabled
-              ? {
-                  cullingBounds: nextCullingBounds,
-                  nodeBounds: culledNodeBounds,
-                  edgeBounds: culledEdgeBounds,
-                }
-              : undefined,
+            {
+              hierarchy: nextHierarchy,
+              ...(viewportCulling.enabled
+                ? {
+                    cullingBounds: nextCullingBounds,
+                    nodeBounds: culledNodeBounds,
+                    edgeBounds: culledEdgeBounds,
+                  }
+                : {}),
+            },
           );
           if (nextSnapshot) {
             commitProjectionSnapshot(nextSnapshot);
@@ -1373,6 +1402,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 nextEffectiveNode,
                 nextEffectiveEdge,
                 document,
+                containersLayer,
                 edgesLayer,
                 nodesLayer,
                 interactionLayer,
@@ -1682,6 +1712,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         connectionAnchorHitTolerance,
         edgeGeometries: acceptedEdgeGeometries,
         includeEdgeEndpoints: showsEdgeEndpoints(acceptedInteraction),
+        hierarchy: projectionIndex.hierarchy,
       });
     },
     capturePointer(pointerId: number): void {

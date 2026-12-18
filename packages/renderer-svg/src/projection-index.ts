@@ -15,6 +15,7 @@ import {
   type EdgeLaneInfo,
   type EdgePresentations,
 } from './edge-geometry';
+import { FLAT_NODE_HIERARCHY, type NodeHierarchy } from './node-hierarchy';
 import { buildPortsByNode, resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
 import { translateEdgeForDrag } from './svg-projection';
 
@@ -48,6 +49,7 @@ export class SvgProjectionIndex {
   selectedEdgeIds = new Set<EdgeId>();
   reconnectingEdgeId: EdgeId | null = null;
   lastCullingBounds: WorldBounds | undefined = undefined;
+  hierarchy: NodeHierarchy = FLAT_NODE_HIERARCHY;
 
   baselineNodes = new Map<NodeId, CanvasNode>();
   baselineEdges = new Map<EdgeId, CanvasEdge>();
@@ -98,6 +100,7 @@ export class SvgProjectionIndex {
       readonly cullingBounds?: WorldBounds;
       readonly nodeEntries?: readonly SpatialEntry<NodeId>[];
       readonly edgeEntries?: readonly SpatialEntry<EdgeId>[];
+      readonly hierarchy?: NodeHierarchy;
     }>,
   ): void {
     this.nodeElements = dom.nodeElements;
@@ -111,6 +114,7 @@ export class SvgProjectionIndex {
     this.selectedEdgeIds = new Set(selectedEdgeIds ?? []);
     this.reconnectingEdgeId = null;
     this.lastCullingBounds = options?.cullingBounds;
+    this.hierarchy = options?.hierarchy ?? FLAT_NODE_HIERARCHY;
     this.dragNodes.clear();
     this.dragEdges.clear();
 
@@ -214,9 +218,11 @@ export class SvgProjectionIndex {
       readonly cullingBounds?: WorldBounds;
       readonly nodeBounds?: ReadonlyMap<NodeId, WorldBounds>;
       readonly edgeBounds?: ReadonlyMap<EdgeId, WorldBounds>;
+      readonly hierarchy?: NodeHierarchy;
     }>,
   ): void {
     this.applyDomDelta(domDelta, options?.cullingBounds);
+    if (options?.hierarchy !== undefined) this.hierarchy = options.hierarchy;
 
     for (const change of changes) {
       if (change.entity === 'node') {

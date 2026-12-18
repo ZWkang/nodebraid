@@ -175,6 +175,7 @@ export function buildStandaloneSvg(target: SVGSVGElement, nodes: readonly Canvas
   const projection = Array.from(target.children).find((child) =>
     child.hasAttribute('data-nodebraid-renderer-svg-root'),
   );
+  const containersLayer = projection?.querySelector('.nodebraid-renderer-svg__containers');
   const edgesLayer = projection?.querySelector('.nodebraid-renderer-svg__edges');
   const nodesLayer = projection?.querySelector('.nodebraid-renderer-svg__nodes');
   if (!projection || !edgesLayer || !nodesLayer) {
@@ -197,8 +198,13 @@ export function buildStandaloneSvg(target: SVGSVGElement, nodes: readonly Canvas
   background.setAttribute('data-export-background', '');
   svg.append(background);
 
+  const clonedContainers = containersLayer ? (containersLayer.cloneNode(true) as Element) : null;
   const clonedEdges = edgesLayer.cloneNode(true) as Element;
   const clonedNodes = nodesLayer.cloneNode(true) as Element;
+  if (clonedContainers) {
+    stripTransientAttributes(clonedContainers);
+    sanitizeElementTextNodes(clonedContainers);
+  }
   stripTransientAttributes(clonedEdges);
   stripTransientAttributes(clonedNodes);
   sanitizeElementTextNodes(clonedEdges);
@@ -207,11 +213,13 @@ export function buildStandaloneSvg(target: SVGSVGElement, nodes: readonly Canvas
   const diagramRoot = doc.createElementNS(SVG_NAMESPACE, 'g');
   diagramRoot.setAttribute('class', 'nodebraid-renderer-svg');
   diagramRoot.setAttribute('data-nodebraid-renderer-svg-root', '');
-  diagramRoot.append(clonedEdges, clonedNodes);
+  if (clonedContainers) diagramRoot.append(clonedContainers, clonedEdges, clonedNodes);
+  else diagramRoot.append(clonedEdges, clonedNodes);
   svg.append(diagramRoot);
 
-  const measured = measureWorldLayerBounds(svg, clonedEdges, clonedNodes);
+  const measured = measureWorldLayerBounds(svg, clonedEdges, clonedNodes, clonedContainers);
   const extraBounds: SvgBounds[] = [];
+  if (measured.containers) extraBounds.push(measured.containers);
   if (measured.edges) extraBounds.push(measured.edges);
   else extraBounds.push(...extractSvgLayerBounds(clonedEdges));
   if (measured.nodes) extraBounds.push(measured.nodes);
@@ -306,11 +314,12 @@ function measureWorldLayerBounds(
   svg: SVGSVGElement,
   edgesLayer: Element,
   nodesLayer: Element,
-): Readonly<{ edges: SvgBounds | null; nodes: SvgBounds | null }> {
+  containersLayer: Element | null = null,
+): Readonly<{ containers: SvgBounds | null; edges: SvgBounds | null; nodes: SvgBounds | null }> {
   const doc = svg.ownerDocument;
   const body = doc?.body;
   if (!body || typeof doc.createElement !== 'function' || typeof body.append !== 'function') {
-    return { edges: null, nodes: null };
+    return { containers: null, edges: null, nodes: null };
   }
 
   const host = doc.createElement('div');
@@ -323,6 +332,7 @@ function measureWorldLayerBounds(
     host.append(svg);
     body.append(host);
     return {
+      containers: containersLayer && containersLayer.children.length > 0 ? readGraphicsBBox(containersLayer) : null,
       edges: edgesLayer.children.length > 0 ? readGraphicsBBox(edgesLayer) : null,
       nodes: nodesLayer.children.length > 0 ? readGraphicsBBox(nodesLayer) : null,
     };
