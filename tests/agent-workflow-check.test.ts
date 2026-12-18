@@ -15,12 +15,19 @@ import {
 
 const scriptPath = resolve('scripts/check-agent-workflows.ts');
 
-function createWorkflowRepoFixture(): string {
+function createWorkflowRepoFixture(options: { gitIdentity?: boolean } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'nodebraid-workflow-check-'));
   for (const entry of ['AGENTS.md', 'CONTEXT.md', '.agents', 'docs/agents', 'scripts', '.github/workflows']) {
     const target = join(dir, entry);
     mkdirSync(dirname(target), { recursive: true });
     cpSync(resolve(entry), target, { recursive: true });
+  }
+  if (options.gitIdentity) {
+    mkdirSync(join(dir, '.git'), { recursive: true });
+    writeFileSync(
+      join(dir, '.git/config'),
+      '[core]\n\trepositoryformatversion = 0\n[user]\n\tname = Public Author\n\temail = public@example.com\n',
+    );
   }
   return dir;
 }
@@ -178,6 +185,7 @@ test('local check rejects CODEX_API_KEY and OPENAI_API_KEY before invoking any C
 });
 
 test('default local and antigravity modes verify gh auth status without requiring codex', async () => {
+  const repoDir = createWorkflowRepoFixture({ gitIdentity: true });
   const calls: string[] = [];
   const runCommand: RunCommand = (command, args): CommandResult => {
     calls.push(`${command} ${args.join(' ')}`);
@@ -185,47 +193,52 @@ test('default local and antigravity modes verify gh auth status without requirin
     return { status: null, stdout: '', stderr: '', error: new Error('spawnSync codex ENOENT') };
   };
 
-  await expect(
-    checkAgentWorkflows({ rootDir: resolve('.'), local: true, env: { HOME: '/tmp/home' }, runCommand }),
-  ).resolves.toEqual({
-    mode: 'local',
-    executor: 'local',
-    stateDir: join(resolve('/tmp/home'), '.codex', 'local-workflows', 'nodebraid'),
-  });
+  try {
+    await expect(
+      checkAgentWorkflows({ rootDir: repoDir, local: true, env: { HOME: '/tmp/home' }, runCommand }),
+    ).resolves.toEqual({
+      mode: 'local',
+      executor: 'local',
+      stateDir: join(resolve('/tmp/home'), '.codex', 'local-workflows', 'nodebraid'),
+    });
 
-  await expect(
-    checkAgentWorkflows({
-      rootDir: resolve('.'),
-      local: true,
+    await expect(
+      checkAgentWorkflows({
+        rootDir: repoDir,
+        local: true,
+        executor: 'antigravity',
+        env: { CODEX_THREAD_ID: 'thread-ignored', NODEBRAID_AGENT_STATE_DIR: '/tmp/ag-state' },
+        runCommand,
+      }),
+    ).resolves.toEqual({
+      mode: 'local',
       executor: 'antigravity',
-      env: { CODEX_THREAD_ID: 'thread-ignored', NODEBRAID_AGENT_STATE_DIR: '/tmp/ag-state' },
-      runCommand,
-    }),
-  ).resolves.toEqual({
-    mode: 'local',
-    executor: 'antigravity',
-    stateDir: resolve('/tmp/ag-state'),
-  });
+      stateDir: resolve('/tmp/ag-state'),
+    });
 
-  expect(calls).toEqual(['gh auth status', 'gh auth status']);
+    expect(calls).toEqual(['gh auth status', 'gh auth status']);
 
-  const unauthGh: RunCommand = () => ({ status: 1, stdout: '', stderr: 'not logged in' });
-  await expect(
-    checkAgentWorkflows({ rootDir: resolve('.'), local: true, env: {}, runCommand: unauthGh }),
-  ).rejects.toThrow('GitHub CLI is not authenticated');
+    const unauthGh: RunCommand = () => ({ status: 1, stdout: '', stderr: 'not logged in' });
+    await expect(checkAgentWorkflows({ rootDir: repoDir, local: true, env: {}, runCommand: unauthGh })).rejects.toThrow(
+      'GitHub CLI is not authenticated',
+    );
 
-  const missingGh: RunCommand = () => ({
-    status: null,
-    stdout: '',
-    stderr: '',
-    error: new Error('spawnSync gh ENOENT'),
-  });
-  await expect(
-    checkAgentWorkflows({ rootDir: resolve('.'), local: true, env: {}, runCommand: missingGh }),
-  ).rejects.toThrow('ENOENT');
+    const missingGh: RunCommand = () => ({
+      status: null,
+      stdout: '',
+      stderr: '',
+      error: new Error('spawnSync gh ENOENT'),
+    });
+    await expect(
+      checkAgentWorkflows({ rootDir: repoDir, local: true, env: {}, runCommand: missingGh }),
+    ).rejects.toThrow('ENOENT');
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true });
+  }
 });
 
 test('codex mode (explicit or via CODEX_THREAD_ID) verifies codex login status', async () => {
+  const repoDir = createWorkflowRepoFixture({ gitIdentity: true });
   const calls: string[] = [];
   const authenticatedCodex: RunCommand = (command, args) => {
     calls.push(`${command} ${args.join(' ')}`);
@@ -233,47 +246,51 @@ test('codex mode (explicit or via CODEX_THREAD_ID) verifies codex login status',
     return { status: 1, stdout: '', stderr: 'gh not authenticated' };
   };
 
-  await expect(
-    checkAgentWorkflows({
-      rootDir: resolve('.'),
-      local: true,
-      executor: 'codex',
-      env: {},
-      runCommand: authenticatedCodex,
-    }),
-  ).resolves.toMatchObject({ mode: 'local', executor: 'codex' });
+  try {
+    await expect(
+      checkAgentWorkflows({
+        rootDir: repoDir,
+        local: true,
+        executor: 'codex',
+        env: {},
+        runCommand: authenticatedCodex,
+      }),
+    ).resolves.toMatchObject({ mode: 'local', executor: 'codex' });
 
-  await expect(
-    checkAgentWorkflows({
-      rootDir: resolve('.'),
-      local: true,
-      env: { CODEX_THREAD_ID: 'thread-42' },
-      runCommand: authenticatedCodex,
-    }),
-  ).resolves.toMatchObject({ mode: 'local', executor: 'codex' });
+    await expect(
+      checkAgentWorkflows({
+        rootDir: repoDir,
+        local: true,
+        env: { CODEX_THREAD_ID: 'thread-42' },
+        runCommand: authenticatedCodex,
+      }),
+    ).resolves.toMatchObject({ mode: 'local', executor: 'codex' });
 
-  expect(calls).toEqual(['codex login status', 'codex login status']);
+    expect(calls).toEqual(['codex login status', 'codex login status']);
 
-  const apiKeyCodex: RunCommand = () => ({ status: 0, stdout: 'Logged in using API key\n', stderr: '' });
-  await expect(
-    checkAgentWorkflows({
-      rootDir: resolve('.'),
-      local: true,
-      executor: 'codex',
-      env: {},
-      runCommand: apiKeyCodex,
-    }),
-  ).rejects.toThrow('Local Codex is not authenticated with ChatGPT');
+    const apiKeyCodex: RunCommand = () => ({ status: 0, stdout: 'Logged in using API key\n', stderr: '' });
+    await expect(
+      checkAgentWorkflows({
+        rootDir: repoDir,
+        local: true,
+        executor: 'codex',
+        env: {},
+        runCommand: apiKeyCodex,
+      }),
+    ).rejects.toThrow('Local Codex is not authenticated with ChatGPT');
 
-  const failedCodex: RunCommand = () => ({ status: 1, stdout: '', stderr: 'not logged in' });
-  await expect(
-    checkAgentWorkflows({
-      rootDir: resolve('.'),
-      local: true,
-      env: { CODEX_THREAD_ID: 'thread-42' },
-      runCommand: failedCodex,
-    }),
-  ).rejects.toThrow('Local Codex is not authenticated with ChatGPT');
+    const failedCodex: RunCommand = () => ({ status: 1, stdout: '', stderr: 'not logged in' });
+    await expect(
+      checkAgentWorkflows({
+        rootDir: repoDir,
+        local: true,
+        env: { CODEX_THREAD_ID: 'thread-42' },
+        runCommand: failedCodex,
+      }),
+    ).rejects.toThrow('Local Codex is not authenticated with ChatGPT');
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true });
+  }
 });
 
 test('CLI supports default local check without codex, explicit codex check, and never leaks auth tokens', () => {
@@ -368,7 +385,7 @@ test('local check requires repo-local git user.name and user.email in git checko
 
     writeFileSync(
       join(repoDir, '.git/config'),
-      '[core]\n\trepositoryformatversion = 0\n[user]\n\tname = Public Author\n\temail = public@example.invalid\n',
+      '[core]\n\trepositoryformatversion = 0\n[user]\n\tname = Public Author\n\temail = public@example.com\n',
     );
     expect(checkRepoLocalGitIdentity(repoDir)).toEqual({ configured: true, checked: true });
     await expect(

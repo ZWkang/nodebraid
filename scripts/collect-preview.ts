@@ -699,6 +699,8 @@ async function collectScene(
           '-n',
           '-i',
           recordingPath,
+          '-map_metadata',
+          '-1',
           '-vf',
           'setpts=15*PTS',
           '-r',
@@ -713,7 +715,7 @@ async function collectScene(
           join(directory, 'review.mp4'),
         ];
         logAction(
-          'REVIEW VIDEO: 15× slow playback of captured frames; not a performance measurement.\n$ ffmpeg -n -i "recording.mp4" -vf "setpts=15*PTS" -r "30" -an -c:v "libx264" -pix_fmt "yuv420p" -movflags "+faststart" "review.mp4"',
+          'REVIEW VIDEO: 15× slow playback of captured frames; not a performance measurement.\n$ ffmpeg -n -i "recording.mp4" -map_metadata -1 -vf "setpts=15*PTS" -r "30" -an -c:v "libx264" -pix_fmt "yuv420p" -movflags "+faststart" "review.mp4"',
         );
         const encoding = spawnSync('ffmpeg', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
         assert.ifError(encoding.error);

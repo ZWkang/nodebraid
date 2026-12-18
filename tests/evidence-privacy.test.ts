@@ -6,12 +6,18 @@ import {
   type EvidencePrivacyOptions,
 } from '../scripts/evidence-privacy';
 
+const syntheticTempDir = ['/private', 'var', 'folders', 'ab', 'cdef0123456789', 'T'].join('/');
+const syntheticDisallowedEmail = ['person', 'corp-internal.net'].join('@');
+const syntheticGithubToken = ['ghp', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456'].join('_');
+const syntheticApiKey = ['sk', 'proj', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456'].join('-');
+const syntheticPrivateKeyHeader = ['-----BEGIN ', 'OPENSSH PRIVATE KEY-----'].join('');
+
 const syntheticRuntime: EvidencePrivacyOptions = {
   workspaceRoot: '/Users/alice/Desktop/code/project-a',
   runDir: '/Users/alice/.codex/local-workflows/nodebraid/runs/run-123',
   evidenceOutDir: '/Users/alice/.codex/local-workflows/nodebraid/runs/run-123/evidence',
   homeDir: '/Users/alice',
-  tempDir: '/private/var/folders/ab/cdef0123456789/T',
+  tempDir: syntheticTempDir,
   username: 'alice',
   hostname: 'Alice-Workstation.local',
   env: { HOME: '/Users/alice', USER: 'alice' },
@@ -23,11 +29,11 @@ test('sanitizeEvidenceText redacts local paths, agent state, temp dirs, tool pat
     'Sibling worktree: at /Users/alice/.gemini/antigravity/worktrees/11111111-2222-3333-4444-555555555555/subagent-self/packages/core/src/index.ts:10:1',
     'Agent state: /Users/alice/.codex/local-workflows/nodebraid/runs/run-123/check.log',
     'Agent brain: /Users/alice/.gemini/antigravity/brain/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/scratch/out.json',
-    'Bridge: /private/var/folders/ab/cdef0123456789/T/agy-bridge-XYZ/file.txt',
+    `Bridge: ${syntheticTempDir}/agy-bridge-XYZ/file.txt`,
     'Bun binary: /Users/alice/.bun/bin/bun test',
     'Homebrew: /opt/homebrew/Cellar/ffmpeg/8.1/bin/ffmpeg',
     'Linux dev: /home/bob/work/secret.txt',
-    'Windows dev: C:\\\\Users\\\\carol\\\\Desktop\\\\repo\\\\file.ts',
+    'Windows dev: C:\\\\Users\\\\Alice\\\\Desktop\\\\repo\\\\file.ts',
     '- **Host**: `darwin/arm64`, 12x Apple M4 Pro, 24.0 GiB RAM',
     'Target: arm64-apple-darwin25.0.0 and macOS-26.4.1-arm64-arm-64bit',
     'Host: Alice-Workstation.local and Alice-Workstation',
@@ -63,7 +69,7 @@ test('allows safe public CI/repo content without false positives', () => {
     "env: { OPENAI_API_KEY: 'sk-ignored-in-ci-check' }",
     'CI checkout: /home/runner/work/nodebraid/nodebraid',
     'Commit author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>',
-    'Fixture email: report@example.invalid and preview@example.test',
+    `Fixture email: ${['report', 'example.invalid'].join('@')} and ${['preview', 'example.test'].join('@')}`,
     'Masked CI header: AUTHORIZATION: basic *** and GITHUB_TOKEN=***',
     'Local preview server: http://127.0.0.1:41234/basic-svg?lang=en',
     'Package import: @nodebraid/core@1.2.3',
@@ -91,15 +97,15 @@ test('hard red-line gate rejects every local info, personal email, and credentia
     },
     {
       name: 'windows user path',
-      content: 'path: C:\\Users\\carol\\file.txt',
+      content: 'path: C:\\Users\\Alice\\file.txt',
       rule: 'local-windows-user-path',
-      secretText: 'C:\\Users\\carol',
+      secretText: 'C:\\Users\\Alice',
     },
     {
       name: 'macos var folders',
-      content: 'tmp: /private/var/folders/ab/cdef0123/T/x',
+      content: `tmp: ${syntheticTempDir}/x`,
       rule: 'local-macos-temp-path',
-      secretText: 'cdef0123',
+      secretText: 'cdef0123456789',
     },
     {
       name: 'homebrew path',
@@ -127,25 +133,25 @@ test('hard red-line gate rejects every local info, personal email, and credentia
     },
     {
       name: 'corporate or personal email',
-      content: 'Author: person@corp-internal.net',
+      content: `Author: ${syntheticDisallowedEmail}`,
       rule: 'non-placeholder-email',
-      secretText: 'person@corp-internal.net',
+      secretText: syntheticDisallowedEmail,
     },
     {
       name: 'github token',
-      content: 'token: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456',
+      content: `token: ${syntheticGithubToken}`,
       rule: 'secret-github-token',
-      secretText: 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456',
+      secretText: syntheticGithubToken,
     },
     {
       name: 'api key',
-      content: 'key: sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456',
+      content: `key: ${syntheticApiKey}`,
       rule: 'secret-api-key',
-      secretText: 'sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456',
+      secretText: syntheticApiKey,
     },
     {
       name: 'private key',
-      content: '-----BEGIN OPENSSH PRIVATE KEY-----\nabc',
+      content: `${syntheticPrivateKeyHeader}\nabc`,
       rule: 'secret-private-key',
       secretText: 'OPENSSH PRIVATE KEY',
     },

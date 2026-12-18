@@ -377,7 +377,9 @@ test('publish-pr-evidence rejects non-canonical, non-positive, or unsafe PR numb
 
 test('hard privacy red line rejects local info or credentials before bundle load and before any GitHub write', async () => {
   const { directory, manifest } = fixture();
-  const leakyLog = Buffer.from('Failed at /Users/alice/Desktop/project/index.ts with person@corp-internal.net\n');
+  const disallowedEmail = ['person', 'corp-internal.net'].join('@');
+  const syntheticToken = ['ghp', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456'].join('_');
+  const leakyLog = Buffer.from(`Failed at /Users/alice/Desktop/project/index.ts with ${disallowedEmail}\n`);
   writeFileSync(join(directory, 'actions.log'), leakyLog);
   manifest.artifacts.push({
     path: 'actions.log',
@@ -402,7 +404,7 @@ test('hard privacy red line rejects local info or credentials before bundle load
       publishEvidence(
         {
           source,
-          files: new Map([['review/report.md', Buffer.from('token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456')]]),
+          files: new Map([['review/report.md', Buffer.from(`token ${syntheticToken}`)]]),
         },
         { repository: 'ZWkang/nodebraid', pr: 45, token: 'test-token', api: server.url.origin },
       ),

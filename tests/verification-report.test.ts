@@ -394,11 +394,12 @@ test('the report sanitizes local paths and host profiles in public artifacts whi
 
     // Non-placeholder email or credential must fail closed without writing any output files.
     rmSync(f.output, { recursive: true, force: true });
-    writeFileSync(verified.checks.log, 'Leaked author: person@corp-internal.net\n');
+    const disallowedEmail = ['person', 'corp-internal.net'].join('@');
+    writeFileSync(verified.checks.log, `Leaked author: ${disallowedEmail}\n`);
     const blocked = f.report();
     expect(blocked.status).not.toBe(0);
     expect(blocked.stderr).toMatch(/privacy red line/i);
-    expect(blocked.stderr).not.toContain('person@corp-internal.net');
+    expect(blocked.stderr).not.toContain(disallowedEmail);
     expect(existsSync(f.output)).toBe(false);
   } finally {
     f.cleanup();
