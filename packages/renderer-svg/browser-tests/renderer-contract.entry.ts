@@ -16,6 +16,16 @@ import {
   setupSelectAllBrowserScenario,
 } from './select-all.entry';
 import {
+  cleanupKeyboardShortcutsBrowserScenario,
+  focusKeyboardShortcutsCanvas,
+  focusKeyboardShortcutsNativeInput,
+  readKeyboardShortcutsBrowserScenario,
+  registerCustomBackspaceOverride,
+  selectKeyboardShortcutsNode,
+  setKeyboardShortcutsMode,
+  setupKeyboardShortcutsBrowserScenario,
+} from './keyboard-shortcuts.entry';
+import {
   setupTouchAndWheelScenario,
   readTouchAndWheelScenario,
   selectTouchAndWheelEdge,
@@ -50,6 +60,14 @@ declare global {
   var __nodebraidSelectAllRegisterCustom: typeof registerCustomSelectAllShortcut;
   var __nodebraidSelectAllRead: typeof readSelectAllBrowserScenario;
   var __nodebraidSelectAllCleanup: typeof cleanupSelectAllBrowserScenario;
+  var __nodebraidKbShortcutsSetup: typeof setupKeyboardShortcutsBrowserScenario;
+  var __nodebraidKbShortcutsSelectNode: typeof selectKeyboardShortcutsNode;
+  var __nodebraidKbShortcutsSetMode: typeof setKeyboardShortcutsMode;
+  var __nodebraidKbShortcutsFocusInput: typeof focusKeyboardShortcutsNativeInput;
+  var __nodebraidKbShortcutsFocusCanvas: typeof focusKeyboardShortcutsCanvas;
+  var __nodebraidKbShortcutsRegisterCustomBackspace: typeof registerCustomBackspaceOverride;
+  var __nodebraidKbShortcutsRead: typeof readKeyboardShortcutsBrowserScenario;
+  var __nodebraidKbShortcutsCleanup: typeof cleanupKeyboardShortcutsBrowserScenario;
   var __nodebraidTouchWheelSetup: typeof setupTouchAndWheelScenario;
   var __nodebraidTouchWheelRead: typeof readTouchAndWheelScenario;
   var __nodebraidTouchWheelSelectEdge: typeof selectTouchAndWheelEdge;
@@ -71,6 +89,14 @@ globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllRegisterCustom = registerCustomSelectAllShortcut;
 globalThis.__nodebraidSelectAllRead = readSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllCleanup = cleanupSelectAllBrowserScenario;
+globalThis.__nodebraidKbShortcutsSetup = setupKeyboardShortcutsBrowserScenario;
+globalThis.__nodebraidKbShortcutsSelectNode = selectKeyboardShortcutsNode;
+globalThis.__nodebraidKbShortcutsSetMode = setKeyboardShortcutsMode;
+globalThis.__nodebraidKbShortcutsFocusInput = focusKeyboardShortcutsNativeInput;
+globalThis.__nodebraidKbShortcutsFocusCanvas = focusKeyboardShortcutsCanvas;
+globalThis.__nodebraidKbShortcutsRegisterCustomBackspace = registerCustomBackspaceOverride;
+globalThis.__nodebraidKbShortcutsRead = readKeyboardShortcutsBrowserScenario;
+globalThis.__nodebraidKbShortcutsCleanup = cleanupKeyboardShortcutsBrowserScenario;
 globalThis.__nodebraidTouchWheelSetup = setupTouchAndWheelScenario;
 globalThis.__nodebraidTouchWheelRead = readTouchAndWheelScenario;
 globalThis.__nodebraidTouchWheelSelectEdge = selectTouchAndWheelEdge;

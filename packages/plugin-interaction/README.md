@@ -21,13 +21,20 @@ Session until pointerup. Primary dragging from empty Canvas space publishes a
 backend-neutral World Rect and selects intersecting Nodes from the current Kernel
 View only when the Gesture ends.
 
-While the Renderer owns Focus and no Gesture is active, logical or physical
-Delete keydown executes `interaction.selection.delete`. The Command removes
-explicitly selected Edges plus every incident Edge of selected Nodes before
-removing the Nodes, all in one synchronous Transaction. Selection and source
-Canvas Snapshot identity evidence rejects competing target changes, including
-same-value ABA replacement, without blocking unrelated Commits. Empty Selection
-is a no-op; Backspace is not a Delete alias.
+While the Renderer owns Focus and no Gesture is active, unmodified logical or
+physical `Delete` or `Backspace` keydown executes `interaction.selection.delete`
+(when not composing, not repeating, and not in `'read-only'` mode). Applications
+may override `Delete` or `Backspace` by registering a custom shortcut through
+`interactionShortcutService`. The Command removes explicitly selected Edges plus
+every incident Edge of selected Nodes before removing the Nodes, all in one
+synchronous Transaction. Selection and source Canvas Snapshot identity evidence
+rejects competing target changes, including same-value ABA replacement, without
+blocking unrelated Commits. Empty Selection is a no-op; modified `Delete`/
+`Backspace` inputs do not trigger built-in deletion. Unmodified `Space` keydown
+synchronously requests `{ defaultAction: 'prevent' }` to prevent page scrolling
+during Space-assisted Pan. Shortcut bindings registered via
+`interactionShortcutService` reject repeated keydown events by default unless
+`allowRepeat: true` is declared.
 
 Each Activation owns one primary Gesture Pointer. Additional Pointers and Wheel
 input during a Gesture are rejected through stable diagnostics. Pointer cancel,

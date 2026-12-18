@@ -14,6 +14,8 @@ const indexDeclaration = await readFile(join(dist, 'index.d.ts'), 'utf8');
 
 assert.match(indexDeclaration, /createBasicCanvasPlugin/);
 assert.match(indexDeclaration, /BasicCanvasPluginOptions/);
+assert.match(indexDeclaration, /createHistoryShortcutPlugin/);
+assert.match(indexDeclaration, /CreateHistoryShortcutPluginOptions/);
 for (const declaration of await collectDeclarations(dist)) {
   assert.doesNotMatch(declaration.contents, forbiddenImport, declaration.path);
   assert.doesNotMatch(declaration.contents, forbiddenCordisType, declaration.path);
@@ -22,5 +24,6 @@ for (const declaration of await collectDeclarations(dist)) {
 
 const packageName = '@nodebraid/preset-basic';
 const packageExports = await import(packageName);
-assert.deepEqual(Object.keys(packageExports), ['createBasicCanvasPlugin']);
+assert.deepEqual(Object.keys(packageExports).sort(), ['createBasicCanvasPlugin', 'createHistoryShortcutPlugin']);
 assert.equal(typeof packageExports.createBasicCanvasPlugin, 'function');
+assert.equal(typeof packageExports.createHistoryShortcutPlugin, 'function');

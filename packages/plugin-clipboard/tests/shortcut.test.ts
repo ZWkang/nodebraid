@@ -32,7 +32,12 @@ import type {
 import type { SessionSnapshot } from '@nodebraid/session-api';
 import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 
-import { createClipboardPlugin, createClipboardShortcutPlugin, pasteClipboardCommand } from '../src';
+import {
+  createClipboardPlugin,
+  createClipboardShortcutPlugin,
+  cutSelectionCommand,
+  pasteClipboardCommand,
+} from '../src';
 
 test('default Clipboard Shortcuts route exact Mod+C and Mod+V through Interaction', async () => {
   const renderer = new InputRenderer();
@@ -111,8 +116,115 @@ test('default Clipboard Shortcuts route exact Mod+C and Mod+V through Interactio
   expect(renderer.emit(modInput('KeyC'))).toEqual({ defaultAction: 'prevent' });
   renderer.emit(pointerInput('pointer.cancel'));
   await nextTask();
-  expect(encodeCount).toBe(1);
+  // Mod+X cuts the selected node after writing to clipboard.
+  session.setSelection({ nodeIds: [pastedId], edgeIds: [] });
+  expect(renderer.emit(modInput('KeyX'))).toEqual({ defaultAction: 'prevent' });
+  await nextTask();
+  expect(kernel.read().query.getNode(pastedId)).toBeUndefined();
+  expect(kernel.read().query.getNode(sourceId)).toBeDefined();
+  expect(session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+  expect(encodeCount).toBe(2);
+  expect(renderer.emit({ ...modInput('KeyX'), repeat: true })).toEqual({ defaultAction: 'prevent' });
+  expect(
+    renderer.emit({ ...modInput('KeyX'), modifiers: { ...modInput('KeyX').modifiers, shift: true } }),
+  ).toBeUndefined();
   await host.dispose();
+});
+
+test('createClipboardShortcutPlugin validates cutShortcut and allows custom cutShortcut bindings', async () => {
+  expect(() =>
+    createClipboardShortcutPlugin({
+      cutShortcut: { code: '', modifierAlternatives: [] },
+    }),
+  ).toThrow(expect.objectContaining({ domain: 'plugin.clipboard', code: 'INVALID_CONFIG' }));
+
+  const unknownOptions = { cutShortcut: undefined, extra: true };
+  Object.defineProperty(unknownOptions, 'cutShortcut', {
+    get(): never {
+      throw new Error('must not read cutShortcut before checking unknown keys');
+    },
+  });
+  expect(() => createClipboardShortcutPlugin(unknownOptions as never)).toThrow(
+    expect.objectContaining({ domain: 'plugin.clipboard', code: 'INVALID_CONFIG' }),
+  );
+
+  let cutReads = 0;
+  const customShortcutPlugin = createClipboardShortcutPlugin({
+    get cutShortcut() {
+      cutReads += 1;
+      return {
+        code: 'KeyK',
+        modifierAlternatives: [{ alt: false, control: true, meta: false, shift: false }],
+      };
+    },
+  });
+  expect(cutReads).toBe(1);
+
+  const renderer = new InputRenderer();
+  let text = '';
+  const sourceId = nodeId('custom-cut-source');
+  let kernel!: KernelService;
+  let session!: SessionService;
+  const consumer = definePlugin({
+    requires: { kernel: kernelService, session: sessionService },
+    setup(context) {
+      kernel = context.services.kernel;
+      session = context.services.session;
+    },
+  });
+  const host = createPluginHost();
+  try {
+    await Promise.all(
+      [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(commandPlugin),
+        host.install(sessionPlugin),
+        host.install(createRendererPlugin(() => renderer)),
+        host.install(interactionPlugin),
+        host.install(
+          createClipboardPlugin({
+            transport: {
+              async readText() {
+                return text;
+              },
+              async writeText(value) {
+                text = value;
+              },
+            },
+            codec: {
+              encode: () => 'custom-cut-payload',
+              decode: () => undefined,
+            },
+            materializeIds: () => ({ nodes: [], edges: [] }),
+          }),
+        ),
+        host.install(customShortcutPlugin),
+        host.install(consumer),
+      ].map((installation) => installation.whenActive()),
+    );
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: sourceId, type: 'task', position: { x: 0, y: 0 }, data: null });
+    });
+    session.setSelection({ nodeIds: [sourceId], edgeIds: [] });
+
+    // Default Mod+X is not bound when custom cutShortcut is configured.
+    expect(renderer.emit(modInput('KeyX'))).toBeUndefined();
+    expect(
+      renderer.emit({
+        type: 'key.down',
+        key: 'k',
+        code: 'KeyK',
+        repeat: false,
+        modifiers: { alt: false, control: true, meta: false, shift: false },
+      }),
+    ).toEqual({ defaultAction: 'prevent' });
+    await nextTask();
+    expect(text).toBe('custom-cut-payload');
+    expect(kernel.read().query.getNode(sourceId)).toBeUndefined();
+  } finally {
+    await host.dispose();
+  }
 });
 
 test('read-only mode allows Mod+C copy, blocks Mod+V paste and Mod+D duplicate with inputRejected, and allows programmatic paste', async () => {
@@ -209,6 +321,16 @@ test('read-only mode allows Mod+C copy, blocks Mod+V paste and Mod+D duplicate w
       attributes: { inputType: 'key.down', commandId: 'clipboard.paste', reason: 'read-only' },
     });
 
+    // Mod+X cut is blocked in read-only mode while still preventing default.
+    expect(renderer.emit(modInput('KeyX'))).toEqual({ defaultAction: 'prevent' });
+    await nextTask();
+    expect(kernel.read().snapshot.nodes).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({
+      name: interactionDiagnosticEvents.inputRejected,
+      level: 'info',
+      attributes: { inputType: 'key.down', commandId: 'clipboard.cut', reason: 'read-only' },
+    });
+
     // Mod+D duplicate is blocked in read-only mode while still preventing default.
     expect(
       renderer.emit({
@@ -231,11 +353,19 @@ test('read-only mode allows Mod+C copy, blocks Mod+V paste and Mod+D duplicate w
     await commands.execute(pasteClipboardCommand, undefined);
     expect(kernel.read().snapshot.nodes).toHaveLength(2);
 
-    // Switching back to edit re-enables Mod+V paste shortcut.
+    // Switching back to edit re-enables Mod+V paste and Mod+X cut shortcuts.
     mode.set('edit');
     expect(renderer.emit(modInput('KeyV'))).toEqual({ defaultAction: 'prevent' });
     await nextTask();
     expect(kernel.read().snapshot.nodes).toHaveLength(3);
+    expect(renderer.emit(modInput('KeyX'))).toEqual({ defaultAction: 'prevent' });
+    await nextTask();
+    expect(kernel.read().snapshot.nodes).toHaveLength(2);
+    // Programmatic cut command still works in read-only mode.
+    mode.set('read-only');
+    session.setSelection({ nodeIds: [sourceId], edgeIds: [] });
+    await expect(commands.execute(cutSelectionCommand, undefined)).resolves.not.toBeNull();
+    expect(kernel.read().snapshot.nodes).toHaveLength(1);
   } finally {
     await host.dispose();
   }
@@ -283,10 +413,10 @@ class InputRenderer implements CanvasRenderer {
   }
 }
 
-function modInput(code: 'KeyC' | 'KeyV'): KeyboardInput {
+function modInput(code: 'KeyC' | 'KeyV' | 'KeyX'): KeyboardInput {
   return {
     type: 'key.down',
-    key: code === 'KeyC' ? 'c' : 'v',
+    key: code === 'KeyC' ? 'c' : code === 'KeyV' ? 'v' : 'x',
     code,
     repeat: false,
     modifiers: { alt: false, control: false, meta: true, shift: false },

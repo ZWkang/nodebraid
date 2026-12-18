@@ -588,11 +588,12 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         input.type === 'key.down' &&
         input.code === 'Escape' &&
         ((placementRequest && placementRequest.phase !== 'committing') ||
-          (input.key !== 'Delete' && isEscapeCancellableGesture(activeGesture)))
+          (!isDeleteSelectionKey(input) && isEscapeCancellableGesture(activeGesture)))
       ) {
         return preventDefaultDisposition;
       }
       if (isSelectAllKey(input)) return preventDefaultDisposition;
+      if (isSpacePanKeyDown(input)) return preventDefaultDisposition;
       return undefined;
     },
     handleInput(input: RendererInput): void | InputDisposition {
@@ -603,7 +604,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             cancelPlacement(placementRequest, 'escape');
             return preventDefaultDisposition;
           }
-          if (input.key !== 'Delete' && isEscapeCancellableGesture(activeGesture)) {
+          if (!isDeleteSelectionKey(input) && isEscapeCancellableGesture(activeGesture)) {
             cancelGesture(activeGesture, 'escape', true);
             return preventDefaultDisposition;
           }
@@ -626,7 +627,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           executeSelectAll(commands, diagnostics, isClosing);
           return preventDefaultDisposition;
         }
-        if (input.type === 'key.down' && (input.key === 'Delete' || input.code === 'Delete')) {
+        if (isDeleteSelectionKey(input)) {
           if (getMode() === 'read-only') {
             diagnostics.emit({
               name: interactionDiagnosticEvents.inputRejected,
@@ -639,14 +640,14 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             });
             return;
           }
-          if (activeGesture) {
+          if (input.repeat || activeGesture) {
             diagnostics.emit({
               name: interactionDiagnosticEvents.inputRejected,
               level: 'info',
               attributes: {
                 inputType: 'key.down',
-                gestureType: activeGesture.type,
-                reason: 'active-gesture',
+                ...(activeGesture ? { gestureType: activeGesture.type } : {}),
+                reason: input.repeat ? 'repeat' : 'active-gesture',
               },
             });
             return;
@@ -656,7 +657,13 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           executeDeleteSelection(commands, diagnostics, { selection, evidence: kernel.read().snapshot }, isClosing);
           return;
         }
-        if (input.code === 'Space') spacePressed = input.type === 'key.down';
+        if (isSpacePanKeyDown(input)) {
+          spacePressed = true;
+          return preventDefaultDisposition;
+        }
+        if (input.type === 'key.up' && input.code === 'Space') {
+          spacePressed = false;
+        }
         return;
       }
       if (input.type === 'focus.lost') {
@@ -1470,6 +1477,22 @@ function isSelectAllKey(input: RendererInput): boolean {
   if (input.type !== 'key.down' || input.isComposing === true || input.code !== 'KeyA') return false;
   const { alt, control, meta, shift } = input.modifiers;
   return !alt && !shift && control !== meta;
+}
+
+function isDeleteSelectionKey(input: RendererInput): boolean {
+  if (input.type !== 'key.down' || input.isComposing === true) return false;
+  if (input.key !== 'Delete' && input.code !== 'Delete' && input.key !== 'Backspace' && input.code !== 'Backspace') {
+    return false;
+  }
+  const { alt, control, meta, shift } = input.modifiers;
+  return !alt && !control && !meta && !shift;
+}
+
+function isSpacePanKeyDown(input: RendererInput): boolean {
+  if (input.type !== 'key.down' || input.isComposing === true || input.code !== 'Space') return false;
+  if (input.key === 'Delete' || input.key === 'Backspace') return false;
+  const { alt, control, meta, shift } = input.modifiers;
+  return !alt && !control && !meta && !shift;
 }
 
 function gesturePointerIds(gesture: ActiveGesture): readonly number[] {

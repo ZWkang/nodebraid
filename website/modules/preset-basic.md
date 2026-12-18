@@ -18,7 +18,8 @@ description: 显式 Renderer、完整 readiness 与统一生命周期的 Basic C
 ## 公共入口
 
 - `createBasicCanvasPlugin(rendererFactory, options?)`：返回普通 Plugin，保留 Renderer Factory config 的精确类型；
-- `BasicCanvasPluginOptions`：包含可选的 readonly `interaction` policy 与可选的 readonly `history`（`HistoryConfig`）配置。
+- `BasicCanvasPluginOptions`：包含可选的 readonly `interaction` policy、`history`（`HistoryConfig`）、`session`（`SessionConfig`）以及 `historyShortcuts`（`boolean | CreateHistoryShortcutPluginOptions`，默认 `false`）配置；
+- `createHistoryShortcutPlugin(options?)`：按 ADR-0074 组合的独立 History 快捷键 Plugin，默认绑定 `Mod+Z`（`undoCommand`）、`Mod+Shift+Z` 与可选 `Mod+Y`（`redoCommand`，传 `secondaryRedoShortcut: null` 可禁用），遵守 `'read-only'` 写门控，同时保持 `@nodebraid/plugin-history` 无头纯净。当撤销或重做栈为空时，按键会按 `undoCommand`/`redoCommand` 契约以 `HistoryError('UNDO_EMPTY' | 'REDO_EMPTY')` 失败并经 `interactionDiagnosticEvents.commandFault` 上报给 Host `faultReporter`；若希望空栈按键静默忽略，请在 Host `faultReporter` 中过滤这两个错误码。
 
 Package 没有默认导出、Runtime Service、Host factory、Renderer Registry 或内部 Child Installation 访问入口。
 

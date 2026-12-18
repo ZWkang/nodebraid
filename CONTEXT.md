@@ -313,7 +313,7 @@ Interaction 已识别一条 Renderer Input，但因当前 Interaction Mode 为 `
 _Avoid_: Ignored Input, Silent Fallback, Input Fault
 
 **Interaction Shortcut Binding**:
-一份由 Plugin Activation 拥有、将规范化 Keyboard Input 条件关联到无输入强类型 Command 调用的不可变快捷键贡献；可选 `allowInReadOnly` 默认为 `false` 以便在 `'read-only'` 模式下默认阻断写入快捷键。它不直接订阅 Renderer Input、不定义 Command 的稳定行为，相同 Binding 同时只能有一个 Registration，释放时立即停止新匹配并等待已发起调用结束。
+一份由 Plugin Activation 拥有、将规范化 Keyboard Input 条件关联到无输入强类型 Command 调用的不可变快捷键贡献；可选 `allowInReadOnly` 默认为 `false` 以便在 `'read-only'` 模式下默认阻断写入快捷键，可选 `allowRepeat` 默认为 `false` 仅在显式为 `true` 时允许键盘长按连发触发。它不直接订阅 Renderer Input、不定义 Command 的稳定行为，相同 Binding 同时只能有一个 Registration，释放时立即停止新匹配并等待已发起调用结束。
 _Avoid_: Native Key Listener, Behavior Plugin, Tool Registration
 
 **Renderer Input Subscription**:
@@ -548,6 +548,10 @@ _Avoid_: Serialized Document, Clipboard Text, Deep-cloned Graph
 **Clipboard Copy**:
 把 Command 开始时捕获的一份 Canvas Fragment 交给应用拥有的文本表示并写入外部 Clipboard 的行为；之后的 Document 或 Selection 变化不会改写已经捕获的内容。
 _Avoid_: Duplicate Selection, Live Selection Export, In-memory Fallback
+
+**Clipboard Cut**:
+先捕获并成功写入当前选中子图的 Canvas Fragment 到外部 Clipboard，再在同一快照目标证据守卫下通过单次原子 Kernel Transaction 删除选中 Node 及其完整 incident Edge 闭包并清空 Selection 的可单步撤销剪切行为；写入失败或中止时不修改 Document 或 Selection。
+_Avoid_: Delete Then Copy, Unconditional Cut, In-memory Cut Buffer
 
 **Clipboard Paste**:
 从外部 Clipboard 读取一份应用解释后的 Canvas Fragment，以应用提供的新 ID 在当前 Document 中创建副本，并选择对应的新实体的行为。

@@ -5,9 +5,11 @@ import { sessionService } from '@nodebraid/plugin-session';
 import { definePlugin } from '@nodebraid/runtime-cordis';
 
 import {
-  createCopySelectionToClipboardHandler,
-  createPasteClipboardHandler,
   copySelectionToClipboardCommand,
+  createCopySelectionToClipboardHandler,
+  createCutSelectionHandler,
+  createPasteClipboardHandler,
+  cutSelectionCommand,
   pasteClipboardCommand,
 } from './clipboard-commands';
 import { ClipboardError } from './clipboard-error';
@@ -24,6 +26,11 @@ export function createClipboardPlugin(options: CreateClipboardPluginOptions) {
         createCopySelectionToClipboardHandler(context.services.kernel, context.services.session, accepted),
       );
       context.own(() => copyRegistration.dispose());
+      const cutRegistration = context.services.commands.register(
+        cutSelectionCommand,
+        createCutSelectionHandler(context.services.kernel, context.services.session, accepted),
+      );
+      context.own(() => cutRegistration.dispose());
       const pasteRegistration = context.services.commands.register(
         pasteClipboardCommand,
         createPasteClipboardHandler(context.services.kernel, context.services.session, accepted),
