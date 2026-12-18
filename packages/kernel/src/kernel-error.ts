@@ -11,7 +11,8 @@ export type KernelErrorCode =
   | 'TRANSACTION_CLOSED'
   | 'CHANGE_SET_CONFLICT'
   | 'INVALID_CHANGE_SET'
-  | 'REVISION_OVERFLOW';
+  | 'REVISION_OVERFLOW'
+  | 'INVALID_QUERY_RECT';
 
 /** Structural Kernel failures use stable codes; callback failures are deliberately left untouched. */
 export class KernelError extends NodeBraidError<'kernel', KernelErrorCode> {

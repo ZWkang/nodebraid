@@ -31,7 +31,18 @@ export function NodeCreation({
   const [failure, setFailure] = useState<string>();
   const active = useRef<NodePlacement | undefined>(undefined);
 
-  useEffect(() => () => active.current?.cancel(), [runtime]);
+  useEffect(
+    () => () => {
+      const current = active.current;
+      active.current = undefined;
+      current?.cancel();
+      if (current) {
+        setPlacing(false);
+        onPlacementChange(false);
+      }
+    },
+    [runtime],
+  );
 
   const begin = () => {
     setFailure(undefined);
@@ -98,10 +109,13 @@ export function NodeDataEditor({ runtime, lang }: { readonly runtime: ExampleRun
   const [failure, setFailure] = useState<string>();
   const [applying, setApplying] = useState(false);
   const { selected, current, dirty, switching, stale, afterApplyNodeId } = projectNodeEditor(view, selection, draft);
+  const reconciledDraft = reconcileNodeDraft(draft, selected);
 
   useEffect(() => {
-    setDraft((current) => reconcileNodeDraft(current, selected));
-  }, [selected]);
+    if (reconciledDraft === draft) return;
+    setDraft(reconciledDraft);
+    setFailure(undefined);
+  }, [draft, reconciledDraft]);
 
   const loadSelected = () => {
     setDraft(selected ? createNodeDraft(selected) : undefined);
@@ -214,10 +228,7 @@ export function NodeDataEditor({ runtime, lang }: { readonly runtime: ExampleRun
                 variant="outline"
                 disabled={applying}
                 aria-label={copy.reload}
-                onClick={() => {
-                  setDraft(createNodeDraft(current));
-                  setFailure(undefined);
-                }}
+                onClick={loadSelected}
               >
                 {copy.reload}
               </Button>

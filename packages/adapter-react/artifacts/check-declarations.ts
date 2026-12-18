@@ -11,6 +11,7 @@ const forbiddenSurface = /\b(?:Context|Provider|HTMLElement|SVGElement)\b/;
 const adapterDist = fileURLToPath(new URL('../dist/', import.meta.url));
 const indexDeclaration = await readFile(join(adapterDist, 'index.d.ts'), 'utf8');
 
+assert.match(indexDeclaration, /export \{ formatViewportCssTransform, useOverlayGeometry, useRendererProjection \}/);
 assert.match(indexDeclaration, /\bSubscribableSnapshotService\b/);
 assert.match(indexDeclaration, /export \{ useRuntimeMount \}/);
 assert.match(
@@ -29,4 +30,7 @@ assert.equal(typeof adapterPackage.useRuntimeMount, 'function');
 assert.equal(typeof adapterPackage.useKernelView, 'function');
 assert.equal(typeof adapterPackage.useSessionSnapshot, 'function');
 assert.equal(typeof adapterPackage.useHistorySnapshot, 'function');
+assert.equal(typeof adapterPackage.useRendererProjection, 'function');
+assert.equal(typeof adapterPackage.useOverlayGeometry, 'function');
+assert.equal(typeof adapterPackage.formatViewportCssTransform, 'function');
 assert.equal(typeof adapterPackage.useServiceSnapshot, 'function');

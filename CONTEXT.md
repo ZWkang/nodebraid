@@ -17,8 +17,16 @@ Document 中可由 Edge 引用的图实体，其位置表示 Node 边界左上�
 _Avoid_: Shape, Component, Renderer Node
 
 **Edge**:
-Document 中连接两个 Endpoint 的图实体。
+Document 中连接两个 Endpoint 的图实体，可包含可选的绝对世界坐标中间折点（`waypoints`）与不透明领域数据。
 _Avoid_: Renderer Line, Connection Object
+
+**Waypoint**:
+Edge 上可选的绝对世界坐标中间路径约束点；空数组归一化为省略，由 Kernel 校验有限数值，并随双端平移、复制粘贴同步偏移，在改接边或全量自动布局时原子清空。
+_Avoid_: Control Handle, Screen Anchor, Renderer Control Point
+
+**Edge Routing**:
+渲染后端无关的确定性连线几何计算能力（`@nodebraid/edge-routing`），根据路由策略（`straight`、`orthogonal`、`bezier`、`orthogonal-avoid`）、端口出射法向、折点约束、障碍物与自环关系统一产出 `segments`、`arrow`、`sourceHandle`、`targetHandle`、`labelPoint` 与 `bounds`，供渲染与命中测试共享。
+_Avoid_: SVG Path Builder, Layout Engine, Renderer Hit Heuristic
 
 **Endpoint**:
 Edge 的一端，引用一个 Node，并可以带有由上层领域能力解释的 Port 标识。
@@ -35,6 +43,22 @@ _Avoid_: Port Entity Writer, Renderer Registration, Tool Contribution
 **Port Snapshot**:
 Port Capability 针对一个已提交 Canvas Snapshot 解析出的不可变、规范排序 Port 定义集合；它与 Document revision 和当前贡献 generation 对齐，但不属于 Document。
 _Avoid_: Port Document, Serialized Ports, Renderer Scene
+
+**Validation Rule**:
+由领域 Plugin 在其 Activation 内注册的具名同步校验规则，按 `node`、`edge` 或 `graph` 作用域评估已提交图与对齐的 Port 定义，不修改 Document 或阻塞事务提交。
+_Avoid_: Transaction Guard, Async Validator, Connection Rule
+
+**Validation Issue**:
+由一条健康 Validation Rule 产生的不可变诊断条目，携带 `ruleId`、稳定 `code`、`severity`、可读 `message` 与指向整图、Node（可选 `portId`）或 Edge 的 `target`。
+_Avoid_: Graph Issue, Kernel Error, Diagnostic Event
+
+**Validation Snapshot**:
+Validation Capability 针对已提交 Document revision、当前 `portGeneration` 与 `ruleGeneration` 聚合出的不可变、规范排序且引用稳定的只读校验投影，包含 `valid`、分级计数、`failedRuleIds` 与按整图、Node、Edge 索引的问题集合；它不属于 Document。
+_Avoid_: Validation Store, Error Bag, Serialized Diagnostics
+
+**Validation Service**:
+一次 Activation 内提供 Validation Rule 注册、稳定 `ValidationSnapshot` 读取与变更订阅的窄 Runtime Service，按规则隔离异常并通过宿主 Diagnostics 上报故障。
+_Avoid_: Global Validator, Rule Engine Registry, Renderer Overlay
 
 **Transaction**:
 对 Document 的一次同步、原子更新尝试；只有最终图满足 Kernel 结构不变量时才会提交。
@@ -53,7 +77,7 @@ _Avoid_: Canvas Snapshot, Canvas Fragment, History Backup
 _Avoid_: Generic JSON Codec, Kernel Serializer, Storage Provider
 
 **Canvas Query**:
-按实体与图关系读取状态的只读能力；Canvas View 中的 Query 绑定一个已提交 revision，Transaction 中的 Query 反映当前暂存状态。
+按实体、图关系与世界坐标矩形读取状态的只读能力；Canvas View 中的 Query 绑定一个已提交 revision，可在首次矩形查询时惰性构建 Node 空间索引（绝不索引 Edge，也不在 Draft 上预建）；Transaction 中的 Query 反映当前暂存状态。
 _Avoid_: Live Query, Mutable Store, Document Handle
 
 **Change Set**:
@@ -200,6 +224,10 @@ _Avoid_: Screen Point, Client Point, Device Point
 World Point 经 Viewport 变换后得到的 Renderer Target-local 逻辑屏幕位置；浏览器中以 Target 可视区域左上角为原点并使用 CSS pixel，而不是 SVG user unit 或设备物理像素。
 _Avoid_: World Point, Device Point, Backing-store Point
 
+**Screen Rect**:
+Renderer Target-local 逻辑屏幕坐标系中的轴对齐矩形，以左上角 Screen Point 和非负宽高表示，不携带 DOMRect、SVG 或后端图形句柄。
+_Avoid_: DOMRect, Client Rect, Device-pixel Rect
+
 **Renderer**:
 将 Document 与 Session 的 Canvas 语义投影为可显示输出，并把后端输入标准化为 NodeBraid 值的角色；它不拥有 Document、Session 或 Command 写权。
 _Avoid_: Drawing API, Scene Store, Canvas Controller
@@ -265,8 +293,12 @@ Renderer Input 中描述一个 Screen Point 上以逻辑屏幕像素规范化的
 _Avoid_: Wheel Event, Scroll Command, Native Delta
 
 **Keyboard Input**:
-Renderer Input 中描述 key down 或 key up、逻辑键值、物理键位、重复状态与修饰键事实的成员。
+Renderer Input 中描述 key down 或 key up、逻辑键值、物理键位、重复状态、可选 IME 组合状态（`isComposing`）与修饰键事实的成员。
 _Avoid_: Keyboard Event, Text Input, Shortcut Command
+
+**Renderer Cursor**:
+Renderer 契约中受控的窄语义光标值集合（`'default' | 'pointer' | 'grab' | 'grabbing' | 'crosshair' | 'move' | 'not-allowed'`），通过 `CanvasRenderer.setCursor?` 与 `RendererService.setCursor` 表达，不透传任意 CSS 字符串或原生样式对象。
+_Avoid_: CSS Cursor String, Native Style Handle, Theme Cursor
 
 **Focus Input**:
 Renderer Input 中描述 Renderer Focus 获得或丢失的逻辑转换，不携带原生焦点对象或后端事件。
@@ -305,7 +337,7 @@ _Avoid_: Native Target, Event Target, Renderer Object
 _Avoid_: Renderer Provider, Canvas Renderer, Preset
 
 **Renderer Service**:
-Renderer Runtime Plugin 向 Interaction 提供的窄 Runtime Service，只暴露输入观察、命中与 NodeBraid-owned 输入控制，不暴露渲染状态更新或释放权。
+Renderer Runtime Plugin 向 Interaction 与只读投影消费者提供的窄 Runtime Service，暴露只读 Projection Snapshot、Projection 订阅、Overlay Geometry 查询、输入观察、命中与 NodeBraid-owned 输入及光标控制（`capturePointer`、`releasePointer`、`focus`、`setCursor`），不暴露渲染状态更新或释放权。
 _Avoid_: Canvas Renderer Service, Renderer Host, Mutable Renderer
 
 **Interaction**:
@@ -365,13 +397,29 @@ _Avoid_: Competing Input Listener, Global Tool Registry, Renderer Tool
 `plugin-interaction` 提供的 Activation-scoped Runtime Service，负责注册/释放 Interaction Tool、切换当前活动工具并提供稳定可订阅的 `InteractionToolSnapshot`；在工具切换、`Escape`、Document `reset` 或注册释放时同步取消活动工具、清空投影、释放该工具捕获的全部指针并回退到 `'select'`。
 _Avoid_: Global Mode Store, Tool Broadcast Bus, Second Projection Writer
 
+**Interaction Hover Service**:
+`plugin-interaction` 提供的 Activation-scoped 只读 Runtime Service，在单一输入权威下于空闲 `pointer.move` 时通过 `renderer.hitTest` 维护并去重发布不可变 `HoverSnapshot`（当前悬停 `HitResult | null` 与 `ScreenPoint | null`），并在 `pointer.leave`、`focus.lost`、Document `reset`、活动手势期间与释放时清零。
+_Avoid_: Hover Store, DOM Hover Listener, Pointer Target Cache
+
 **Projection Baseline**:
 Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport，Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。
 _Avoid_: Source Revision, Renderer Baseline, Full Session Snapshot
 
 **Effective Renderer State**:
-Renderer 当前已接受的 Document、Session 与最新 Interaction Projection 合成的语义状态，用于显示、命中与输入坐标转换。
+Renderer 当前已接受的 Document、Session 与最新 Interaction Projection 合成的语义状态，用于显示、命中、输入坐标转换、Renderer Projection Snapshot 与 Overlay Geometry 计算。
 _Avoid_: Renderer Snapshot, Document State, Gesture State
+
+**Renderer Projection Snapshot**:
+Effective Renderer State 在某一时刻的不可变、引用稳定读取表示，包含当前有效 Viewport、Target 逻辑尺寸、可见 World Rect、Document revision 与是否处于活跃交互预览的 `interactive` 标志，不携带后端 DOM 或场景句柄。
+_Avoid_: Session Snapshot, DOM Bounds, Render Frame State
+
+**Overlay Anchor Target**:
+用于查询外部浮层锚点几何的后端无关语义目标，按 `node`、`edge-label` 或 `port` 标识实体，不引用后端元素或图形对象。
+_Avoid_: DOM Element Target, Scene Node Handle, Overlay Anchor Element
+
+**Overlay Geometry**:
+Renderer 按当前 Effective Renderer State 为一个 Overlay Anchor Target 计算出的不可变定位结果，包含世界坐标与 Target-local 逻辑屏幕坐标下的边界矩形、锚点位置以及与当前可见视口相交的 `visible` 标志。
+_Avoid_: Bounding Client Rect, DOM Layout Box, Renderer Widget Bounds
 
 **Renderer Sync Failure**:
 Renderer Runtime 在一次状态同步失败及其唯一完整恢复也失败后进入的终态；该 Activation 不再发布 Input 或接受交互控制。
@@ -384,6 +432,14 @@ _Avoid_: Platform Command Key, Range Selection Modifier, Alt Modifier
 **World Rect**:
 世界坐标中的方向无关轴对齐矩形，以左上角位置和非负宽高表达，不携带 DOM、SVG 或其他 Renderer handle。
 _Avoid_: DOMRect, SVG Rect Element, Drag Bounds
+
+**World Bounds**:
+世界坐标中的轴对齐闭区间包围盒，以有限数值 `minX <= maxX`、`minY <= maxY` 表达，用作空间索引与区域查询的几何边界；它不包含 Renderer 或 DOM handle。
+_Avoid_: DOMRect, ClientRect, Viewport Bounds
+
+**Spatial Index**:
+位于 Document 权威状态之外、后端无关的增量 AABB 空间检索结构，按唯一 ID 索引 `WorldBounds` 并始终以规范 ID 升序返回与闭区间相交的候选集合；它只作为派生加速层，不改变权威图状态或命中语义。
+_Avoid_: Kernel Spatial Store, Scene Graph, Hit-Test Authority
 
 **Box Selection**:
 从空白 Canvas 开始、以瞬态 World Rect 表达候选范围，并在结束时选择与该范围相交 Node 的 Active Gesture；它不选择 Edge、Port 或 Connection Anchor。
@@ -416,6 +472,22 @@ _Avoid_: Node Patch, Field Merge, Global Revision Lock
 **Update Edge Data Command**:
 仅在目标仍与编辑起点的精确 Edge 值相同时，原子替换其不透明 data 并保留其余字段的强类型 Command；`Object.is` 净零返回 `null`，不改变 Selection。
 _Avoid_: Edge Patch, Field Merge, Global Revision Lock
+
+**Group Bounds**:
+根据带尺寸成员 Node 与可选内边距计算出的不可变世界坐标 `{ position, size }` 几何结果，供应用构造分组容器 Node。
+_Avoid_: Container Node, Group Layout, World Rect
+
+**Group Nodes Command**:
+仅在目标成员、跨层依赖祖先与可选容器父级与 `evidence` 精确同源、容器 ID 未使用且不成环时，在一个同步 Transaction 中新增容器并仅将成员集合顶层根节点的 `parentId` 设为该容器的强类型 Command；保留成员内部既有子分组，不改变 Selection。
+_Avoid_: Flatten Group, Selection Group Wrapper, Global Revision Lock
+
+**Ungroup Node Command**:
+仅在容器、直接子节点闭包与关联边闭包与 `evidence` 精确同源时，将直接子节点提升到容器的 `parentId`（或根级）并保持绝对世界坐标不变，按 `removeIncidentEdges` 处理容器关联边并在同一 Transaction 中移除容器的强类型 Command。
+_Avoid_: Cascade Delete Group, Relative Rebase, Flatten Subtree
+
+**Reparent Nodes Command**:
+仅在目标 Node 与可选目标父节点与 `evidence` 精确同源且实时父子关系无环时，原子更新目标 Node 的 `parentId` 并保持绝对世界坐标不变的强类型 Command；净无变化返回 `null`。
+_Avoid_: Move Node, Relative Reparent, Tree Patch
 
 **Node Placement**:
 一次由应用开始、在有效画布落点创建并选中 Node，或显式取消、失败结束的交互请求。
@@ -518,7 +590,7 @@ _Avoid_: Command Log, Document Backup, Persistent Timeline
 _Avoid_: Command Entry, Snapshot Copy, Undo Action
 
 **Recordable Commit**:
-History 应当建立 History Entry 的 Canvas Commit；包括当前 Activation 观察到的所有非 Replay、非 Baseline Commit。
+History 应当建立 History Entry 的 Canvas Commit；包括当前 Activation 观察到的所有非 Replay、非 Baseline 且未被 `shouldRecord` 过滤的 Commit。
 _Avoid_: User Commit, Command Commit, Ordinary Commit
 
 **Replay Commit**:
@@ -526,11 +598,11 @@ History 为撤销或重做 History Entry 而产生的新 Canvas Commit，其 rev
 _Avoid_: Restored Commit, Reverted Revision, Rollback Commit
 
 **History Snapshot**:
-History 在当前状态下是否可撤销、可重做的稳定不可变读取表示。
+History 在当前状态下是否可撤销、可重做、栈深度计数及相对保存点脏状态的稳定不可变读取表示（`{ canUndo, canRedo, undoCount, redoCount, isDirty }`）。
 _Avoid_: History Stack, Entry List, Mutable History State
 
 **History Service**:
-一次 Activation 内提供 History Snapshot 稳定读取与变化订阅的窄 Runtime Service，不另行提供撤销或重做行为入口。
+一次 Activation 内提供 History Snapshot 稳定读取与变化订阅的窄 Runtime Service，不另行提供撤销、重做或保存点写入口。
 _Avoid_: Undo Manager, History Controller, History Command Bus
 
 **History Baseline**:
@@ -548,3 +620,11 @@ _Avoid_: Transaction Batch, Macro Command, Nested Undo Stack
 **History Group Service**:
 一次 Activation 内独立于只读 History Service 的分组与封口 Runtime Service，提供显式 History Group 与打断自动合并链的 `seal()` 能力，不暴露栈内容或 Session 依赖。
 _Avoid_: Undo Manager, History Controller, Session Grouping Service
+
+**History Savepoint**:
+一次 History Activation 内由初始 Baseline、`establishHistoryBaselineCommand` 或显式 `markSaved()` 标定的干净参考位置，用于判定当前文档相对上次保存是否处于脏状态（`isDirty`）；若因分叉写入、分组原地折叠或 `maxEntries` 淘汰而不可达，则在重新标记或重建 Baseline 前保持脏状态。
+_Avoid_: Saved Revision, Document Checkpoint, Persistence Cursor
+
+**History Savepoint Service**:
+一次 Activation 内独立于只读 History Service 的保存点标记 Runtime Service（`markSaved(): void`），用于声明当前已观察状态为干净保存点并封口栈顶条目，不暴露栈内容或持久化逻辑。
+_Avoid_: Save Manager, Persistence Service, Dirty State Controller

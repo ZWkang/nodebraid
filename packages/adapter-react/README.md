@@ -42,9 +42,13 @@ of two Targets detached.
 
 `useKernelView()`, `useSessionSnapshot()`, `useHistorySnapshot()`, and the
 generic `useServiceSnapshot()` project existing stable Runtime Service Snapshots
-with `useSyncExternalStore`. They do not copy authoritative state, expose writes,
-or fabricate optional values. Render Runtime consumers inside the ready branch
-so Hooks remain unconditional in that child module.
+with `useSyncExternalStore`. `useRendererProjection()` and `useOverlayGeometry()`
+project effective Renderer projection snapshots and overlay anchor geometry, and
+`formatViewportCssTransform()` formats a validated NodeBraid `Viewport` into a
+CSS `translate(...px, ...px) scale(...)` transform string for HTML overlay
+layers. They do not copy authoritative state, expose writes, or fabricate
+optional values. Render Runtime consumers inside the ready branch so Hooks
+remain unconditional in that child module.
 
 Each Snapshot Hook preserves its full-snapshot signature and provides an optional
 selector overload `(service, selector, isEqual = Object.is)` that caches the

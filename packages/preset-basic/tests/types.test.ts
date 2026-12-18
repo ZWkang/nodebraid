@@ -17,6 +17,11 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
       now: () => 0,
       shouldCoalesce: ({ elapsedMs }) => elapsedMs <= 500,
     },
+    session: {
+      initialViewport: { x: 0, y: 0, zoom: 1 },
+      zoomLimits: { minZoom: 0.25, maxZoom: 4 },
+      translateExtent: { minX: -1000, minY: -1000, maxX: 1000, maxY: 1000 },
+    },
   };
   const plugin = createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, options);
   const host = createPluginHost();
@@ -33,6 +38,10 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
     host.install(plugin, { target: 'wrong-field' });
     // @ts-expect-error Invalid history option type is rejected.
     createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, { history: { maxEntries: '10' } });
+    createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
+      // @ts-expect-error Invalid session option type is rejected.
+      session: { zoomLimits: { minZoom: '0.5' } },
+    });
   };
   void verifyInvalidInstallations;
 });

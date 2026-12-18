@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test';
 
 import type { DiagnosticFault } from '@nodebraid/diagnostics';
-import { nodeId, type CanvasNode } from '@nodebraid/kernel';
+import { createCanvasKernel, nodeId, type CanvasCommit, type CanvasNode } from '@nodebraid/kernel';
 import { commandPlugin, commandService, type CommandService } from '@nodebraid/plugin-command';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 
 import {
   establishHistoryBaselineCommand,
+  HistoryError,
   historyGroupService,
   historyPlugin,
   historyService,
@@ -170,6 +171,87 @@ test('a throwing subscriber that also disposes still reports its own fault witho
     expect(secondCalls).toBe(0);
     expect(faults).toHaveLength(1);
     expect(faults[0]?.error).toBe(failure);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('throws structured HistoryError CONTRACT_VIOLATION when Kernel violates commit or replay contracts', async () => {
+  const realKernel = createCanvasKernel();
+  let observer: ((commit: CanvasCommit) => void) | undefined;
+  let replayMode: 'null' | 'mismatch' | 'normal' = 'normal';
+  const stubKernel: KernelService = {
+    read: () => realKernel.read(),
+    transact(update, metadata) {
+      if (replayMode === 'null' && metadata?.origin === 'history') return null;
+      const commit = realKernel.transact(update, metadata);
+      if (commit && replayMode === 'mismatch' && metadata?.origin === 'history') {
+        const fakeCommit: CanvasCommit = Object.freeze({
+          before: commit.before,
+          after: commit.after,
+          changeSet: commit.changeSet,
+        });
+        observer?.(fakeCommit);
+        return commit;
+      }
+      if (commit) observer?.(commit);
+      return commit;
+    },
+    observeCommits(listener) {
+      observer = listener;
+      return () => {
+        if (observer === listener) observer = undefined;
+      };
+    },
+  };
+
+  let commands!: CommandService;
+  const host = createPluginHost();
+  const kernelProvider = host.install(
+    definePlugin({
+      provides: { kernel: kernelService },
+      setup: () => ({ kernel: stubKernel }),
+    }),
+  );
+  const commandProvider = host.install(commandPlugin);
+  const historyInst = host.install(historyPlugin);
+  const consumer = host.install(
+    definePlugin({
+      requires: { commands: commandService },
+      setup(context) {
+        commands = context.services.commands;
+      },
+    }),
+  );
+  await Promise.all([kernelProvider, commandProvider, historyInst, consumer].map((inst) => inst.whenActive()));
+
+  try {
+    stubKernel.transact((tx) => tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null }));
+
+    // 1. Replay producing null throws HistoryError('CONTRACT_VIOLATION').
+    replayMode = 'null';
+    const nullReplayError = await commands.execute(undoCommand, undefined).catch((error: unknown) => error);
+    expect(nullReplayError).toBeInstanceOf(HistoryError);
+    expect(nullReplayError).toMatchObject({ domain: 'plugin.history', code: 'CONTRACT_VIOLATION' });
+
+    // 2. Discontinuous beforeRevision throws HistoryError('CONTRACT_VIOLATION').
+    replayMode = 'normal';
+    const view = realKernel.read();
+    expect(() =>
+      observer?.(
+        Object.freeze({
+          before: view,
+          after: view,
+          changeSet: Object.freeze({ beforeRevision: 99, revision: 100, changes: Object.freeze([]) }),
+        }),
+      ),
+    ).toThrow(HistoryError);
+
+    // 3. Mismatched commit identity during replay rejects with HistoryError('CONTRACT_VIOLATION').
+    replayMode = 'mismatch';
+    const mismatchError = await commands.execute(undoCommand, undefined).catch((error: unknown) => error);
+    expect(mismatchError).toBeInstanceOf(HistoryError);
+    expect(mismatchError).toMatchObject({ domain: 'plugin.history', code: 'CONTRACT_VIOLATION' });
   } finally {
     await host.dispose();
   }

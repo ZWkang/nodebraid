@@ -57,18 +57,25 @@ export function computeSvgExportViewBox(
   for (const node of nodes) {
     const x = node.position.x;
     const y = node.position.y;
-    include(x, y, x + (node.size?.width ?? 0), y + (node.size?.height ?? 0));
+    const right = x + (node.size?.width ?? 0);
+    const bottom = y + (node.size?.height ?? 0);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
+      return null;
+    }
+    include(x, y, right, bottom);
   }
   for (const bounds of extraBounds) {
     include(bounds.minX, bounds.minY, bounds.maxX, bounds.maxY);
   }
   if (!Number.isFinite(minX)) return null;
-  return {
-    x: minX - padding,
-    y: minY - padding,
-    width: maxX - minX + padding * 2,
-    height: maxY - minY + padding * 2,
-  };
+  const x = minX - padding;
+  const y = minY - padding;
+  const width = maxX - minX + padding * 2;
+  const height = maxY - minY + padding * 2;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+    return null;
+  }
+  return { x, y, width, height };
 }
 
 // Parses the absolute M/L/C/Z path grammar emitted by @nodebraid/renderer-svg; returns null on unsupported or truncated paths.
@@ -194,6 +201,8 @@ export function buildStandaloneSvg(target: SVGSVGElement, nodes: readonly Canvas
   const clonedNodes = nodesLayer.cloneNode(true) as Element;
   stripTransientAttributes(clonedEdges);
   stripTransientAttributes(clonedNodes);
+  sanitizeElementTextNodes(clonedEdges);
+  sanitizeElementTextNodes(clonedNodes);
 
   const diagramRoot = doc.createElementNS(SVG_NAMESPACE, 'g');
   diagramRoot.setAttribute('class', 'nodebraid-renderer-svg');
@@ -231,7 +240,7 @@ export function buildStandaloneSvg(target: SVGSVGElement, nodes: readonly Canvas
 export function serializeExampleSvg(target: SVGSVGElement, nodes: readonly CanvasNode[]): string | null {
   const svg = buildStandaloneSvg(target, nodes);
   if (!svg) return null;
-  return new XMLSerializer().serializeToString(svg);
+  return sanitizeXmlText(new XMLSerializer().serializeToString(svg));
 }
 
 export function downloadExampleSvg(runtime: Pick<ExampleRuntime, 'kernel'>, target: SVGSVGElement): void {
@@ -369,6 +378,54 @@ function cubicAxisExtrema(p0: number, p1: number, p2: number, p3: number): numbe
 }
 
 function formatSvgNumber(value: number): string {
-  const rounded = Math.round(value * 100) / 100;
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Math.abs(value) >= 1e15 ? value : Math.round(value * 100) / 100;
   return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function sanitizeElementTextNodes(root: Element): void {
+  const childNodes = Reflect.get(root, 'childNodes') as ArrayLike<Node> | undefined;
+  if (!childNodes) return;
+  for (let index = 0; index < childNodes.length; index += 1) {
+    const child = childNodes[index]!;
+    if (child.nodeType === 3 && typeof child.nodeValue === 'string') {
+      const sanitized = sanitizeXmlText(child.nodeValue);
+      if (sanitized !== child.nodeValue) child.nodeValue = sanitized;
+    } else if (child.nodeType === 1) {
+      sanitizeElementTextNodes(child as Element);
+    } else if (child.nodeType === undefined) {
+      if (Reflect.get(child, 'childNodes') !== undefined) {
+        sanitizeElementTextNodes(child as unknown as Element);
+      } else if (typeof child.textContent === 'string') {
+        const sanitized = sanitizeXmlText(child.textContent);
+        if (sanitized !== child.textContent) child.textContent = sanitized;
+      }
+    }
+  }
+}
+
+function sanitizeXmlText(xml: string): string {
+  let result = '';
+  for (let index = 0; index < xml.length; index += 1) {
+    const code = xml.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = xml.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        result += xml[index]! + xml[index + 1]!;
+        index += 1;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) continue;
+    if (
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd)
+    ) {
+      result += xml[index]!;
+    }
+  }
+  return result;
 }

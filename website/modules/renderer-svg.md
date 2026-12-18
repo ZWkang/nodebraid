@@ -31,7 +31,7 @@ description: 将 NodeBraid Canvas 语义投影到现有 SVG Target 的参考级 
 - Pointer、Wheel、Keyboard、Focus 与 Pointer Capture 的真实 DOM bridge；
 - Node Drag、Viewport Pan、Box Selection marquee、Connection/Edge Reconnection Preview 与 `TransientPathOverlayProjection`，以及 Port、node-level source/target Anchor 与 selected-Edge endpoint Hit Result；
 - source/target Port 的规范边界 Geometry、稳定 DOM seam 与 port-qualified Edge 端点；
-- 从 CSS screen pixel 到 SVG user space 的坐标转换与语义 Hit Test；
+- 从 CSS screen pixel 到 SVG user space 的坐标转换、语义 Hit Test，以及基于 Effective Renderer State 的 `getProjectionSnapshot()`、`subscribeProjection()` 与 `resolveOverlayGeometry()`（支持 `node`、`edge-label`、`port` 及 `ResizeObserver` 尺寸变化通知）；
 - 稳定 class、`data-nodebraid-*` 属性、canonical layer order 与 keyed DOM identity；
 - 原子 Document/Session 更新、连续 revision 校验、失败回滚与 reset 恢复；
 - Provider-specific 的 `SvgRendererError`，以及完整 Renderer contract 的结构化错误。
@@ -40,7 +40,7 @@ Provider 只管理自己在 Target 下创建的 projection subtree。调用方�
 
 ## 依赖与组合
 
-该 package 依赖 [`@nodebraid/renderer-api`](/modules/renderer-api) 的 backend-neutral contract，以及其使用的 Kernel、Session、Port、Interaction Projection 与 Diagnostics 值契约。它不依赖 Plugin Host、framework adapter、Interaction 状态机或 `@nodebraid/core`。
+该 package 依赖 [`@nodebraid/renderer-api`](/modules/renderer-api) 的 backend-neutral contract、[`@nodebraid/spatial-index`](/modules/spatial-index)（用于内部 Node/Edge 空间命中粗筛），以及其使用的 Kernel、Session、Port、Interaction Projection 与 Diagnostics 值契约。它不依赖 Plugin Host、framework adapter、Interaction 状态机或 `@nodebraid/core`。
 
 应用可以直接创建 Renderer；需要 Runtime 生命周期与 Kernel/Session 同步时，把 `createSvgRenderer` 交给 [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)。NodeBraid 不会默认选择该 Provider，`@nodebraid/core` 也不会重导出它。
 
@@ -141,7 +141,7 @@ Document revision、Session、Input subscriber、Pointer 与 disposed-state 失�
 ## 限制与非目标
 
 - 要求 Node 显式 `Size` 并使用矩形交互边界；未配置时 Edge 仍为有效端点之间的直线；
-- 无 Port Node 使用 node-level Connection Anchor；Port 使用规范边界 Geometry；自环、全图避障、手动控制点、HTML/React 标签、组件生命周期和动画不在当前范围；
+- 无 Port Node 使用 node-level Connection Anchor；Port 使用规范边界 Geometry；HTML/React 标签、组件生命周期和动画不在当前范围；
 - 不提供默认主题、theme registry、组件插槽或 framework adapter；
 - 不解释 Interaction 行为，也不提供 Command、拖拽状态机、Selection 写入或持久化；它只显示已接受的语义 Projection；
 - 不创建 SVG Target，也不接管调用方已有的 Target 子节点；
@@ -149,7 +149,7 @@ Document revision、Session、Input subscriber、Pointer 与 disposed-state 失�
 
 ## 验证依据
 
-类型测试锁定具名同步 Factory、Config 与错误入口；Bun 测试覆盖 config 和值语义；真实 Chromium 测试覆盖 SVG/Interaction projection、DOM identity、连续 Commit、Session、Hit Test、screen-to-SVG 坐标转换、ResizeObserver、原生输入 policy、Pointer Capture、lost capture、Focus、Runtime Plugin 组合、Target reservation、回滚与释放。声明产物检查同时保证公共入口不泄漏内部实现。
+类型测试锁定具名同步 Factory、Config 与错误入口；Bun 测试覆盖 config 和值语义；真实 Chromium 测试覆盖 SVG/Interaction projection、实时 Projection Snapshot 与 Overlay Geometry、DOM identity、连续 Commit、索引化增量更新与 2,000 节点 / 4,000 边大图拖拽/命中、Session、Hit Test、screen-to-SVG 坐标转换、ResizeObserver、原生输入 policy、Pointer Capture、lost capture、Focus、Runtime Plugin 组合、Target reservation、回滚与释放。声明产物检查同时保证公共入口不泄漏内部实现。
 
 ## 可读连线
 
@@ -172,9 +172,9 @@ const renderer = createSvgRenderer({
 
 Document 更新时捕获并验证应用结果；Session、Viewport、拖动与命中复用已接受的值。标签保留原文本，空串合法，不裁剪或解析 HTML。应用异常保留原身份；非法结果显式失败，DOM/几何接受沿用原子更新与回滚规则。
 
-新模式普通 Endpoint 使用 source 右边界、target 左边界；带 Port 的端点依据解析后的 `side`（`top` / `right` / `bottom` / `left`，缺省为 `target -> left`、`source -> right`）与 `offset`（`[0, 1]` 或同侧按快照顺序均匀分布）计算世界坐标，SVG 端口元素同步输出 `data-nodebraid-port-side`（以及设置 `label` 时的 `data-nodebraid-port-label`），正交/贝塞尔路由、平行分道、新建与改接预览及方向箭头统一遵循四向出射／入射法向量。同一无向端点对（包含 Port ID）的平行边按 Edge ID 确定性分道，增删同组 Edge 可使路径重新排布。短距离、反向和节点重叠保持可表示，不保证自动避障或消除遮挡；自环仍拒绝。
+新模式基于 [`@nodebraid/edge-routing`](/modules/edge-routing) 支持 `'straight' | 'orthogonal' | 'bezier' | 'orthogonal-avoid'` 四种路由策略、Edge `waypoints` 折点约束与自环路径。普通 Endpoint 使用 source 右边界、target 左边界；带 Port 的端点依据解析后的 `side`（`top` / `right` / `bottom` / `left`，缺省为 `target -> left`、`source -> right`）与 `offset`（`[0, 1]` 或同侧按快照顺序均匀分布）计算世界坐标，SVG 端口元素同步输出 `data-nodebraid-port-side`（以及设置 `label` 时的 `data-nodebraid-port-label`），路由路径、平行分道、新建与改接预览及方向箭头统一遵循四向出射／入射法向量。同一无向端点对（包含 Port ID 与自环）的平行边按 Edge ID 确定性分道，增删同组 Edge 可使路径重新排布。
 
-每条 Edge 使用一个稳定的 `g[data-nodebraid-edge-id]`，其内为 `path[data-nodebraid-edge-path]`、`path[data-nodebraid-edge-arrow]` 与可选 `text[data-nodebraid-edge-label]`。路径属性值为 `orthogonal` 或 `bezier`；连续提交和路径切换保持外层 identity。已选中 Edge 在交互层沿路径两端向内偏移投影 `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` 改接手柄，精确 Port/Anchor 中心仍优先于手柄。新建与改接预览均使用 `g[data-nodebraid-connection-preview]`（内含路径与箭头，不含标签），改接期间原边带有 `data-nodebraid-reconnecting="true"`。
+每条 Edge 使用一个稳定的 `g[data-nodebraid-edge-id]`，其内为 `path[data-nodebraid-edge-path]`、`path[data-nodebraid-edge-arrow]` 与可选 `text[data-nodebraid-edge-label]`。路径属性值为 `straight`、`orthogonal`、`bezier` 或 `orthogonal-avoid`；连续提交和路径切换保持外层 identity。已选中 Edge 在交互层沿路径两端向内偏移投影 `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` 改接手柄，精确 Port/Anchor 中心仍优先于手柄。新建与改接预览均使用 `g[data-nodebraid-connection-preview]`（内含路径与箭头，不含标签），改接期间原边带有 `data-nodebraid-reconnecting="true"`。
 
 命中选择容差内最近的路径/箭头，等距时保持逆 ID 优先；Port、Anchor 与 Node 优先级不变。标签是显示内容，不新增文字命中区域。绘制、箭头、标签位置与命中共享已接受的几何，容差仍是 CSS pixels。
 

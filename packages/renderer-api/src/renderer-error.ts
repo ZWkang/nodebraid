@@ -7,9 +7,12 @@ export type RendererErrorCode =
   | 'INVALID_INTERACTION_PROJECTION'
   | 'INTERACTION_OUT_OF_SYNC'
   | 'INVALID_SCREEN_POINT'
+  | 'INVALID_OVERLAY_TARGET'
   | 'INVALID_INPUT_SUBSCRIBER'
+  | 'INVALID_PROJECTION_SUBSCRIBER'
   | 'INVALID_INPUT_DISPOSITION'
   | 'INVALID_POINTER'
+  | 'INVALID_CURSOR'
   | 'RENDERER_DISPOSED';
 
 export class RendererError extends NodeBraidError<'renderer', RendererErrorCode> {

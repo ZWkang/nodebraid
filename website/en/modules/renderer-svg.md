@@ -31,7 +31,7 @@ If the product needs HTML/React component Nodes, arbitrary Port shapes/positions
 - A real-DOM bridge for Pointer, Wheel, Keyboard, Focus, and Pointer Capture;
 - Node Drag, Viewport Pan, Box Selection marquee, Connection/Edge Reconnection Preview, and `TransientPathOverlayProjection` plus Port, Node-level source/target Anchor, and selected-Edge endpoint Hit Results;
 - canonical boundary Geometry, stable DOM seams, and port-qualified Edge endpoints for source/target Ports;
-- CSS-screen-pixel to SVG-user-space conversion and semantic Hit Testing;
+- CSS-screen-pixel to SVG-user-space conversion, semantic Hit Testing, and Effective Renderer State queries via `getProjectionSnapshot()`, `subscribeProjection()`, and `resolveOverlayGeometry()` (`node`, `edge-label`, `port`, and `ResizeObserver` size updates);
 - Stable classes, `data-nodebraid-*` attributes, canonical layer order, and keyed DOM identity;
 - Atomic Document/Session updates, continuous revision validation, rollback on failure, and reset recovery;
 - Provider-specific `SvgRendererError` values plus the complete structured Renderer contract errors.
@@ -40,7 +40,7 @@ The Provider manages only the projection subtree it creates under the Target. Th
 
 ## Dependencies and composition
 
-This package depends on the backend-neutral contract from [`@nodebraid/renderer-api`](/en/modules/renderer-api) and the Kernel, Session, Port, Interaction Projection, and Diagnostics value contracts used by it. It does not depend on the Plugin Host, a framework adapter, the Interaction state machine, or `@nodebraid/core`.
+This package depends on the backend-neutral contract from [`@nodebraid/renderer-api`](/en/modules/renderer-api), [`@nodebraid/spatial-index`](/en/modules/spatial-index) for internal Node/Edge spatial hit-test broad-phase filtering, and the Kernel, Session, Port, Interaction Projection, and Diagnostics value contracts used by it. It does not depend on the Plugin Host, a framework adapter, the Interaction state machine, or `@nodebraid/core`.
 
 Applications can create the Renderer directly. To get Runtime lifecycle and Kernel/Session synchronization, pass `createSvgRenderer` to [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer). NodeBraid does not select this Provider by default, and `@nodebraid/core` does not re-export it.
 
@@ -141,7 +141,7 @@ Document revision, Session, Input subscriber, Pointer, and disposed-state failur
 ## Limitations and non-goals
 
 - Requires explicit Node Size and rectangular interaction bounds; without configuration it still renders straight Edges between valid endpoints;
-- Nodes without Ports use node-level Connection Anchors and Ports use canonical boundary Geometry; self-loops, global obstacle routing, manual control points, HTML/React labels, component lifecycles and animation remain outside the current scope;
+- Nodes without Ports use node-level Connection Anchors and Ports use canonical boundary Geometry; HTML/React labels, component lifecycles and animation remain outside the current scope;
 - No default theme, theme Registry, component slots, or framework adapter;
 - Does not interpret Interaction behavior and provides no Commands, drag state machine, Selection writes, or persistence; it only displays an accepted semantic Projection;
 - Does not create the SVG Target or take ownership of the caller's existing Target children;
@@ -149,7 +149,7 @@ Document revision, Session, Input subscriber, Pointer, and disposed-state failur
 
 ## Verification evidence
 
-Type tests lock down the named synchronous Factory, Config, and error entry points. Bun tests cover config and value semantics. Real-Chromium tests cover SVG and Interaction projection, DOM identity, continuous Commits, Session, Hit Testing, screen-to-SVG coordinate conversion, ResizeObserver, native input policies, Pointer Capture, lost capture, Focus, Runtime Plugin composition, Target reservation, rollback, and disposal. Declaration-artifact checks also ensure that public entry points do not leak implementation details.
+Type tests lock down the named synchronous Factory, Config, and error entry points. Bun tests cover config and value semantics. Real-Chromium tests cover SVG and Interaction projection, live Projection Snapshots and Overlay Geometry, DOM identity, continuous Commits, indexed incremental updates and 2,000-node / 4,000-edge hit-testing and drag scaling, Session, Hit Testing, screen-to-SVG coordinate conversion, ResizeObserver, native input policies, Pointer Capture, lost capture, Focus, Runtime Plugin composition, Target reservation, rollback, and disposal. Declaration-artifact checks also ensure that public entry points do not leak implementation details.
 
 ## Readable connections
 
@@ -172,9 +172,9 @@ const renderer = createSvgRenderer({
 
 Document updates capture and validate application results. Session, Viewport, drag previews and hits reuse accepted values. Labels retain literal text, including empty strings, without trimming or HTML interpretation. Callback exceptions preserve their identity; invalid values fail explicitly, and accepted DOM/geometry retain the existing atomic-update and rollback semantics.
 
-New paths attach ordinary Endpoints to the source's right and target's left boundary, while Port Endpoints derive world coordinates from resolved `side` (`top` / `right` / `bottom` / `left`, defaulting `target -> left` and `source -> right`) and `offset` (`[0, 1]` or evenly distributed per side in snapshot order). SVG port elements emit `data-nodebraid-port-side` (plus `data-nodebraid-port-label` when `label` is set), and orthogonal/Bezier routing, parallel lanes, connection/reconnection previews, and arrowheads honor all four side normals. Parallel Edges sharing an unordered Endpoint pair, including Port IDs, use deterministic Edge-ID lanes. Adding or removing a sibling may rearrange those paths. Short, reverse and overlapping connections remain representable; obstacle avoidance and occlusion removal are not promised. Self-loops remain rejected.
+New paths delegate to [`@nodebraid/edge-routing`](/en/modules/edge-routing) and support `'straight' | 'orthogonal' | 'bezier' | 'orthogonal-avoid'`, Edge `waypoints`, and self-loop routes. Ordinary Endpoints attach to the source's right and target's left boundary, while Port Endpoints derive world coordinates from resolved `side` (`top` / `right` / `bottom` / `left`, defaulting `target -> left` and `source -> right`) and `offset` (`[0, 1]` or evenly distributed per side in snapshot order). SVG port elements emit `data-nodebraid-port-side` (plus `data-nodebraid-port-label` when `label` is set), and routed paths, parallel lanes, connection/reconnection previews, and arrowheads honor all four side normals. Parallel Edges sharing an unordered Endpoint pair (including Port IDs and self-loops) use deterministic Edge-ID lanes. Adding or removing a sibling may rearrange those paths.
 
-Each Edge has one stable `g[data-nodebraid-edge-id]`, containing `path[data-nodebraid-edge-path]`, `path[data-nodebraid-edge-arrow]` and optional `text[data-nodebraid-edge-label]`. Path attribute values are `orthogonal` or `bezier`; commits and path-kind changes retain the outer identity. Selected Edges project inset `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` handles along the Edge geometry while exact Port/Anchor centers retain hit priority. Creation and reconnection previews share `g[data-nodebraid-connection-preview]` with a path and arrow (no label), and the reconnecting Edge carries `data-nodebraid-reconnecting="true"`.
+Each Edge has one stable `g[data-nodebraid-edge-id]`, containing `path[data-nodebraid-edge-path]`, `path[data-nodebraid-edge-arrow]` and optional `text[data-nodebraid-edge-label]`. Path attribute values are `straight`, `orthogonal`, `bezier`, or `orthogonal-avoid`; commits and path-kind changes retain the outer identity. Selected Edges project inset `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` handles along the Edge geometry while exact Port/Anchor centers retain hit priority. Creation and reconnection previews share `g[data-nodebraid-connection-preview]` with a path and arrow (no label), and the reconnecting Edge carries `data-nodebraid-reconnecting="true"`.
 
 Hit Test chooses the closest path/arrow within the CSS-pixel tolerance, with reverse-ID priority for exact ties. Port, Anchor and Node priority remains unchanged. Labels are decorative, with no additional text hit area. Drawing, arrows, label placement and hits share accepted geometry.
 

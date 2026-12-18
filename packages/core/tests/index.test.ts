@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  GroupingError,
   NodeBraidError,
   NodeEditingError,
   KernelError,
   RendererError,
   centerViewportOnPoint,
+  clampViewport,
   commandPlugin,
   commandService,
+  computeGroupBounds,
   copySelectionToClipboardCommand,
   createClipboardPlugin,
   createClipboardShortcutPlugin,
@@ -18,21 +21,33 @@ import {
   createRendererPlugin,
   createPluginHost,
   createPortContributionPlugin,
+  createSpatialIndex,
+  createValidationRulePlugin,
   createWorldRect,
   defineCommand,
   definePlugin,
   defineService,
   describeError,
   diagnosticEvents,
+  distanceToEdgeRoute,
   duplicateSelectionCommand,
   edgeId,
+  EdgeRoutingError,
   fitViewport,
   fitViewportToRect,
+  formatEdgeRouteArrowSvgPath,
+  formatEdgeRouteSvgPath,
+  getEdgeValidationIssues,
+  getNodeValidationIssues,
   getNodesBounds,
   getVisibleWorldRect,
+  groupingPlugin,
+  groupNodesCommand,
+  hasValidationErrors,
   historyPlugin,
   historyService,
   interactionDiagnosticEvents,
+  interactionHoverService,
   interactionPlugin,
   interactionToolService,
   kernelPlugin,
@@ -43,38 +58,86 @@ import {
   portPlugin,
   portService,
   pasteClipboardCommand,
+  reparentNodesCommand,
   screenToWorld,
   selectAllCommand,
   sessionPlugin,
   sessionService,
   rendererService,
+  routeEdge,
+  ValidationError,
+  validationDiagnosticEvents,
+  validationPlugin,
+  validationService,
   worldToScreen,
   zoomViewportAtCenter,
   zoomViewportAtPoint,
   type CommandService,
+  type EdgeRouteResult,
+  type EdgeRoutingStrategy,
   redoCommand,
   undoCommand,
+  ungroupNodeCommand,
   updateEdgeDataCommand,
   updateNodeDataCommand,
+  type ContextMenuInput,
+  type DoubleClickInput,
   type FitViewportOptions,
+  type HoverSnapshot,
+  type InteractionHoverService,
   type KernelService,
   type PluginInstallation,
+  type PointerLeaveInput,
+  type RendererCursor,
   type InteractionProjection,
   type InteractionTool,
   type InteractionToolContext,
   type InteractionToolRegistration,
   type InteractionToolSnapshot,
   type ScreenPoint,
+  type SessionConfig,
   type SessionService,
   type TransientPathOverlayProjection,
   type PortDefinition,
+  type SpatialEntry,
+  type SpatialIndex,
   type UpdateEdgeDataInput,
   type UpdateEdgeDataResult,
+  type ValidationSnapshot,
+  type ViewportConstraints,
+  type ViewportTransitionOptions,
+  type ViewportTranslateExtent,
+  type WorldBounds,
   type WorldRect,
   type ZoomLimits,
 } from '../src';
 
 describe('@nodebraid/core', () => {
+  test('publishes Validation values, query helpers, and Runtime rule seams', () => {
+    const emptySnapshot: ValidationSnapshot = {
+      documentRevision: 0,
+      portGeneration: 0,
+      ruleGeneration: 0,
+      valid: true,
+      errorCount: 0,
+      warningCount: 0,
+      infoCount: 0,
+      failedRuleIds: [],
+      issues: [],
+      graphIssues: [],
+      nodes: [],
+      edges: [],
+    };
+    expect(hasValidationErrors(emptySnapshot)).toBeFalse();
+    expect(getNodeValidationIssues(emptySnapshot, nodeId('n'))).toEqual([]);
+    expect(getEdgeValidationIssues(emptySnapshot, edgeId('e'))).toEqual([]);
+    expect(validationPlugin).toBeDefined();
+    expect(validationService).toBeDefined();
+    expect(typeof createValidationRulePlugin).toBe('function');
+    expect(new ValidationError('RULE_ALREADY_REGISTERED', 'Duplicate rule.')).toBeInstanceOf(NodeBraidError);
+    expect(validationDiagnosticEvents.ruleFault).toBe('nodebraid.plugin.validation.rule.fault');
+  });
+
   test('publishes Port values and Runtime contribution seams', () => {
     const definition: PortDefinition = { id: 'output', role: 'source' };
     void definition; // The exported value type is checked by typecheck.
@@ -93,6 +156,22 @@ describe('@nodebraid/core', () => {
     expect(duplicateSelectionCommand.id).toBe('selection.duplicate');
     expect(typeof createDuplicateSelectionPlugin).toBe('function');
     expect(typeof createDuplicateSelectionShortcutPlugin).toBe('function');
+  });
+
+  test('publishes Node Grouping through the public facade', () => {
+    const error = new GroupingError('CYCLE_DETECTED', 'Parent cycle detected.', { nodeId: 'a' });
+    expect(error).toBeInstanceOf(NodeBraidError);
+    expect(describeError(error)).toMatchObject({
+      kind: 'nodebraid',
+      domain: 'plugin.grouping',
+      code: 'CYCLE_DETECTED',
+      details: { nodeId: 'a' },
+    });
+    expect(groupingPlugin).toBeDefined();
+    expect(typeof computeGroupBounds).toBe('function');
+    expect(groupNodesCommand.id).toBe('grouping.group');
+    expect(ungroupNodeCommand.id).toBe('grouping.ungroup');
+    expect(reparentNodesCommand.id).toBe('grouping.reparent');
   });
 
   test('publishes the shared Diagnostics seam', () => {
@@ -331,8 +410,44 @@ describe('@nodebraid/core', () => {
     expect(redoCommand.id).toBe('history.redo');
   });
 
+  test('publishes the pure Spatial Index seam', () => {
+    const index: SpatialIndex<string> = createSpatialIndex<string>();
+    const bounds: WorldBounds = { minX: 0, minY: 0, maxX: 40, maxY: 20 };
+    const entry: SpatialEntry<string> = { id: 'a', bounds };
+    index.bulkLoad([entry, { id: 'b', bounds: { minX: 30, minY: 10, maxX: 80, maxY: 50 } }]);
+    expect(index.queryRect({ minX: 25, minY: 5, maxX: 35, maxY: 15 })).toEqual(['a', 'b']);
+    expect(index.queryPoint({ x: 5, y: 5 })).toEqual(['a']);
+  });
+
   test('publishes Interaction select-all Command through the public facade', () => {
     expect(selectAllCommand.id).toBe('interaction.selection.select-all');
+  });
+
+  test('publishes extended Renderer Input, Cursor, and Hover Service seams through the public facade', () => {
+    const leave: PointerLeaveInput = { type: 'pointer.leave', pointerId: 1, pointerType: 'mouse' };
+    const dbl: DoubleClickInput = {
+      type: 'double-click',
+      screenPoint: { x: 1, y: 2 },
+      worldPoint: { x: 1, y: 2 },
+      button: 'primary',
+      modifiers: { alt: false, control: false, meta: false, shift: false },
+    };
+    const menu: ContextMenuInput = {
+      type: 'context-menu',
+      screenPoint: { x: 1, y: 2 },
+      worldPoint: { x: 1, y: 2 },
+      modifiers: { alt: false, control: false, meta: false, shift: false },
+    };
+    const cursor: RendererCursor = 'grab';
+    const hover: HoverSnapshot = { target: null, screenPoint: null };
+    const verifyHover = (service: InteractionHoverService) => service.getSnapshot();
+    void leave;
+    void dbl;
+    void menu;
+    void cursor;
+    void hover;
+    void verifyHover;
+    expect(interactionHoverService).toBeDefined();
   });
 
   test('publishes Node and Edge data editing seams through the public facade', () => {
@@ -362,7 +477,15 @@ describe('@nodebraid/core', () => {
     const rect: WorldRect = createWorldRect({ x: 0, y: 0 }, { x: 100, y: 50 });
     const screen: ScreenPoint = worldToScreen({ x: 10, y: 20 }, { x: 5, y: -5, zoom: 2 });
     const limits: ZoomLimits = { minZoom: 0.25, maxZoom: 4 };
+    const translateExtent: ViewportTranslateExtent = { minX: -200, minY: -200, maxX: 200, maxY: 200 };
+    const constraints: ViewportConstraints = { zoomLimits: limits, translateExtent };
+    const sessionConfig: SessionConfig = { initialViewport: { x: 0, y: 0, zoom: 1 }, ...constraints };
+    const transitionOptions: ViewportTransitionOptions = { durationMs: 0 };
+    void sessionConfig;
+    void transitionOptions;
     const options: FitViewportOptions = { ...limits, padding: 10 };
+
+    expect(clampViewport({ x: 400, y: -400, zoom: 8 }, constraints)).toEqual({ x: 200, y: -200, zoom: 4 });
 
     expect(screenToWorld(screen, { x: 5, y: -5, zoom: 2 })).toEqual({ x: 10, y: 20 });
     expect(getVisibleWorldRect({ x: 0, y: 0, zoom: 2 }, { width: 200, height: 100 })).toEqual({
@@ -389,5 +512,19 @@ describe('@nodebraid/core', () => {
     });
     expect(fitViewportToRect(rect, { width: 220, height: 120 }, options)).toEqual({ x: 10, y: 10, zoom: 2 });
     expect(fitViewport([], { width: 220, height: 120 }, options)).toBeNull();
+  });
+
+  test('publishes renderer-agnostic edge-routing helpers without re-export collisions', () => {
+    const strategy: EdgeRoutingStrategy = 'orthogonal-avoid';
+    const route: EdgeRouteResult = routeEdge({
+      strategy,
+      source: { x: 0, y: 50 },
+      target: { x: 200, y: 50 },
+      waypoints: [{ x: 100, y: 10 }],
+    });
+    expect(distanceToEdgeRoute({ x: 100, y: 10 }, route)).toBeLessThan(1e-6);
+    expect(formatEdgeRouteSvgPath(route.segments)).toContain('M 0 50');
+    expect(formatEdgeRouteArrowSvgPath(route.arrow)).toContain('Z');
+    expect(new EdgeRoutingError('INVALID_ROUTE_INPUT', 'bad').code).toBe('INVALID_ROUTE_INPUT');
   });
 });

@@ -10,16 +10,22 @@ interpret product Node types or data. NodeBraid does not select it as a default
 Renderer.
 
 The Provider applies Node Drag, Viewport Pan, Box Selection, Connection Preview, Edge Reconnection, and Transient Path Overlay (`transient-overlay`) projections over the same keyed
-geometry used by Hit Test and Input coordinate conversion. Transient path overlays render inside `interactionLayer` as non-hittable `g[data-nodebraid-transient-overlay]` / `path[data-nodebraid-transient-overlay-path]` elements with `pointer-events="none"`, participating in the same atomic DOM rollback journal and clearing on `null` or Document `reset`. It derives source/target
-Port Geometry for Nodes with Port definitions—honoring optional `side`
+geometry used by Hit Test, Input coordinate conversion, `getProjectionSnapshot()`, `subscribeProjection()`, and
+`resolveOverlayGeometry()` (`node`, `edge-label`, and `port` anchors in world and Target-local CSS screen coordinates). Transient path overlays render inside `interactionLayer` as non-hittable `g[data-nodebraid-transient-overlay]` / `path[data-nodebraid-transient-overlay-path]` elements with `pointer-events="none"`, participating in the same atomic DOM rollback journal and clearing on `null` or Document `reset`. It
+derives source/target Port Geometry for Nodes with Port definitions—honoring optional `side`
 (`top` / `right` / `bottom` / `left`, defaulting `target -> left` and
 `source -> right`) and normalized `offset` (`[0, 1]` or even distribution per
 resolved side in snapshot order), emitting `data-nodebraid-port-side` and
-optional `data-nodebraid-port-label` on SVG port elements—and Node-level
-Connection Anchors for Nodes without them, using a CSS-pixel hit tolerance. Reset or incompatible
-Document/Session updates clear stale projections; compatible commits reapply
-Preview atomically. Native `lostpointercapture` is normalized to semantic Pointer
-cancellation without exposing browser event objects.
+optional `data-nodebraid-port-label` on SVG port elements—and Node-level Connection Anchors for Nodes without
+them, using a CSS-pixel hit tolerance. Reset or incompatible Document/Session updates clear stale projections; compatible
+commits reapply Preview atomically; `ResizeObserver` updates Target dimensions and notifies projection subscribers.
+Native `lostpointercapture` is normalized to semantic Pointer cancellation,
+`dblclick` / `contextmenu` / `pointerleave` are normalized to `double-click` /
+`context-menu` / `pointer.leave` (retaining `input.contextMenu` policy and
+`decideDisposition` support), `KeyboardInput` records `isComposing` and checks
+target focus before applying `input.keyboard` policy, and `setCursor` updates
+inline cursor only on change and restores the target's initial inline cursor on
+`dispose()`, without exposing browser event objects.
 
 The Provider writes geometry plus stable classes and data attributes, but no
 runtime theme. A minimal application stylesheet can start with:
@@ -66,9 +72,11 @@ runtime theme. A minimal application stylesheet can start with:
 
 ## Readable Edge paths
 
-Opt in with `edges` to render orthogonal or cubic Bezier paths with source-to-target
-arrows. Applications synchronously map a complete Edge to a `SvgEdgePresentation`;
-the framework does not interpret the Edge's opaque business data.
+Opt in with `edges` to render `straight`, `orthogonal`, `bezier`, or
+`orthogonal-avoid` paths with source-to-target arrows, backed by
+`@nodebraid/edge-routing`. Applications synchronously map a complete Edge to a
+`SvgEdgePresentation`; the framework does not interpret the Edge's opaque
+business data.
 
 ```ts
 const renderer = createSvgRenderer({
@@ -101,11 +109,11 @@ qualified Endpoints retain actual Port Geometry and honor all four side normals
 connection/reconnection previews, and arrowhead orientation. Parallel Edges sharing an unordered
 Endpoint pair (including Port IDs) are placed in deterministic lanes by Edge ID.
 Adding or removing a sibling may rearrange that group's derived paths. Short,
-reverse and overlapping connections remain valid; self-loops remain rejected.
-This is not global obstacle routing.
+reverse, overlapping, waypoint-constrained, and self-loop connections are routed
+deterministically; `'orthogonal-avoid'` routes around other bounded Nodes.
 
 Each Edge owns one stable `<g data-nodebraid-edge-id>` with descendant
-`path[data-nodebraid-edge-path="orthogonal|bezier"]`,
+`path[data-nodebraid-edge-path="straight|orthogonal|bezier|orthogonal-avoid"]`,
 `path[data-nodebraid-edge-arrow]` and optional `text[data-nodebraid-edge-label]`.
 The outer identity survives commits and path-kind changes. Selected Edges also project
 `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]`
@@ -119,8 +127,10 @@ follow the existing reverse-ID order. Node and Port priority is unchanged. Label
 are decorative plain text and have no independent hit area. Drawing, dragging,
 arrow direction, label placement and hits use the same accepted geometry.
 
-Without `edges`, the existing straight `<line>` DOM, center-based ordinary Endpoints
-and hit order remain unchanged. Presentation is Provider state, not a new Kernel
+Without `edges`, ordinary non-self-loop Edges without `waypoints` retain the
+existing straight `<line>` DOM, center-based ordinary Endpoints and hit order;
+self-loops and Edges with `waypoints` render as `<path>` through `@nodebraid/edge-routing`
+with shared hit-testing. Presentation is Provider state, not a new Kernel
 schema, editing Command or editor panel. Applications retain data editing and codec
 ownership; Provider configuration is not automatically serialized.
 

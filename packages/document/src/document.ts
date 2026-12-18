@@ -6,6 +6,7 @@ import {
   type CanvasNode,
   type CanvasSnapshot,
   type EdgeEndpoint,
+  type Point,
 } from '@nodebraid/kernel';
 
 import type { CanvasDocumentDataCodec, DecodedCanvasDocument } from './contracts';
@@ -17,7 +18,7 @@ export function serializeCanvasDocument(snapshot: CanvasSnapshot, codec: CanvasD
   const source = requireRecord(snapshot);
   const nodes = source.nodes;
   const edges = source.edges;
-  const graph = captureGraph(nodes, edges, false);
+  const graph = captureGraph(nodes, edges, false, true);
   const encode = (data: unknown): string => {
     const text = capturedCodec.encode(data);
     if (typeof text !== 'string') {
@@ -27,7 +28,7 @@ export function serializeCanvasDocument(snapshot: CanvasSnapshot, codec: CanvasD
   };
   return JSON.stringify({
     type: 'nodebraid/document',
-    version: 1,
+    version: 2,
     dataFormat: capturedCodec.format,
     nodes: graph.nodes.map((node) => ({ ...node, data: encode(node.data) })),
     edges: graph.edges.map((edge) => ({ ...edge, data: encode(edge.data) })),
@@ -40,13 +41,13 @@ export function deserializeCanvasDocument(text: string, codec: CanvasDocumentDat
   if (typeof text !== 'string') invalid('Serialized Document must be text.');
   const envelope = captureRecord(JSON.parse(text), ['type', 'version', 'dataFormat', 'nodes', 'edges']);
   if (envelope.type !== 'nodebraid/document') invalid('Serialized Document type must be nodebraid/document.');
-  if (envelope.version !== 1) {
-    throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1.');
+  if (envelope.version !== 1 && envelope.version !== 2) {
+    throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1 or 2.');
   }
   if (envelope.dataFormat !== capturedCodec.format) {
     throw new CanvasDocumentError('DATA_FORMAT_MISMATCH', 'Serialized Document data format does not match the codec.');
   }
-  const graph = captureGraph(envelope.nodes, envelope.edges, true);
+  const graph = captureGraph(envelope.nodes, envelope.edges, true, envelope.version === 2);
   // Only opaque data changes after Kernel validation; the graph's owned shells remain frozen.
   return Object.freeze({
     nodes: Object.freeze(
@@ -78,9 +79,14 @@ function captureCodec(value: CanvasDocumentDataCodec): CanvasDocumentDataCodec {
   };
 }
 
-function captureGraph(nodesValue: unknown, edgesValue: unknown, encoded: boolean): DecodedCanvasDocument {
+function captureGraph(
+  nodesValue: unknown,
+  edgesValue: unknown,
+  encoded: boolean,
+  allowWaypoints: boolean,
+): DecodedCanvasDocument {
   const nodes = captureArray(nodesValue, (value) => captureNode(value, encoded));
-  const edges = captureArray(edgesValue, (value) => captureEdge(value, encoded));
+  const edges = captureArray(edgesValue, (value) => captureEdge(value, encoded, allowWaypoints));
   const kernel = createCanvasKernel();
   kernel.transact((transaction) => {
     for (const node of nodes) transaction.nodes.add(node);
@@ -115,14 +121,32 @@ function captureNode(value: unknown, encoded: boolean): CanvasNode {
   };
 }
 
-function captureEdge(value: unknown, encoded: boolean): CanvasEdge {
-  const edge = captureRecord(value, ['id', 'type', 'source', 'target', 'data'], undefined, encoded);
+function captureEdge(value: unknown, encoded: boolean, allowWaypoints: boolean): CanvasEdge {
+  const edge = captureRecord(
+    value,
+    allowWaypoints
+      ? ['id', 'type', 'source', 'target', 'waypoints', 'data']
+      : ['id', 'type', 'source', 'target', 'data'],
+    ['id', 'type', 'source', 'target', 'data'],
+    encoded,
+  );
+  const waypoints =
+    edge.waypoints === undefined ? undefined : captureArray(edge.waypoints, (point) => captureWaypoint(point, encoded));
   return {
     id: edgeId(requireId(edge.id)),
     type: requireString(edge.type, 'Edge type'),
     source: captureEndpoint(edge.source, encoded),
     target: captureEndpoint(edge.target, encoded),
+    ...(waypoints === undefined ? {} : { waypoints }),
     data: encoded ? requireString(edge.data, 'Encoded Edge data') : edge.data,
+  };
+}
+
+function captureWaypoint(value: unknown, encoded: boolean): Point {
+  const point = captureRecord(value, ['x', 'y'], undefined, encoded);
+  return {
+    x: requireNumber(point.x, 'Edge waypoint x'),
+    y: requireNumber(point.y, 'Edge waypoint y'),
   };
 }
 

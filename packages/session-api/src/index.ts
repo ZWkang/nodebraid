@@ -4,11 +4,14 @@ export type {
   SelectionSnapshot,
   SessionSnapshot,
   Viewport,
+  ViewportConstraints,
+  ViewportTranslateExtent,
   WorldRect,
   ZoomLimits,
 } from './contracts';
 export {
   centerViewportOnPoint,
+  clampViewport,
   createWorldRect,
   fitViewport,
   fitViewportToRect,

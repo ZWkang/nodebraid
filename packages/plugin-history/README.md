@@ -55,10 +55,11 @@ Every later ordinary Canvas Commit becomes one History Entry. Undo and Redo
 replay its Change Set through the same synchronous Kernel Transaction seam and
 return the new Canvas Commit through strongly typed Commands.
 
-`HistoryService` exposes only a stable `{ canUndo, canRedo }` Snapshot and a
-subscription seam. It does not expose internal entries, stack depth, or duplicate
-imperative undo and redo methods. New Recordable Commits clear redo, while
-History's own Replay Commits do not create additional entries.
+`HistoryService` exposes only a stable `{ canUndo, canRedo, undoCount, redoCount, isDirty }`
+Snapshot and a subscription seam. It does not expose internal entry payloads or
+duplicate imperative undo, redo, or savepoint write methods. New Recordable Commits
+clear redo, while History's own Replay Commits and commits filtered out by
+`shouldRecord` do not create additional entries.
 
 Replay and baseline Commands are single-flight. A concurrent invocation fails with `HISTORY_BUSY`,
 and an invocation made before History observes the current Kernel revision fails
@@ -86,20 +87,37 @@ History Baseline.
   Commits outside an explicit group fold into the current top History Entry.
   Thrown errors or invalid return values report `nodebraid.plugin.history.coalesce.fault`
   and fall back to recording a separate History Entry without dropping steps.
+- `shouldRecord?: (commit: CanvasCommit) => boolean`: filters non-Replay,
+  non-Baseline Commits before they enter the undo stack. Returning `false`
+  skips recording without clearing redo, seals the top entry to prevent
+  non-adjacent auto-coalescing, and advances `observedRevision`. Thrown errors
+  or non-boolean returns report `nodebraid.plugin.history.record-filter.fault`
+  and safely default to recording (`true`).
 
-Explicit grouping and coalescing barriers live on the sibling `historyGroupService`
-so `HistoryService` remains strictly read-only and Session-free:
+Explicit grouping, coalescing barriers, and savepoint marking live on sibling
+Activation-scoped services so `HistoryService` remains strictly read-only and
+Session-free:
 
-- `begin(): HistoryGroup`: opens a nested, reference-counted group whose
-  Recordable Commits fold into a single minimal per-entity `GraphChange[]` using
-  Kernel equality (`Object.is` for opaque `data`). Empty groups add no entry;
-  net-zero folded entries are removed immediately so `canUndo` stays accurate.
-  Handle `close()` is idempotent and safe after Activation disposal.
-- `seal(): void`: seals the current top entry so later commits do not
-  automatically coalesce into it.
-- While a group is open, `undoCommand`, `redoCommand`, and
-  `establishHistoryBaselineCommand` reject with `HistoryError('HISTORY_GROUP_ACTIVE')`.
-- Replay and Baseline Commits never participate in coalescing.
+- `historyGroupService`:
+  - `begin(): HistoryGroup`: opens a nested, reference-counted group whose
+    Recordable Commits fold into a single minimal per-entity `GraphChange[]` using
+    Kernel equality (`canvasNodesEqual` / `canvasEdgesEqual`, `Object.is` for opaque
+    `data`). Empty groups add no entry; net-zero folded entries are removed
+    immediately so `canUndo`, `undoCount`, and `isDirty` stay accurate. Handle
+    `close()` is idempotent and safe after Activation disposal.
+  - `seal(): void`: seals the current top entry so later commits do not
+    automatically coalesce into it.
+  - While a group is open, `undoCommand`, `redoCommand`, and
+    `establishHistoryBaselineCommand` reject with `HistoryError('HISTORY_GROUP_ACTIVE')`.
+- `historySavepointService`:
+  - `markSaved(): void`: marks the current observed state as the clean savepoint
+    (`isDirty: false`) and seals the current top entry so later auto-coalescing
+    does not mutate it. Undo/redo returning to the savepoint restores `isDirty: false`;
+    diverging edits after undo, in-place group folding of the saved entry, or
+    `maxEntries` eviction past the saved state keep `isDirty: true` until a new
+    `markSaved()` or successful `establishHistoryBaselineCommand`. Calling
+    `markSaved()` after Activation disposal throws `HistoryError('SERVICE_DISPOSED')`.
+- Replay and Baseline Commits never participate in filtering or coalescing.
 
 ## Establish a new baseline
 

@@ -9,10 +9,14 @@ import {
   RendererError,
   type CanvasRenderer,
   type HitResult,
+  type OverlayAnchorTarget,
+  type OverlayGeometry,
+  type RendererCursor,
   type RendererDocumentUpdate,
   type RendererInput,
   type RendererInputDispositionListener,
   type RendererInputListener,
+  type RendererProjectionSnapshot,
   type ScreenPoint,
 } from '@nodebraid/renderer-api';
 import { sessionPlugin, sessionService, type SessionService, type SessionSnapshot } from '@nodebraid/plugin-session';
@@ -30,6 +34,7 @@ describe('@nodebraid/plugin-renderer', () => {
   test('publishes the stable Renderer diagnostic event catalog', () => {
     expect(rendererDiagnosticEvents).toEqual({
       inputListenerFault: 'nodebraid.plugin.renderer.input-listener.fault',
+      projectionListenerFault: 'nodebraid.plugin.renderer.projection-listener.fault',
       syncFault: 'nodebraid.plugin.renderer.sync.fault',
     });
   });
@@ -47,14 +52,30 @@ describe('@nodebraid/plugin-renderer', () => {
       'bindInteractionProjection',
       'capturePointer',
       'focus',
+      'getProjectionSnapshot',
       'hitTest',
       'releasePointer',
+      'resolveOverlayGeometry',
+      'setCursor',
       'subscribeInput',
+      'subscribeProjection',
     ]);
 
     await runtime.host.dispose();
     expect(recording.disposeCalls).toBe(1);
     expect(() => runtime.renderer.focus()).toThrow(RendererPluginError);
+    expect(() => runtime.renderer.setCursor('pointer')).toThrow(
+      expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+    );
+    expect(() => runtime.renderer.getProjectionSnapshot()).toThrow(
+      expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+    );
+    expect(() => runtime.renderer.subscribeProjection(() => undefined)).toThrow(
+      expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+    );
+    expect(() => runtime.renderer.resolveOverlayGeometry({ type: 'node', nodeId: nodeId('n') })).toThrow(
+      expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+    );
   });
 
   test('keeps every delivered Session resolvable while Document entities are removed', async () => {
@@ -132,6 +153,42 @@ describe('@nodebraid/plugin-renderer', () => {
     await runtime.host.dispose();
   });
 
+  test('validates RendererCursor and delegates setCursor when supported by Provider', async () => {
+    const withCursor = new CursorRecordingRenderer();
+    const runtimeWithCursor = await activateRenderer(createRendererPlugin(() => withCursor));
+    const supported: readonly RendererCursor[] = [
+      'default',
+      'pointer',
+      'grab',
+      'grabbing',
+      'crosshair',
+      'move',
+      'not-allowed',
+    ];
+    for (const cursor of supported) {
+      runtimeWithCursor.renderer.setCursor(cursor);
+    }
+    expect(withCursor.cursors).toEqual([...supported]);
+
+    for (const invalid of ['wait', '', 'toString', '__proto__', null, undefined, 42]) {
+      expect(() => runtimeWithCursor.renderer.setCursor(invalid as RendererCursor)).toThrow(
+        expect.objectContaining({ domain: 'renderer', code: 'INVALID_CURSOR' }),
+      );
+    }
+    expect(withCursor.cursors).toEqual([...supported]);
+    await runtimeWithCursor.host.dispose();
+
+    const withoutCursor = new RecordingRenderer();
+    const runtimeWithoutCursor = await activateRenderer(createRendererPlugin(() => withoutCursor));
+    for (const cursor of supported) {
+      expect(() => runtimeWithoutCursor.renderer.setCursor(cursor)).not.toThrow();
+    }
+    expect(() => runtimeWithoutCursor.renderer.setCursor('wait' as RendererCursor)).toThrow(
+      expect.objectContaining({ domain: 'renderer', code: 'INVALID_CURSOR' }),
+    );
+    await runtimeWithoutCursor.host.dispose();
+  });
+
   test('binds one exclusive Interaction Projection writer for the Renderer Activation', async () => {
     const recording = new RecordingRenderer();
     const runtime = await activateRenderer(createRendererPlugin(() => recording));
@@ -185,6 +242,59 @@ describe('@nodebraid/plugin-renderer', () => {
     await runtime.host.dispose();
   });
 
+  test('delegates projection snapshots, overlay geometry, and projection subscriptions with fault isolation and cleanup', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    const expectedOverlay: OverlayGeometry = Object.freeze({
+      worldRect: Object.freeze({ x: 10, y: 20, width: 100, height: 50 }),
+      screenRect: Object.freeze({ x: 30, y: 40, width: 200, height: 100 }),
+      worldPoint: Object.freeze({ x: 60, y: 45 }),
+      screenPoint: Object.freeze({ x: 130, y: 90 }),
+      visible: true,
+    });
+    recording.overlay = expectedOverlay;
+    const runtime = await activateRenderer(
+      createRendererPlugin(() => recording),
+      undefined,
+      faults,
+    );
+
+    const firstSnapshot = runtime.renderer.getProjectionSnapshot();
+    expect(runtime.renderer.getProjectionSnapshot()).toBe(firstSnapshot);
+    expect(runtime.renderer.resolveOverlayGeometry({ type: 'node', nodeId: nodeId('n1') })).toBe(expectedOverlay);
+    expect(() => runtime.renderer.subscribeProjection('bad' as never)).toThrow(
+      expect.objectContaining({ domain: 'renderer', code: 'INVALID_PROJECTION_SUBSCRIBER' }),
+    );
+
+    let notifications = 0;
+    const stopThrowing = runtime.renderer.subscribeProjection(() => {
+      throw new Error('projection listener failed');
+    });
+    const stopCounting = runtime.renderer.subscribeProjection(() => {
+      notifications += 1;
+    });
+
+    recording.emitProjection();
+    expect(notifications).toBe(1);
+    expect(faults).toHaveLength(1);
+    expect(faults[0]?.event.name).toBe(rendererDiagnosticEvents.projectionListenerFault);
+    expect(faults[0]?.error).toEqual(new Error('projection listener failed'));
+
+    stopThrowing();
+    recording.emitProjection();
+    expect(notifications).toBe(2);
+    expect(faults).toHaveLength(1);
+
+    // Remaining subscription must be automatically unsubscribed on Activation dispose.
+    expect(recording.projectionListeners).toHaveLength(1);
+    await runtime.host.dispose();
+    expect(recording.projectionListeners).toHaveLength(0);
+    expect(recording.projectionUnsubscribes).toBe(2);
+    stopCounting();
+    recording.emitProjection();
+    expect(notifications).toBe(2);
+  });
+
   test('reports an out-of-sync Renderer and re-establishes its current baseline', async () => {
     const faults: DiagnosticFault[] = [];
     const recording = new RecordingRenderer();
@@ -236,8 +346,12 @@ describe('@nodebraid/plugin-renderer', () => {
       faults,
     );
     const inputs: string[] = [];
+    let projectionNotifications = 0;
     runtime.renderer.subscribeInput((input) => {
       inputs.push(input.type);
+    });
+    runtime.renderer.subscribeProjection(() => {
+      projectionNotifications += 1;
     });
     const binding = runtime.renderer.bindInteractionProjection();
     const syncError = new Error('injected synchronization failure');
@@ -255,9 +369,17 @@ describe('@nodebraid/plugin-renderer', () => {
     expect(terminalError).toMatchObject({ domain: 'plugin.renderer', code: 'SYNC_FAILED' });
     expect(terminalError).toHaveProperty('cause', expect.objectContaining({ errors: [syncError, recoveryError] }));
     recording.emit(createPointerInput('pointer.move'));
+    recording.emitProjection();
     expect(inputs).toEqual([]);
+    expect(projectionNotifications).toBe(0);
+    expect(() => runtime.renderer.getProjectionSnapshot()).toThrow(terminalError);
+    expect(() => runtime.renderer.subscribeProjection(() => undefined)).toThrow(terminalError);
+    expect(() => runtime.renderer.resolveOverlayGeometry({ type: 'node', nodeId: nodeId('failed-node') })).toThrow(
+      terminalError,
+    );
     expect(() => runtime.renderer.hitTest({ x: 10, y: 20 })).toThrow(terminalError);
     expect(() => runtime.renderer.focus()).toThrow(terminalError);
+    expect(() => runtime.renderer.setCursor('grab')).toThrow(terminalError);
     expect(() => runtime.renderer.capturePointer(7)).toThrow(terminalError);
     expect(() => runtime.renderer.releasePointer(7)).toThrow(terminalError);
     expect(() => binding.update(null)).toThrow(terminalError);
@@ -925,10 +1047,20 @@ class RecordingRenderer implements CanvasRenderer {
   readonly deliveries: string[] = [];
   readonly controls: string[] = [];
   readonly inputListeners: RendererInputListener[] = [];
+  readonly projectionListeners: Array<() => void> = [];
   readonly dispositionListeners: RendererInputDispositionListener[] = [];
   readonly interactions: Array<InteractionProjection | null> = [];
   disposeCalls = 0;
+  projectionUnsubscribes = 0;
   hit: HitResult | null = null;
+  overlay: OverlayGeometry | null = null;
+  projectionSnapshot: RendererProjectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+    documentRevision: 0,
+    interactive: false,
+  });
   rejectNextCommitAsOutOfSync = false;
   rejectNextCommitWith: unknown;
   rejectNextResetWith: unknown;
@@ -1003,6 +1135,30 @@ class RecordingRenderer implements CanvasRenderer {
     this.interactions.push(projection);
   }
 
+  getProjectionSnapshot(): RendererProjectionSnapshot {
+    return this.projectionSnapshot;
+  }
+
+  subscribeProjection(listener: () => void): () => void {
+    this.projectionListeners.push(listener);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      this.projectionUnsubscribes += 1;
+      const index = this.projectionListeners.indexOf(listener);
+      if (index >= 0) this.projectionListeners.splice(index, 1);
+    };
+  }
+
+  emitProjection(): void {
+    for (const listener of Array.from(this.projectionListeners)) listener();
+  }
+
+  resolveOverlayGeometry(_target: OverlayAnchorTarget): OverlayGeometry | null {
+    return this.overlay;
+  }
+
   subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {
     this.inputListeners.push(listener);
     if (decideDisposition) this.dispositionListeners.push(decideDisposition);
@@ -1046,7 +1202,16 @@ class RecordingRenderer implements CanvasRenderer {
     this.#disposed = true;
     this.disposeCalls += 1;
     this.inputListeners.length = 0;
+    this.projectionListeners.length = 0;
     this.dispositionListeners.length = 0;
+  }
+}
+
+class CursorRecordingRenderer extends RecordingRenderer {
+  readonly cursors: RendererCursor[] = [];
+
+  setCursor(cursor: RendererCursor): void {
+    this.cursors.push(cursor);
   }
 }
 

@@ -213,6 +213,21 @@ class CommandRenderer implements CanvasRenderer {
   updateDocument(_update: RendererDocumentUpdate): void {}
   updateSession(_snapshot: SessionSnapshot): void {}
   updateInteraction(): void {}
+  getProjectionSnapshot() {
+    return {
+      viewport: { x: 0, y: 0, zoom: 1 },
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+  resolveOverlayGeometry() {
+    return null;
+  }
   subscribeInput(_listener: RendererInputListener): () => void {
     return () => undefined;
   }

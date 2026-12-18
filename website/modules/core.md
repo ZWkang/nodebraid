@@ -30,6 +30,7 @@ description: NodeBraid 当前已交付公共能力的统一 facade。
 `@nodebraid/core` 当前重导出：
 
 - `@nodebraid/diagnostics` 的结构化错误与 Diagnostic Event 契约；
+- `@nodebraid/spatial-index` 的零依赖增量 AABB 空间索引与 `WorldBounds` 契约；
 - `@nodebraid/kernel` 的纯图模型、Transaction、Canvas View、Canvas Query 与 Change Set；
 - `@nodebraid/document` 的完整图文本与应用 Data Codec；
 - `@nodebraid/canvas-fragment` 的纯内存 selected-Node 子图值；
@@ -37,8 +38,9 @@ description: NodeBraid 当前已交付公共能力的统一 facade。
 - `@nodebraid/renderer-api` 的后端中立 Renderer contract；
 - `@nodebraid/interaction-api` 的后端中立 Interaction Projection 与连接反馈值；
 - `@nodebraid/port-api` 的 Port 定义/Snapshot 值与 `@nodebraid/plugin-port` Runtime；
+- `@nodebraid/validation-api` 的图级校验值契约与 `@nodebraid/plugin-validation` Runtime；
 - `@nodebraid/runtime-cordis` 的 NodeBraid-owned Plugin Host API；
-- Kernel、Port、Command、Node Editing（含 Node/Edge data 编辑）、Session、Renderer、Interaction（含改接、连接规则与反馈、单次放置、快捷键、网格吸附与可扩展 Tool Host）、Duplicate Selection、Clipboard 与 History（含栈上限、提交合并与 `historyGroupService`）Runtime Plugin；
+- Kernel、Port、Validation、Command、Node Editing（含 Node/Edge data 编辑）、Node Grouping、Session、Renderer、Interaction（含改接、连接规则与反馈、单次放置、快捷键、网格吸附与可扩展 Tool Host）、Duplicate Selection、Clipboard 与 History（含栈上限、提交合并与 `historyGroupService`）Runtime Plugin；
 - `@nodebraid/preset-basic` 的后端中立 Basic Canvas Composition；
 - 通用 Layout API 与 Layout Runtime Plugin。
 
@@ -83,6 +85,7 @@ Package 只有一个公开子路径：`@nodebraid/core`。代表性的公共入�
 | Clipboard    | `captureCanvasFragment`、`materializeCanvasFragment`、`createClipboardPlugin`、`createClipboardShortcutPlugin`、`copySelectionToClipboardCommand`、`pasteClipboardCommand`                                                                                                                                                                         |
 | Composition  | `createBasicCanvasPlugin`、`BasicCanvasPluginOptions`                                                                                                                                                                                                                                                                                              |
 | Diagnostics  | `NodeBraidError`、`diagnosticEvents`、`describeError`                                                                                                                                                                                                                                                                                              |
+| Spatial      | `createSpatialIndex`、`WorldBounds`、`SpatialEntry`、`SpatialIndex`                                                                                                                                                                                                                                                                                |
 
 完整导出等于 facade 源码中各 public package 的显式 `export *`；没有额外的隐藏子路径。
 

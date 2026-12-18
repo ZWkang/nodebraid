@@ -6,6 +6,7 @@ import {
   type CanvasQuery,
   type CanvasNode,
   type EdgeEndpoint,
+  type Point,
 } from '@nodebraid/kernel';
 import { defineCommand, type CommandHandler } from '@nodebraid/plugin-command';
 import type { KernelService } from '@nodebraid/plugin-kernel';
@@ -97,17 +98,40 @@ function captureEdge(value: unknown): CanvasEdge {
   if (typeof type !== 'string') throwInvalidConnection();
   const source = captureEndpoint(value.source),
     target = captureEndpoint(value.target);
+  const waypoints = captureWaypoints(value.waypoints);
   if (!('data' in value)) throwInvalidConnection();
   return {
     id: edgeId(id),
     type,
     source,
     target,
+    ...(waypoints === undefined ? {} : { waypoints }),
     // Keep opaque data at the Kernel Writer read phase after Command preflight.
     get data() {
       return value.data;
     },
   };
+}
+function captureWaypoints(value: unknown): readonly Point[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throwInvalidConnection();
+  const length: unknown = value.length;
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
+    throwInvalidConnection();
+  }
+  const captured: Point[] = [];
+  for (const index of Array.prototype.keys.call({ length })) {
+    if (!Object.hasOwn(value, index)) throwInvalidConnection();
+    const point: unknown = value[index];
+    if (!isRecord(point)) throwInvalidConnection();
+    const x = point.x;
+    const y = point.y;
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
+      throwInvalidConnection();
+    }
+    captured.push({ x, y });
+  }
+  return captured.length === 0 ? undefined : captured;
 }
 function captureEndpoint(value: unknown): EdgeEndpoint {
   if (!isRecord(value)) throwInvalidConnection();

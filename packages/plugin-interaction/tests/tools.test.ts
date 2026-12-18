@@ -67,6 +67,13 @@ class ToolTestRenderer implements CanvasRenderer {
     selection: { nodeIds: [], edgeIds: [] },
     viewport: { x: 0, y: 0, zoom: 1 },
   };
+  private readonly projectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+    documentRevision: 0,
+    interactive: false,
+  });
   private nodes: readonly CanvasNode[] = [];
 
   updateDocument(update: Parameters<CanvasRenderer['updateDocument']>[0]): void {
@@ -84,6 +91,18 @@ class ToolTestRenderer implements CanvasRenderer {
     this.currentProjection = projection;
     this.interactions.push(projection);
     this.onUpdateInteraction?.(projection);
+  }
+
+  getProjectionSnapshot() {
+    return this.projectionSnapshot;
+  }
+
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+
+  resolveOverlayGeometry() {
+    return null;
   }
 
   subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {

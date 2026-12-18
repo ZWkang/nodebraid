@@ -21,6 +21,7 @@ describe('@nodebraid/plugin-history', () => {
     expect(historyDiagnosticEvents).toEqual({
       subscriberFault: 'nodebraid.plugin.history.subscriber.fault',
       coalesceFault: 'nodebraid.plugin.history.coalesce.fault',
+      recordFilterFault: 'nodebraid.plugin.history.record-filter.fault',
     });
   });
 
@@ -65,7 +66,13 @@ describe('@nodebraid/plugin-history', () => {
     ]);
     if (!commands || !history) throw new Error('Expected History dependencies to activate.');
 
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
     const task = {
       id: nodeId('task'),
       type: 'task',
@@ -73,7 +80,13 @@ describe('@nodebraid/plugin-history', () => {
       data: null,
     };
     kernel.transact((transaction) => transaction.nodes.add(task));
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     const beforeUndo = kernel.read();
 
     const undoCommit = await commands.execute(undoCommand, undefined);
@@ -89,7 +102,13 @@ describe('@nodebraid/plugin-history', () => {
     expect(undoCommit.after).toBe(kernel.read());
     expect(kernel.read().query.getNode(nodeId('baseline'))).toBeDefined();
     expect(kernel.read().query.getNode(nodeId('task'))).toBeUndefined();
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
 
     await host.dispose();
   });
@@ -118,7 +137,13 @@ describe('@nodebraid/plugin-history', () => {
     expect(redoCommit.before).toBe(beforeRedo);
     expect(redoCommit.after).toBe(kernel.read());
     expect(kernel.read().query.getNode(task.id)).toEqual(task);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     await commands.execute(undoCommand, undefined);
     await expect(commands.execute(undoCommand, undefined)).rejects.toMatchObject({ code: 'UNDO_EMPTY' });
 
@@ -139,7 +164,13 @@ describe('@nodebraid/plugin-history', () => {
       { origin: 'history', commandId: 'history.undo' },
     );
 
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().query.getNode(nodeId('history-metadata-is-diagnostic'))).toBeUndefined();
 
@@ -202,7 +233,13 @@ describe('@nodebraid/plugin-history', () => {
       });
     });
 
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     await expect(commands.execute(redoCommand, undefined)).rejects.toBeInstanceOf(HistoryError);
     await expect(commands.execute(redoCommand, undefined)).rejects.toMatchObject({ code: 'REDO_EMPTY' });
 
@@ -235,12 +272,19 @@ describe('@nodebraid/plugin-history', () => {
       transaction.nodes.add({ id: nodeId('first'), type: 'task', position: { x: 0, y: 0 }, data: null });
     });
     const firstUndoableSnapshot = history.getSnapshot();
+    kernel.transact(() => {});
+    expect(history.getSnapshot()).toBe(firstUndoableSnapshot);
+
     kernel.transact((transaction) => {
       transaction.nodes.add({ id: nodeId('second'), type: 'task', position: { x: 1, y: 1 }, data: null });
     });
+    const secondUndoableSnapshot = history.getSnapshot();
 
-    expect(observedSnapshots).toEqual([{ canUndo: true, canRedo: false }]);
-    expect(history.getSnapshot()).toBe(firstUndoableSnapshot);
+    expect(observedSnapshots).toEqual([
+      { canUndo: true, canRedo: false, undoCount: 1, redoCount: 0, isDirty: true },
+      { canUndo: true, canRedo: false, undoCount: 2, redoCount: 0, isDirty: true },
+    ]);
+    expect(secondUndoableSnapshot).not.toBe(firstUndoableSnapshot);
     unsubscribe();
     unsubscribe();
 
@@ -349,7 +393,13 @@ describe('@nodebraid/plugin-history', () => {
 
     await expect(undoAttempt).resolves.toMatchObject({ changeSet: { revision: 2, commandId: 'history.undo' } });
     expect(kernel.read().query.getNode(nodeId('subscriber-recordable-commit'))).toBeUndefined();
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
 
     await host.dispose();
   });
@@ -430,7 +480,13 @@ describe('@nodebraid/plugin-history', () => {
     });
     expect(kernel.read().query.getNode(nodeId('first-entry'))).toBeDefined();
     expect(kernel.read().query.getNode(nodeId('queued-replay'))).toBeUndefined();
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: true,
+      undoCount: 1,
+      redoCount: 1,
+      isDirty: true,
+    });
 
     unsubscribe();
     await host.dispose();
@@ -518,7 +574,13 @@ describe('@nodebraid/plugin-history', () => {
 
     await expect(nestedRedo).rejects.toMatchObject({ code: 'HISTORY_BUSY' });
     expect(kernel.read().query.getNode(nodeId('subscriber-replay'))).toBeUndefined();
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
 
     await host.dispose();
   });
@@ -550,7 +612,13 @@ describe('@nodebraid/plugin-history', () => {
     expect(kernel.read().snapshot.revision).toBe(3);
     expect(kernel.read().query.getNode(nodeId('first-later-observer'))).toBeDefined();
     expect(kernel.read().query.getNode(nodeId('second-later-observer'))).toBeUndefined();
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: true });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: true,
+      undoCount: 1,
+      redoCount: 1,
+      isDirty: true,
+    });
 
     unsubscribe();
     await host.dispose();
@@ -641,7 +709,13 @@ describe('@nodebraid/plugin-history', () => {
     expect(kernel.read().query.getNode(nodeId('redo-first-entry'))).toBeDefined();
     expect(kernel.read().query.getNode(nodeId('redo-second-entry'))).toBeDefined();
     expect(kernel.read().query.getNode(nodeId('redo-reentrant-recordable'))).toBeDefined();
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 3,
+      redoCount: 0,
+      isDirty: true,
+    });
 
     await host.dispose();
   });
@@ -740,7 +814,13 @@ describe('@nodebraid/plugin-history', () => {
     await Promise.all([secondKernelProvider.whenActive(), nextHistoryActivation, nextConsumerActivation]);
 
     expect(histories[1]).not.toBe(oldHistory);
-    expect(histories[1]!.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(histories[1]!.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
     expect(kernels[1]!.read().snapshot.revision).toBe(0);
 
     await host.dispose();
@@ -793,11 +873,23 @@ describe('@nodebraid/plugin-history', () => {
 
     expect(kernels[1]).toBe(retainedKernel);
     expect(retainedKernel.read().snapshot.revision).toBe(2);
-    expect(histories[1]!.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(histories[1]!.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
     retainedKernel.transact((transaction) => {
       transaction.nodes.add({ id: nodeId('after-reactivation'), type: 'task', position: { x: 2, y: 2 }, data: null });
     });
-    expect(histories[1]!.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(histories[1]!.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
 
     await host.dispose();
   });

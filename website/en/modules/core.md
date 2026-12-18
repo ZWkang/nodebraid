@@ -30,6 +30,7 @@ If you are building an internal NodeBraid package or need only one narrow low-le
 `@nodebraid/core` currently re-exports:
 
 - structured errors and Diagnostic Event contracts from `@nodebraid/diagnostics`;
+- zero-dependency incremental AABB spatial indexing and `WorldBounds` contracts from `@nodebraid/spatial-index`;
 - the pure graph model, Transactions, Canvas View, Canvas Query, and Change Set from `@nodebraid/kernel`;
 - complete Document text and application Data Codecs from `@nodebraid/document`;
 - pure in-memory selected-Node subgraph values from `@nodebraid/canvas-fragment`;
@@ -37,8 +38,9 @@ If you are building an internal NodeBraid package or need only one narrow low-le
 - backend-neutral Renderer contracts from `@nodebraid/renderer-api`;
 - backend-neutral Interaction Projection and connection-feedback values from `@nodebraid/interaction-api`;
 - Port definition/Snapshot values from `@nodebraid/port-api` and the `@nodebraid/plugin-port` Runtime;
+- Graph validation value contracts from `@nodebraid/validation-api` and the `@nodebraid/plugin-validation` Runtime;
 - the NodeBraid-owned Plugin Host API from `@nodebraid/runtime-cordis`;
-- the Kernel, Port, Command, Node Editing (Node/Edge data editing), Session, Renderer, Interaction (reconnection, connection rules/feedback, one-shot placement, shortcuts, grid snap, and extensible Tool Host), Duplicate Selection, Clipboard, and History (bounded stack, coalescing, and `historyGroupService`) Runtime Plugins;
+- the Kernel, Port, Validation, Command, Node Editing (Node/Edge data editing), Node Grouping, Session, Renderer, Interaction (reconnection, connection rules/feedback, one-shot placement, shortcuts, grid snap, and extensible Tool Host), Duplicate Selection, Clipboard, and History (bounded stack, coalescing, and `historyGroupService`) Runtime Plugins;
 - the backend-neutral Basic Canvas Composition from `@nodebraid/preset-basic`;
 - the generic Layout API and Layout Runtime Plugin.
 
@@ -83,6 +85,7 @@ The package has one public subpath: `@nodebraid/core`. Representative public ent
 | Clipboard    | `captureCanvasFragment`, `materializeCanvasFragment`, `createClipboardPlugin`, `createClipboardShortcutPlugin`, `copySelectionToClipboardCommand`, `pasteClipboardCommand`                                                                                                                                                                         |
 | Composition  | `createBasicCanvasPlugin`, `BasicCanvasPluginOptions`                                                                                                                                                                                                                                                                                              |
 | Diagnostics  | `NodeBraidError`, `diagnosticEvents`, `describeError`                                                                                                                                                                                                                                                                                              |
+| Spatial      | `createSpatialIndex`, `WorldBounds`, `SpatialEntry`, `SpatialIndex`                                                                                                                                                                                                                                                                                |
 
 The complete export surface is the facade source's explicit `export *` declarations for public packages. There are no additional hidden subpaths.
 

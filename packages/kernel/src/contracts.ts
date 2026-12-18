@@ -1,3 +1,5 @@
+import type { WorldBounds } from '@nodebraid/spatial-index';
+
 import type { EdgeId, NodeId } from './identifiers';
 
 export interface InvalidPositionIssue {
@@ -32,8 +34,21 @@ export interface InvalidSizeIssue {
   readonly value: number;
 }
 
+export interface InvalidWaypointIssue {
+  readonly code: 'INVALID_WAYPOINT';
+  readonly edgeId: EdgeId;
+  readonly index: number;
+  readonly coordinate: 'x' | 'y';
+  readonly value: number;
+}
+
 export type GraphIssue =
-  InvalidPositionIssue | MissingEdgeEndpointIssue | MissingParentIssue | ParentCycleIssue | InvalidSizeIssue;
+  | InvalidPositionIssue
+  | MissingEdgeEndpointIssue
+  | MissingParentIssue
+  | ParentCycleIssue
+  | InvalidSizeIssue
+  | InvalidWaypointIssue;
 
 export interface Point {
   readonly x: number;
@@ -66,6 +81,8 @@ export interface CanvasEdge {
   readonly type: string;
   readonly source: EdgeEndpoint;
   readonly target: EdgeEndpoint;
+  /** Optional intermediate route points in absolute world coordinates. Empty arrays normalize to omitted. */
+  readonly waypoints?: readonly Point[];
   readonly data: unknown;
 }
 
@@ -76,6 +93,10 @@ export interface CanvasSnapshot {
   readonly edges: readonly CanvasEdge[];
 }
 
+export interface QueryNodesInRectOptions {
+  readonly includeUnsized?: boolean;
+}
+
 /** Read-only graph access shared by a committed Canvas View and a live Transaction Draft. */
 export interface CanvasQuery {
   getNode(id: NodeId): CanvasNode | undefined;
@@ -84,6 +105,7 @@ export interface CanvasQuery {
   getOutgoingEdges(nodeId: NodeId): readonly CanvasEdge[];
   getIncidentEdges(nodeId: NodeId): readonly CanvasEdge[];
   getChildren(parentId: NodeId): readonly CanvasNode[];
+  queryNodesInRect(rect: WorldBounds, options?: QueryNodesInRectOptions): readonly CanvasNode[];
 }
 
 export interface CanvasView {

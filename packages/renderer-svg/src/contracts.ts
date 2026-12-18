@@ -1,3 +1,4 @@
+import type { EdgeRoutingStrategy } from '@nodebraid/edge-routing';
 import type { CanvasEdge, NodeId, Size } from '@nodebraid/kernel';
 
 export interface SvgDomEventPolicy {
@@ -21,7 +22,7 @@ export interface SvgRendererConfig {
   readonly edges?: SvgEdgeConfig;
 }
 
-export type SvgEdgePath = 'orthogonal' | 'bezier';
+export type SvgEdgePath = EdgeRoutingStrategy;
 
 export interface SvgEdgePresentation {
   readonly path: SvgEdgePath;

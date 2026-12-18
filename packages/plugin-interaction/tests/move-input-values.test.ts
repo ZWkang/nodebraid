@@ -90,6 +90,21 @@ class CommandRenderer implements CanvasRenderer {
   updateDocument(_u: RendererDocumentUpdate): void {}
   updateSession(_s: SessionSnapshot): void {}
   updateInteraction(): void {}
+  getProjectionSnapshot() {
+    return {
+      viewport: { x: 0, y: 0, zoom: 1 },
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+  subscribeProjection(): () => void {
+    return () => {};
+  }
+  resolveOverlayGeometry() {
+    return null;
+  }
   subscribeInput(_l: RendererInputListener): () => void {
     return () => {};
   }
@@ -452,7 +467,7 @@ test('Move Nodes retains owned earlier Point values, Node fields and one atomic 
       position: { x: 120, y: 30 },
     });
     expect(kernel.read().query.getNode(b)?.data).toBe(data);
-    expect(history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(history.getSnapshot()).toMatchObject({ canUndo: true, canRedo: false, isDirty: true });
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().query.getNode(a)?.position).toEqual({ x: 0, y: 0 });
     expect(kernel.read().query.getNode(b)?.position).toEqual({ x: 100, y: 0 });

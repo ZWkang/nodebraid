@@ -354,9 +354,25 @@ async function createShortcutHarness(faultReporter?: (fault: DiagnosticFault) =>
 
 class StubRenderer implements CanvasRenderer {
   readonly #listeners = new Set<RendererInputListener>();
+  readonly #projectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+    documentRevision: 0,
+    interactive: false,
+  });
   updateDocument(_update: RendererDocumentUpdate): void {}
   updateSession(_snapshot: SessionSnapshot): void {}
   updateInteraction(): void {}
+  getProjectionSnapshot() {
+    return this.#projectionSnapshot;
+  }
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+  resolveOverlayGeometry() {
+    return null;
+  }
   subscribeInput(listener: RendererInputListener): () => void {
     this.#listeners.add(listener);
     return () => {
