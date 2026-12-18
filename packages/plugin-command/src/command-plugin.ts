@@ -38,7 +38,7 @@ export const commandPlugin = definePlugin({
     let disposed = false;
 
     const assertActive = (): void => {
-      if (disposed) {
+      if (disposed || context.signal.aborted) {
         throw new CommandError('SERVICE_DISPOSED', 'Command Service Activation has been disposed.');
       }
     };
@@ -114,13 +114,15 @@ export const commandPlugin = definePlugin({
         input: Input,
         options?: CommandExecutionOptions,
       ): Promise<Output> {
-        let activeRegistration = getActiveRegistration(command);
+        getActiveRegistration(command);
         const callerSignal = options?.signal;
         // Caller-owned options and signal hooks can re-enter disposal before
         // execution is admitted.
-        activeRegistration = getActiveRegistration(command);
+        let activeRegistration = getActiveRegistration(command);
         const controller = new AbortController();
-        const abort = () => controller.abort(callerSignal?.reason);
+        const abort = () => {
+          if (!controller.signal.aborted) controller.abort(callerSignal?.reason);
+        };
         let listenerAttached = false;
         const detachCallerSignal = (): void => {
           if (!listenerAttached) return;

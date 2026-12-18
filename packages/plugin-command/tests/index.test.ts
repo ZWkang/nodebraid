@@ -409,124 +409,141 @@ describe('@nodebraid/plugin-command', () => {
     }
   });
 
-  test('rejects execution and detaches abort listener when callerSignal hooks dispose the Registration', async () => {
+  test('rejects execution and detaches abort listener when callerSignal hooks dispose the Registration or Service', async () => {
     const command = defineCommand<void, string>('execution.signal-hook-disposal');
 
-    for (const hook of ['addEventListener', 'aborted', 'reason'] as const) {
-      const { host, service } = await activateCommandService();
-      let handlerCalls = 0;
-      let disposal: Promise<void> | undefined;
-      let added = 0;
-      let removed = 0;
-      const registration = service.register(command, () => {
-        handlerCalls++;
-        return 'leaked';
-      });
+    for (const target of ['registration', 'provider', 'host'] as const) {
+      for (const hook of ['addEventListener', 'aborted', 'reason'] as const) {
+        const { host, provider, service } = await activateCommandService();
+        let handlerCalls = 0;
+        let disposal: Promise<void> | undefined;
+        const activeAbortListeners = new Set<unknown>();
+        const registration = service.register(command, () => {
+          handlerCalls++;
+          return 'leaked';
+        });
+        const triggerDispose = (): Promise<void> =>
+          target === 'registration'
+            ? registration.dispose()
+            : target === 'provider'
+              ? provider.dispose()
+              : host.dispose();
 
-      const controller = new AbortController();
-      if (hook === 'reason') {
-        controller.abort('preset-reason');
-      }
-      const signal = controller.signal;
-      const originalAdd = signal.addEventListener.bind(signal);
-      const originalRemove = signal.removeEventListener.bind(signal);
-      signal.addEventListener = ((...args: Parameters<AbortSignal['addEventListener']>) => {
-        added++;
-        originalAdd(...args);
-        if (hook === 'addEventListener') {
-          disposal = registration.dispose();
+        const controller = new AbortController();
+        if (hook === 'reason') {
+          controller.abort('preset-reason');
         }
-      }) as AbortSignal['addEventListener'];
-      signal.removeEventListener = ((...args: Parameters<AbortSignal['removeEventListener']>) => {
-        removed++;
-        originalRemove(...args);
-      }) as AbortSignal['removeEventListener'];
+        const signal = controller.signal;
+        const originalAdd = signal.addEventListener.bind(signal);
+        const originalRemove = signal.removeEventListener.bind(signal);
+        signal.addEventListener = ((...args: Parameters<AbortSignal['addEventListener']>) => {
+          const [type, listener] = args;
+          if (type === 'abort' && listener) activeAbortListeners.add(listener);
+          originalAdd(...args);
+          if (hook === 'addEventListener') {
+            disposal = triggerDispose();
+          }
+        }) as AbortSignal['addEventListener'];
+        signal.removeEventListener = ((...args: Parameters<AbortSignal['removeEventListener']>) => {
+          const [type, listener] = args;
+          if (type === 'abort' && listener) activeAbortListeners.delete(listener);
+          originalRemove(...args);
+        }) as AbortSignal['removeEventListener'];
 
-      if (hook === 'aborted') {
-        Object.defineProperty(signal, 'aborted', {
-          configurable: true,
-          get() {
-            disposal = registration.dispose();
-            return false;
-          },
-        });
-      } else if (hook === 'reason') {
-        Object.defineProperty(signal, 'reason', {
-          configurable: true,
-          get() {
-            disposal = registration.dispose();
-            return 'disposed-in-reason';
-          },
-        });
-      }
+        if (hook === 'aborted') {
+          Object.defineProperty(signal, 'aborted', {
+            configurable: true,
+            get() {
+              disposal = triggerDispose();
+              return false;
+            },
+          });
+        } else if (hook === 'reason') {
+          Object.defineProperty(signal, 'reason', {
+            configurable: true,
+            get() {
+              disposal = triggerDispose();
+              return 'disposed-in-reason';
+            },
+          });
+        }
 
-      try {
-        await expect(service.execute(command, undefined, { signal })).rejects.toMatchObject({
-          code: 'COMMAND_NOT_FOUND',
-        });
-        expect({ hook, handlerCalls, added, removed }).toEqual({
-          hook,
-          handlerCalls: 0,
-          added: 1,
-          removed: 1,
-        });
-        await disposal;
-        const replacement = service.register(command, () => 'replacement');
-        await expect(service.execute(command, undefined)).resolves.toBe('replacement');
-        await replacement.dispose();
-      } finally {
-        await registration.dispose();
-        await host.dispose();
+        const expectedCode = target === 'registration' ? 'COMMAND_NOT_FOUND' : 'SERVICE_DISPOSED';
+        try {
+          await expect(service.execute(command, undefined, { signal })).rejects.toMatchObject({
+            code: expectedCode,
+          });
+          expect(disposal).toBeDefined();
+          expect({ target, hook, handlerCalls, remainingListeners: activeAbortListeners.size }).toEqual({
+            target,
+            hook,
+            handlerCalls: 0,
+            remainingListeners: 0,
+          });
+          await disposal;
+          if (target === 'registration') {
+            const replacement = service.register(command, () => 'replacement');
+            await expect(service.execute(command, undefined)).resolves.toBe('replacement');
+            await replacement.dispose();
+          }
+        } finally {
+          await registration.dispose();
+          await host.dispose();
+        }
       }
     }
   });
 
-  test('detaches abort listener when reading callerSignal.aborted or callerSignal.reason throws', async () => {
+  test('detaches abort listener and preserves admission errors when callerSignal hooks throw', async () => {
     const command = defineCommand<void, string>('execution.signal-hook-throw');
 
     for (const property of ['aborted', 'reason'] as const) {
-      const { host, service } = await activateCommandService();
-      let handlerCalls = 0;
-      let added = 0;
-      let removed = 0;
-      const failure = new Error(`callerSignal.${property} failed`);
-      const registration = service.register(command, () => {
-        handlerCalls++;
-        return 'unreachable';
-      });
-      const controller = new AbortController();
-      if (property === 'reason') {
-        controller.abort('preset');
-      }
-      const signal = controller.signal;
-      const originalAdd = signal.addEventListener.bind(signal);
-      const originalRemove = signal.removeEventListener.bind(signal);
-      signal.addEventListener = ((...args: Parameters<AbortSignal['addEventListener']>) => {
-        added++;
-        originalAdd(...args);
-      }) as AbortSignal['addEventListener'];
-      signal.removeEventListener = ((...args: Parameters<AbortSignal['removeEventListener']>) => {
-        removed++;
-        originalRemove(...args);
-      }) as AbortSignal['removeEventListener'];
-      Object.defineProperty(signal, property, {
-        configurable: true,
-        get() {
-          throw failure;
-        },
-      });
-
-      try {
-        await expect(service.execute(command, undefined, { signal })).rejects.toBe(failure);
-        expect({ property, handlerCalls, added, removed }).toEqual({
-          property,
-          handlerCalls: 0,
-          added: 1,
-          removed: 1,
+      for (const removeThrows of [false, true] as const) {
+        const { host, service } = await activateCommandService();
+        let handlerCalls = 0;
+        const activeAbortListeners = new Set<unknown>();
+        const failure = new Error(`callerSignal.${property} failed`);
+        const registration = service.register(command, () => {
+          handlerCalls++;
+          return 'unreachable';
         });
-      } finally {
-        await registration.dispose();
-        await host.dispose();
+        const controller = new AbortController();
+        if (property === 'reason') {
+          controller.abort('preset');
+        }
+        const signal = controller.signal;
+        const originalAdd = signal.addEventListener.bind(signal);
+        const originalRemove = signal.removeEventListener.bind(signal);
+        signal.addEventListener = ((...args: Parameters<AbortSignal['addEventListener']>) => {
+          const [type, listener] = args;
+          if (type === 'abort' && listener) activeAbortListeners.add(listener);
+          originalAdd(...args);
+        }) as AbortSignal['addEventListener'];
+        signal.removeEventListener = ((...args: Parameters<AbortSignal['removeEventListener']>) => {
+          const [type, listener] = args;
+          if (type === 'abort' && listener) activeAbortListeners.delete(listener);
+          if (removeThrows) throw new Error('removeEventListener failed during rollback');
+          originalRemove(...args);
+        }) as AbortSignal['removeEventListener'];
+        Object.defineProperty(signal, property, {
+          configurable: true,
+          get() {
+            throw failure;
+          },
+        });
+
+        try {
+          await expect(service.execute(command, undefined, { signal })).rejects.toBe(failure);
+          expect({ property, removeThrows, handlerCalls, remainingListeners: activeAbortListeners.size }).toEqual({
+            property,
+            removeThrows,
+            handlerCalls: 0,
+            remainingListeners: 0,
+          });
+        } finally {
+          await registration.dispose();
+          await host.dispose();
+        }
       }
     }
   });
