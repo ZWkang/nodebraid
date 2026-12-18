@@ -40,7 +40,7 @@ The Provider manages only the projection subtree it creates under the Target. Th
 
 ## Dependencies and composition
 
-This package depends on the backend-neutral contract from [`@nodebraid/renderer-api`](/en/modules/renderer-api) and the Kernel, Session, Port, Interaction Projection, and Diagnostics value contracts used by it. It does not depend on the Plugin Host, a framework adapter, the Interaction state machine, or `@nodebraid/core`.
+This package depends on the backend-neutral contract from [`@nodebraid/renderer-api`](/en/modules/renderer-api), [`@nodebraid/spatial-index`](/en/modules/spatial-index) for internal Node/Edge spatial hit-test broad-phase filtering, and the Kernel, Session, Port, Interaction Projection, and Diagnostics value contracts used by it. It does not depend on the Plugin Host, a framework adapter, the Interaction state machine, or `@nodebraid/core`.
 
 Applications can create the Renderer directly. To get Runtime lifecycle and Kernel/Session synchronization, pass `createSvgRenderer` to [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer). NodeBraid does not select this Provider by default, and `@nodebraid/core` does not re-export it.
 
@@ -149,7 +149,7 @@ Document revision, Session, Input subscriber, Pointer, and disposed-state failur
 
 ## Verification evidence
 
-Type tests lock down the named synchronous Factory, Config, and error entry points. Bun tests cover config and value semantics. Real-Chromium tests cover SVG and Interaction projection, live Projection Snapshots and Overlay Geometry, DOM identity, continuous Commits, Session, Hit Testing, screen-to-SVG coordinate conversion, ResizeObserver, native input policies, Pointer Capture, lost capture, Focus, Runtime Plugin composition, Target reservation, rollback, and disposal. Declaration-artifact checks also ensure that public entry points do not leak implementation details.
+Type tests lock down the named synchronous Factory, Config, and error entry points. Bun tests cover config and value semantics. Real-Chromium tests cover SVG and Interaction projection, live Projection Snapshots and Overlay Geometry, DOM identity, continuous Commits, indexed incremental updates and 2,000-node / 4,000-edge hit-testing and drag scaling, Session, Hit Testing, screen-to-SVG coordinate conversion, ResizeObserver, native input policies, Pointer Capture, lost capture, Focus, Runtime Plugin composition, Target reservation, rollback, and disposal. Declaration-artifact checks also ensure that public entry points do not leak implementation details.
 
 ## Readable connections
 

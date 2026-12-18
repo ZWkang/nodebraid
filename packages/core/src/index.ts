@@ -23,4 +23,5 @@ export * from '@nodebraid/port-api';
 export * from '@nodebraid/renderer-api';
 export * from '@nodebraid/runtime-cordis';
 export * from '@nodebraid/session-api';
+export * from '@nodebraid/spatial-index';
 export * from '@nodebraid/validation-api';

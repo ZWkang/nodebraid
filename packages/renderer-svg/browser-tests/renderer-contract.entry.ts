@@ -2,8 +2,10 @@ import { runBoundaryCaptureCases } from './boundary-capture.entry';
 import { runLifecycleHardeningCases } from './lifecycle-hardening.entry';
 import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
+import { runLargeGraphIndexingCases } from './large-graph-indexing.entry';
 import { runOverlayProjectionCases } from './overlay-projection.entry';
 import { runTransientOverlayCases } from './transient-overlay.entry';
+import { runSemanticInputCursorCases } from './semantic-input-cursor.entry';
 import {
   cleanupSelectAllBrowserScenario,
   readSelectAllBrowserScenario,
@@ -35,8 +37,10 @@ declare global {
   var __nodebraidRendererSvgLifecycleHardeningCases: typeof runLifecycleHardeningCases;
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
+  var __nodebraidRendererSvgLargeGraphIndexingCases: typeof runLargeGraphIndexingCases;
   var __nodebraidRendererSvgOverlayProjectionCases: typeof runOverlayProjectionCases;
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
+  var __nodebraidRendererSvgSemanticInputCursorCases: typeof runSemanticInputCursorCases;
   var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
   var __nodebraidSelectAllReset: typeof resetSelectAllBrowserScenario;
   var __nodebraidSelectAllRegisterCustom: typeof registerCustomSelectAllShortcut;
@@ -52,8 +56,10 @@ globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
 globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardeningCases;
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
+globalThis.__nodebraidRendererSvgLargeGraphIndexingCases = runLargeGraphIndexingCases;
 globalThis.__nodebraidRendererSvgOverlayProjectionCases = runOverlayProjectionCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
+globalThis.__nodebraidRendererSvgSemanticInputCursorCases = runSemanticInputCursorCases;
 globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllRegisterCustom = registerCustomSelectAllShortcut;

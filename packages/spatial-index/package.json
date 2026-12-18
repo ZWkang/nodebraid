@@ -1,0 +1,53 @@
+{
+  "name": "@nodebraid/spatial-index",
+  "type": "module",
+  "version": "0.0.1",
+  "description": "Zero-dependency incremental AABB spatial index for NodeBraid.",
+  "publishConfig": {
+    "access": "public"
+  },
+  "author": {
+    "name": "zwkang",
+    "email": "kang95630@gmail.com"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZWkang/nodebraid.git",
+    "directory": "packages/spatial-index"
+  },
+  "bugs": "https://github.com/ZWkang/nodebraid/issues",
+  "homepage": "https://github.com/ZWkang/nodebraid/tree/main/packages/spatial-index#readme",
+  "keywords": [
+    "nodebraid",
+    "canvas",
+    "spatial-index",
+    "rtree",
+    "aabb"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "tsgo -p tsconfig.build.json --watch",
+    "build": "bun run ../../scripts/build-workspaces.ts @nodebraid/spatial-index",
+    "build:self": "tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts",
+    "prepack": "bun run build",
+    "test": "bun run build && bun run test:self",
+    "test:self": "bun test ./tests",
+    "test:artifacts": "bun run ./artifacts/check-declarations.ts",
+    "typecheck": "bun run build && bun run typecheck:self",
+    "typecheck:self": "tsgo --noEmit -p tsconfig.json"
+  }
+}

@@ -555,6 +555,7 @@ function createRendererProjectionSource() {
     capturePointer() {},
     releasePointer() {},
     focus() {},
+    setCursor() {},
   };
 
   const notify = () => {

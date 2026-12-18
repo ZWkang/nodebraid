@@ -21,5 +21,5 @@ export function createCanvasView(
     nodes: sortedNodes,
     edges: sortedEdges,
   });
-  return Object.freeze({ snapshot, query: createCanvasQuery(nodes, edges, index) });
+  return Object.freeze({ snapshot, query: createCanvasQuery(nodes, edges, index, undefined, true) });
 }

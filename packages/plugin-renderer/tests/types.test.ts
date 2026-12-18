@@ -35,6 +35,9 @@ test('binds Provider config without exposing CanvasRenderer update authority', (
     void stopProjection;
     void rect;
     service.focus();
+    service.setCursor('grab');
+    // @ts-expect-error Cursor values are restricted to RendererCursor.
+    service.setCursor('wait');
     // @ts-expect-error State projection belongs only to the CanvasRenderer Provider seam.
     service.updateDocument(renderer);
     // @ts-expect-error Renderer disposal belongs to Plugin Activation ownership.

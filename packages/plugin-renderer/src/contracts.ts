@@ -3,6 +3,7 @@ import type {
   HitResult,
   OverlayAnchorTarget,
   OverlayGeometry,
+  RendererCursor,
   RendererInputDispositionListener,
   RendererInputListener,
   RendererProjectionSnapshot,
@@ -32,4 +33,5 @@ export interface RendererService {
   capturePointer(pointerId: number): void;
   releasePointer(pointerId: number): void;
   focus(): void;
+  setCursor(cursor: RendererCursor): void;
 }

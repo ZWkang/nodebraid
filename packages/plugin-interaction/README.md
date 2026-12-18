@@ -98,6 +98,10 @@ Optional `connectionRule` validates both candidate previews and public Create/Re
 
 Optional `gridSnap` config and the live `gridSnapService` snap Node Drag candidates in world coordinates using the dragged Node as the anchor, preserving relative positions across multi-selection; `Escape` or `pointer.cancel` cancels an active Node Drag without committing.
 
-## Extensible Interaction Tools
+## Extensible Interaction Tools and Hover
 
 `interactionPlugin` also provides `interactionToolService` for mutually exclusive interaction modes under the single `renderer.bindInteractionProjection()` and `renderer.subscribeInput()` authority (ADR-0097). `'select'` is reserved as the built-in default tool. Custom tools register with a unique ID, receive a per-activation mediated `InteractionToolContext` (`setProjection`, `capturePointer`, `releasePointer`, `hitTest`, `focus`, `kernel`, `session`, `commands`, `ports`, `diagnostics`), and are synchronously cancelled—clearing projection, releasing all captured pointers, and falling back to `'select'`—on tool switch, `Escape`, Document reset (`history.establish-baseline` or explicit `reset` transaction origin), registration `dispose()`, or Activation disposal. Stale, inactive, or disposed tool context calls fail explicitly with `InteractionError`.
+
+Keyboard handling (shortcuts, `Delete`, `Space`, `Escape`, and custom tool keyboard routing) ignores `key.down`/`key.up` inputs while `input.isComposing === true` without preventing browser defaults.
+
+`interactionHoverService` provides an Activation-scoped read-only `HoverSnapshot` (`{ target: HitResult | null, screenPoint: ScreenPoint | null }`, `getSnapshot()`, `subscribe(listener)`). It updates on idle `pointer.move` through the single input authority via `renderer.hitTest`, deduplicates identical snapshots for reference stability, and clears on `pointer.leave`, `focus.lost`, Document `reset`, active drag/pan/tool gestures, and Activation disposal.

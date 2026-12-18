@@ -15,7 +15,13 @@ geometry used by Hit Test, Input coordinate conversion, `getProjectionSnapshot()
 derives source/target Port Geometry for Nodes with Port definitions, and Node-level Connection Anchors for Nodes without
 them, using a CSS-pixel hit tolerance. Reset or incompatible Document/Session updates clear stale projections; compatible
 commits reapply Preview atomically; `ResizeObserver` updates Target dimensions and notifies projection subscribers.
-Native `lostpointercapture` is normalized to semantic Pointer cancellation without exposing browser event objects.
+Native `lostpointercapture` is normalized to semantic Pointer cancellation,
+`dblclick` / `contextmenu` / `pointerleave` are normalized to `double-click` /
+`context-menu` / `pointer.leave` (retaining `input.contextMenu` policy and
+`decideDisposition` support), `KeyboardInput` records `isComposing` and checks
+target focus before applying `input.keyboard` policy, and `setCursor` updates
+inline cursor only on change and restores the target's initial inline cursor on
+`dispose()`, without exposing browser event objects.
 
 The Provider writes geometry plus stable classes and data attributes, but no
 runtime theme. A minimal application stylesheet can start with:

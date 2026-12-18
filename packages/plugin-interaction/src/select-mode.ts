@@ -554,6 +554,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       }
     },
     decideDisposition(input: RendererInput): InputDisposition | undefined {
+      if ((input.type === 'key.down' || input.type === 'key.up') && input.isComposing === true) {
+        return undefined;
+      }
       if (input.type === 'wheel' && config.wheelMode === 'pan-and-pinch' && input.modifiers.control) {
         return { defaultAction: 'prevent' };
       }
@@ -570,6 +573,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     },
     handleInput(input: RendererInput): void | InputDisposition {
       if (input.type === 'key.down' || input.type === 'key.up') {
+        if (input.isComposing === true) return;
         if (input.type === 'key.down' && input.code === 'Escape' && placementRequest?.phase !== 'committing') {
           if (placementRequest) {
             cancelPlacement(placementRequest, 'escape');
@@ -629,7 +633,14 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         spacePressed = false;
         return;
       }
-      if (input.type === 'focus.gained') return;
+      if (
+        input.type === 'focus.gained' ||
+        input.type === 'pointer.leave' ||
+        input.type === 'double-click' ||
+        input.type === 'context-menu'
+      ) {
+        return;
+      }
       if (input.type === 'wheel') {
         if (activeGesture) {
           diagnostics.emit({
@@ -1309,7 +1320,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
 const preventDefaultDisposition: InputDisposition = Object.freeze({ defaultAction: 'prevent' });
 
 function isSelectAllKey(input: RendererInput): boolean {
-  if (input.type !== 'key.down' || input.code !== 'KeyA') return false;
+  if (input.type !== 'key.down' || input.isComposing === true || input.code !== 'KeyA') return false;
   const { alt, control, meta, shift } = input.modifiers;
   return !alt && !shift && control !== meta;
 }

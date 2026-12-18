@@ -11,13 +11,14 @@ Foundations 是 NodeBraid 其余能力共同依赖的底座。它不直接提供
 当前 `@nodebraid/*` package 尚未以 NodeBraid 项目身份公开发布。这里的包名描述源码中的模块边界，不代表可以从 npm 安装。
 :::
 
-## 三个模块，各守一条边界
+## 四个模块，各守一条边界
 
 | 模块                                                     | 负责                                                               | 不负责                                                   |
 | -------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------- |
 | [`@nodebraid/core`](../modules/core)                     | 汇总 NodeBraid 当前公共 API，作为普通应用的首选 facade             | 创建新的运行时语义、自动安装能力或选择 Provider          |
 | [`@nodebraid/runtime-cordis`](../modules/runtime-cordis) | 提供 NodeBraid-owned Plugin Host、Plugin、Service Token 与生命周期 | Document、Command、Session、持久化或任何默认 Canvas 能力 |
 | [`@nodebraid/diagnostics`](../modules/diagnostics)       | 定义结构化错误、不可变 Diagnostic Event 与安全描述函数             | console、文件、网络、重试、批量或持久化                  |
+| [`@nodebraid/spatial-index`](../modules/spatial-index)   | 提供零依赖增量 AABB 空间索引与规范排序的区域/点查询                | 权威 Document 状态、DOM/Renderer 细节或曲线几何判定      |
 
 ## 依赖方向
 
@@ -39,6 +40,8 @@ Pure NodeBraid packages ───────▶ @nodebraid/diagnostics
 只有在编写运行时基础设施、希望依赖最小化时，才直接使用 [`@nodebraid/runtime-cordis`](../modules/runtime-cordis)。它只创建一个空 Plugin Host；Canvas 能力仍需应用显式安装。
 
 只有在编写 NodeBraid package、诊断 Adapter 或统一错误边界时，才直接使用 [`@nodebraid/diagnostics`](../modules/diagnostics)。它提供协议和确定性转换，不提供日志后端。
+
+需要在 Kernel、Renderer 或自定义画布工具中直接构造后端无关的 2D AABB 空间索引时，使用 [`@nodebraid/spatial-index`](../modules/spatial-index)。
 
 ## 组合原则
 

@@ -86,6 +86,18 @@ test('keeps the public Kernel contract type-safe', () => {
     // @ts-expect-error Cycle results stay readonly.
     cycles[0]?.push(node.id);
     void [parent, ancestors, descendants, roots, preds, succs, portEdges, between, components];
+
+    const spatialHits = view.query.queryNodesInRect({ minX: 0, minY: 0, maxX: 100, maxY: 100 });
+    const unsizedHits = view.query.queryNodesInRect(
+      { minX: 0, minY: 0, maxX: 100, maxY: 100 },
+      { includeUnsized: true },
+    );
+    // @ts-expect-error Query results stay readonly.
+    spatialHits.push(node);
+    // @ts-expect-error Query option includeUnsized must be a boolean.
+    const invalidOption = view.query.queryNodesInRect({ minX: 0, minY: 0, maxX: 1, maxY: 1 }, { includeUnsized: 1 });
+    void unsizedHits;
+    void invalidOption;
   };
 
   void verifyTypes;

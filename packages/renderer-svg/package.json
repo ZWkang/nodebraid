@@ -60,7 +60,8 @@
     "@nodebraid/kernel": "workspace:*",
     "@nodebraid/port-api": "workspace:*",
     "@nodebraid/renderer-api": "workspace:*",
-    "@nodebraid/session-api": "workspace:*"
+    "@nodebraid/session-api": "workspace:*",
+    "@nodebraid/spatial-index": "workspace:*"
   },
   "devDependencies": {
     "@nodebraid/plugin-history": "workspace:*",

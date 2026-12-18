@@ -77,7 +77,7 @@ _Avoid_: Canvas Snapshot, Canvas Fragment, History Backup
 _Avoid_: Generic JSON Codec, Kernel Serializer, Storage Provider
 
 **Canvas Query**:
-按实体与图关系读取状态的只读能力；Canvas View 中的 Query 绑定一个已提交 revision，Transaction 中的 Query 反映当前暂存状态。
+按实体、图关系与世界坐标矩形读取状态的只读能力；Canvas View 中的 Query 绑定一个已提交 revision，可在首次矩形查询时惰性构建 Node 空间索引（绝不索引 Edge，也不在 Draft 上预建）；Transaction 中的 Query 反映当前暂存状态。
 _Avoid_: Live Query, Mutable Store, Document Handle
 
 **Change Set**:
@@ -293,8 +293,12 @@ Renderer Input 中描述一个 Screen Point 上以逻辑屏幕像素规范化的
 _Avoid_: Wheel Event, Scroll Command, Native Delta
 
 **Keyboard Input**:
-Renderer Input 中描述 key down 或 key up、逻辑键值、物理键位、重复状态与修饰键事实的成员。
+Renderer Input 中描述 key down 或 key up、逻辑键值、物理键位、重复状态、可选 IME 组合状态（`isComposing`）与修饰键事实的成员。
 _Avoid_: Keyboard Event, Text Input, Shortcut Command
+
+**Renderer Cursor**:
+Renderer 契约中受控的窄语义光标值集合（`'default' | 'pointer' | 'grab' | 'grabbing' | 'crosshair' | 'move' | 'not-allowed'`），通过 `CanvasRenderer.setCursor?` 与 `RendererService.setCursor` 表达，不透传任意 CSS 字符串或原生样式对象。
+_Avoid_: CSS Cursor String, Native Style Handle, Theme Cursor
 
 **Focus Input**:
 Renderer Input 中描述 Renderer Focus 获得或丢失的逻辑转换，不携带原生焦点对象或后端事件。
@@ -333,7 +337,7 @@ _Avoid_: Native Target, Event Target, Renderer Object
 _Avoid_: Renderer Provider, Canvas Renderer, Preset
 
 **Renderer Service**:
-Renderer Runtime Plugin 向 Interaction 与只读投影消费者提供的窄 Runtime Service，暴露只读 Projection Snapshot、Projection 订阅、Overlay Geometry 查询、输入观察、命中与 NodeBraid-owned 输入控制，不暴露渲染状态更新或释放权。
+Renderer Runtime Plugin 向 Interaction 与只读投影消费者提供的窄 Runtime Service，暴露只读 Projection Snapshot、Projection 订阅、Overlay Geometry 查询、输入观察、命中与 NodeBraid-owned 输入及光标控制（`capturePointer`、`releasePointer`、`focus`、`setCursor`），不暴露渲染状态更新或释放权。
 _Avoid_: Canvas Renderer Service, Renderer Host, Mutable Renderer
 
 **Interaction**:
@@ -393,6 +397,10 @@ _Avoid_: Competing Input Listener, Global Tool Registry, Renderer Tool
 `plugin-interaction` 提供的 Activation-scoped Runtime Service，负责注册/释放 Interaction Tool、切换当前活动工具并提供稳定可订阅的 `InteractionToolSnapshot`；在工具切换、`Escape`、Document `reset` 或注册释放时同步取消活动工具、清空投影、释放该工具捕获的全部指针并回退到 `'select'`。
 _Avoid_: Global Mode Store, Tool Broadcast Bus, Second Projection Writer
 
+**Interaction Hover Service**:
+`plugin-interaction` 提供的 Activation-scoped 只读 Runtime Service，在单一输入权威下于空闲 `pointer.move` 时通过 `renderer.hitTest` 维护并去重发布不可变 `HoverSnapshot`（当前悬停 `HitResult | null` 与 `ScreenPoint | null`），并在 `pointer.leave`、`focus.lost`、Document `reset`、活动手势期间与释放时清零。
+_Avoid_: Hover Store, DOM Hover Listener, Pointer Target Cache
+
 **Projection Baseline**:
 Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport，Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。
 _Avoid_: Source Revision, Renderer Baseline, Full Session Snapshot
@@ -424,6 +432,14 @@ _Avoid_: Platform Command Key, Range Selection Modifier, Alt Modifier
 **World Rect**:
 世界坐标中的方向无关轴对齐矩形，以左上角位置和非负宽高表达，不携带 DOM、SVG 或其他 Renderer handle。
 _Avoid_: DOMRect, SVG Rect Element, Drag Bounds
+
+**World Bounds**:
+世界坐标中的轴对齐闭区间包围盒，以有限数值 `minX <= maxX`、`minY <= maxY` 表达，用作空间索引与区域查询的几何边界；它不包含 Renderer 或 DOM handle。
+_Avoid_: DOMRect, ClientRect, Viewport Bounds
+
+**Spatial Index**:
+位于 Document 权威状态之外、后端无关的增量 AABB 空间检索结构，按唯一 ID 索引 `WorldBounds` 并始终以规范 ID 升序返回与闭区间相交的候选集合；它只作为派生加速层，不改变权威图状态或命中语义。
+_Avoid_: Kernel Spatial Store, Scene Graph, Hit-Test Authority
 
 **Box Selection**:
 从空白 Canvas 开始、以瞬态 World Rect 表达候选范围，并在结束时选择与该范围相交 Node 的 Active Gesture；它不选择 Edge、Port 或 Connection Anchor。

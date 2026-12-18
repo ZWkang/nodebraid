@@ -68,7 +68,11 @@ export function acceptRendererDocumentUpdate(value: unknown): AcceptedRendererDo
 }
 
 /** @internal */
-export function acceptPortSnapshot(value: unknown, document: CanvasSnapshot): PortSnapshot {
+export function acceptPortSnapshot(
+  value: unknown,
+  document: CanvasSnapshot,
+  knownNodes?: Readonly<{ has(id: NodeId): boolean }>,
+): PortSnapshot {
   if (value === undefined) {
     return Object.freeze({
       documentRevision: document.revision,
@@ -85,7 +89,8 @@ export function acceptPortSnapshot(value: unknown, document: CanvasSnapshot): Po
   }
   const rawNodes = value.nodes;
   if (!Array.isArray(rawNodes)) throwInvalidPortSnapshot('PORT_SNAPSHOT_MISMATCH');
-  const documentNodeIds = new Set(document.nodes.map((node) => node.id));
+  const documentNodeIds: Readonly<{ has(id: NodeId): boolean }> =
+    knownNodes ?? new Set(document.nodes.map((node) => node.id));
   let previousNodeId: string | undefined;
   const nodes = captureIndexedArray(
     rawNodes,
@@ -262,9 +267,15 @@ function captureCanonicalEntries(
 
 function isCanvasQuerySurface(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  return ['getNode', 'getEdge', 'getIncomingEdges', 'getOutgoingEdges', 'getIncidentEdges', 'getChildren'].every(
-    (method) => typeof value[method] === 'function',
-  );
+  return [
+    'getNode',
+    'getEdge',
+    'getIncomingEdges',
+    'getOutgoingEdges',
+    'getIncidentEdges',
+    'getChildren',
+    'queryNodesInRect',
+  ].every((method) => typeof value[method] === 'function');
 }
 
 function validateParentAcyclic(nodes: readonly CanvasNode[]): void {
@@ -359,7 +370,12 @@ function throwInvalidSnapshot(field: string, reason: string): never {
 }
 
 /** @internal */
-export function acceptSessionSnapshot(snapshot: unknown, documentSnapshot: CanvasSnapshot): SessionSnapshot {
+export function acceptSessionSnapshot(
+  snapshot: unknown,
+  documentSnapshot: CanvasSnapshot,
+  knownNodes?: ReadonlyMap<NodeId, CanvasNode>,
+  knownEdges?: ReadonlyMap<EdgeId, CanvasEdge>,
+): SessionSnapshot {
   if (!isRecord(snapshot)) throwInvalidSession('INVALID_SESSION_STRUCTURE');
   const selection = snapshot.selection;
   if (!isRecord(selection)) throwInvalidSession('INVALID_SESSION_STRUCTURE');
@@ -369,8 +385,10 @@ export function acceptSessionSnapshot(snapshot: unknown, documentSnapshot: Canva
   if (!Array.isArray(rawNodeIds)) throwInvalidSession('INVALID_SELECTION', { field: 'nodeIds' });
   const rawEdgeIds = selection.edgeIds;
   if (!Array.isArray(rawEdgeIds)) throwInvalidSession('INVALID_SELECTION', { field: 'edgeIds' });
-  const availableNodeIds = new Set(documentSnapshot.nodes.map((node) => node.id));
-  const availableEdgeIds = new Set(documentSnapshot.edges.map((edge) => edge.id));
+  const availableNodeIds: Readonly<{ has(id: string): boolean }> =
+    knownNodes ?? new Set(documentSnapshot.nodes.map((node) => node.id));
+  const availableEdgeIds: Readonly<{ has(id: string): boolean }> =
+    knownEdges ?? new Set(documentSnapshot.edges.map((edge) => edge.id));
   const nodeIds = captureSelectionIds<NodeId>(rawNodeIds, 'nodeIds', 'node', availableNodeIds);
   const edgeIds = captureSelectionIds<EdgeId>(rawEdgeIds, 'edgeIds', 'edge', availableEdgeIds);
   const capturedViewport = { x: 0, y: 0, zoom: 1 };
@@ -388,15 +406,20 @@ export function acceptSessionSnapshot(snapshot: unknown, documentSnapshot: Canva
 }
 
 /** @internal */
-export function validateSessionSnapshot(snapshot: SessionSnapshot, documentSnapshot: CanvasSnapshot): void {
-  acceptSessionSnapshot(snapshot, documentSnapshot);
+export function validateSessionSnapshot(
+  snapshot: SessionSnapshot,
+  documentSnapshot: CanvasSnapshot,
+  knownNodes?: ReadonlyMap<NodeId, CanvasNode>,
+  knownEdges?: ReadonlyMap<EdgeId, CanvasEdge>,
+): void {
+  acceptSessionSnapshot(snapshot, documentSnapshot, knownNodes, knownEdges);
 }
 
 function captureSelectionIds<Id extends NodeId | EdgeId>(
   ids: readonly unknown[],
   field: 'nodeIds' | 'edgeIds',
   entity: 'node' | 'edge',
-  availableIds: ReadonlySet<string>,
+  availableIds: Readonly<{ has(id: string): boolean }>,
 ): Id[] {
   let previous: string | undefined;
   return captureIndexedArray(

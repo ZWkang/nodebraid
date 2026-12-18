@@ -1,11 +1,15 @@
 import { describeNonFiniteNumber, type DiagnosticAttributes } from '@nodebraid/diagnostics';
 import {
   RendererError,
+  type ContextMenuInput,
+  type DoubleClickInput,
   type InputModifiers,
   type KeyboardInput,
   type PointerButton,
   type PointerInput,
+  type PointerLeaveInput,
   type PointerType,
+  type RendererCursor,
   type WheelInput,
 } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
@@ -18,6 +22,20 @@ export function applyDomEventPolicy(event: Event, policy: Required<SvgDomEventPo
   if (policy.stopPropagation) event.stopPropagation();
 }
 
+function normalizePointPair(event: MouseEvent, target: SVGSVGElement, session: SessionSnapshot) {
+  const bounds = target.getBoundingClientRect();
+  const screenPoint = Object.freeze({
+    x: event.clientX - bounds.left,
+    y: event.clientY - bounds.top,
+  });
+  const viewport = session.viewport;
+  const worldPoint = Object.freeze({
+    x: (screenPoint.x - viewport.x) / viewport.zoom,
+    y: (screenPoint.y - viewport.y) / viewport.zoom,
+  });
+  return { bounds, screenPoint, worldPoint };
+}
+
 /** @internal */
 export function normalizePointerInput(
   event: PointerEvent,
@@ -25,21 +43,13 @@ export function normalizePointerInput(
   session: SessionSnapshot,
   type = normalizePointerInputType(event.type),
 ): PointerInput {
-  const bounds = target.getBoundingClientRect();
-  const screenPoint = {
-    x: event.clientX - bounds.left,
-    y: event.clientY - bounds.top,
-  };
-  const viewport = session.viewport;
+  const { screenPoint, worldPoint } = normalizePointPair(event, target, session);
   return Object.freeze({
     type,
     pointerId: event.pointerId,
     pointerType: normalizePointerType(event.pointerType),
-    screenPoint: Object.freeze(screenPoint),
-    worldPoint: Object.freeze({
-      x: (screenPoint.x - viewport.x) / viewport.zoom,
-      y: (screenPoint.y - viewport.y) / viewport.zoom,
-    }),
+    screenPoint,
+    worldPoint,
     button: type === 'pointer.move' || type === 'pointer.cancel' ? null : normalizePointerButton(event.button),
     pressedButtons: Object.freeze(normalizePressedButtons(event.buttons)),
     modifiers: normalizeInputModifiers(event),
@@ -47,13 +57,50 @@ export function normalizePointerInput(
 }
 
 /** @internal */
+export function normalizePointerLeaveInput(event: PointerEvent): PointerLeaveInput {
+  return Object.freeze({
+    type: 'pointer.leave',
+    pointerId: event.pointerId,
+    pointerType: normalizePointerType(event.pointerType),
+  });
+}
+
+/** @internal */
+export function normalizeDoubleClickInput(
+  event: MouseEvent,
+  target: SVGSVGElement,
+  session: SessionSnapshot,
+): DoubleClickInput | null {
+  const button = normalizePointerButton(event.button);
+  if (button === null) return null;
+  const { screenPoint, worldPoint } = normalizePointPair(event, target, session);
+  return Object.freeze({
+    type: 'double-click',
+    screenPoint,
+    worldPoint,
+    button,
+    modifiers: normalizeInputModifiers(event),
+  });
+}
+
+/** @internal */
+export function normalizeContextMenuInput(
+  event: MouseEvent,
+  target: SVGSVGElement,
+  session: SessionSnapshot,
+): ContextMenuInput {
+  const { screenPoint, worldPoint } = normalizePointPair(event, target, session);
+  return Object.freeze({
+    type: 'context-menu',
+    screenPoint,
+    worldPoint,
+    modifiers: normalizeInputModifiers(event),
+  });
+}
+
+/** @internal */
 export function normalizeWheelInput(event: WheelEvent, target: SVGSVGElement, session: SessionSnapshot): WheelInput {
-  const bounds = target.getBoundingClientRect();
-  const screenPoint = {
-    x: event.clientX - bounds.left,
-    y: event.clientY - bounds.top,
-  };
-  const viewport = session.viewport;
+  const { bounds, screenPoint, worldPoint } = normalizePointPair(event, target, session);
   const factor =
     event.deltaMode === WheelEvent.DOM_DELTA_LINE
       ? 16
@@ -62,11 +109,8 @@ export function normalizeWheelInput(event: WheelEvent, target: SVGSVGElement, se
         : 1;
   return Object.freeze({
     type: 'wheel',
-    screenPoint: Object.freeze(screenPoint),
-    worldPoint: Object.freeze({
-      x: (screenPoint.x - viewport.x) / viewport.zoom,
-      y: (screenPoint.y - viewport.y) / viewport.zoom,
-    }),
+    screenPoint,
+    worldPoint,
     deltaX: event.deltaX * factor,
     deltaY: event.deltaY * factor,
     modifiers: normalizeInputModifiers(event),
@@ -80,6 +124,7 @@ export function normalizeKeyboardInput(event: KeyboardEvent): KeyboardInput {
     key: event.key,
     code: event.code,
     repeat: event.repeat,
+    isComposing: Boolean(event.isComposing),
     modifiers: normalizeInputModifiers(event),
   });
 }
@@ -146,6 +191,25 @@ export function assertActivePointer(pointerId: number, activePointerIds: Readonl
         : { receivedNumber: describeNonFiniteNumber(pointerId) }
       : { receivedType: pointerId === null ? 'null' : typeof pointerId };
   throw new RendererError('INVALID_POINTER', 'SVG Renderer Pointer must be active.', details);
+}
+
+const VALID_RENDERER_CURSORS: Readonly<Record<RendererCursor, true>> = {
+  default: true,
+  pointer: true,
+  grab: true,
+  grabbing: true,
+  crosshair: true,
+  move: true,
+  'not-allowed': true,
+};
+
+/** @internal */
+export function assertValidRendererCursor(cursor: unknown): asserts cursor is RendererCursor {
+  if (typeof cursor === 'string' && Object.hasOwn(VALID_RENDERER_CURSORS, cursor)) return;
+  throw new RendererError('INVALID_CURSOR', 'SVG Renderer cursor must be a supported RendererCursor.', {
+    receivedType: cursor === null ? 'null' : typeof cursor,
+    ...(typeof cursor === 'string' ? { cursor } : {}),
+  });
 }
 
 /** @internal */

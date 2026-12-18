@@ -42,10 +42,12 @@ import { historyPlugin } from '@nodebraid/plugin-history';
 import {
   defineInteractionShortcut,
   gridSnapService,
+  interactionHoverService,
   interactionPlugin,
   interactionToolService,
   reconnectEdgeCommand,
   type GridSnapService,
+  type InteractionHoverService,
   type InteractionToolService,
 } from '@nodebraid/plugin-interaction';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
@@ -64,6 +66,7 @@ import {
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
 import type {
   CanvasRenderer,
+  HitResult,
   RendererInput,
   RendererInputDispositionListener,
   RendererInputListener,
@@ -81,6 +84,7 @@ import {
   zoomViewportAtCenter,
   zoomViewportAtPoint,
 } from '@nodebraid/session-api';
+import { createSpatialIndex } from '@nodebraid/spatial-index';
 import { trackReads } from './fixtures/read-tracker';
 
 const a = nodeId('a');
@@ -128,7 +132,10 @@ async function activate(plugin: Plugin) {
   await Promise.all(installations.map((installation) => installation.dispose()));
 }
 
-function scanRenderer(): CanvasRenderer & { readonly emit: (input: RendererInput) => void } {
+function scanRenderer(): CanvasRenderer & {
+  readonly emit: (input: RendererInput) => void;
+  setHit: (hit: HitResult | null) => void;
+} {
   const projectionSnapshot = Object.freeze({
     viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
     targetSize: Object.freeze({ width: 800, height: 600 }),
@@ -138,6 +145,7 @@ function scanRenderer(): CanvasRenderer & { readonly emit: (input: RendererInput
   });
   let currentListener: RendererInputListener | undefined;
   let currentDecideDisposition: RendererInputDispositionListener | undefined;
+  let nextHit: HitResult | null = null;
   return {
     updateDocument() {},
     updateSession() {},
@@ -167,7 +175,7 @@ function scanRenderer(): CanvasRenderer & { readonly emit: (input: RendererInput
       };
     },
     hitTest() {
-      return null;
+      return nextHit;
     },
     capturePointer() {},
     releasePointer() {},
@@ -177,6 +185,9 @@ function scanRenderer(): CanvasRenderer & { readonly emit: (input: RendererInput
       currentDecideDisposition?.(input);
       currentListener?.(input);
     },
+    setHit(hit) {
+      nextHit = hit;
+    },
   };
 }
 
@@ -184,8 +195,10 @@ async function activateInteraction(
   config: Parameters<ReturnType<typeof createPluginHost>['install']>[1],
   use?: (services: {
     readonly gridSnap: GridSnapService;
+    readonly hover: InteractionHoverService;
     readonly tools: InteractionToolService;
     readonly emit: (input: RendererInput) => void;
+    readonly setHit: (hit: HitResult | null) => void;
   }) => void,
 ) {
   const host = createPluginHost({
@@ -196,6 +209,7 @@ async function activateInteraction(
   });
   const renderer = scanRenderer();
   let gridSnap: GridSnapService | undefined;
+  let hover: InteractionHoverService | undefined;
   let tools: InteractionToolService | undefined;
   const installations = [
     host.install(kernelPlugin),
@@ -206,9 +220,10 @@ async function activateInteraction(
     host.install(interactionPlugin, config as never),
     host.install(
       definePlugin({
-        requires: { gridSnap: gridSnapService, tools: interactionToolService },
+        requires: { gridSnap: gridSnapService, hover: interactionHoverService, tools: interactionToolService },
         setup(context) {
           gridSnap = context.services.gridSnap;
+          hover = context.services.hover;
           tools = context.services.tools;
         },
       }),
@@ -216,8 +231,8 @@ async function activateInteraction(
   ];
   try {
     await Promise.all(installations.map((installation) => installation.whenActive()));
-    if (!gridSnap || !tools) throw new Error('Expected gridSnap and tools services.');
-    use?.({ gridSnap, tools, emit: renderer.emit });
+    if (!gridSnap || !hover || !tools) throw new Error('Expected gridSnap, hover, and tools services.');
+    use?.({ gridSnap, hover, tools, emit: renderer.emit, setHit: renderer.setHit });
   } finally {
     await host.dispose();
   }
@@ -252,6 +267,33 @@ async function activateGrouping(use: (kernel: KernelService, commands: CommandSe
 // Each boundary receives tracked caller input; the tracker reports any own property path read twice.
 const boundaries: [string, (track: <T extends object>(value: T, root: string) => T) => unknown][] = [
   ['createWorldRect', (t) => createWorldRect(t({ x: 1, y: 2 }, 'start'), t({ x: 5, y: 9 }, 'end'))],
+  [
+    'SpatialIndex insert/update/bulkLoad/queryRect',
+    (t) => {
+      const index = createSpatialIndex<string>();
+      index.insert(t({ id: 'a', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } }, 'insertEntry'));
+      index.update(t({ id: 'a', bounds: { minX: 5, minY: 5, maxX: 15, maxY: 15 } }, 'updateEntry'));
+      index.bulkLoad(
+        t(
+          [
+            { id: 'b', bounds: { minX: 20, minY: 20, maxX: 30, maxY: 30 } },
+            { id: 'c', bounds: { minX: -10, minY: -10, maxX: 0, maxY: 0 } },
+          ],
+          'bulkBatch',
+        ),
+      );
+      index.queryRect(t({ minX: -5, minY: -5, maxX: 25, maxY: 25 }, 'queryRect'));
+      index.queryPoint(t({ x: 5, y: 5 }, 'queryPoint'), 2);
+    },
+  ],
+  [
+    'CanvasQuery.queryNodesInRect',
+    (t) =>
+      view().query.queryNodesInRect(
+        t({ minX: 0, minY: 0, maxX: 100, maxY: 100 }, 'rect'),
+        t({ includeUnsized: true }, 'options'),
+      ),
+  ],
   ['worldToScreen', (t) => worldToScreen(t({ x: 10, y: 20 }, 'point'), t({ x: 5, y: -5, zoom: 2 }, 'viewport'))],
   ['screenToWorld', (t) => screenToWorld(t({ x: 25, y: 35 }, 'point'), t({ x: 5, y: -5, zoom: 2 }, 'viewport'))],
   [
@@ -607,6 +649,35 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       activateInteraction(undefined, ({ gridSnap }) => {
         gridSnap.set(t({ enabled: true as const, step: 16 }, 'enabled'));
         gridSnap.set(t({ enabled: false as const }, 'disabled'));
+      }),
+  ],
+  [
+    'interactionHoverService idle pointer.move',
+    (t) =>
+      activateInteraction(undefined, ({ hover, emit, setHit }) => {
+        const hits: readonly HitResult[] = [
+          { type: 'canvas', worldPoint: { x: 1, y: 2 } },
+          { type: 'node', nodeId: a, worldPoint: { x: 10, y: 20 } },
+          { type: 'edge', edgeId: ab, worldPoint: { x: 15, y: 25 } },
+          { type: 'edge-endpoint', edgeId: ab, endpoint: 'target', worldPoint: { x: 20, y: 30 } },
+          { type: 'port', nodeId: a, portId: 'out', role: 'source', worldPoint: { x: 25, y: 35 } },
+          { type: 'connection-anchor', nodeId: b, role: 'target', worldPoint: { x: 30, y: 40 } },
+        ];
+        hits.forEach((hit, index) => {
+          setHit(t(hit, `hit.${hit.type}`));
+          emit({
+            type: 'pointer.move',
+            pointerId: 1,
+            pointerType: 'mouse',
+            screenPoint: t({ x: index + 1, y: index + 2 }, `screenPoint.${index}`),
+            worldPoint: { x: index + 1, y: index + 2 },
+            button: null,
+            pressedButtons: [],
+            modifiers: { alt: false, control: false, meta: false, shift: false },
+          });
+        });
+        hover.getSnapshot();
+        emit({ type: 'pointer.leave', pointerId: 1, pointerType: 'mouse' });
       }),
   ],
   [

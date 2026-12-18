@@ -106,6 +106,7 @@ function createServerServices() {
     capturePointer() {},
     releasePointer() {},
     focus() {},
+    setCursor() {},
   };
   return { kernel, session, history, gridSnap, renderer };
 }

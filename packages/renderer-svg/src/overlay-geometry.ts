@@ -16,8 +16,8 @@ import {
   type WorldRect,
 } from '@nodebraid/session-api';
 
-import type { EdgeGeometries } from './edge-geometry';
-import { getNodePortGeometries, resolveEdgeEndpointPoint } from './port-geometry';
+import { createDefaultEdgeRoute, isDefaultRoutedEdge, type EdgeGeometries } from './edge-geometry';
+import { getNodePortGeometries, resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
 
 function normalizeZero(value: number): number {
   return value === 0 ? 0 : value;
@@ -40,7 +40,7 @@ export function buildProjectionSnapshot(
     width: normalizeZero(targetSize.width),
     height: normalizeZero(targetSize.height),
   });
-  const visibleWorldRect = getVisibleWorldRect(viewport, normalizedTargetSize);
+  const visibleWorldRect = computeVisibleWorldRect(viewport, normalizedTargetSize);
   return Object.freeze({
     viewport,
     targetSize: normalizedTargetSize,
@@ -48,6 +48,42 @@ export function buildProjectionSnapshot(
     documentRevision: baseline.revision,
     interactive: interaction !== null,
   });
+}
+
+function computeVisibleWorldRect(viewport: Viewport, targetSize: Size): WorldRect {
+  const x = -viewport.x / viewport.zoom;
+  const y = -viewport.y / viewport.zoom;
+  const width = targetSize.width / viewport.zoom;
+  const height = targetSize.height / viewport.zoom;
+  if (
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    width > 0 &&
+    height > 0 &&
+    Number.isFinite(x + width) &&
+    Number.isFinite(y + height)
+  ) {
+    return getVisibleWorldRect(viewport, targetSize);
+  }
+  return Object.freeze({
+    x: clampFinite(x),
+    y: clampFinite(y),
+    width: clampPositiveFinite(width),
+    height: clampPositiveFinite(height),
+  });
+}
+
+function clampFinite(value: number): number {
+  if (Number.isFinite(value)) return normalizeZero(value);
+  return value < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE;
+}
+
+function clampPositiveFinite(value: number): number {
+  if (Number.isFinite(value) && value > 0) return value;
+  if (value === Number.POSITIVE_INFINITY) return Number.MAX_VALUE;
+  return Number.MIN_VALUE;
 }
 
 /** @internal */
@@ -137,9 +173,9 @@ export function captureOverlayAnchorTarget(value: unknown): OverlayAnchorTarget 
 
 /** @internal */
 export interface OverlayGeometryLookup {
-  readonly nodesById: ReadonlyMap<NodeId, CanvasNode>;
-  readonly edgesById: ReadonlyMap<EdgeId, CanvasEdge>;
-  readonly dragPositionsByNodeId?: ReadonlyMap<NodeId, Point>;
+  readonly getNode: (id: NodeId) => CanvasNode | undefined;
+  readonly getEdge: (id: EdgeId) => CanvasEdge | undefined;
+  readonly portsByNode?: PortsByNode;
 }
 
 /** @internal */
@@ -151,7 +187,7 @@ export function resolveOverlayGeometryValue(
   edgeGeometries: EdgeGeometries | undefined,
 ): OverlayGeometry | null {
   if (target.type === 'node') {
-    const node = resolveEffectiveNode(lookup, target.nodeId);
+    const node = lookup.getNode(target.nodeId);
     if (!node) return null;
     const x = normalizeZero(node.position.x);
     const y = normalizeZero(node.position.y);
@@ -180,23 +216,38 @@ export function resolveOverlayGeometryValue(
   }
 
   if (target.type === 'edge-label') {
-    const edge = lookup.edgesById.get(target.edgeId);
+    const edge = lookup.getEdge(target.edgeId);
     if (!edge) return null;
     let labelPoint: Point;
     if (edgeGeometries) {
       const geometry = edgeGeometries.get(edge.id);
       if (!geometry) return null;
       labelPoint = geometry.labelPoint;
+    } else if (isDefaultRoutedEdge(edge)) {
+      if (!lookup.getNode(edge.source.nodeId) || !lookup.getNode(edge.target.nodeId)) return null;
+      labelPoint = createDefaultEdgeRoute(edge, lookup.getNode, ports, lookup.portsByNode).labelPoint;
     } else {
-      const sourceNode = resolveEffectiveNode(lookup, edge.source.nodeId);
-      const targetNode = resolveEffectiveNode(lookup, edge.target.nodeId);
+      const sourceNode = lookup.getNode(edge.source.nodeId);
+      const targetNode = lookup.getNode(edge.target.nodeId);
       if (!sourceNode || !targetNode) return null;
-      const endpointNodes = new Map<NodeId, CanvasNode>([
-        [sourceNode.id, sourceNode],
-        [targetNode.id, targetNode],
-      ]);
-      const source = resolveEdgeEndpointPoint(endpointNodes, ports, edge.source, 'source', edge.id, false);
-      const destination = resolveEdgeEndpointPoint(endpointNodes, ports, edge.target, 'target', edge.id, false);
+      const source = resolveEdgeEndpointPoint(
+        lookup.getNode,
+        ports,
+        edge.source,
+        'source',
+        edge.id,
+        false,
+        lookup.portsByNode,
+      );
+      const destination = resolveEdgeEndpointPoint(
+        lookup.getNode,
+        ports,
+        edge.target,
+        'target',
+        edge.id,
+        false,
+        lookup.portsByNode,
+      );
       labelPoint = {
         x: source.x / 2 + destination.x / 2,
         y: source.y / 2 + destination.y / 2,
@@ -205,18 +256,13 @@ export function resolveOverlayGeometryValue(
     return createPointOverlayGeometry(labelPoint, projection);
   }
 
-  const node = resolveEffectiveNode(lookup, target.nodeId);
+  const node = lookup.getNode(target.nodeId);
   if (!node) return null;
-  const portGeometry = getNodePortGeometries(node, ports).find((candidate) => candidate.portId === target.portId);
+  const portGeometry = getNodePortGeometries(node, ports, lookup.portsByNode).find(
+    (candidate) => candidate.portId === target.portId,
+  );
   if (!portGeometry) return null;
   return createPointOverlayGeometry(portGeometry.worldPoint, projection);
-}
-
-function resolveEffectiveNode(lookup: OverlayGeometryLookup, nodeId: NodeId): CanvasNode | undefined {
-  const node = lookup.nodesById.get(nodeId);
-  if (!node) return undefined;
-  const position = lookup.dragPositionsByNodeId?.get(nodeId);
-  return position ? { ...node, position } : node;
 }
 
 function createPointOverlayGeometry(point: Point, projection: RendererProjectionSnapshot): OverlayGeometry {
