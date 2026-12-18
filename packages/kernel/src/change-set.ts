@@ -14,22 +14,23 @@ import { KernelError } from './kernel-error';
 export function applyChangeSetToDraft(
   changeSet: ChangeSet,
   direction: ChangeDirection,
-  draftNodes: ReadonlyMap<NodeId, CanvasNode>,
-  draftEdges: ReadonlyMap<EdgeId, CanvasEdge>,
+  getDraftNodes: () => ReadonlyMap<NodeId, CanvasNode>,
+  getDraftEdges: () => ReadonlyMap<EdgeId, CanvasEdge>,
   nodeWriter: EntityWriter<NodeId, CanvasNode>,
   edgeWriter: EntityWriter<EdgeId, CanvasEdge>,
 ): void {
   const changes = validateChangeSet(changeSet, direction);
 
   // Preflight every affected entity before writing so one stale entry cannot cause partial replay.
+  // Always read the live Draft Maps through getters because lazy Draft cloning can swap Map references mid-transaction.
   for (const change of changes) {
     if (change.entity === 'node') {
       const expected = direction === 'forward' ? change.before : change.after;
-      const actual = draftNodes.get(change.id) ?? null;
+      const actual = getDraftNodes().get(change.id) ?? null;
       if (!canvasNodesEqual(actual, expected)) throwChangeSetConflict(change, direction, expected, actual);
     } else {
       const expected = direction === 'forward' ? change.before : change.after;
-      const actual = draftEdges.get(change.id) ?? null;
+      const actual = getDraftEdges().get(change.id) ?? null;
       if (!canvasEdgesEqual(actual, expected)) throwChangeSetConflict(change, direction, expected, actual);
     }
   }

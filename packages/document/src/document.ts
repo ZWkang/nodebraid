@@ -8,8 +8,16 @@ import {
   type EdgeEndpoint,
 } from '@nodebraid/kernel';
 
-import type { CanvasDocumentDataCodec, DecodedCanvasDocument } from './contracts';
+import type {
+  CanvasDocumentCodecContext,
+  CanvasDocumentDataCodec,
+  CanvasDocumentMigration,
+  DecodedCanvasDocument,
+  DeserializeCanvasDocumentOptions,
+} from './contracts';
 import { CanvasDocumentError } from './document-error';
+
+const CURRENT_DOCUMENT_VERSION = 1;
 
 /** Captures the complete graph before invoking the application-owned codec. */
 export function serializeCanvasDocument(snapshot: CanvasSnapshot, codec: CanvasDocumentDataCodec): string {
@@ -18,8 +26,8 @@ export function serializeCanvasDocument(snapshot: CanvasSnapshot, codec: CanvasD
   const nodes = source.nodes;
   const edges = source.edges;
   const graph = captureGraph(nodes, edges, false);
-  const encode = (data: unknown): string => {
-    const text = capturedCodec.encode(data);
+  const encode = (data: unknown, context: CanvasDocumentCodecContext): string => {
+    const text = capturedCodec.encode(data, context);
     if (typeof text !== 'string') {
       throw new CanvasDocumentError('INVALID_CODEC', 'Document data codec must encode each value as a string.');
     }
@@ -27,22 +35,36 @@ export function serializeCanvasDocument(snapshot: CanvasSnapshot, codec: CanvasD
   };
   return JSON.stringify({
     type: 'nodebraid/document',
-    version: 1,
+    version: CURRENT_DOCUMENT_VERSION,
     dataFormat: capturedCodec.format,
-    nodes: graph.nodes.map((node) => ({ ...node, data: encode(node.data) })),
-    edges: graph.edges.map((edge) => ({ ...edge, data: encode(edge.data) })),
+    nodes: graph.nodes.map((node) => ({
+      ...node,
+      data: encode(node.data, Object.freeze({ entity: 'node' as const, id: node.id, type: node.type })),
+    })),
+    edges: graph.edges.map((edge) => ({
+      ...edge,
+      data: encode(edge.data, Object.freeze({ entity: 'edge' as const, id: edge.id, type: edge.type })),
+    })),
   });
 }
 
-/** Validates a complete file without touching any active Canvas Runtime. */
-export function deserializeCanvasDocument(text: string, codec: CanvasDocumentDataCodec): DecodedCanvasDocument {
+/** Validates a complete file (running optional ascending version migrations first) without touching any active Canvas Runtime. */
+export function deserializeCanvasDocument(
+  text: string,
+  codec: CanvasDocumentDataCodec,
+  options?: DeserializeCanvasDocumentOptions,
+): DecodedCanvasDocument {
   const capturedCodec = captureCodec(codec);
+  const migrations = captureMigrations(options);
   if (typeof text !== 'string') invalid('Serialized Document must be text.');
-  const envelope = captureRecord(JSON.parse(text), ['type', 'version', 'dataFormat', 'nodes', 'edges']);
-  if (envelope.type !== 'nodebraid/document') invalid('Serialized Document type must be nodebraid/document.');
-  if (envelope.version !== 1) {
-    throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1.');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (cause) {
+    throw new CanvasDocumentError('INVALID_DOCUMENT', 'Serialized Document must be valid JSON.', {}, { cause });
   }
+  const migratedEnvelope = migrateEnvelope(requireRecord(parsed), migrations);
+  const envelope = captureRecord(migratedEnvelope, ['type', 'version', 'dataFormat', 'nodes', 'edges']);
   if (envelope.dataFormat !== capturedCodec.format) {
     throw new CanvasDocumentError('DATA_FORMAT_MISMATCH', 'Serialized Document data format does not match the codec.');
   }
@@ -50,10 +72,26 @@ export function deserializeCanvasDocument(text: string, codec: CanvasDocumentDat
   // Only opaque data changes after Kernel validation; the graph's owned shells remain frozen.
   return Object.freeze({
     nodes: Object.freeze(
-      graph.nodes.map((node) => Object.freeze({ ...node, data: capturedCodec.decode(node.data as string) })),
+      graph.nodes.map((node) =>
+        Object.freeze({
+          ...node,
+          data: capturedCodec.decode(
+            node.data as string,
+            Object.freeze({ entity: 'node' as const, id: node.id, type: node.type }),
+          ),
+        }),
+      ),
     ),
     edges: Object.freeze(
-      graph.edges.map((edge) => Object.freeze({ ...edge, data: capturedCodec.decode(edge.data as string) })),
+      graph.edges.map((edge) =>
+        Object.freeze({
+          ...edge,
+          data: capturedCodec.decode(
+            edge.data as string,
+            Object.freeze({ entity: 'edge' as const, id: edge.id, type: edge.type }),
+          ),
+        }),
+      ),
     ),
   });
 }
@@ -73,9 +111,194 @@ function captureCodec(value: CanvasDocumentDataCodec): CanvasDocumentDataCodec {
   }
   return {
     format,
-    encode: (data) => Reflect.apply(encode, value, [data]),
-    decode: (text) => Reflect.apply(decode, value, [text]),
+    encode: (data, context) => Reflect.apply(encode, value, [data, context]),
+    decode: (text, context) => Reflect.apply(decode, value, [text, context]),
   };
+}
+
+function captureMigrations(
+  options: DeserializeCanvasDocumentOptions | undefined,
+): ReadonlyMap<number, CanvasDocumentMigration> {
+  const migrations = new Map<number, CanvasDocumentMigration>();
+  if (options === undefined) return migrations;
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+    throw new CanvasDocumentError('INVALID_MIGRATION', 'Document deserialization options must be an object.');
+  }
+  if (Reflect.ownKeys(options).some((key) => key !== 'migrations')) {
+    throw new CanvasDocumentError('INVALID_MIGRATION', 'Document deserialization options contain an unknown field.');
+  }
+  const rawMigrations = options.migrations;
+  if (rawMigrations === undefined) return migrations;
+  if (typeof rawMigrations !== 'object' || rawMigrations === null || Array.isArray(rawMigrations)) {
+    throw new CanvasDocumentError(
+      'INVALID_MIGRATION',
+      'Document migrations must be an object mapping integer versions to functions.',
+    );
+  }
+  for (const key of Reflect.ownKeys(rawMigrations)) {
+    if (typeof key !== 'string') {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        'Document migration keys must be safe integer version numbers.',
+      );
+    }
+    const version = Number(key);
+    if (!Number.isSafeInteger(version) || String(version) !== key) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration version "${key}" must be a canonical safe integer.`,
+        { version: key },
+      );
+    }
+    const handler = Reflect.get(rawMigrations, key);
+    if (typeof handler !== 'function') {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration for version ${version} must be a function.`,
+        { version },
+      );
+    }
+    migrations.set(version, (envelope) => Reflect.apply(handler, rawMigrations, [envelope]));
+  }
+  return migrations;
+}
+
+function migrateEnvelope(
+  initial: Record<string, unknown>,
+  migrations: ReadonlyMap<number, CanvasDocumentMigration>,
+): Record<string, unknown> {
+  if (!Object.hasOwn(initial, 'type')) invalid('Document is missing a required field.');
+  if (initial.type !== 'nodebraid/document') invalid('Serialized Document type must be nodebraid/document.');
+  if (!Object.hasOwn(initial, 'version')) invalid('Document is missing a required field.');
+  let current = initial;
+  const initialVersion = current.version;
+  if (initialVersion === CURRENT_DOCUMENT_VERSION) return current;
+  if (typeof initialVersion !== 'number' || !Number.isSafeInteger(initialVersion)) {
+    throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1.');
+  }
+  let currentVersion: number = initialVersion;
+  const visitedVersions = new Set<number>();
+  while (currentVersion !== CURRENT_DOCUMENT_VERSION) {
+    const migrate = migrations.get(currentVersion);
+    if (migrate === undefined) {
+      throw new CanvasDocumentError('UNSUPPORTED_VERSION', 'Serialized Document version must be 1.', {
+        version: currentVersion,
+      });
+    }
+    visitedVersions.add(currentVersion);
+    let migrated: unknown;
+    try {
+      migrated = migrate(Object.freeze({ ...current }));
+    } catch (cause) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration from version ${currentVersion} failed.`,
+        { version: currentVersion },
+        { cause },
+      );
+    }
+    if (typeof migrated !== 'object' || migrated === null) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration from version ${currentVersion} must return a Document envelope object.`,
+        { version: currentVersion },
+      );
+    }
+    // Capture every own key once so downstream checks never re-read getters on caller-returned envelopes.
+    let isArray: boolean;
+    let ownKeys: (string | symbol)[];
+    try {
+      isArray = Array.isArray(migrated);
+      ownKeys = isArray ? [] : Reflect.ownKeys(migrated);
+    } catch (cause) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration from version ${currentVersion} returned an unreadable envelope.`,
+        { version: currentVersion },
+        { cause },
+      );
+    }
+    if (isArray) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration from version ${currentVersion} must return a Document envelope object.`,
+        { version: currentVersion },
+      );
+    }
+    const nextEnvelope: Record<string, unknown> = {};
+    for (const key of ownKeys) {
+      if (typeof key !== 'string') {
+        throw new CanvasDocumentError(
+          'INVALID_MIGRATION',
+          `Document migration from version ${currentVersion} returned a non-string field.`,
+          { version: currentVersion },
+        );
+      }
+      let fieldValue: unknown;
+      try {
+        fieldValue = Reflect.get(migrated, key);
+      } catch (cause) {
+        throw new CanvasDocumentError(
+          'INVALID_MIGRATION',
+          `Document migration from version ${currentVersion} failed while reading "${key}".`,
+          { version: currentVersion, field: key },
+          { cause },
+        );
+      }
+      Object.defineProperty(nextEnvelope, key, {
+        value: fieldValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    if (!Object.hasOwn(nextEnvelope, 'type') || nextEnvelope.type !== 'nodebraid/document') {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration from version ${currentVersion} must return type nodebraid/document.`,
+        { version: currentVersion },
+      );
+    }
+    if (!Object.hasOwn(nextEnvelope, 'version')) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration from version ${currentVersion} must return a version number.`,
+        { version: currentVersion },
+      );
+    }
+    const nextVersion = nextEnvelope.version;
+    if (typeof nextVersion !== 'number' || !Number.isSafeInteger(nextVersion)) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration from version ${currentVersion} returned a non-integer version.`,
+        { version: currentVersion },
+      );
+    }
+    if (visitedVersions.has(nextVersion)) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration cycle detected from version ${currentVersion} to ${nextVersion}.`,
+        { fromVersion: currentVersion, toVersion: nextVersion },
+      );
+    }
+    if (nextVersion <= currentVersion) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration must advance version from ${currentVersion} (received ${nextVersion}).`,
+        { fromVersion: currentVersion, toVersion: nextVersion },
+      );
+    }
+    if (nextVersion > CURRENT_DOCUMENT_VERSION) {
+      throw new CanvasDocumentError(
+        'INVALID_MIGRATION',
+        `Document migration target version ${nextVersion} exceeds supported version ${CURRENT_DOCUMENT_VERSION}.`,
+        { fromVersion: currentVersion, toVersion: nextVersion },
+      );
+    }
+    current = nextEnvelope;
+    currentVersion = nextVersion;
+  }
+  return current;
 }
 
 function captureGraph(nodesValue: unknown, edgesValue: unknown, encoded: boolean): DecodedCanvasDocument {

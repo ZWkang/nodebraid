@@ -10,7 +10,8 @@ interface Identified<Id extends string> {
 
 interface WriterOptions<Id extends string, Entity extends Identified<Id>> {
   readonly kind: EntityKind;
-  readonly draft: Map<Id, Entity>;
+  readonly getDraft: () => ReadonlyMap<Id, Entity>;
+  readonly getMutableDraft: () => Map<Id, Entity>;
   readonly touchedIds: Set<Id>;
   readonly validateId: (value: Id) => Id;
   readonly freeze: (entity: Entity, id: Id) => Entity;
@@ -26,8 +27,9 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
   const label = options.kind === 'node' ? 'Node' : 'Edge';
   const writeCaptured = (id: Id, entity: Entity): void => {
     // Capturing caller fields can write again through the same Transaction.
-    const before = options.draft.get(id);
-    options.draft.set(id, entity);
+    const draft = options.getMutableDraft();
+    const before = draft.get(id);
+    draft.set(id, entity);
     if (before === undefined) options.onAdd(entity);
     else options.onReplace(before, entity);
     options.touchedIds.add(id);
@@ -36,7 +38,7 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
     add(entity: Entity): void {
       options.assertOpen();
       const id = options.validateId(entity.id);
-      if (options.draft.has(id)) {
+      if (options.getDraft().has(id)) {
         throw new KernelError(
           'ENTITY_ALREADY_EXISTS',
           `${label} "${id}" already exists.`,
@@ -48,7 +50,7 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
     },
     replace(id: Id, entity: Entity): void {
       options.assertOpen();
-      const before = options.draft.get(id);
+      const before = options.getDraft().get(id);
       if (before === undefined) {
         throwEntityNotFound(options.kind, id);
       }
@@ -72,11 +74,11 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
     },
     remove(id: Id): void {
       options.assertOpen();
-      const entity = options.draft.get(id);
+      const entity = options.getDraft().get(id);
       if (entity === undefined) {
         throwEntityNotFound(options.kind, id);
       }
-      options.draft.delete(id);
+      options.getMutableDraft().delete(id);
       options.onRemove(entity);
       options.touchedIds.add(id);
     },

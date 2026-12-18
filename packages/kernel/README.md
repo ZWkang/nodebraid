@@ -21,9 +21,28 @@ kernel.transact((transaction) => {
 ```
 
 The Kernel owns one authoritative Document and exposes revision-bound Canvas
-Views, strict synchronous Transactions, Canvas Query, and reversible
-before/after Change Sets. It has no dependency on Plugin Host, Cordis, RxJS,
-Renderer implementations, DOM objects, or framework adapters.
+Views, strict synchronous incremental Transactions, Canvas Query, pure
+deterministic graph topology query helpers, and reversible before/after Change
+Sets. It has no dependency on Plugin Host, Cordis, RxJS, Renderer
+implementations, DOM objects, or framework adapters.
+
+Localized Transactions (such as moving Nodes or updating `data`) update
+copy-on-write relation indexes, validate only dirty entities and affected
+dependents (skipping `parentId` cycle walks when no `parentId` changed), and
+maintain canonical Snapshot ordering without full graph re-sorts while keeping
+every Canvas Snapshot and historical Canvas View 100% immutable.
+
+Pure `CanvasView`-bound topology helpers keep the 6-method `CanvasQuery`
+interface unchanged and return frozen, canonically ordered results:
+
+- Hierarchy: `getNodeParent`, `getNodeAncestors` (nearest parent up to root),
+  `getNodeDescendants`, `getRootNodes`
+- Neighborhood & ports: `getPredecessors`, `getSuccessors`, `getEdgesByPort`,
+  `getEdgesBetween`
+- Topology & cycles: `topologicalSort` (Kahn's algorithm with canonical `NodeId`
+  min-order tie-breaking returning `TopologicalSortResult`),
+  `findDirectedCycles` (elementary directed cycles), `getConnectedComponents`
+  (weakly connected components)
 
 Its only shared infrastructure dependency is the zero-runtime
 `@nodebraid/diagnostics` error contract; the Kernel does not emit Diagnostic Events.

@@ -28,11 +28,19 @@ const document = deserializeCanvasDocument(text, codec);
 
 The outer JSON envelope contains `type: 'nodebraid/document'`, `version: 1`,
 `dataFormat: codec.format`, `nodes` and `edges`. Every entity's `data` field is a
-string produced by the application codec. The application owns its data format
-and version; there is no built-in generic JSON codec or migration registry.
-Encoding and decoding are synchronous. The framework never traverses opaque
-business data. Codec methods keep their receiver and thrown values propagate
-unchanged.
+string produced by the application codec. Each `encode(data, context?)` and
+`decode(text, context?)` call also receives a frozen `CanvasDocumentCodecContext`
+(`{ entity: 'node', id: NodeId, type }` or `{ entity: 'edge', id: EdgeId, type }`);
+existing 1-argument codecs remain 100% compatible. Encoding and decoding are
+synchronous. The framework never traverses opaque business data. Codec methods
+keep their receiver and thrown values propagate unchanged.
+
+`deserializeCanvasDocument(text, codec, options?)` accepts optional
+`DeserializeCanvasDocumentOptions` (`{ migrations?: Readonly<Record<number, CanvasDocumentMigration>> }`)
+to upcast older envelope versions in strictly ascending order until reaching
+`version: 1`, before running strict v1 envelope, `dataFormat`, and independent
+Kernel complete-graph validation. Options and migration handlers are captured
+and validated in a single pass before parsing JSON.
 
 The serializer captures known graph fields once, including readable inherited
 getters and non-enumerable fields, before invoking the codec. Additional application
@@ -53,16 +61,22 @@ decoded Nodes and Edges in its one synchronous Transaction.
 
 `CanvasDocumentError` has domain `document` and these codes:
 
-- `INVALID_DOCUMENT`: malformed graph-owned fields, missing fields, unknown
-  file fields, empty entity IDs or encoded data that is not text.
-- `UNSUPPORTED_VERSION`: the envelope version is not `1`.
+- `INVALID_DOCUMENT`: malformed JSON syntax (preserving the original
+  `SyntaxError` as `cause`), malformed graph-owned fields, missing fields,
+  unknown file fields, empty entity IDs or encoded data that is not text.
+- `UNSUPPORTED_VERSION`: the envelope version is not `1` and no registered
+  migration step covers it.
 - `DATA_FORMAT_MISMATCH`: the envelope's data format differs from the codec.
 - `INVALID_CODEC`: missing codec format/functions or an encoding result that is
   not text.
+- `INVALID_MIGRATION`: invalid `options` / `migrations` configuration,
+  non-advancing or cyclic migrations, invalid migration return envelopes, or
+  exceptions thrown by a migration handler (preserving the thrown value as
+  `cause`).
 
-JSON parsing preserves `SyntaxError`; duplicate IDs and invalid complete graphs
-preserve `KernelError`. Codec errors propagate with their original identity.
-None of these failures mutate a live graph or provide a fallback result.
+Duplicate IDs and invalid complete graphs preserve `KernelError`. Codec errors
+propagate with their original identity. None of these failures mutate a live
+graph or provide a fallback result.
 
 ## Development
 

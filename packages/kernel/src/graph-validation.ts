@@ -1,44 +1,86 @@
 import { describeNonFiniteNumber, type DiagnosticAttributes } from '@nodebraid/diagnostics';
 
 import type { CanvasEdge, CanvasNode, GraphIssue, ParentCycleIssue } from './contracts';
+import type { GraphIndex } from './graph-index';
 import type { EdgeId, NodeId } from './identifiers';
 import { describeValueType } from './kernel-error';
 import { compareIds } from './ordering';
 
+/**
+ * Validates only entities affected by this Transaction against the invariant that the
+ * previous committed graph had zero structural issues.
+ */
 export function validateGraph(
-  nodes: ReadonlyMap<NodeId, CanvasNode>,
-  edges: ReadonlyMap<EdgeId, CanvasEdge>,
+  previousNodes: ReadonlyMap<NodeId, CanvasNode>,
+  draftNodes: ReadonlyMap<NodeId, CanvasNode>,
+  draftEdges: ReadonlyMap<EdgeId, CanvasEdge>,
+  draftIndex: GraphIndex,
+  touchedNodeIds: ReadonlySet<NodeId>,
+  touchedEdgeIds: ReadonlySet<EdgeId>,
 ): GraphIssue[] {
+  if (touchedNodeIds.size === 0 && touchedEdgeIds.size === 0) return [];
   const issues: GraphIssue[] = [];
-  for (const node of nodes.values()) {
-    for (const coordinate of ['x', 'y'] as const) {
-      const value = node.position[coordinate];
-      if (!Number.isFinite(value)) {
-        issues.push(Object.freeze({ code: 'INVALID_POSITION', nodeId: node.id, coordinate, value }));
+  const removedNodeIds: NodeId[] = [];
+  const parentChangedNodeIds: NodeId[] = [];
+
+  for (const id of touchedNodeIds) {
+    const node = draftNodes.get(id);
+    if (node === undefined) {
+      if (previousNodes.has(id)) removedNodeIds.push(id);
+      continue;
+    }
+    validateNode(node, draftNodes, issues);
+    if (node.parentId !== undefined && draftNodes.has(node.parentId)) {
+      const previous = previousNodes.get(id);
+      if (previous === undefined || previous.parentId !== node.parentId) {
+        parentChangedNodeIds.push(id);
       }
     }
-    if (node.size !== undefined) {
-      for (const dimension of ['width', 'height'] as const) {
-        const value = node.size[dimension];
-        if (!Number.isFinite(value) || value < 0) {
-          issues.push(Object.freeze({ code: 'INVALID_SIZE', nodeId: node.id, dimension, value }));
+  }
+
+  let affectedUntouchedEdges: Set<CanvasEdge> | null = null;
+  for (const removedId of removedNodeIds) {
+    const orphanedChildren = draftIndex.peekChildren(removedId);
+    if (orphanedChildren !== undefined) {
+      for (const child of orphanedChildren) {
+        if (!touchedNodeIds.has(child.id)) {
+          issues.push(Object.freeze({ code: 'MISSING_PARENT', nodeId: child.id, parentId: removedId }));
         }
       }
     }
-    if (node.parentId !== undefined && !nodes.has(node.parentId)) {
-      issues.push(Object.freeze({ code: 'MISSING_PARENT', nodeId: node.id, parentId: node.parentId }));
+    const outgoing = draftIndex.peekOutgoing(removedId);
+    if (outgoing !== undefined) {
+      for (const edge of outgoing) {
+        if (!touchedEdgeIds.has(edge.id)) {
+          (affectedUntouchedEdges ??= new Set()).add(edge);
+        }
+      }
     }
-  }
-  for (const edge of edges.values()) {
-    for (const endpoint of ['source', 'target'] as const) {
-      const nodeId = edge[endpoint].nodeId;
-      if (!nodes.has(nodeId)) {
-        issues.push(Object.freeze({ code: 'MISSING_EDGE_ENDPOINT', edgeId: edge.id, endpoint, nodeId }));
+    const incoming = draftIndex.peekIncoming(removedId);
+    if (incoming !== undefined) {
+      for (const edge of incoming) {
+        if (!touchedEdgeIds.has(edge.id)) {
+          (affectedUntouchedEdges ??= new Set()).add(edge);
+        }
       }
     }
   }
-  issues.push(...findParentCycles(nodes));
-  return issues.sort(compareGraphIssues);
+
+  for (const id of touchedEdgeIds) {
+    const edge = draftEdges.get(id);
+    if (edge !== undefined) validateEdgeEndpoints(edge, draftNodes, issues);
+  }
+  if (affectedUntouchedEdges !== null) {
+    for (const edge of affectedUntouchedEdges) {
+      validateEdgeEndpoints(edge, draftNodes, issues);
+    }
+  }
+
+  if (parentChangedNodeIds.length > 0) {
+    issues.push(...findParentCyclesFromCandidates(draftNodes, parentChangedNodeIds));
+  }
+  if (issues.length > 1) issues.sort(compareGraphIssues);
+  return issues;
 }
 
 export function describeGraphIssues(issues: readonly GraphIssue[]): readonly DiagnosticAttributes[] {
@@ -87,10 +129,43 @@ export function describeGraphIssues(issues: readonly GraphIssue[]): readonly Dia
   });
 }
 
-function findParentCycles(nodes: ReadonlyMap<NodeId, CanvasNode>): ParentCycleIssue[] {
+function validateNode(node: CanvasNode, nodes: ReadonlyMap<NodeId, CanvasNode>, issues: GraphIssue[]): void {
+  for (const coordinate of ['x', 'y'] as const) {
+    const value = node.position[coordinate];
+    if (!Number.isFinite(value)) {
+      issues.push(Object.freeze({ code: 'INVALID_POSITION', nodeId: node.id, coordinate, value }));
+    }
+  }
+  if (node.size !== undefined) {
+    for (const dimension of ['width', 'height'] as const) {
+      const value = node.size[dimension];
+      if (!Number.isFinite(value) || value < 0) {
+        issues.push(Object.freeze({ code: 'INVALID_SIZE', nodeId: node.id, dimension, value }));
+      }
+    }
+  }
+  if (node.parentId !== undefined && !nodes.has(node.parentId)) {
+    issues.push(Object.freeze({ code: 'MISSING_PARENT', nodeId: node.id, parentId: node.parentId }));
+  }
+}
+
+function validateEdgeEndpoints(edge: CanvasEdge, nodes: ReadonlyMap<NodeId, CanvasNode>, issues: GraphIssue[]): void {
+  for (const endpoint of ['source', 'target'] as const) {
+    const nodeId = edge[endpoint].nodeId;
+    if (!nodes.has(nodeId)) {
+      issues.push(Object.freeze({ code: 'MISSING_EDGE_ENDPOINT', edgeId: edge.id, endpoint, nodeId }));
+    }
+  }
+}
+
+function findParentCyclesFromCandidates(
+  nodes: ReadonlyMap<NodeId, CanvasNode>,
+  candidateIds: NodeId[],
+): ParentCycleIssue[] {
   const completed = new Set<NodeId>();
   const cycles: ParentCycleIssue[] = [];
-  for (const startId of [...nodes.keys()].sort(compareIds)) {
+  if (candidateIds.length > 1) candidateIds.sort(compareIds);
+  for (const startId of candidateIds) {
     if (completed.has(startId)) continue;
     const path: NodeId[] = [];
     const pathIndexes = new Map<NodeId, number>();

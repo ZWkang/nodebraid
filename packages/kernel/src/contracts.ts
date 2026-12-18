@@ -92,6 +92,13 @@ export interface CanvasView {
   readonly query: CanvasQuery;
 }
 
+/** Deterministic Kahn topological ordering result bound to one Canvas View. */
+export interface TopologicalSortResult {
+  readonly order: readonly NodeId[];
+  readonly hasCycle: boolean;
+  readonly remaining: readonly NodeId[];
+}
+
 /** Strict writes keep add, replace, and remove failure modes unambiguous. */
 export interface EntityWriter<Id, Entity extends { readonly id: Id }> {
   add(entity: Entity): void;
