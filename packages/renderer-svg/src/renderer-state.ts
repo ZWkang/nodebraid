@@ -9,9 +9,24 @@ import type {
   Point,
   Size,
 } from '@nodebraid/kernel';
-import type { PortDefinition, PortSide, PortSnapshot } from '@nodebraid/port-api';
+import type { NodePortSnapshot, PortDefinition, PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
+
+/** @internal */
+export interface ReadonlyEntityLookup<Key, Value> {
+  get(key: Key): Value | undefined;
+  has(key: Key): boolean;
+}
+
+/** @internal */
+export interface AcceptedImmutableBaseline {
+  readonly rawSnapshot: CanvasSnapshot;
+  readonly snapshot: CanvasSnapshot;
+  readonly nodesById: ReadonlyMap<NodeId, CanvasNode>;
+  readonly edgesById: ReadonlyMap<EdgeId, CanvasEdge>;
+  readonly hasAnyParent: boolean;
+}
 
 /** @internal */
 export interface CapturedCanvasCommit {
@@ -26,8 +41,23 @@ export interface CapturedCanvasCommit {
 
 /** @internal */
 export type AcceptedRendererDocumentUpdate =
-  | Readonly<{ readonly type: 'reset'; readonly snapshot: CanvasSnapshot }>
-  | Readonly<{ readonly type: 'commit'; readonly commit: CapturedCanvasCommit }>;
+  | Readonly<{
+      readonly type: 'reset';
+      readonly snapshot: CanvasSnapshot;
+      readonly immutableRawSnapshot: CanvasSnapshot | undefined;
+      readonly hasAnyParent: boolean;
+    }>
+  | Readonly<{
+      readonly type: 'commit';
+      readonly commit: CapturedCanvasCommit;
+      readonly immutableRawAfterSnapshot: CanvasSnapshot | undefined;
+      readonly hasAnyParent: boolean;
+    }>;
+
+// Verified frozen plain-data entities cannot mutate or acquire accessors after validation.
+const verifiedImmutableNodes = new WeakMap<CanvasNode, CanvasNode>();
+const verifiedImmutableEdges = new WeakMap<CanvasEdge, CanvasEdge>();
+const verifiedImmutableNodePorts = new WeakMap<NodePortSnapshot, NodePortSnapshot>();
 
 /** @internal */
 export function captureIndexedArray<Output>(
@@ -49,7 +79,10 @@ export function captureIndexedArray<Output>(
 }
 
 /** @internal */
-export function acceptRendererDocumentUpdate(value: unknown): AcceptedRendererDocumentUpdate {
+export function acceptRendererDocumentUpdate(
+  value: unknown,
+  acceptedBaseline?: AcceptedImmutableBaseline,
+): AcceptedRendererDocumentUpdate {
   if (!isRecord(value)) {
     throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Renderer Document Update is invalid.', {
       issue: 'INVALID_DOCUMENT_UPDATE',
@@ -57,10 +90,22 @@ export function acceptRendererDocumentUpdate(value: unknown): AcceptedRendererDo
   }
   const type = value.type;
   if (type === 'reset') {
-    return { type: 'reset', snapshot: captureCanvasView(value.view) };
+    const captured = captureCanvasView(value.view);
+    return {
+      type: 'reset',
+      snapshot: captured.snapshot,
+      immutableRawSnapshot: captured.immutableRawSnapshot,
+      hasAnyParent: captured.hasAnyParent,
+    };
   }
   if (type === 'commit') {
-    return { type: 'commit', commit: captureCanvasCommit(value.commit) };
+    const captured = captureCanvasCommit(value.commit, acceptedBaseline);
+    return {
+      type: 'commit',
+      commit: captured.commit,
+      immutableRawAfterSnapshot: captured.immutableRawAfterSnapshot,
+      hasAnyParent: captured.hasAnyParent,
+    };
   }
   throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Renderer Document Update is invalid.', {
     issue: 'INVALID_DOCUMENT_UPDATE',
@@ -89,80 +134,110 @@ export function acceptPortSnapshot(
   }
   const rawNodes = value.nodes;
   if (!Array.isArray(rawNodes)) throwInvalidPortSnapshot('PORT_SNAPSHOT_MISMATCH');
+  const nodeLength: unknown = rawNodes.length;
+  if (
+    typeof nodeLength !== 'number' ||
+    !Number.isSafeInteger(nodeLength) ||
+    nodeLength < 0 ||
+    nodeLength > 0xffff_ffff
+  ) {
+    throwInvalidPortSnapshot('INVALID_NODE_PORTS');
+  }
+  if (nodeLength === 0) {
+    return Object.freeze({
+      documentRevision,
+      generation,
+      nodes: Object.freeze([]),
+    });
+  }
   const documentNodeIds: Readonly<{ has(id: NodeId): boolean }> =
     knownNodes ?? new Set(document.nodes.map((node) => node.id));
   let previousNodeId: string | undefined;
-  const nodes = captureIndexedArray(
-    rawNodes,
-    (candidate) => {
-      if (!isRecord(candidate)) throwInvalidPortSnapshot('INVALID_NODE_PORTS');
-      const nodeId = candidate.nodeId;
-      if (
-        typeof nodeId !== 'string' ||
-        nodeId.length === 0 ||
-        !documentNodeIds.has(nodeId as NodeId) ||
-        (previousNodeId !== undefined && previousNodeId >= nodeId)
-      ) {
+  const nodes: NodePortSnapshot[] = [];
+  for (let index = 0; index < nodeLength; index += 1) {
+    if (!Object.hasOwn(rawNodes, index)) throwInvalidPortSnapshot('INVALID_NODE_PORTS');
+    const candidate = rawNodes[index] as unknown;
+    const known = isRecord(candidate)
+      ? verifiedImmutableNodePorts.get(candidate as unknown as NodePortSnapshot)
+      : undefined;
+    if (known !== undefined) {
+      if (!documentNodeIds.has(known.nodeId) || (previousNodeId !== undefined && previousNodeId >= known.nodeId)) {
         throwInvalidPortSnapshot('INVALID_NODE_PORTS');
       }
-      const rawPorts = candidate.ports;
-      if (!Array.isArray(rawPorts)) throwInvalidPortSnapshot('INVALID_NODE_PORTS');
-      let previousPort: PortDefinition | undefined;
-      const seenPortIds = new Set<string>();
-      const ports = captureIndexedArray(
-        rawPorts,
-        (port) => {
-          if (!isRecord(port) || Array.isArray(port)) throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
-          const id = port.id;
-          if (typeof id !== 'string' || id.length === 0 || seenPortIds.has(id)) {
-            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
-          }
-          const role = port.role;
-          if (role !== 'source' && role !== 'target') {
-            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
-          }
-          const side = port.side;
-          if (side !== undefined && !isPortSide(side)) {
-            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
-          }
-          const offset = port.offset;
-          if (
-            offset !== undefined &&
-            (typeof offset !== 'number' || !Number.isFinite(offset) || offset < 0 || offset > 1)
-          ) {
-            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
-          }
-          const order = port.order;
-          if (order !== undefined && (typeof order !== 'number' || !Number.isFinite(order))) {
-            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
-          }
-          const label = port.label;
-          if (label !== undefined && typeof label !== 'string') {
-            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
-          }
-          const captured: PortDefinition = Object.freeze({
-            id,
-            role,
-            ...(side === undefined ? {} : { side }),
-            ...(offset === undefined ? {} : { offset: offset === 0 ? 0 : offset }),
-            ...(order === undefined ? {} : { order: order === 0 ? 0 : order }),
-            ...(label === undefined ? {} : { label }),
-          });
-          if (previousPort !== undefined && comparePortDefinitions(previousPort, captured) >= 0) {
-            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
-          }
-          seenPortIds.add(id);
-          previousPort = captured;
-          return captured;
-        },
-        () => throwInvalidPortSnapshot('INVALID_PORT_DEFINITION'),
-      );
-      if (ports.length === 0) throwInvalidPortSnapshot('INVALID_NODE_PORTS');
-      previousNodeId = nodeId;
-      return Object.freeze({ nodeId: nodeId as NodeId, ports: Object.freeze(ports) });
-    },
-    () => throwInvalidPortSnapshot('INVALID_NODE_PORTS'),
-  );
+      previousNodeId = known.nodeId;
+      nodes.push(known);
+      continue;
+    }
+    if (!isRecord(candidate)) throwInvalidPortSnapshot('INVALID_NODE_PORTS');
+    const nodeId = candidate.nodeId;
+    if (
+      typeof nodeId !== 'string' ||
+      nodeId.length === 0 ||
+      !documentNodeIds.has(nodeId as NodeId) ||
+      (previousNodeId !== undefined && previousNodeId >= nodeId)
+    ) {
+      throwInvalidPortSnapshot('INVALID_NODE_PORTS');
+    }
+    const rawPorts = candidate.ports;
+    if (!Array.isArray(rawPorts)) throwInvalidPortSnapshot('INVALID_NODE_PORTS');
+    let previousPort: PortDefinition | undefined;
+    const seenPortIds = new Set<string>();
+    const ports = captureIndexedArray(
+      rawPorts,
+      (port) => {
+        if (!isRecord(port) || Array.isArray(port)) throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+        const id = port.id;
+        if (typeof id !== 'string' || id.length === 0 || seenPortIds.has(id)) {
+          throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+        }
+        const role = port.role;
+        if (role !== 'source' && role !== 'target') {
+          throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+        }
+        const side = port.side;
+        if (side !== undefined && !isPortSide(side)) {
+          throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+        }
+        const offset = port.offset;
+        if (
+          offset !== undefined &&
+          (typeof offset !== 'number' || !Number.isFinite(offset) || offset < 0 || offset > 1)
+        ) {
+          throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+        }
+        const order = port.order;
+        if (order !== undefined && (typeof order !== 'number' || !Number.isFinite(order))) {
+          throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+        }
+        const label = port.label;
+        if (label !== undefined && typeof label !== 'string') {
+          throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+        }
+        const captured: PortDefinition = Object.freeze({
+          id,
+          role,
+          ...(side === undefined ? {} : { side }),
+          ...(offset === undefined ? {} : { offset: offset === 0 ? 0 : offset }),
+          ...(order === undefined ? {} : { order: order === 0 ? 0 : order }),
+          ...(label === undefined ? {} : { label }),
+        });
+        if (previousPort !== undefined && comparePortDefinitions(previousPort, captured) >= 0) {
+          throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+        }
+        seenPortIds.add(id);
+        previousPort = captured;
+        return captured;
+      },
+      () => throwInvalidPortSnapshot('INVALID_PORT_DEFINITION'),
+    );
+    if (ports.length === 0) throwInvalidPortSnapshot('INVALID_NODE_PORTS');
+    previousNodeId = nodeId;
+    const capturedNodePorts = Object.freeze({ nodeId: nodeId as NodeId, ports: Object.freeze(ports) });
+    if (isImmutableNodePortSnapshot(candidate, rawPorts)) {
+      verifiedImmutableNodePorts.set(candidate as unknown as NodePortSnapshot, capturedNodePorts);
+    }
+    nodes.push(capturedNodePorts);
+  }
   return Object.freeze({
     documentRevision,
     generation,
@@ -188,10 +263,24 @@ function throwInvalidPortSnapshot(issue: string): never {
   throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Renderer Port Snapshot is invalid.', { issue });
 }
 
-function captureCanvasCommit(value: unknown): CapturedCanvasCommit {
+interface CapturedCanvasView {
+  readonly snapshot: CanvasSnapshot;
+  readonly immutableRawSnapshot: CanvasSnapshot | undefined;
+  readonly hasAnyParent: boolean;
+}
+
+function captureCanvasCommit(
+  value: unknown,
+  acceptedBaseline?: AcceptedImmutableBaseline,
+): {
+  readonly commit: CapturedCanvasCommit;
+  readonly immutableRawAfterSnapshot: CanvasSnapshot | undefined;
+  readonly hasAnyParent: boolean;
+} {
   if (!isRecord(value)) throwInvalidCommit();
-  const before = captureCanvasView(value.before);
-  const after = captureCanvasView(value.after);
+  const beforeView = captureCanvasView(value.before, acceptedBaseline, true);
+  const beforeMatchesBaseline = acceptedBaseline !== undefined && beforeView.snapshot === acceptedBaseline.snapshot;
+  const afterView = captureCanvasView(value.after, beforeMatchesBaseline ? acceptedBaseline : undefined, false);
   const changeSet = value.changeSet;
   if (!isRecord(changeSet)) throwInvalidCommit();
   const beforeRevision = changeSet.beforeRevision;
@@ -202,13 +291,17 @@ function captureCanvasCommit(value: unknown): CapturedCanvasCommit {
   if (!Array.isArray(rawChanges)) throwInvalidCommit();
   const changes = captureIndexedArray(rawChanges, captureGraphChange, throwInvalidCommit);
   return {
-    before,
-    after,
-    changeSet: {
-      beforeRevision,
-      revision,
-      changes,
+    commit: {
+      before: beforeView.snapshot,
+      after: afterView.snapshot,
+      changeSet: {
+        beforeRevision,
+        revision,
+        changes,
+      },
     },
+    immutableRawAfterSnapshot: afterView.immutableRawSnapshot,
+    hasAnyParent: afterView.hasAnyParent,
   };
 }
 
@@ -236,12 +329,24 @@ function captureGraphChange(change: unknown): GraphChange {
 }
 
 function captureChangeNode(value: unknown, expectedId: string): CanvasNode {
-  if (!isRecord(value) || value.id !== expectedId) throwInvalidCommit();
+  if (!isRecord(value)) throwInvalidCommit();
+  const known = verifiedImmutableNodes.get(value as unknown as CanvasNode);
+  if (known !== undefined) {
+    if (known.id !== expectedId) throwInvalidCommit();
+    return known;
+  }
+  if (value.id !== expectedId) throwInvalidCommit();
   return captureCanvasNodeBody(value, expectedId as NodeId, throwInvalidCommit);
 }
 
 function captureChangeEdge(value: unknown, expectedId: string): CanvasEdge {
-  if (!isRecord(value) || value.id !== expectedId) throwInvalidCommit();
+  if (!isRecord(value)) throwInvalidCommit();
+  const known = verifiedImmutableEdges.get(value as unknown as CanvasEdge);
+  if (known !== undefined) {
+    if (known.id !== expectedId) throwInvalidCommit();
+    return known;
+  }
+  if (value.id !== expectedId) throwInvalidCommit();
   return captureCanvasEdgeBody(value, expectedId as EdgeId, throwInvalidCommit);
 }
 
@@ -251,9 +356,29 @@ function throwInvalidCommit(): never {
   });
 }
 
-function captureCanvasView(value: unknown): CanvasSnapshot {
+function readValidArrayLength(array: readonly unknown[], field: 'nodes' | 'edges'): number {
+  const length: unknown = array.length;
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
+    throwInvalidSnapshot(field, 'INVALID_ID');
+  }
+  return length;
+}
+
+function captureCanvasView(
+  value: unknown,
+  acceptedBaseline?: AcceptedImmutableBaseline,
+  allowBaselineReuse = false,
+): CapturedCanvasView {
   if (!isRecord(value)) throwInvalidSnapshot('view', 'INVALID_VIEW');
   const snapshot = value.snapshot;
+  if (allowBaselineReuse && acceptedBaseline !== undefined && snapshot === acceptedBaseline.rawSnapshot) {
+    if (!isCanvasQuerySurface(value.query)) throwInvalidSnapshot('query', 'INVALID_QUERY');
+    return {
+      snapshot: acceptedBaseline.snapshot,
+      immutableRawSnapshot: acceptedBaseline.rawSnapshot,
+      hasAnyParent: acceptedBaseline.hasAnyParent,
+    };
+  }
   if (!isRecord(snapshot)) throwInvalidSnapshot('view', 'INVALID_VIEW');
   const revision = snapshot.revision;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
@@ -264,51 +389,249 @@ function captureCanvasView(value: unknown): CanvasSnapshot {
   const rawEdges = snapshot.edges;
   if (!Array.isArray(rawEdges)) throwInvalidSnapshot('edges', 'INVALID_ARRAY');
   if (!isCanvasQuerySurface(value.query)) throwInvalidSnapshot('query', 'INVALID_QUERY');
-  const nodeEntries = captureCanonicalEntries(rawNodes, 'nodes');
-  const edgeEntries = captureCanonicalEntries(rawEdges, 'edges');
-  const nodeIds = new Set<string>();
+
+  const nodeLength = readValidArrayLength(rawNodes, 'nodes');
+  const nodesFrozen = Object.isFrozen(rawNodes);
+  let nodesArrayAllData = nodesFrozen;
+  let allNodesImmutable = true;
   const nodes: CanvasNode[] = [];
-  const invalidNode = (): never => throwInvalidSnapshot('nodes', 'INVALID_ENTITY');
-  for (const entry of nodeEntries) {
-    const node = captureCanvasNodeBody(entry.raw, entry.id as NodeId, invalidNode);
-    nodeIds.add(node.id);
-    nodes.push(node);
+  const pendingNodes: Array<{ readonly index: number; readonly raw: Record<string, unknown>; readonly id: NodeId }> =
+    [];
+  const changedOrAddedNodes: CanvasNode[] = [];
+  let keptBaselineNodeIds = 0;
+  let previousNodeId: string | undefined;
+
+  for (let index = 0; index < nodeLength; index += 1) {
+    let raw: unknown;
+    if (nodesFrozen) {
+      const descriptor = Object.getOwnPropertyDescriptor(rawNodes, index);
+      if (descriptor === undefined) throwInvalidSnapshot('nodes', 'INVALID_ID');
+      if ('value' in descriptor) {
+        raw = descriptor.value;
+      } else {
+        nodesArrayAllData = false;
+        raw = rawNodes[index];
+      }
+    } else {
+      if (!Object.hasOwn(rawNodes, index)) throwInvalidSnapshot('nodes', 'INVALID_ID');
+      raw = rawNodes[index];
+    }
+    const known = isRecord(raw) ? verifiedImmutableNodes.get(raw as unknown as CanvasNode) : undefined;
+    if (known !== undefined) {
+      if (previousNodeId !== undefined && previousNodeId >= known.id) {
+        throwInvalidSnapshot('nodes', 'NON_CANONICAL_IDS');
+      }
+      previousNodeId = known.id;
+      nodes.push(known);
+      if (acceptedBaseline) {
+        const baseNode = acceptedBaseline.nodesById.get(known.id);
+        if (baseNode === known) {
+          keptBaselineNodeIds += 1;
+        } else {
+          if (baseNode !== undefined) keptBaselineNodeIds += 1;
+          changedOrAddedNodes.push(known);
+        }
+      }
+      continue;
+    }
+    if (!isRecord(raw)) throwInvalidSnapshot('nodes', 'INVALID_ID');
+    const id = raw.id;
+    if (typeof id !== 'string' || id.length === 0) throwInvalidSnapshot('nodes', 'INVALID_ID');
+    if (previousNodeId !== undefined && previousNodeId >= id) throwInvalidSnapshot('nodes', 'NON_CANONICAL_IDS');
+    previousNodeId = id;
+    nodes.push(undefined as unknown as CanvasNode);
+    pendingNodes.push({ index, raw, id: id as NodeId });
   }
-  for (const node of nodes) {
-    if (node.parentId !== undefined && !nodeIds.has(node.parentId)) {
-      throwInvalidSnapshot('nodes', 'MISSING_PARENT');
+
+  const edgeLength = readValidArrayLength(rawEdges, 'edges');
+  const edgesFrozen = Object.isFrozen(rawEdges);
+  let edgesArrayAllData = edgesFrozen;
+  let allEdgesImmutable = true;
+  const edges: CanvasEdge[] = [];
+  const pendingEdges: Array<{ readonly index: number; readonly raw: Record<string, unknown>; readonly id: EdgeId }> =
+    [];
+  const changedOrAddedEdges: CanvasEdge[] = [];
+  let previousEdgeId: string | undefined;
+
+  for (let index = 0; index < edgeLength; index += 1) {
+    let raw: unknown;
+    if (edgesFrozen) {
+      const descriptor = Object.getOwnPropertyDescriptor(rawEdges, index);
+      if (descriptor === undefined) throwInvalidSnapshot('edges', 'INVALID_ID');
+      if ('value' in descriptor) {
+        raw = descriptor.value;
+      } else {
+        edgesArrayAllData = false;
+        raw = rawEdges[index];
+      }
+    } else {
+      if (!Object.hasOwn(rawEdges, index)) throwInvalidSnapshot('edges', 'INVALID_ID');
+      raw = rawEdges[index];
+    }
+    const known = isRecord(raw) ? verifiedImmutableEdges.get(raw as unknown as CanvasEdge) : undefined;
+    if (known !== undefined) {
+      if (previousEdgeId !== undefined && previousEdgeId >= known.id) {
+        throwInvalidSnapshot('edges', 'NON_CANONICAL_IDS');
+      }
+      previousEdgeId = known.id;
+      edges.push(known);
+      if (acceptedBaseline && acceptedBaseline.edgesById.get(known.id) !== known) {
+        changedOrAddedEdges.push(known);
+      }
+      continue;
+    }
+    if (!isRecord(raw)) throwInvalidSnapshot('edges', 'INVALID_ID');
+    const id = raw.id;
+    if (typeof id !== 'string' || id.length === 0) throwInvalidSnapshot('edges', 'INVALID_ID');
+    if (previousEdgeId !== undefined && previousEdgeId >= id) throwInvalidSnapshot('edges', 'NON_CANONICAL_IDS');
+    previousEdgeId = id;
+    edges.push(undefined as unknown as CanvasEdge);
+    pendingEdges.push({ index, raw, id: id as EdgeId });
+  }
+
+  const invalidNode = (): never => throwInvalidSnapshot('nodes', 'INVALID_ENTITY');
+  for (const entry of pendingNodes) {
+    const node = captureCanvasNodeBody(entry.raw, entry.id, invalidNode);
+    nodes[entry.index] = node;
+    if (isImmutableCanvasNode(entry.raw)) {
+      verifiedImmutableNodes.set(entry.raw as unknown as CanvasNode, node);
+    } else {
+      allNodesImmutable = false;
+    }
+    if (acceptedBaseline) {
+      if (acceptedBaseline.nodesById.has(entry.id)) keptBaselineNodeIds += 1;
+      changedOrAddedNodes.push(node);
     }
   }
-  validateParentAcyclic(nodes);
-  const edges: CanvasEdge[] = [];
+
+  let hasAnyParent = false;
+  let hasAfterNode: (id: NodeId) => boolean;
+  let removedNodeIds: Set<NodeId> | undefined;
+
+  if (acceptedBaseline !== undefined) {
+    const anyNodeRemoved = keptBaselineNodeIds < acceptedBaseline.snapshot.nodes.length;
+    if (anyNodeRemoved) {
+      removedNodeIds = collectRemovedNodeIds(acceptedBaseline.snapshot.nodes, nodes);
+    }
+    const changedNodesById =
+      changedOrAddedNodes.length > 0 ? new Map(changedOrAddedNodes.map((node) => [node.id, node])) : undefined;
+    const getAfterNode = (id: NodeId): CanvasNode | undefined => {
+      if (removedNodeIds?.has(id)) return undefined;
+      return changedNodesById?.get(id) ?? acceptedBaseline.nodesById.get(id);
+    };
+    hasAfterNode = (id: NodeId): boolean => getAfterNode(id) !== undefined;
+
+    let anyChangedHasParent = false;
+    for (const node of changedOrAddedNodes) {
+      if (node.parentId === undefined) continue;
+      anyChangedHasParent = true;
+      if (getAfterNode(node.parentId) === undefined) {
+        throwInvalidSnapshot('nodes', 'MISSING_PARENT');
+      }
+    }
+    if (anyNodeRemoved && acceptedBaseline.hasAnyParent) {
+      for (const node of nodes) {
+        if (node.parentId !== undefined && removedNodeIds!.has(node.parentId)) {
+          throwInvalidSnapshot('nodes', 'MISSING_PARENT');
+        }
+      }
+    }
+    if (anyChangedHasParent) {
+      validateParentAcyclicFrom(changedOrAddedNodes, getAfterNode);
+    }
+    hasAnyParent = acceptedBaseline.hasAnyParent || anyChangedHasParent;
+  } else {
+    const nodesById = new Map<NodeId, CanvasNode>();
+    for (const node of nodes) {
+      nodesById.set(node.id, node);
+      if (node.parentId !== undefined) hasAnyParent = true;
+    }
+    if (hasAnyParent) {
+      for (const node of nodes) {
+        if (node.parentId !== undefined && !nodesById.has(node.parentId)) {
+          throwInvalidSnapshot('nodes', 'MISSING_PARENT');
+        }
+      }
+      validateParentAcyclicFrom(nodes, (id) => nodesById.get(id));
+    }
+    hasAfterNode = (id: NodeId): boolean => nodesById.has(id);
+  }
+
   const invalidEdge = (): never => throwInvalidSnapshot('edges', 'INVALID_ENTITY');
-  for (const entry of edgeEntries) {
-    const edge = captureCanvasEdgeBody(entry.raw, entry.id as EdgeId, invalidEdge);
-    if (!nodeIds.has(edge.source.nodeId) || !nodeIds.has(edge.target.nodeId)) {
+  for (const entry of pendingEdges) {
+    const edge = captureCanvasEdgeBody(entry.raw, entry.id, invalidEdge);
+    if (!hasAfterNode(edge.source.nodeId) || !hasAfterNode(edge.target.nodeId)) {
       throwInvalidSnapshot('edges', 'MISSING_EDGE_ENDPOINT');
     }
-    edges.push(edge);
+    edges[entry.index] = edge;
+    if (isImmutableCanvasEdge(entry.raw)) {
+      verifiedImmutableEdges.set(entry.raw as unknown as CanvasEdge, edge);
+    } else {
+      allEdgesImmutable = false;
+    }
   }
-  return { revision, nodes, edges };
+  if (acceptedBaseline !== undefined) {
+    for (const edge of changedOrAddedEdges) {
+      if (!hasAfterNode(edge.source.nodeId) || !hasAfterNode(edge.target.nodeId)) {
+        throwInvalidSnapshot('edges', 'MISSING_EDGE_ENDPOINT');
+      }
+    }
+    if (removedNodeIds !== undefined && removedNodeIds.size > 0) {
+      for (const edge of edges) {
+        if (removedNodeIds.has(edge.source.nodeId) || removedNodeIds.has(edge.target.nodeId)) {
+          throwInvalidSnapshot('edges', 'MISSING_EDGE_ENDPOINT');
+        }
+      }
+    }
+  } else {
+    for (const edge of edges) {
+      if (!hasAfterNode(edge.source.nodeId) || !hasAfterNode(edge.target.nodeId)) {
+        throwInvalidSnapshot('edges', 'MISSING_EDGE_ENDPOINT');
+      }
+    }
+  }
+
+  const immutableRawSnapshot =
+    allNodesImmutable &&
+    allEdgesImmutable &&
+    nodesArrayAllData &&
+    edgesArrayAllData &&
+    isFrozenPlainObject(snapshot) &&
+    hasOwnDataProperty(snapshot, 'revision') &&
+    hasOwnDataProperty(snapshot, 'nodes') &&
+    hasOwnDataProperty(snapshot, 'edges')
+      ? (snapshot as unknown as CanvasSnapshot)
+      : undefined;
+
+  return {
+    snapshot: { revision, nodes, edges },
+    immutableRawSnapshot,
+    hasAnyParent,
+  };
 }
 
-function captureCanonicalEntries(
-  entities: readonly unknown[],
-  field: 'nodes' | 'edges',
-): ReadonlyArray<Readonly<{ raw: Record<string, unknown>; id: string }>> {
-  let previous: string | undefined;
-  return captureIndexedArray(
-    entities,
-    (entity) => {
-      if (!isRecord(entity)) throwInvalidSnapshot(field, 'INVALID_ID');
-      const id = entity.id;
-      if (typeof id !== 'string' || id.length === 0) throwInvalidSnapshot(field, 'INVALID_ID');
-      if (previous !== undefined && previous >= id) throwInvalidSnapshot(field, 'NON_CANONICAL_IDS');
-      previous = id;
-      return { raw: entity, id };
-    },
-    () => throwInvalidSnapshot(field, 'INVALID_ID'),
-  );
+function collectRemovedNodeIds(baselineNodes: readonly CanvasNode[], afterNodes: readonly CanvasNode[]): Set<NodeId> {
+  const removed = new Set<NodeId>();
+  let bi = 0;
+  let ai = 0;
+  while (bi < baselineNodes.length && ai < afterNodes.length) {
+    const baseId = baselineNodes[bi]!.id;
+    const afterId = afterNodes[ai]!.id;
+    if (baseId === afterId) {
+      bi += 1;
+      ai += 1;
+    } else if (baseId < afterId) {
+      removed.add(baseId);
+      bi += 1;
+    } else {
+      ai += 1;
+    }
+  }
+  while (bi < baselineNodes.length) {
+    removed.add(baselineNodes[bi]!.id);
+    bi += 1;
+  }
+  return removed;
 }
 
 function isCanvasQuerySurface(value: unknown): boolean {
@@ -324,19 +647,124 @@ function isCanvasQuerySurface(value: unknown): boolean {
   ].every((method) => typeof value[method] === 'function');
 }
 
-function validateParentAcyclic(nodes: readonly CanvasNode[]): void {
-  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+function validateParentAcyclicFrom(
+  seeds: readonly CanvasNode[],
+  getNode: (id: NodeId) => CanvasNode | undefined,
+): void {
   const states = new Map<NodeId, 'done' | 'visiting'>();
   const visit = (id: NodeId): void => {
     const state = states.get(id);
     if (state === 'done') return;
     if (state === 'visiting') throwInvalidSnapshot('nodes', 'PARENT_CYCLE');
     states.set(id, 'visiting');
-    const parentId = nodesById.get(id)?.parentId;
+    const parentId = getNode(id)?.parentId;
     if (parentId !== undefined) visit(parentId);
     states.set(id, 'done');
   };
-  for (const node of nodes) visit(node.id);
+  for (const node of seeds) {
+    if (node.parentId !== undefined) visit(node.id);
+  }
+}
+
+function hasOwnDataProperty(value: object, key: PropertyKey): boolean {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor !== undefined && 'value' in descriptor;
+}
+
+function isFrozenPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || !Object.isFrozen(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isFrozenPlainDataObject(value: unknown): value is Record<string, unknown> {
+  if (!isFrozenPlainObject(value)) return false;
+  for (const key of Reflect.ownKeys(value)) {
+    if (!hasOwnDataProperty(value, key)) return false;
+  }
+  return true;
+}
+
+function isImmutableCanvasNode(raw: Record<string, unknown>): boolean {
+  if (
+    !isFrozenPlainDataObject(raw) ||
+    !hasOwnDataProperty(raw, 'id') ||
+    !hasOwnDataProperty(raw, 'type') ||
+    !hasOwnDataProperty(raw, 'position') ||
+    !hasOwnDataProperty(raw, 'data')
+  ) {
+    return false;
+  }
+  const position = Object.getOwnPropertyDescriptor(raw, 'position')?.value;
+  if (!isFrozenPlainDataObject(position) || !hasOwnDataProperty(position, 'x') || !hasOwnDataProperty(position, 'y')) {
+    return false;
+  }
+  const size = Object.getOwnPropertyDescriptor(raw, 'size')?.value;
+  if (
+    size !== undefined &&
+    (!isFrozenPlainDataObject(size) || !hasOwnDataProperty(size, 'width') || !hasOwnDataProperty(size, 'height'))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isImmutableCanvasEdge(raw: Record<string, unknown>): boolean {
+  if (
+    !isFrozenPlainDataObject(raw) ||
+    !hasOwnDataProperty(raw, 'id') ||
+    !hasOwnDataProperty(raw, 'type') ||
+    !hasOwnDataProperty(raw, 'source') ||
+    !hasOwnDataProperty(raw, 'target') ||
+    !hasOwnDataProperty(raw, 'data')
+  ) {
+    return false;
+  }
+  const source = Object.getOwnPropertyDescriptor(raw, 'source')?.value;
+  if (!isFrozenPlainDataObject(source) || !hasOwnDataProperty(source, 'nodeId')) return false;
+  const target = Object.getOwnPropertyDescriptor(raw, 'target')?.value;
+  if (!isFrozenPlainDataObject(target) || !hasOwnDataProperty(target, 'nodeId')) return false;
+  const waypoints = Object.getOwnPropertyDescriptor(raw, 'waypoints')?.value;
+  if (waypoints !== undefined) {
+    if (!Array.isArray(waypoints) || !Object.isFrozen(waypoints)) return false;
+    for (let index = 0; index < waypoints.length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(waypoints, index);
+      if (
+        descriptor === undefined ||
+        !('value' in descriptor) ||
+        !isFrozenPlainDataObject(descriptor.value) ||
+        !hasOwnDataProperty(descriptor.value, 'x') ||
+        !hasOwnDataProperty(descriptor.value, 'y')
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function isImmutableNodePortSnapshot(raw: Record<string, unknown>, rawPorts: readonly unknown[]): boolean {
+  if (
+    !isFrozenPlainDataObject(raw) ||
+    !hasOwnDataProperty(raw, 'nodeId') ||
+    !hasOwnDataProperty(raw, 'ports') ||
+    !Object.isFrozen(rawPorts)
+  ) {
+    return false;
+  }
+  for (let index = 0; index < rawPorts.length; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(rawPorts, index);
+    if (
+      descriptor === undefined ||
+      !('value' in descriptor) ||
+      !isFrozenPlainDataObject(descriptor.value) ||
+      !hasOwnDataProperty(descriptor.value, 'id') ||
+      !hasOwnDataProperty(descriptor.value, 'role')
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function captureCanvasNodeBody(value: Record<string, unknown>, id: NodeId, onInvalid: () => never): CanvasNode {
@@ -419,8 +847,8 @@ function throwInvalidSnapshot(field: string, reason: string): never {
 export function acceptSessionSnapshot(
   snapshot: unknown,
   documentSnapshot: CanvasSnapshot,
-  knownNodes?: ReadonlyMap<NodeId, CanvasNode>,
-  knownEdges?: ReadonlyMap<EdgeId, CanvasEdge>,
+  knownNodes?: Readonly<{ has(id: NodeId): boolean }>,
+  knownEdges?: Readonly<{ has(id: EdgeId): boolean }>,
 ): SessionSnapshot {
   if (!isRecord(snapshot)) throwInvalidSession('INVALID_SESSION_STRUCTURE');
   const selection = snapshot.selection;
@@ -455,8 +883,8 @@ export function acceptSessionSnapshot(
 export function validateSessionSnapshot(
   snapshot: SessionSnapshot,
   documentSnapshot: CanvasSnapshot,
-  knownNodes?: ReadonlyMap<NodeId, CanvasNode>,
-  knownEdges?: ReadonlyMap<EdgeId, CanvasEdge>,
+  knownNodes?: Readonly<{ has(id: NodeId): boolean }>,
+  knownEdges?: Readonly<{ has(id: EdgeId): boolean }>,
 ): void {
   acceptSessionSnapshot(snapshot, documentSnapshot, knownNodes, knownEdges);
 }
