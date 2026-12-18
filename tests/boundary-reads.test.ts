@@ -30,7 +30,7 @@ import {
 import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@nodebraid/layout-api';
 import { dagreLayoutEngine } from '@nodebraid/layout-dagre';
 import { createElkLayoutEngine, elkLayoutEngine } from '@nodebraid/layout-elk';
-import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
+import { createClipboardPlugin, createClipboardShortcutPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
 import {
@@ -69,7 +69,7 @@ import {
   type NodeValidationContext,
   type ValidationService,
 } from '@nodebraid/plugin-validation';
-import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
+import { createBasicCanvasPlugin, createHistoryShortcutPlugin } from '@nodebraid/preset-basic';
 import type {
   CanvasRenderer,
   HitResult,
@@ -1046,7 +1046,7 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       }),
   ],
   [
-    'interactionShortcutService.register allowInReadOnly',
+    'interactionShortcutService.register allowInReadOnly and allowRepeat',
     (t) =>
       activateInteraction(undefined, ({ shortcuts }) => {
         const reg = shortcuts.register(
@@ -1058,12 +1058,91 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
               },
               command: defineCommand<void, void>('scan.readonly-safe'),
               allowInReadOnly: true,
+              allowRepeat: true,
             },
             'binding',
           ),
         );
         void reg.dispose();
       }),
+  ],
+  [
+    'createClipboardShortcutPlugin cutShortcut',
+    (t) => {
+      createClipboardShortcutPlugin(
+        t(
+          {
+            copyShortcut: {
+              code: 'KeyC',
+              modifierAlternatives: [{ alt: false, control: true, meta: false, shift: false }],
+            },
+            pasteShortcut: {
+              code: 'KeyV',
+              modifierAlternatives: [{ alt: false, control: true, meta: false, shift: false }],
+            },
+            cutShortcut: {
+              code: 'KeyX',
+              modifierAlternatives: [{ alt: false, control: true, meta: false, shift: false }],
+            },
+          },
+          'clipboardShortcuts',
+        ),
+      );
+    },
+  ],
+  [
+    'createHistoryShortcutPlugin options',
+    (t) => {
+      createHistoryShortcutPlugin(
+        t(
+          {
+            undoShortcut: {
+              code: 'KeyZ',
+              modifierAlternatives: [{ alt: false, control: true, meta: false, shift: false }],
+            },
+            redoShortcut: {
+              code: 'KeyZ',
+              modifierAlternatives: [{ alt: false, control: true, meta: false, shift: true }],
+            },
+            secondaryRedoShortcut: {
+              code: 'KeyY',
+              modifierAlternatives: [{ alt: false, control: true, meta: false, shift: false }],
+            },
+          },
+          'historyShortcuts',
+        ),
+      );
+    },
+  ],
+  [
+    'createBasicCanvasPlugin historyShortcuts config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t(
+            {
+              historyShortcuts: {
+                undoShortcut: {
+                  code: 'KeyZ',
+                  modifierAlternatives: [{ alt: false, control: true, meta: false, shift: false }],
+                },
+                redoShortcut: {
+                  code: 'KeyZ',
+                  modifierAlternatives: [{ alt: false, control: true, meta: false, shift: true }],
+                },
+                secondaryRedoShortcut: null,
+              },
+            },
+            'options',
+          ),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
   ],
   [
     'createBasicCanvasPlugin gridSnap config',

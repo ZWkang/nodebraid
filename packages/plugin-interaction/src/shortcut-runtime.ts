@@ -21,6 +21,7 @@ interface ShortcutEntry {
   readonly binding: InteractionShortcutBinding;
   readonly commandId: string;
   readonly allowInReadOnly: boolean;
+  readonly allowRepeat: boolean;
   readonly keys: ReadonlySet<string>;
   readonly executions: Set<RunningShortcut>;
   disposePromise?: Promise<void>;
@@ -82,6 +83,7 @@ export function createShortcutRuntime(options: {
         binding: accepted.binding as InteractionShortcutBinding,
         commandId: accepted.commandId,
         allowInReadOnly: accepted.allowInReadOnly,
+        allowRepeat: accepted.allowRepeat,
         keys,
         executions: new Set(),
       };
@@ -109,14 +111,15 @@ export function createShortcutRuntime(options: {
       return preventDefaultDisposition;
     }
     const gestureType = options.getActiveGestureType();
-    if (input.repeat || gestureType) {
+    const rejectRepeat = input.repeat && !entry.allowRepeat;
+    if (rejectRepeat || gestureType) {
       options.diagnostics.emit({
         name: interactionDiagnosticEvents.inputRejected,
         level: 'info',
         attributes: {
           inputType: input.type,
           ...(gestureType ? { gestureType } : {}),
-          reason: input.repeat ? 'repeat' : 'active-gesture',
+          reason: rejectRepeat ? 'repeat' : 'active-gesture',
         },
       });
       return preventDefaultDisposition;
@@ -195,6 +198,7 @@ function acceptBinding<Output>(binding: InteractionShortcutBinding<Output>): {
   readonly binding: InteractionShortcutBinding<Output>;
   readonly commandId: string;
   readonly allowInReadOnly: boolean;
+  readonly allowRepeat: boolean;
 } {
   if (typeof binding !== 'object' || binding === null) {
     throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding is malformed.');
@@ -212,11 +216,22 @@ function acceptBinding<Output>(binding: InteractionShortcutBinding<Output>): {
     throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding allowInReadOnly must be a boolean.');
   }
   const allowInReadOnly = allowInReadOnlyInput ?? false;
+  const allowRepeatInput: unknown = binding.allowRepeat;
+  if (allowRepeatInput !== undefined && typeof allowRepeatInput !== 'boolean') {
+    throw new InteractionError('INVALID_SHORTCUT', 'Interaction Shortcut Binding allowRepeat must be a boolean.');
+  }
+  const allowRepeat = allowRepeatInput ?? false;
   const shortcut = defineInteractionShortcut(binding.shortcut);
   return {
-    binding: Object.freeze({ shortcut, command, ...(allowInReadOnlyInput === undefined ? {} : { allowInReadOnly }) }),
+    binding: Object.freeze({
+      shortcut,
+      command,
+      ...(allowInReadOnlyInput === undefined ? {} : { allowInReadOnly }),
+      ...(allowRepeatInput === undefined ? {} : { allowRepeat }),
+    }),
     commandId,
     allowInReadOnly,
+    allowRepeat,
   };
 }
 

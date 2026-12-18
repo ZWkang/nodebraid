@@ -605,3 +605,70 @@ test('Diagnostic array normalization reads length once with native ToLength sema
     expect(tracked.indexReads).toBe(0);
   }
 });
+
+test('Diagnostic normalization ignores Array.prototype[0] when checking own symbol keys', () => {
+  const original = Object.getOwnPropertyDescriptor(Array.prototype, 0);
+  const ownSymbol = Symbol('own');
+
+  for (const polluted of ['polluted', Symbol('polluted')]) {
+    Object.defineProperty(Array.prototype, 0, {
+      value: polluted,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      expect(normalizeDiagnosticAttributes({})).toEqual({});
+      expect(normalizeDiagnosticAttributes({ count: 1, empty: [], nested: { items: [1, 'a'] } })).toEqual({
+        count: 1,
+        empty: [],
+        nested: { items: [1, 'a'] },
+      });
+      const error = new DiagnosticsError('INVALID_EVENT', 'valid error', { a: 1 });
+      expect(error).toBeInstanceOf(DiagnosticsError);
+      expect(error.details).toEqual({ a: 1 });
+
+      class CustomError extends NodeBraidError<'custom', 'TEST'> {
+        constructor() {
+          super('custom', 'TEST', 'custom error', { details: { ok: true, items: [1] } });
+        }
+      }
+      const custom = new CustomError();
+      expect(custom.details).toEqual({ ok: true, items: [1] });
+
+      const withOwnSymbol: Record<PropertyKey, unknown> = { a: 1, [ownSymbol]: 'secret' };
+      let symbolError: unknown;
+      try {
+        normalizeDiagnosticAttributes(withOwnSymbol as never);
+      } catch (caught) {
+        symbolError = caught;
+      }
+      expect(symbolError).toBeInstanceOf(DiagnosticValueError);
+      expect((symbolError as DiagnosticValueError).details).toEqual({
+        path: 'attributes',
+        issue: 'SYMBOL_KEY',
+        receivedKey: String(ownSymbol),
+      });
+
+      const arrayWithOwnSymbol: unknown[] = [];
+      Object.defineProperty(arrayWithOwnSymbol, ownSymbol, { value: 'secret' });
+      let arraySymbolError: unknown;
+      try {
+        normalizeDiagnosticAttributes({ list: arrayWithOwnSymbol as never });
+      } catch (caught) {
+        arraySymbolError = caught;
+      }
+      expect(arraySymbolError).toBeInstanceOf(DiagnosticValueError);
+      expect((arraySymbolError as DiagnosticValueError).details).toEqual({
+        path: 'attributes.list',
+        issue: 'SYMBOL_KEY',
+        receivedKey: String(ownSymbol),
+      });
+    } finally {
+      if (original) {
+        Object.defineProperty(Array.prototype, 0, original);
+      } else {
+        delete (Array.prototype as unknown as Record<number, unknown>)[0];
+      }
+    }
+  }
+});

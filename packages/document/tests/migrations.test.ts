@@ -507,4 +507,56 @@ describe('@nodebraid/document codec context and migrations', () => {
     expect(result.nodes).toHaveLength(1);
     expect(reads).toEqual({ options: 1, handler: 1, migratedVersion: 1 });
   });
+
+  test('ignores inherited options.migrations on the prototype chain', () => {
+    let inheritedCalled = false;
+    const inheritedOptions = Object.create({
+      migrations: {
+        0() {
+          inheritedCalled = true;
+          return validV1Document();
+        },
+      },
+    }) as DeserializeCanvasDocumentOptions;
+
+    expect(() =>
+      deserializeCanvasDocument(JSON.stringify({ ...validV1Document(), version: 0 }), baseCodec, inheritedOptions),
+    ).toThrow(expect.objectContaining({ domain: 'document', code: 'UNSUPPORTED_VERSION' }));
+    expect(inheritedCalled).toBe(false);
+  });
+
+  test('rejects sparse nodes, edges, and waypoints returned by migrations even when an array prototype defines index 0', () => {
+    const baseV2 = { ...validV1Document(), version: 2 };
+    const makeSparseWithInherited0 = (fallback: unknown): unknown[] => {
+      const proto = Object.create(Array.prototype) as Record<number, unknown>;
+      proto[0] = fallback;
+      const sparse: unknown[] = [];
+      sparse.length = 1;
+      Object.setPrototypeOf(sparse, proto);
+      return sparse;
+    };
+
+    expect(() =>
+      deserializeCanvasDocument(JSON.stringify({ ...baseV2, version: 0 }), baseCodec, {
+        migrations: { 0: () => ({ ...baseV2, nodes: makeSparseWithInherited0(baseV2.nodes[0]), edges: [] }) },
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'document', code: 'INVALID_DOCUMENT' }));
+
+    expect(() =>
+      deserializeCanvasDocument(JSON.stringify({ ...baseV2, version: 0 }), baseCodec, {
+        migrations: { 0: () => ({ ...baseV2, edges: makeSparseWithInherited0(baseV2.edges[0]) }) },
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'document', code: 'INVALID_DOCUMENT' }));
+
+    expect(() =>
+      deserializeCanvasDocument(JSON.stringify({ ...baseV2, version: 0 }), baseCodec, {
+        migrations: {
+          0: () => ({
+            ...baseV2,
+            edges: [{ ...baseV2.edges[0], waypoints: makeSparseWithInherited0({ x: 1, y: 2 }) }],
+          }),
+        },
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'document', code: 'INVALID_DOCUMENT' }));
+  });
 });

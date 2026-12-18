@@ -3,16 +3,23 @@ import {
   CanvasFragmentError,
   captureCanvasFragment,
   materializeCanvasFragment,
+  type CanvasFragment,
 } from '@nodebraid/canvas-fragment';
-import type { CanvasCommit } from '@nodebraid/kernel';
+import type { CanvasCommit, CanvasEdge, EdgeId, NodeId } from '@nodebraid/kernel';
 import { defineCommand, type CommandHandler } from '@nodebraid/plugin-command';
 import type { KernelService } from '@nodebraid/plugin-kernel';
 import type { SessionService } from '@nodebraid/plugin-session';
 
 import { ClipboardError } from './clipboard-error';
-import type { ClipboardCopyResult, ClipboardPasteResult, CreateClipboardPluginOptions } from './contracts';
+import type {
+  ClipboardCopyResult,
+  ClipboardCutResult,
+  ClipboardPasteResult,
+  CreateClipboardPluginOptions,
+} from './contracts';
 
 export const copySelectionToClipboardCommand = defineCommand<void, ClipboardCopyResult>('clipboard.copy');
+export const cutSelectionCommand = defineCommand<void, ClipboardCutResult>('clipboard.cut');
 export const pasteClipboardCommand = defineCommand<void, CanvasCommit>('clipboard.paste');
 
 export function createCopySelectionToClipboardHandler(
@@ -25,39 +32,135 @@ export function createCopySelectionToClipboardHandler(
     const selection = session.getSnapshot().selection;
     const fragment = captureCanvasFragment(kernel.read(), selection);
     if (!fragment) return null;
-    let text: string;
-    try {
-      text = options.codec.encode(fragment);
-    } catch (error) {
-      throw new ClipboardError(
-        'CODEC_ENCODE_FAILED',
-        'Clipboard codec could not encode the Canvas Fragment.',
-        {},
-        {
-          cause: error,
-        },
-      );
-    }
-    if (typeof text !== 'string') {
-      throw new ClipboardError('CODEC_ENCODE_FAILED', 'Clipboard codec must encode the Canvas Fragment as text.');
-    }
-    execution.signal.throwIfAborted();
-    try {
-      await options.transport.writeText(text, execution.signal);
-    } catch (error) {
-      if (execution.signal.aborted && Object.is(error, execution.signal.reason)) throw error;
-      throw new ClipboardError(
-        'TRANSPORT_WRITE_FAILED',
-        'Clipboard transport could not write text.',
-        {},
-        {
-          cause: error,
-        },
-      );
-    }
-    execution.signal.throwIfAborted();
+    await encodeAndWriteFragment(fragment, options, execution.signal);
     return fragment;
   };
+}
+
+export function createCutSelectionHandler(
+  kernel: KernelService,
+  session: SessionService,
+  options: Readonly<Required<CreateClipboardPluginOptions>>,
+): CommandHandler<void, ClipboardCutResult> {
+  return async (_input, execution) => {
+    execution.signal.throwIfAborted();
+    const selection = session.getSnapshot().selection;
+    const sourceView = kernel.read();
+    const fragment = captureCanvasFragment(sourceView, selection);
+    if (!fragment) return null;
+
+    const selectedNodes = fragment.nodes;
+    const incidentIdsByNode = new Map<NodeId, readonly EdgeId[]>();
+    const deletionEdgesById = new Map<EdgeId, CanvasEdge>();
+    for (const node of selectedNodes) {
+      const incident = sourceView.query.getIncidentEdges(node.id);
+      incidentIdsByNode.set(node.id, incident.map((edge) => edge.id).sort(compareIds));
+      for (const edge of incident) deletionEdgesById.set(edge.id, edge);
+    }
+    const deletionEdges = [...deletionEdgesById.values()].sort((left, right) => compareIds(left.id, right.id));
+
+    await encodeAndWriteFragment(fragment, options, execution.signal);
+
+    let commit: CanvasCommit | null;
+    try {
+      commit = kernel.transact(
+        (transaction) => {
+          if (session.getSnapshot().selection !== selection) {
+            throwTargetConflict('Clipboard Cut Selection changed.');
+          }
+          for (const node of selectedNodes) {
+            if (transaction.query.getNode(node.id) !== node) {
+              throwTargetConflict('Clipboard Cut target evidence is stale.');
+            }
+            const currentIncidentIds = transaction.query
+              .getIncidentEdges(node.id)
+              .map((edge) => edge.id)
+              .sort(compareIds);
+            const expectedIncidentIds = incidentIdsByNode.get(node.id) ?? [];
+            if (!arraysEqual(currentIncidentIds, expectedIncidentIds)) {
+              throwTargetConflict('Clipboard Cut target evidence is stale.');
+            }
+          }
+          for (const edge of deletionEdges) {
+            if (transaction.query.getEdge(edge.id) !== edge) {
+              throwTargetConflict('Clipboard Cut target evidence is stale.');
+            }
+          }
+          for (const edge of deletionEdges) transaction.edges.remove(edge.id);
+          for (const node of selectedNodes) transaction.nodes.remove(node.id);
+        },
+        { origin: 'clipboard-cut', commandId: execution.commandId },
+      );
+    } catch (error) {
+      if (error instanceof ClipboardError) throw error;
+      throw new ClipboardError(
+        'COMMIT_FAILED',
+        'Clipboard Cut could not commit the deletion.',
+        {},
+        {
+          cause: error,
+        },
+      );
+    }
+    if (!commit) throw new ClipboardError('COMMIT_FAILED', 'Clipboard Cut must create a Canvas Commit.');
+
+    const expectedRemainingEdgeIds = selection.edgeIds.filter((id) => !deletionEdgesById.has(id));
+    let currentSelection;
+    try {
+      currentSelection = session.getSnapshot().selection;
+    } catch (error) {
+      throwSelectionUpdateFailed('Cut', commit.changeSet.revision, error);
+    }
+    if (currentSelection.nodeIds.length !== 0 || !arraysEqual(currentSelection.edgeIds, expectedRemainingEdgeIds)) {
+      throwSelectionUpdateFailed('Cut', commit.changeSet.revision);
+    }
+    if (currentSelection.edgeIds.length > 0) {
+      try {
+        session.clearSelection();
+      } catch (error) {
+        throwSelectionUpdateFailed('Cut', commit.changeSet.revision, error);
+      }
+    }
+    return commit;
+  };
+}
+
+async function encodeAndWriteFragment(
+  fragment: CanvasFragment,
+  options: Readonly<Required<CreateClipboardPluginOptions>>,
+  signal: AbortSignal,
+): Promise<void> {
+  let text: string;
+  try {
+    text = options.codec.encode(fragment);
+  } catch (error) {
+    throw new ClipboardError(
+      'CODEC_ENCODE_FAILED',
+      'Clipboard codec could not encode the Canvas Fragment.',
+      {},
+      {
+        cause: error,
+      },
+    );
+  }
+  if (typeof text !== 'string') {
+    throw new ClipboardError('CODEC_ENCODE_FAILED', 'Clipboard codec must encode the Canvas Fragment as text.');
+  }
+  signal.throwIfAborted();
+  try {
+    await options.transport.writeText(text, signal);
+  } catch (error) {
+    if (signal.aborted && Object.is(error, signal.reason)) throw error;
+    throw new ClipboardError(
+      'TRANSPORT_WRITE_FAILED',
+      'Clipboard transport could not write text.',
+      {},
+      {
+        cause: error,
+      },
+    );
+  }
+  signal.throwIfAborted();
 }
 
 export function createPasteClipboardHandler(
@@ -193,16 +296,24 @@ export function createPasteClipboardHandler(
     try {
       currentSelection = session.getSnapshot().selection;
     } catch (error) {
-      throwSelectionUpdateFailed(commit.changeSet.revision, error);
+      throwSelectionUpdateFailed('Paste', commit.changeSet.revision, error);
     }
-    if (currentSelection !== selection) throwSelectionUpdateFailed(commit.changeSet.revision);
+    if (currentSelection !== selection) throwSelectionUpdateFailed('Paste', commit.changeSet.revision);
     try {
       session.setSelection(materialized.selection);
     } catch (error) {
-      throwSelectionUpdateFailed(commit.changeSet.revision, error);
+      throwSelectionUpdateFailed('Paste', commit.changeSet.revision, error);
     }
     return commit;
   };
+}
+
+function arraysEqual<Value>(left: readonly Value[], right: readonly Value[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function compareIds(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function isThenable(value: unknown): boolean {
@@ -217,10 +328,10 @@ function throwTargetConflict(message: string): never {
   throw new ClipboardError('TARGET_CONFLICT', message);
 }
 
-function throwSelectionUpdateFailed(committedRevision: number, cause?: unknown): never {
+function throwSelectionUpdateFailed(operation: 'Cut' | 'Paste', committedRevision: number, cause?: unknown): never {
   throw new ClipboardError(
     'SELECTION_UPDATE_FAILED',
-    'Clipboard Paste committed but could not apply its result Selection.',
+    `Clipboard ${operation} committed but could not apply its result Selection.`,
     { committedRevision },
     { cause },
   );

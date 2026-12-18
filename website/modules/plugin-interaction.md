@@ -30,13 +30,13 @@ Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Pl
 - `InteractionError` / `InteractionErrorCode`（共 23 个结构化错误码，见下表）；
 - `interactionDiagnosticEvents`：`pointerRejected`、`inputRejected`、`gestureCancelled`、`connectionFeedbackFault`、`connectionMaterializerFault`、`gridSnapFault`、`nodePlacementFault`、`toolFault`、`commandFault`。
 
-Shortcut consumer Plugin 可以注册不可变 physical-code + modifier alternatives 与无输入 typed Command。Interaction 统一处理 Binding 冲突、repeat、Active Gesture、capability unavailable、execution abort 与 Input Disposition；consumer 不直接订阅 Renderer。
+Shortcut consumer Plugin 可以注册不可变 physical-code + modifier alternatives 与无输入 typed Command，并可显式声明 `allowInReadOnly`（默认 `false`）与 `allowRepeat`（默认 `false`）。Interaction 统一处理 Binding 冲突、连发策略、只读写门控、Active Gesture、capability unavailable、execution abort 与 Input Disposition；consumer 不直接订阅 Renderer。
 
 当前行为还包括 mouse-only Port-aware 与 Node-level Edge Connection 及 Edge Reconnection：Renderer 为带 Port 定义的 Node 提供 Port Hit，为无 Port Node 提供 source/target Anchor，并为已选中 Edge 提供 `edge-endpoint` 改接手柄；应用 materializer 拥有新建 Edge 的 ID/type/data，Interaction 验证 source/target role、当前 Port 定义与可选 `connectionRule`，并只在 pointerup 提交一次 typed Command（`createEdgeCommand` 或 `reconnectEdgeCommand`）。
 
 Primary pointer 从空白 Canvas 拖动超过 threshold 后进入 Box Selection；Preview 只包含 World Rect，pointerup 才按当前 Kernel View 的 Node position/size 相交结果更新 Session。Shift、Control 或 Meta 与既有 Additive Modifier 语义一致，合并已有 Selection；中键和 Space Pan 优先。
 
-Renderer 拥有 Focus 且没有 Active Gesture 时，logical `key` 或 physical `code` 任一为 Delete 都会删除当前 Selection。显式选中 Edge 与选中 Node 的全部 incident Edge 先删，再删 Node；精确 source Snapshot 的目标 identity 证据会拒绝竞争目标变化与同值 ABA replacement，但不拒绝无关 Commit。空 Selection 不建立 revision/History Entry，Backspace 不触发删除，Active Gesture 期间则使用 Input Rejection 且不取消 Gesture。同样在聚焦且无 Active Gesture 时，内置 `Ctrl/Cmd+A`（`KeyA` + 仅 `Control` 或 `Meta`）同步阻止默认动作并执行 `selectAllCommand` 选中全部 Node；优先级低于 `interactionShortcutService` 注册的自定义快捷键，`repeat` 或 Active Gesture 期间按 `inputRejected` 拒绝。
+Renderer 拥有 Focus 且没有 Active Gesture 时，无任何修饰键的 logical `key` 或 physical `code` 命中 `Delete` 或 `Backspace` 会删除当前 Selection（`isComposing === true` 的组合输入会被静默忽略且不阻止浏览器默认行为，`'read-only'`、`repeat` 或 Active Gesture 期间按 `inputRejected` 拒绝且不取消 Gesture，且优先级低于 `interactionShortcutService` 注册的自定义快捷键）。显式选中 Edge 与选中 Node 的全部 incident Edge 先删，再删 Node；精确 source Snapshot 的目标 identity 证据会拒绝竞争目标变化与同值 ABA replacement，但不拒绝无关 Commit。空 Selection 不建立 revision/History Entry，携带修饰键的 `Delete`/`Backspace` 不触发内置删除。无修饰键且非组合输入的 `Space` `key.down` 会同步返回 `{ defaultAction: 'prevent' }`，避免可滚动页面中按住空格抓手平移时触发滚动。同样在聚焦且无 Active Gesture 时，内置 `Ctrl/Cmd+A`（`KeyA` + 仅 `Control` 或 `Meta`）同步阻止默认动作并执行 `selectAllCommand` 选中全部 Node；优先级低于 `interactionShortcutService` 注册的自定义快捷键，`repeat` 或 Active Gesture 期间按 `inputRejected` 拒绝。
 
 ## 依赖与写入方向
 
@@ -99,4 +99,4 @@ Interaction 统一路由放置与普通手势。primary 点击在空白处开始
 
 ## 非目标与验证
 
-当前不包含 self-loop（内置结构约束拒绝自环；业务连线规则由应用通过 `connectionRule` 注入）、Edge/Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 组合实现）、对象/辅助线对齐吸附、Backspace 删除、Clipboard、确认弹窗、soft delete、pinch/touch 工具、HTML overlay、内置文本编辑、协作 presence 或产品 UI。成功行为由真实 Chromium 中的完整 Runtime + SVG seam 与 package 单元测试验证。
+当前不包含 self-loop（内置结构约束拒绝自环；业务连线规则由应用通过 `connectionRule` 注入）、Edge/Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 组合实现）、对象/辅助线对齐吸附、Clipboard、确认弹窗、soft delete、pinch/touch 工具、HTML overlay、内置文本编辑、协作 presence 或产品 UI。成功行为由真实 Chromium 中的完整 Runtime + SVG seam 与 package 单元测试验证。

@@ -147,6 +147,34 @@ test('rejects sparse arrays and malformed owned export fields instead of losing 
   expect(JSON.parse(serializeCanvasDocument(extraFields, codec)).nodes[1]).not.toHaveProperty('extra');
 });
 
+test('rejects sparse nodes, edges, and waypoints even when an array prototype defines index 0', () => {
+  const source = snapshot();
+  const makeSparseWithInherited0 = <T>(fallback: T): T[] => {
+    const proto = Object.create(Array.prototype) as Record<number, T>;
+    proto[0] = fallback;
+    const sparse: T[] = [];
+    sparse.length = 1;
+    Object.setPrototypeOf(sparse, proto);
+    return sparse;
+  };
+
+  expect(() =>
+    serializeCanvasDocument({ ...source, nodes: makeSparseWithInherited0(source.nodes[0]!) }, codec),
+  ).toThrow(expect.objectContaining({ domain: 'document', code: 'INVALID_DOCUMENT' }));
+
+  expect(() =>
+    serializeCanvasDocument({ ...source, edges: makeSparseWithInherited0(source.edges[0]!) }, codec),
+  ).toThrow(expect.objectContaining({ domain: 'document', code: 'INVALID_DOCUMENT' }));
+
+  const edgeWithSparseWaypoints = {
+    ...source.edges[0]!,
+    waypoints: makeSparseWithInherited0({ x: 7, y: 8 }),
+  };
+  expect(() => serializeCanvasDocument({ ...source, edges: [edgeWithSparseWaypoints] }, codec)).toThrow(
+    expect.objectContaining({ domain: 'document', code: 'INVALID_DOCUMENT' }),
+  );
+});
+
 test('calls the original codec methods with their receiver when their bind property is overridden', () => {
   const decoded = { business: 'original' };
   const applicationCodec: CanvasDocumentDataCodec = {

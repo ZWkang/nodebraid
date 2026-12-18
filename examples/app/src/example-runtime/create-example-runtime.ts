@@ -15,6 +15,7 @@ import {
   definePlugin,
   edgeId,
   gridSnapService,
+  HistoryError,
   historyService,
   interactionModeService,
   kernelService,
@@ -140,6 +141,7 @@ async function createSharedExampleRuntime<Config>(
   const host = createPluginHost({
     diagnostics: {
       faultReporter(fault) {
+        if (isEmptyHistoryFault(fault.error)) return;
         const clipboardError = findClipboardError(fault.error);
         if (!clipboardError) {
           queueMicrotask(() => {
@@ -172,6 +174,7 @@ async function createSharedExampleRuntime<Config>(
   let session: SessionService | undefined;
   let placement: NodePlacementService | undefined;
   const basicCanvasPlugin = createBasicCanvasPlugin(rendererFactory, {
+    historyShortcuts: true,
     interaction: {
       ...exampleZoomRange,
       wheelZoomSensitivity: Math.log(2) / 100,
@@ -390,6 +393,10 @@ async function createSharedExampleRuntime<Config>(
 function describeCauseName(cause: unknown): string {
   if (cause instanceof Error) return cause.name;
   return cause === undefined ? 'None' : typeof cause;
+}
+
+function isEmptyHistoryFault(error: unknown): boolean {
+  return error instanceof HistoryError && (error.code === 'UNDO_EMPTY' || error.code === 'REDO_EMPTY');
 }
 
 function findClipboardError(

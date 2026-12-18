@@ -14,6 +14,7 @@ import {
   copySelectionToClipboardCommand,
   createClipboardPlugin,
   createClipboardShortcutPlugin,
+  createHistoryShortcutPlugin,
   createCanvasKernel,
   createDuplicateSelectionPlugin,
   createDuplicateSelectionShortcutPlugin,
@@ -24,6 +25,7 @@ import {
   createSpatialIndex,
   createValidationRulePlugin,
   createWorldRect,
+  cutSelectionCommand,
   defineCommand,
   definePlugin,
   defineService,
@@ -85,7 +87,9 @@ import {
   worldToScreen,
   zoomViewportAtCenter,
   zoomViewportAtPoint,
+  type ClipboardCutResult,
   type CommandService,
+  type CreateHistoryShortcutPluginOptions,
   type EdgeRouteResult,
   type EdgeRoutingStrategy,
   redoCommand,
@@ -600,5 +604,20 @@ describe('@nodebraid/core', () => {
     expect(topo).toEqual({ order: [root, child], hasCycle: false, remaining: [] });
     expect(findDirectedCycles(view)).toEqual([]);
     expect(getConnectedComponents(view)).toEqual([[child, root]]);
+  });
+
+  test('publishes Cut command, History Shortcut plugin, and Interaction allowRepeat without re-export collisions', () => {
+    expect(cutSelectionCommand.id).toBe('clipboard.cut');
+    expect(typeof createHistoryShortcutPlugin).toBe('function');
+    const options: CreateHistoryShortcutPluginOptions = { secondaryRedoShortcut: null };
+    const plugin = createHistoryShortcutPlugin(options);
+    expect(plugin.name).toBe('@nodebraid/preset-basic:history-shortcuts');
+    const binding: InteractionShortcutBinding<ClipboardCutResult> = {
+      shortcut: { code: 'KeyX', modifierAlternatives: [{ alt: false, control: true, meta: false, shift: false }] },
+      command: cutSelectionCommand,
+      allowInReadOnly: false,
+      allowRepeat: false,
+    };
+    expect(binding.allowRepeat).toBe(false);
   });
 });
