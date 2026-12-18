@@ -27,10 +27,16 @@ export const nodeEditingPlugin = definePlugin({
       assertInput(input);
       const node = input.node;
       execution.signal.throwIfAborted();
-      const commit = kernel.transact((transaction) => transaction.nodes.add(node), {
-        origin: 'node-editing',
-        commandId: execution.commandId,
-      });
+      const commit = kernel.transact(
+        (transaction) => {
+          transaction.nodes.add(node);
+          execution.signal.throwIfAborted();
+        },
+        {
+          origin: 'node-editing',
+          commandId: execution.commandId,
+        },
+      );
       if (!commit) throw new Error('Adding a Node must produce a Commit.');
       return commit;
     });
