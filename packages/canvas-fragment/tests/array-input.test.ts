@@ -196,3 +196,44 @@ test('preserves an array element read failure', () => {
 
   expect(failure).toBe(readError);
 });
+
+test.each([Number.POSITIVE_INFINITY, 4_294_967_296])(
+  'preserves index-0 failures and validation errors lazily for oversized Proxy length %s',
+  (oversizedLength) => {
+    const readError = new Error('index-0 getter failure');
+    const throwingNodes = new Proxy([], {
+      get(target, key, receiver) {
+        if (key === 'length') return oversizedLength;
+        if (key === '0') throw readError;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    let caught: unknown;
+    try {
+      acceptCanvasFragment({
+        type: 'nodebraid.canvas-fragment',
+        nodes: throwingNodes,
+        edges: [],
+        selection: { nodeIds: [], edgeIds: [] },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(readError);
+
+    const malformedNodes = new Proxy([null], {
+      get(target, key, receiver) {
+        if (key === 'length') return oversizedLength;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    expect(() =>
+      acceptCanvasFragment({
+        type: 'nodebraid.canvas-fragment',
+        nodes: malformedNodes,
+        edges: [],
+        selection: { nodeIds: [], edgeIds: [] },
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_FRAGMENT' }));
+  },
+);
