@@ -54,6 +54,10 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       let stopKernel = (): void => undefined;
       let stopSession = (): void => undefined;
       let stopPorts = (): void => undefined;
+      const isClosing = (): boolean => disposed || context.signal.aborted;
+      const onAbort = (): void => {
+        pendingUpdates.length = 0;
+      };
 
       const assertActive = (): void => {
         if (disposed) {
@@ -108,11 +112,16 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
 
       const resetToCurrentState = (subsumesQueuedCommits = false): void => {
         const view = kernel.read();
+        if (isClosing()) return;
         const snapshot = session.getSnapshot();
+        if (isClosing()) return;
         assertSessionResolvable(snapshot, view);
         const portSnapshot = ports.snapshot(view.snapshot);
+        if (isClosing()) return;
         bridgeSessionForView(view);
+        if (isClosing()) return;
         renderer.updateDocument({ type: 'reset', view, ports: portSnapshot });
+        if (isClosing()) return;
         deliverSession(snapshot);
         deliveredView = view;
         resetThroughRevision = subsumesQueuedCommits ? view.snapshot.revision : undefined;
@@ -136,7 +145,9 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
             receivedRevision,
           });
         }
-        renderer.updateDocument({ type: 'commit', commit, ports: ports.snapshot(commit.after.snapshot) });
+        const portSnapshot = ports.snapshot(commit.after.snapshot);
+        if (isClosing()) return;
+        renderer.updateDocument({ type: 'commit', commit, ports: portSnapshot });
         deliveredView = commit.after;
       };
 
@@ -173,7 +184,11 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         if (!first || !currentView || !currentSession) return false;
 
         if (first.type === 'ports') {
-          if (!isSessionResolvable(session.getSnapshot(), kernel.read())) {
+          const snapshot = session.getSnapshot();
+          if (isClosing()) return false;
+          const view = kernel.read();
+          if (isClosing()) return false;
+          if (!isSessionResolvable(snapshot, view)) {
             return false;
           }
           pendingUpdates.length = 0;
@@ -206,6 +221,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
             hasQueuedSessionDroppingRemovedEntities(currentSession, queuedCommit.commit.after)
           ) {
             bridgeSessionForView(queuedCommit.commit.after);
+            if (isClosing()) return false;
             pendingUpdates.splice(commitIndex, 1);
             deliverCommit(queuedCommit.commit);
             return true;
@@ -237,6 +253,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         }
         if (hasQueuedSessionDroppingRemovedEntities(currentSession, first.commit.after)) {
           bridgeSessionForView(first.commit.after);
+          if (isClosing()) return false;
           pendingUpdates.shift();
           deliverCommit(first.commit);
           return true;
@@ -245,18 +262,20 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       };
 
       const drainUpdates = (): void => {
-        if (draining || disposed || syncFailure) return;
+        if (draining || isClosing() || syncFailure) return;
         draining = true;
         try {
-          while (deliverNextUpdate()) {
+          while (!isClosing() && deliverNextUpdate()) {
             // Keep draining until the first pending cross-channel dependency is unresolved.
           }
         } catch (error) {
           pendingUpdates.length = 0;
           reportSyncFault(error);
+          if (isClosing()) return;
           try {
             resetToCurrentState(true);
           } catch (recoveryError) {
+            if (isClosing()) return;
             syncFailure = new RendererPluginError(
               'SYNC_FAILED',
               'Renderer synchronization and its single full recovery both failed.',
@@ -273,22 +292,14 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       };
 
       const enqueueUpdate = (update: PendingRendererUpdate): void => {
-        if (syncFailure) return;
+        if (isClosing() || syncFailure) return;
         pendingUpdates.push(update);
         drainUpdates();
       };
 
-      stopKernel = kernel.observeCommits((commit) => {
-        if (!disposed) enqueueUpdate({ type: 'commit', commit });
-      });
-      stopSession = session.subscribe(() => {
-        if (!disposed) enqueueUpdate({ type: 'session', snapshot: session.getSnapshot() });
-      });
-      stopPorts = ports.subscribe(() => {
-        if (!disposed) enqueueUpdate({ type: 'ports' });
-      });
-
+      context.signal.addEventListener('abort', onAbort, { once: true });
       context.own(() => {
+        context.signal.removeEventListener('abort', onAbort);
         if (disposed) return;
         disposed = true;
         interactionBindingActive = false;
@@ -308,7 +319,23 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         }
       });
 
-      resetToCurrentState();
+      if (!isClosing()) {
+        stopKernel = kernel.observeCommits((commit) => {
+          if (!isClosing()) enqueueUpdate({ type: 'commit', commit });
+        });
+      }
+      if (!isClosing()) {
+        stopSession = session.subscribe(() => {
+          if (!isClosing()) enqueueUpdate({ type: 'session', snapshot: session.getSnapshot() });
+        });
+      }
+      if (!isClosing()) {
+        stopPorts = ports.subscribe(() => {
+          if (!isClosing()) enqueueUpdate({ type: 'ports' });
+        });
+      }
+
+      if (!isClosing()) resetToCurrentState();
 
       const service: RendererService = Object.freeze({
         bindInteractionProjection(): InteractionProjectionBinding {
@@ -359,7 +386,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
           }
           let active = true;
           const stopRenderer = renderer.subscribeProjection(() => {
-            if (!active || disposed || syncFailure) return;
+            if (!active || isClosing() || syncFailure) return;
             try {
               listener();
             } catch (error) {
@@ -403,7 +430,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
           let active = true;
           const stopRenderer = renderer.subscribeInput(
             (input) => {
-              if (!active || disposed || syncFailure) return;
+              if (!active || isClosing() || syncFailure) return;
               try {
                 return listener(input);
               } catch (error) {
@@ -416,7 +443,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
             decideDisposition === undefined
               ? undefined
               : (input) => {
-                  if (!active || disposed || syncFailure) return;
+                  if (!active || isClosing() || syncFailure) return undefined;
                   try {
                     return decideDisposition(input);
                   } catch (error) {
