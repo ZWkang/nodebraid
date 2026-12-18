@@ -64,6 +64,7 @@
     "@nodebraid/kernel": "workspace:*",
     "@nodebraid/plugin-history": "workspace:*",
     "@nodebraid/plugin-kernel": "workspace:*",
+    "@nodebraid/plugin-renderer": "workspace:*",
     "@nodebraid/plugin-session": "workspace:*"
   }
 }

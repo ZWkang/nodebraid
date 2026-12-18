@@ -16,16 +16,17 @@ callback ref，并用不可变 `pending`、`ready`、`failed` Snapshot 暴露挂
 Strict Mode 重放、过期 generation、迟到 Runtime 清理、串行 create/dispose 与最终 cleanup
 Failure reporting。
 
-它还提供 `useKernelView()`、`useSessionSnapshot()` 和 `useHistorySnapshot()`，把现有稳定
-Runtime Service 通过 `useSyncExternalStore` 投影到 React。Adapter 不选择 Renderer、不创建
-Plugin Host、不复制 Document 写入，也不提供产品 UI。
+它还提供 `useKernelView()`、`useSessionSnapshot()`、`useHistorySnapshot()`、`useRendererProjection()` 与 `useOverlayGeometry()`，把现有稳定 Runtime Service 与有效 Renderer 投影/浮层几何通过 `useSyncExternalStore` 投影到 React，并提供 `formatViewportCssTransform()` 将已校验的 `Viewport` 格式化为 CSS 变换字符串。Adapter 不选择 Renderer、不创建 Plugin Host、不复制 Document 写入，也不提供产品 UI。
 
 ## 公共入口
 
 ```tsx
 import {
+  formatViewportCssTransform,
   useHistorySnapshot,
   useKernelView,
+  useOverlayGeometry,
+  useRendererProjection,
   useRuntimeMount,
   useSessionSnapshot,
   type RuntimeMountFailureReporter,
@@ -52,7 +53,15 @@ function RuntimeView({ runtime }: { runtime: ApplicationRuntime }) {
   const view = useKernelView(runtime.kernel);
   const session = useSessionSnapshot(runtime.session);
   const history = useHistorySnapshot(runtime.history);
-  return <output>{`${view.snapshot.revision}:${session.viewport.zoom}:${history.canUndo}`}</output>;
+  const projection = useRendererProjection(runtime.renderer);
+  const firstNode = view.snapshot.nodes[0];
+  const overlay = useOverlayGeometry(runtime.renderer, firstNode ? { type: 'node', nodeId: firstNode.id } : null);
+  const transform = formatViewportCssTransform(projection.viewport);
+  return (
+    <output data-transform={transform} data-overlay-visible={overlay?.visible ?? false}>
+      {`${view.snapshot.revision}:${session.viewport.zoom}:${history.canUndo}`}
+    </output>
+  );
 }
 ```
 
@@ -84,6 +93,7 @@ v0 只验证 React 19 client rendering。Snapshot Hooks 不提供 `getServerSnap
 
 Package 类型与声明检查锁定公共入口和依赖方向。真实 Chromium public-seam 测试覆盖 Strict
 Mode、pending Factory 竞态取消、迟到 Runtime dispose、ready remount 顺序、create/dispose
-Failure identity、cleanup 后阻断，以及 Kernel、Session、History Snapshot 更新与退订。Basic
-SVG Example 通过本 package 工作，并验证同一 SVG Target 上旧 projection 清理后才建立新
-Runtime，以及 Factory failure 同时进入 UI 与 Reporter。
+Failure identity、cleanup 后阻断，以及 Kernel、Session、History、Renderer Projection 与
+Overlay Geometry 更新与退订。Basic SVG Example 通过本 package 工作，使用
+`useRendererProjection` 与 `useOverlayGeometry` 驱动缩略图与内联标题浮层，并验证同一 SVG
+Target 上旧 projection 清理后才建立新 Runtime，以及 Factory failure 同时进入 UI 与 Reporter。

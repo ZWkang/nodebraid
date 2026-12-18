@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useKernelView, useSessionSnapshot } from '@nodebraid/adapter-react';
+import { useKernelView, useOverlayGeometry } from '@nodebraid/adapter-react';
 import { describeError, updateNodeDataCommand } from '@nodebraid/core';
 import type { ExampleRuntime } from '../example-runtime/create-example-runtime';
 import { acceptExampleData } from '../example-runtime/example-data-codec';
@@ -25,9 +25,12 @@ export function InlineNodeTitle({
   const input = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const view = useKernelView(runtime.kernel);
-  const { viewport } = useSessionSnapshot(runtime.session);
   const currentNode = draft ? view.query.getNode(draft.expectedNode.id) : undefined;
   const activeDraft = reconcileTitleDraft(draft, currentNode);
+  const geometry = useOverlayGeometry(
+    runtime.renderer,
+    activeDraft ? { type: 'node', nodeId: activeDraft.expectedNode.id } : null,
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -65,8 +68,13 @@ export function InlineNodeTitle({
     input.current?.select();
   }, [openCount]);
 
-  if (!activeDraft) return null;
-  const { position, size } = currentNode ?? activeDraft.expectedNode;
+  useEffect(() => {
+    if (!draft || geometry) return;
+    setDraft(undefined);
+    setFailure(undefined);
+  }, [draft, geometry]);
+
+  if (!activeDraft || !geometry) return null;
   const finish = () => {
     setDraft(undefined);
     setFailure(undefined);
@@ -92,8 +100,8 @@ export function InlineNodeTitle({
     <div
       className="inline-node-title"
       style={{
-        left: viewport.x + (position.x + (size?.width ?? 0) / 2) * viewport.zoom,
-        top: viewport.y + (position.y + (size?.height ?? 0) / 2) * viewport.zoom,
+        left: geometry.screenPoint.x,
+        top: geometry.screenPoint.y,
       }}
     >
       <input

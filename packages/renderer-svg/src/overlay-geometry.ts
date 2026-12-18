@@ -1,0 +1,246 @@
+import type { InteractionProjection } from '@nodebraid/interaction-api';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, NodeId, Point, Size } from '@nodebraid/kernel';
+import type { PortSnapshot } from '@nodebraid/port-api';
+import {
+  RendererError,
+  type OverlayAnchorTarget,
+  type OverlayGeometry,
+  type RendererProjectionSnapshot,
+  type ScreenRect,
+} from '@nodebraid/renderer-api';
+import {
+  getVisibleWorldRect,
+  worldToScreen,
+  type SessionSnapshot,
+  type Viewport,
+  type WorldRect,
+} from '@nodebraid/session-api';
+
+import type { EdgeGeometries } from './edge-geometry';
+import { getNodePortGeometries, resolveEdgeEndpointPoint } from './port-geometry';
+
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
+/** @internal */
+export function buildProjectionSnapshot(
+  baseline: CanvasSnapshot,
+  session: SessionSnapshot,
+  interaction: InteractionProjection | null,
+  targetSize: Size,
+): RendererProjectionSnapshot {
+  const effectiveViewport = interaction?.type === 'viewport-pan' ? interaction.viewport : session.viewport;
+  const viewport: Viewport = Object.freeze({
+    x: normalizeZero(effectiveViewport.x),
+    y: normalizeZero(effectiveViewport.y),
+    zoom: effectiveViewport.zoom,
+  });
+  const normalizedTargetSize: Size = Object.freeze({
+    width: normalizeZero(targetSize.width),
+    height: normalizeZero(targetSize.height),
+  });
+  const visibleWorldRect = getVisibleWorldRect(viewport, normalizedTargetSize);
+  return Object.freeze({
+    viewport,
+    targetSize: normalizedTargetSize,
+    visibleWorldRect,
+    documentRevision: baseline.revision,
+    interactive: interaction !== null,
+  });
+}
+
+/** @internal */
+export function projectionSnapshotsEqual(
+  left: RendererProjectionSnapshot | undefined,
+  right: RendererProjectionSnapshot,
+): boolean {
+  return (
+    left !== undefined &&
+    Object.is(left.viewport.x, right.viewport.x) &&
+    Object.is(left.viewport.y, right.viewport.y) &&
+    Object.is(left.viewport.zoom, right.viewport.zoom) &&
+    Object.is(left.targetSize.width, right.targetSize.width) &&
+    Object.is(left.targetSize.height, right.targetSize.height) &&
+    Object.is(left.visibleWorldRect.x, right.visibleWorldRect.x) &&
+    Object.is(left.visibleWorldRect.y, right.visibleWorldRect.y) &&
+    Object.is(left.visibleWorldRect.width, right.visibleWorldRect.width) &&
+    Object.is(left.visibleWorldRect.height, right.visibleWorldRect.height) &&
+    left.documentRevision === right.documentRevision &&
+    left.interactive === right.interactive
+  );
+}
+
+/** @internal */
+export function sessionSnapshotsEqual(left: SessionSnapshot | undefined, right: SessionSnapshot): boolean {
+  if (!left) return false;
+  return (
+    Object.is(normalizeZero(left.viewport.x), normalizeZero(right.viewport.x)) &&
+    Object.is(normalizeZero(left.viewport.y), normalizeZero(right.viewport.y)) &&
+    Object.is(left.viewport.zoom, right.viewport.zoom) &&
+    left.selection.nodeIds.length === right.selection.nodeIds.length &&
+    left.selection.edgeIds.length === right.selection.edgeIds.length &&
+    left.selection.nodeIds.every((id, index) => id === right.selection.nodeIds[index]) &&
+    left.selection.edgeIds.every((id, index) => id === right.selection.edgeIds[index])
+  );
+}
+
+/** @internal */
+export function captureOverlayAnchorTarget(value: unknown): OverlayAnchorTarget {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new RendererError('INVALID_OVERLAY_TARGET', 'SVG Renderer Overlay Anchor Target must be an object.');
+  }
+  const record = value as Record<string, unknown>;
+  const type = record.type;
+  if (type === 'node') {
+    const nodeId = record.nodeId;
+    if (typeof nodeId !== 'string' || nodeId.length === 0) {
+      throw new RendererError('INVALID_OVERLAY_TARGET', 'Node Overlay Anchor Target requires a non-empty nodeId.', {
+        targetType: 'node',
+        field: 'nodeId',
+      });
+    }
+    return { type: 'node', nodeId: nodeId as NodeId };
+  }
+  if (type === 'edge-label') {
+    const edgeId = record.edgeId;
+    if (typeof edgeId !== 'string' || edgeId.length === 0) {
+      throw new RendererError(
+        'INVALID_OVERLAY_TARGET',
+        'Edge label Overlay Anchor Target requires a non-empty edgeId.',
+        { targetType: 'edge-label', field: 'edgeId' },
+      );
+    }
+    return { type: 'edge-label', edgeId: edgeId as EdgeId };
+  }
+  if (type === 'port') {
+    const nodeId = record.nodeId;
+    const portId = record.portId;
+    if (typeof nodeId !== 'string' || nodeId.length === 0) {
+      throw new RendererError('INVALID_OVERLAY_TARGET', 'Port Overlay Anchor Target requires a non-empty nodeId.', {
+        targetType: 'port',
+        field: 'nodeId',
+      });
+    }
+    if (typeof portId !== 'string' || portId.length === 0) {
+      throw new RendererError('INVALID_OVERLAY_TARGET', 'Port Overlay Anchor Target requires a non-empty portId.', {
+        targetType: 'port',
+        field: 'portId',
+      });
+    }
+    return { type: 'port', nodeId: nodeId as NodeId, portId };
+  }
+  throw new RendererError('INVALID_OVERLAY_TARGET', 'SVG Renderer Overlay Anchor Target type is invalid.', {
+    receivedType: typeof type === 'string' ? type : type === null ? 'null' : typeof type,
+  });
+}
+
+/** @internal */
+export interface OverlayGeometryLookup {
+  readonly nodesById: ReadonlyMap<NodeId, CanvasNode>;
+  readonly edgesById: ReadonlyMap<EdgeId, CanvasEdge>;
+  readonly dragPositionsByNodeId?: ReadonlyMap<NodeId, Point>;
+}
+
+/** @internal */
+export function resolveOverlayGeometryValue(
+  target: OverlayAnchorTarget,
+  lookup: OverlayGeometryLookup,
+  ports: PortSnapshot,
+  projection: RendererProjectionSnapshot,
+  edgeGeometries: EdgeGeometries | undefined,
+): OverlayGeometry | null {
+  if (target.type === 'node') {
+    const node = resolveEffectiveNode(lookup, target.nodeId);
+    if (!node) return null;
+    const x = normalizeZero(node.position.x);
+    const y = normalizeZero(node.position.y);
+    const width = normalizeZero(node.size?.width ?? 0);
+    const height = normalizeZero(node.size?.height ?? 0);
+    const worldRect: WorldRect = Object.freeze({ x, y, width, height });
+    const worldPoint: Point = Object.freeze({
+      x: normalizeZero(x + width / 2),
+      y: normalizeZero(y + height / 2),
+    });
+    const topLeft = worldToScreen({ x, y }, projection.viewport);
+    const screenRect: ScreenRect = Object.freeze({
+      x: topLeft.x,
+      y: topLeft.y,
+      width: normalizeZero(width * projection.viewport.zoom),
+      height: normalizeZero(height * projection.viewport.zoom),
+    });
+    const screenPoint = worldToScreen(worldPoint, projection.viewport);
+    return Object.freeze({
+      worldRect,
+      screenRect,
+      worldPoint,
+      screenPoint,
+      visible: rectsIntersect(worldRect, projection.visibleWorldRect),
+    });
+  }
+
+  if (target.type === 'edge-label') {
+    const edge = lookup.edgesById.get(target.edgeId);
+    if (!edge) return null;
+    let labelPoint: Point;
+    if (edgeGeometries) {
+      const geometry = edgeGeometries.get(edge.id);
+      if (!geometry) return null;
+      labelPoint = geometry.labelPoint;
+    } else {
+      const sourceNode = resolveEffectiveNode(lookup, edge.source.nodeId);
+      const targetNode = resolveEffectiveNode(lookup, edge.target.nodeId);
+      if (!sourceNode || !targetNode) return null;
+      const endpointNodes = new Map<NodeId, CanvasNode>([
+        [sourceNode.id, sourceNode],
+        [targetNode.id, targetNode],
+      ]);
+      const source = resolveEdgeEndpointPoint(endpointNodes, ports, edge.source, 'source', edge.id, false);
+      const destination = resolveEdgeEndpointPoint(endpointNodes, ports, edge.target, 'target', edge.id, false);
+      labelPoint = {
+        x: source.x / 2 + destination.x / 2,
+        y: source.y / 2 + destination.y / 2,
+      };
+    }
+    return createPointOverlayGeometry(labelPoint, projection);
+  }
+
+  const node = resolveEffectiveNode(lookup, target.nodeId);
+  if (!node) return null;
+  const portGeometry = getNodePortGeometries(node, ports).find((candidate) => candidate.portId === target.portId);
+  if (!portGeometry) return null;
+  return createPointOverlayGeometry(portGeometry.worldPoint, projection);
+}
+
+function resolveEffectiveNode(lookup: OverlayGeometryLookup, nodeId: NodeId): CanvasNode | undefined {
+  const node = lookup.nodesById.get(nodeId);
+  if (!node) return undefined;
+  const position = lookup.dragPositionsByNodeId?.get(nodeId);
+  return position ? { ...node, position } : node;
+}
+
+function createPointOverlayGeometry(point: Point, projection: RendererProjectionSnapshot): OverlayGeometry {
+  const worldPoint: Point = Object.freeze({
+    x: normalizeZero(point.x),
+    y: normalizeZero(point.y),
+  });
+  const worldRect: WorldRect = Object.freeze({ x: worldPoint.x, y: worldPoint.y, width: 0, height: 0 });
+  const screenPoint = worldToScreen(worldPoint, projection.viewport);
+  const screenRect: ScreenRect = Object.freeze({ x: screenPoint.x, y: screenPoint.y, width: 0, height: 0 });
+  return Object.freeze({
+    worldRect,
+    screenRect,
+    worldPoint,
+    screenPoint,
+    visible: rectsIntersect(worldRect, projection.visibleWorldRect),
+  });
+}
+
+function rectsIntersect(left: WorldRect, right: WorldRect): boolean {
+  return (
+    left.x + left.width >= right.x &&
+    left.x <= right.x + right.width &&
+    left.y + left.height >= right.y &&
+    left.y <= right.y + right.height
+  );
+}

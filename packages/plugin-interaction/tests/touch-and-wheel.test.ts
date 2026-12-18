@@ -77,6 +77,24 @@ class TouchWheelTestRenderer implements CanvasRenderer {
     this.interactionHistory.push(projection);
   }
 
+  getProjectionSnapshot() {
+    return {
+      viewport: this.effectiveViewport(),
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+
+  resolveOverlayGeometry() {
+    return null;
+  }
+
   subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {
     const entry = { listener, decideDisposition };
     this.#listeners.push(entry);

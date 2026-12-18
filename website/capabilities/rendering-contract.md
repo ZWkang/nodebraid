@@ -31,12 +31,12 @@ Rendering Contract 能力族定义“怎样把 NodeBraid Canvas 语义交给渲�
 
 ## 提供的能力
 
-| 角色                | Package                                                  | 交付内容                                                                                          |
-| ------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Provider contract   | [`@nodebraid/renderer-api`](/modules/renderer-api)       | `CanvasRenderer`、Factory、Document/Session/Interaction 更新、标准化输入、Hit Result 与结构化错误 |
-| Edge routing        | [`@nodebraid/edge-routing`](/modules/edge-routing)       | 渲染器无关的确定性边路由（straight/orthogonal/bezier/避障/自环/折点）与命中距离几何               |
-| Runtime integration | [`@nodebraid/plugin-renderer`](/modules/plugin-renderer) | 将 Factory 绑定为 Plugin，协调 Kernel/Session，并提供排他的 Interaction Binding                   |
-| SVG Provider        | [`@nodebraid/renderer-svg`](/modules/renderer-svg)       | 将通用 Canvas Geometry、Session 与浏览器输入投影到现有 `SVGSVGElement`                            |
+| 角色                | Package                                                  | 交付内容                                                                                                                            |
+| ------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Provider contract   | [`@nodebraid/renderer-api`](/modules/renderer-api)       | `CanvasRenderer`、Factory、Document/Session/Interaction 更新、只读 Projection/Overlay 几何契约、标准化输入、Hit Result 与结构化错误 |
+| Edge routing        | [`@nodebraid/edge-routing`](/modules/edge-routing)       | 渲染器无关的确定性边路由（straight/orthogonal/bezier/避障/自环/折点）与命中距离几何                                                 |
+| Runtime integration | [`@nodebraid/plugin-renderer`](/modules/plugin-renderer) | 将 Factory 绑定为 Plugin，协调 Kernel/Session，提供排他 Interaction Binding 与只读 Projection/Overlay 查询                          |
+| SVG Provider        | [`@nodebraid/renderer-svg`](/modules/renderer-svg)       | 将通用 Canvas Geometry、Session、实时 Projection/Overlay 几何与浏览器输入投影到现有 `SVGSVGElement`                                 |
 
 ```text
 Kernel Commit ───────────────┐

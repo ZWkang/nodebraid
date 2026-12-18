@@ -31,7 +31,7 @@ If the product needs HTML/React component Nodes, arbitrary Port shapes/positions
 - A real-DOM bridge for Pointer, Wheel, Keyboard, Focus, and Pointer Capture;
 - Node Drag, Viewport Pan, Box Selection marquee, Connection/Edge Reconnection Preview, and `TransientPathOverlayProjection` plus Port, Node-level source/target Anchor, and selected-Edge endpoint Hit Results;
 - canonical boundary Geometry, stable DOM seams, and port-qualified Edge endpoints for source/target Ports;
-- CSS-screen-pixel to SVG-user-space conversion and semantic Hit Testing;
+- CSS-screen-pixel to SVG-user-space conversion, semantic Hit Testing, and Effective Renderer State queries via `getProjectionSnapshot()`, `subscribeProjection()`, and `resolveOverlayGeometry()` (`node`, `edge-label`, `port`, and `ResizeObserver` size updates);
 - Stable classes, `data-nodebraid-*` attributes, canonical layer order, and keyed DOM identity;
 - Atomic Document/Session updates, continuous revision validation, rollback on failure, and reset recovery;
 - Provider-specific `SvgRendererError` values plus the complete structured Renderer contract errors.
@@ -149,7 +149,7 @@ Document revision, Session, Input subscriber, Pointer, and disposed-state failur
 
 ## Verification evidence
 
-Type tests lock down the named synchronous Factory, Config, and error entry points. Bun tests cover config and value semantics. Real-Chromium tests cover SVG and Interaction projection, DOM identity, continuous Commits, Session, Hit Testing, screen-to-SVG coordinate conversion, ResizeObserver, native input policies, Pointer Capture, lost capture, Focus, Runtime Plugin composition, Target reservation, rollback, and disposal. Declaration-artifact checks also ensure that public entry points do not leak implementation details.
+Type tests lock down the named synchronous Factory, Config, and error entry points. Bun tests cover config and value semantics. Real-Chromium tests cover SVG and Interaction projection, live Projection Snapshots and Overlay Geometry, DOM identity, continuous Commits, Session, Hit Testing, screen-to-SVG coordinate conversion, ResizeObserver, native input policies, Pointer Capture, lost capture, Focus, Runtime Plugin composition, Target reservation, rollback, and disposal. Declaration-artifact checks also ensure that public entry points do not leak implementation details.
 
 ## Readable connections
 

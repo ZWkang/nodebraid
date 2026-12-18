@@ -1,7 +1,37 @@
 import type { InteractionProjection } from '@nodebraid/interaction-api';
-import type { CanvasCommit, CanvasView, EdgeId, NodeId, Point } from '@nodebraid/kernel';
+import type { CanvasCommit, CanvasView, EdgeId, NodeId, Point, Size } from '@nodebraid/kernel';
 import type { PortRole, PortSnapshot } from '@nodebraid/port-api';
-import type { ScreenPoint, SessionSnapshot } from '@nodebraid/session-api';
+import type { ScreenPoint, SessionSnapshot, Viewport, WorldRect } from '@nodebraid/session-api';
+
+export interface ScreenRect {
+  /** Logical Target-local screen coordinates; browser Providers interpret values as CSS pixels. */
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Immutable effective projection state for overlay synchronization; referentially stable when unchanged. */
+export interface RendererProjectionSnapshot {
+  readonly viewport: Viewport;
+  readonly targetSize: Size;
+  readonly visibleWorldRect: WorldRect;
+  readonly documentRevision: number;
+  readonly interactive: boolean;
+}
+
+export type OverlayAnchorTarget =
+  | { readonly type: 'node'; readonly nodeId: NodeId }
+  | { readonly type: 'edge-label'; readonly edgeId: EdgeId }
+  | { readonly type: 'port'; readonly nodeId: NodeId; readonly portId: string };
+
+export interface OverlayGeometry {
+  readonly worldRect: WorldRect;
+  readonly screenRect: ScreenRect;
+  readonly worldPoint: Point;
+  readonly screenPoint: ScreenPoint;
+  readonly visible: boolean;
+}
 
 export interface InputModifiers {
   readonly alt: boolean;
@@ -91,6 +121,9 @@ export interface CanvasRenderer {
   updateDocument(update: RendererDocumentUpdate): void;
   updateSession(snapshot: SessionSnapshot): void;
   updateInteraction(projection: InteractionProjection | null): void;
+  getProjectionSnapshot(): RendererProjectionSnapshot;
+  subscribeProjection(listener: () => void): () => void;
+  resolveOverlayGeometry(target: OverlayAnchorTarget): OverlayGeometry | null;
   subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void;
   hitTest(point: ScreenPoint): HitResult | null;
   capturePointer(pointerId: number): void;

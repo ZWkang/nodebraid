@@ -26,7 +26,8 @@ description: NodeBraid-owned、backend-neutral 的 Renderer Provider contract。
 
 ## 提供的能力
 
-- `CanvasRenderer`：Document/Session/Interaction 投影、Input subscription、Hit Test、Pointer Capture、Focus 与 terminal dispose；
+- `CanvasRenderer`：Document/Session/Interaction 投影、只读 `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`、Input subscription、Hit Test、Pointer Capture、Focus 与 terminal dispose；
+- `RendererProjectionSnapshot`、`ScreenRect`、`OverlayAnchorTarget` 与 `OverlayGeometry`：基于 Effective Renderer State 的引用稳定视口/尺寸投影与 `node` / `edge-label` / `port` 浮层几何值契约；
 - `RendererFactory<Config>`：用 Provider-specific immutable config 创建一份 Renderer Instance；
 - `RendererDocumentUpdate`：`reset` 完整建立 Baseline，`commit` 交付一个完整 Canvas Commit；
 - `RendererInput`：Pointer、Wheel、Keyboard 与 Focus discriminated union；
@@ -54,6 +55,8 @@ import {
   type InputDisposition,
   type InputModifiers,
   type KeyboardInput,
+  type OverlayAnchorTarget,
+  type OverlayGeometry,
   type PointerButton,
   type PointerInput,
   type PointerType,
@@ -63,7 +66,9 @@ import {
   type RendererInput,
   type RendererInputDispositionListener,
   type RendererInputListener,
+  type RendererProjectionSnapshot,
   type ScreenPoint,
+  type ScreenRect,
   type WheelInput,
 } from '@nodebraid/renderer-api';
 ```
@@ -84,6 +89,8 @@ Renderer Input Subscription 先同步运行 Disposition 控制 listener，再把
 | `DOCUMENT_OUT_OF_SYNC`           | Commit 与当前 Renderer Baseline 不连续        |
 | `INVALID_SESSION_SNAPSHOT`       | Session 值无效或无法由当前 Document 解析      |
 | `INVALID_SCREEN_POINT`           | Hit Test 输入坐标无效                         |
+| `INVALID_OVERLAY_TARGET`         | Overlay Anchor Target 结构或标识无效          |
+| `INVALID_PROJECTION_SUBSCRIBER`  | Projection listener 无效                      |
 | `INVALID_INPUT_SUBSCRIBER`       | Input listener 无效                           |
 | `INVALID_INPUT_DISPOSITION`      | listener 返回的 Input Disposition 无效        |
 | `INVALID_POINTER`                | Pointer capture/release 请求无效              |

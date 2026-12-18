@@ -2,6 +2,7 @@ import { runBoundaryCaptureCases } from './boundary-capture.entry';
 import { runLifecycleHardeningCases } from './lifecycle-hardening.entry';
 import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
+import { runOverlayProjectionCases } from './overlay-projection.entry';
 import { runTransientOverlayCases } from './transient-overlay.entry';
 import {
   cleanupSelectAllBrowserScenario,
@@ -34,6 +35,7 @@ declare global {
   var __nodebraidRendererSvgLifecycleHardeningCases: typeof runLifecycleHardeningCases;
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
+  var __nodebraidRendererSvgOverlayProjectionCases: typeof runOverlayProjectionCases;
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
   var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
   var __nodebraidSelectAllReset: typeof resetSelectAllBrowserScenario;
@@ -50,6 +52,7 @@ globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
 globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardeningCases;
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
+globalThis.__nodebraidRendererSvgOverlayProjectionCases = runOverlayProjectionCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
 globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;
 globalThis.__nodebraidSelectAllReset = resetSelectAllBrowserScenario;

@@ -31,12 +31,12 @@ If generic SVG Geometry and the stable DOM seam meet your needs, select `@nodebr
 
 ## What it provides
 
-| Role                | Package                                                     | What it delivers                                                                                                       |
-| ------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Provider contract   | [`@nodebraid/renderer-api`](/en/modules/renderer-api)       | `CanvasRenderer`, Factory, Document/Session/Interaction updates, standardized input, Hit Result, and structured errors |
-| Edge routing        | [`@nodebraid/edge-routing`](/en/modules/edge-routing)       | Renderer-agnostic deterministic edge routing (straight, orthogonal, Bezier, obstacle-avoiding, self-loops, waypoints)  |
-| Runtime integration | [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer) | Binds a Factory as a Plugin, coordinates Kernel/Session, and provides one exclusive Interaction Binding                |
-| SVG Provider        | [`@nodebraid/renderer-svg`](/en/modules/renderer-svg)       | Projects generic Canvas Geometry, Session, and browser input into an existing `SVGSVGElement`                          |
+| Role                | Package                                                     | What it delivers                                                                                                                                                        |
+| ------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Provider contract   | [`@nodebraid/renderer-api`](/en/modules/renderer-api)       | `CanvasRenderer`, Factory, Document/Session/Interaction updates, read-only Projection/Overlay geometry contracts, standardized input, Hit Result, and structured errors |
+| Edge routing        | [`@nodebraid/edge-routing`](/en/modules/edge-routing)       | Renderer-agnostic deterministic edge routing (straight, orthogonal, Bezier, obstacle-avoiding, self-loops, waypoints)                                                   |
+| Runtime integration | [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer) | Binds a Factory as a Plugin, coordinates Kernel/Session, and exposes one exclusive Interaction Binding plus read-only Projection/Overlay queries                        |
+| SVG Provider        | [`@nodebraid/renderer-svg`](/en/modules/renderer-svg)       | Projects generic Canvas Geometry, Session, live Projection/Overlay geometry, and browser input into an existing `SVGSVGElement`                                         |
 
 ```text
 Kernel Commit ───────────────┐

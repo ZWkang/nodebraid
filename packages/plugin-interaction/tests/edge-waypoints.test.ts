@@ -19,6 +19,21 @@ function createStubRenderer(): CanvasRenderer {
     updateDocument() {},
     updateSession() {},
     updateInteraction() {},
+    getProjectionSnapshot() {
+      return {
+        viewport: { x: 0, y: 0, zoom: 1 },
+        targetSize: { width: 800, height: 600 },
+        visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+        documentRevision: 0,
+        interactive: false,
+      };
+    },
+    subscribeProjection() {
+      return () => {};
+    },
+    resolveOverlayGeometry() {
+      return null;
+    },
     hitTest() {
       return null;
     },
