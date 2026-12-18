@@ -80,6 +80,8 @@ const interactionConfigFieldMap = {
   wheelZoomSensitivity: true,
   minZoom: true,
   maxZoom: true,
+  wheelMode: true,
+  touchGestures: true,
   connection: true,
   connectionRule: true,
   gridSnap: true,
@@ -102,12 +104,16 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
   const wheelZoomSensitivity = Reflect.get(input, 'wheelZoomSensitivity') as InteractionConfig['wheelZoomSensitivity'];
   const minZoom = Reflect.get(input, 'minZoom') as InteractionConfig['minZoom'];
   const maxZoom = Reflect.get(input, 'maxZoom') as InteractionConfig['maxZoom'];
+  const wheelMode = Reflect.get(input, 'wheelMode') as InteractionConfig['wheelMode'];
+  const touchGestures = Reflect.get(input, 'touchGestures') as InteractionConfig['touchGestures'];
   return Object.freeze({
     connectionRule,
     dragThreshold,
     wheelZoomSensitivity,
     minZoom,
     maxZoom,
+    wheelMode,
+    touchGestures,
     connection: snapshotConnectionConfig(connection),
     gridSnap: snapshotGridSnap(gridSnap),
   });
