@@ -10,27 +10,31 @@ export interface EffectiveDagreLayoutConfig {
 }
 
 export function resolveDagreLayoutConfig(config: DagreLayoutConfig): EffectiveDagreLayoutConfig {
-  const effective = {
-    direction: config.direction ?? 'TB',
-    nodeSpacing: config.nodeSpacing ?? 50,
-    edgeSpacing: config.edgeSpacing ?? 20,
-    rankSpacing: config.rankSpacing ?? 50,
-    marginX: config.marginX ?? 0,
-    marginY: config.marginY ?? 0,
-  };
-  if (!(['TB', 'BT', 'LR', 'RL'] as const).includes(effective.direction)) {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+    throw new TypeError('Dagre layout config must be an object.');
+  }
+  const rawDirection = config.direction;
+  const direction = rawDirection === undefined ? 'TB' : rawDirection;
+  if (!(['TB', 'BT', 'LR', 'RL'] as const).includes(direction)) {
     throw new TypeError('Dagre direction must be TB, BT, LR, or RL.');
   }
-  for (const [name, value] of [
-    ['nodeSpacing', effective.nodeSpacing],
-    ['edgeSpacing', effective.edgeSpacing],
-    ['rankSpacing', effective.rankSpacing],
-    ['marginX', effective.marginX],
-    ['marginY', effective.marginY],
-  ] as const) {
-    if (!Number.isFinite(value) || value < 0) {
-      throw new RangeError(`Dagre ${name} must be a finite non-negative number.`);
-    }
+  const nodeSpacing = readNonNegativeNumber(config, 'nodeSpacing', 50);
+  const edgeSpacing = readNonNegativeNumber(config, 'edgeSpacing', 20);
+  const rankSpacing = readNonNegativeNumber(config, 'rankSpacing', 50);
+  const marginX = readNonNegativeNumber(config, 'marginX', 0);
+  const marginY = readNonNegativeNumber(config, 'marginY', 0);
+  return Object.freeze({ direction, nodeSpacing, edgeSpacing, rankSpacing, marginX, marginY });
+}
+
+function readNonNegativeNumber(
+  config: DagreLayoutConfig,
+  name: 'nodeSpacing' | 'edgeSpacing' | 'rankSpacing' | 'marginX' | 'marginY',
+  fallback: number,
+): number {
+  const raw = config[name];
+  const value = raw === undefined ? fallback : raw;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new RangeError(`Dagre ${name} must be a finite non-negative number.`);
   }
-  return Object.freeze(effective);
+  return value === 0 ? 0 : value;
 }

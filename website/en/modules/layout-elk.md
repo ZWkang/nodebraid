@@ -37,7 +37,7 @@ Supported configuration:
 - `nodeSpacing`;
 - `layerSpacing`;
 - `padding`;
-- `randomSeed`: accepts safe integers; omitted values and `0` use the fixed default seed `1`. Other nonzero safe integer seeds are unchanged.
+- `randomSeed`: accepts safe integers; omitted values and `0` use the fixed default seed `1`. Nonzero signed 32-bit integers (`[-2147483648, 2147483647]`) pass through unchanged, and safe integers outside signed 32-bit range are deterministically folded into a nonzero signed 32-bit integer.
 
 `incremental` mode and any Fixed Nodes require `stress`. With any other algorithm, the request fails explicitly with `UNSUPPORTED_FEATURE` instead of being ignored.
 

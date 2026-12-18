@@ -7,6 +7,10 @@ export interface ElkLayoutConfig {
   readonly nodeSpacing?: number;
   readonly layerSpacing?: number;
   readonly padding?: number;
-  /** Safe integer seed; omitted values and zero use the fixed default seed 1. */
+  /**
+   * Safe integer seed; omitted values and zero use the fixed default seed 1.
+   * Nonzero signed 32-bit integers are passed through unchanged, and safe integers
+   * outside signed 32-bit range are deterministically folded into a nonzero signed 32-bit integer.
+   */
   readonly randomSeed?: number;
 }
