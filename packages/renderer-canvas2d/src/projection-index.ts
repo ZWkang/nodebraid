@@ -121,6 +121,8 @@ export class Canvas2dProjectionIndex {
       }
     }
 
+    this.nodeSpatial.clear();
+    this.edgeSpatial.clear();
     this.nodeSpatial.bulkLoad(spatialEntries.nodeEntries);
     this.edgeSpatial.bulkLoad(spatialEntries.edgeEntries);
     this.canonicalNodeIds = Object.freeze(spatialEntries.nodeEntries.map((entry) => entry.id).sort(compareIds));
