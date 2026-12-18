@@ -39,7 +39,7 @@
   ],
   "scripts": {
     "build": "bun run ../../scripts/build-workspaces.ts @nodebraid/plugin-duplicate-selection",
-    "build:self": "tsgo -p tsconfig.build.json && bun run test:artifacts",
+    "build:self": "tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts",
     "build:dependencies": "bun run ../../scripts/build-workspaces.ts --dependencies @nodebraid/plugin-duplicate-selection",
     "build:test-dependencies": "bun run ../../scripts/build-workspaces.ts --test-dependencies @nodebraid/plugin-duplicate-selection",
     "prepack": "bun run build",
