@@ -218,9 +218,24 @@ export function computeRouteBounds(segments: readonly EdgeRouteSegment[], arrow:
 }
 
 function cubicAxisExtrema(p0: number, p1: number, p2: number, p3: number): number[] {
-  const a = -p0 + 3 * p1 - 3 * p2 + p3;
-  const b = 2 * (p0 - 2 * p1 + p2);
-  const c = p1 - p0;
+  let d0 = p1 - p0;
+  let d1 = p2 - p1;
+  let d2 = p3 - p2;
+  if (!Number.isFinite(d0) || !Number.isFinite(d1) || !Number.isFinite(d2)) {
+    // Half-scaling stays finite for any finite IEEE 754 control coordinates.
+    d0 = p1 / 2 - p0 / 2;
+    d1 = p2 / 2 - p1 / 2;
+    d2 = p3 / 2 - p2 / 2;
+  }
+  const scale = Math.max(Math.abs(d0), Math.abs(d1), Math.abs(d2));
+  if (!Number.isFinite(scale) || scale === 0) return [];
+
+  const u0 = d0 / scale;
+  const u1 = d1 / scale;
+  const u2 = d2 / scale;
+  const a = u2 - 2 * u1 + u0;
+  const b = 2 * (u1 - u0);
+  const c = u0;
   const roots: number[] = [];
   if (Math.abs(a) < 1e-12) {
     if (Math.abs(b) > 1e-12) {
@@ -232,8 +247,10 @@ function cubicAxisExtrema(p0: number, p1: number, p2: number, p3: number): numbe
   const discriminant = b * b - 4 * a * c;
   if (discriminant < 0) return roots;
   const sqrtDisc = Math.sqrt(discriminant);
-  const t1 = (-b + sqrtDisc) / (2 * a);
-  const t2 = (-b - sqrtDisc) / (2 * a);
+  const q = -0.5 * (b + (b >= 0 ? sqrtDisc : -sqrtDisc));
+  if (q === 0) return roots;
+  const t1 = q / a;
+  const t2 = c / q;
   if (t1 > 0 && t1 < 1) roots.push(t1);
   if (t2 > 0 && t2 < 1 && t2 !== t1) roots.push(t2);
   return roots;
@@ -278,19 +295,95 @@ export function distanceToEdgeRoute(point: EdgeRoutePoint, route: Pick<EdgeRoute
   return distance;
 }
 
+function crossSign(ux: number, uy: number, vx: number, vy: number): -1 | 0 | 1 {
+  const p1Zero = ux === 0 || vy === 0;
+  const p2Zero = uy === 0 || vx === 0;
+  if (p1Zero && p2Zero) return 0;
+  if (p1Zero) return uy > 0 === vx > 0 ? -1 : 1;
+  if (p2Zero) return ux > 0 === vy > 0 ? 1 : -1;
+
+  const s1: -1 | 1 = ux > 0 === vy > 0 ? 1 : -1;
+  const s2: -1 | 1 = uy > 0 === vx > 0 ? 1 : -1;
+  if (s1 !== s2) return s1;
+
+  // Normalize each nonzero factor by a clamped power of 2 (exact exponent shift, zero mantissa rounding).
+  const eux = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(Math.abs(ux)))));
+  const evy = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(Math.abs(vy)))));
+  const euy = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(Math.abs(uy)))));
+  const evx = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(Math.abs(vx)))));
+  const diff = eux + evy - (euy + evx);
+  if (diff > 2) return s1;
+  if (diff < -2) return s1 === 1 ? -1 : 1;
+
+  const m1 = (Math.abs(ux) / 2 ** eux) * (Math.abs(vy) / 2 ** evy);
+  const m2 = (Math.abs(uy) / 2 ** euy) * (Math.abs(vx) / 2 ** evx);
+  const scaled1 = diff > 0 ? m1 * 2 ** diff : m1;
+  const scaled2 = diff < 0 ? m2 * 2 ** -diff : m2;
+  if (scaled1 === scaled2) return 0;
+  return scaled1 > scaled2 ? s1 : s1 === 1 ? -1 : 1;
+}
+
 export function distanceToTriangle(point: EdgeRoutePoint, arrow: EdgeRouteArrow): number {
   const { tip: a, left: b, right: c } = arrow;
-  const cross = (start: EdgeRoutePoint, end: EdgeRoutePoint) =>
-    (end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x);
-  const values = [cross(a, b), cross(b, c), cross(c, a)];
-  const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  let bx = b.x - a.x;
+  let by = b.y - a.y;
+  let cx = c.x - a.x;
+  let cy = c.y - a.y;
+  let px = point.x - a.x;
+  let py = point.y - a.y;
+  let bcx = c.x - b.x;
+  let bcy = c.y - b.y;
+  let bpx = point.x - b.x;
+  let bpy = point.y - b.y;
   if (
-    Number.isFinite(area) &&
-    area !== 0 &&
-    values.every((value) => Number.isFinite(value)) &&
-    (values.every((value) => value >= 0) || values.every((value) => value <= 0))
+    !Number.isFinite(bx) ||
+    !Number.isFinite(by) ||
+    !Number.isFinite(cx) ||
+    !Number.isFinite(cy) ||
+    !Number.isFinite(px) ||
+    !Number.isFinite(py) ||
+    !Number.isFinite(bcx) ||
+    !Number.isFinite(bcy) ||
+    !Number.isFinite(bpx) ||
+    !Number.isFinite(bpy)
   ) {
-    return 0;
+    // Half-scaling stays finite for any pair of finite IEEE 754 coordinates.
+    bx = b.x / 2 - a.x / 2;
+    by = b.y / 2 - a.y / 2;
+    cx = c.x / 2 - a.x / 2;
+    cy = c.y / 2 - a.y / 2;
+    px = point.x / 2 - a.x / 2;
+    py = point.y / 2 - a.y / 2;
+    bcx = c.x / 2 - b.x / 2;
+    bcy = c.y / 2 - b.y / 2;
+    bpx = point.x / 2 - b.x / 2;
+    bpy = point.y / 2 - b.y / 2;
+  }
+  if (
+    Number.isFinite(bx) &&
+    Number.isFinite(by) &&
+    Number.isFinite(cx) &&
+    Number.isFinite(cy) &&
+    Number.isFinite(px) &&
+    Number.isFinite(py) &&
+    Number.isFinite(bcx) &&
+    Number.isFinite(bcy) &&
+    Number.isFinite(bpx) &&
+    Number.isFinite(bpy) &&
+    px >= Math.min(0, bx, cx) &&
+    px <= Math.max(0, bx, cx) &&
+    py >= Math.min(0, by, cy) &&
+    py <= Math.max(0, by, cy)
+  ) {
+    const areaSign = crossSign(bx, by, cx, cy);
+    if (areaSign !== 0) {
+      const s1 = crossSign(bx, by, px, py);
+      const s2 = crossSign(bcx, bcy, bpx, bpy);
+      const s3 = crossSign(px, py, cx, cy);
+      if ((areaSign > 0 && s1 >= 0 && s2 >= 0 && s3 >= 0) || (areaSign < 0 && s1 <= 0 && s2 <= 0 && s3 <= 0)) {
+        return 0;
+      }
+    }
   }
   return Math.min(distanceToSegment(point, a, b), distanceToSegment(point, b, c), distanceToSegment(point, c, a));
 }
