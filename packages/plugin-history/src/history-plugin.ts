@@ -82,7 +82,7 @@ export const historyPlugin = definePlugin({
     let activeGroupDepth = 0;
     let activeGroupSpan: HistoryGroupSpan | undefined;
     const groupSpans: HistoryGroupSpan[] = [];
-    let evaluatingCallback = false;
+    let evaluatingCallbackRevision: number | undefined;
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
     let undoRegistration: CommandRegistration | undefined;
@@ -103,7 +103,7 @@ export const historyPlugin = definePlugin({
       groupSpans.length = 0;
       pendingSealRevisions.clear();
       pendingSavepointRevision = undefined;
-      evaluatingCallback = false;
+      evaluatingCallbackRevision = undefined;
       listeners.clear();
       completeCommittedOperationAfterClose();
     };
@@ -117,7 +117,7 @@ export const historyPlugin = definePlugin({
       pendingSealRevisions.clear();
       pendingSavepointRevision = undefined;
       cleanDepth = 0;
-      evaluatingCallback = false;
+      evaluatingCallbackRevision = undefined;
     };
     context.signal.addEventListener('abort', close, { once: true });
     context.own(async () => {
@@ -299,11 +299,11 @@ export const historyPlugin = definePlugin({
       const groupDepthBefore = activeGroupDepth;
       if (config.shouldRecord !== undefined) {
         let shouldRecord = true;
-        evaluatingCallback = true;
+        evaluatingCallbackRevision = changeSet.revision;
         try {
           shouldRecord = evaluateShouldRecord(config.shouldRecord, commit);
         } finally {
-          evaluatingCallback = false;
+          evaluatingCallbackRevision = undefined;
         }
         if (disposed) return;
         if (!shouldRecord) {
@@ -348,7 +348,7 @@ export const historyPlugin = definePlugin({
       let nextTimestamp: number | undefined;
       let previousTop: HistoryEntry | undefined;
       let coalesce = false;
-      evaluatingCallback = true;
+      evaluatingCallbackRevision = changeSet.revision;
       try {
         nextTimestamp = readTimestamp(changeSet);
         if (disposed) return;
@@ -372,7 +372,7 @@ export const historyPlugin = definePlugin({
           if (disposed) return;
         }
       } finally {
-        evaluatingCallback = false;
+        evaluatingCallbackRevision = undefined;
       }
 
       const sealedAtRevision = pendingSealRevisions.delete(changeSet.revision);
@@ -648,7 +648,7 @@ export const historyPlugin = definePlugin({
           if (top) sealHistoryEntry(top);
           return;
         }
-        if (evaluatingCallback) {
+        if (evaluatingCallbackRevision === currentRevision) {
           const top = undoEntries.at(-1);
           if (top) sealHistoryEntry(top);
         }
