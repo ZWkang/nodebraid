@@ -152,3 +152,86 @@ test('edited and resolved-thread replies enter feedback while current-head workf
     ),
   ).toThrow('pagination');
 });
+
+test('nullable GitHub REST fields (deleted review user, null check html_url, null status target_url) do not crash normalization', () => {
+  const head = 'a'.repeat(40);
+  const raw: GitHubFeedback = {
+    pr: {
+      number: 12,
+      title: '[local-agent] fix',
+      state: 'open',
+      draft: false,
+      head: { sha: head, ref: 'feat/issue-12', repo: { full_name: 'ZWkang/nodebraid' } },
+      base: { ref: 'main', sha: 'b'.repeat(40) },
+      mergeable: true,
+      mergeable_state: 'clean',
+    },
+    comments: [[]],
+    reviews: [
+      [
+        {
+          id: 10,
+          body: 'Deleted reviewer requested changes',
+          state: 'CHANGES_REQUESTED',
+          submitted_at: '2026-10-20T00:00:00Z',
+          html_url: 'https://github.com/review/10',
+          user: null,
+        },
+        {
+          id: 11,
+          body: 'Another deleted reviewer approved',
+          state: 'APPROVED',
+          submitted_at: '2026-10-21T00:00:00Z',
+          html_url: 'https://github.com/review/11',
+          user: null,
+        },
+      ],
+    ],
+    threads: [{ nodes: [], pageInfo: { hasNextPage: false, endCursor: '' } }],
+    checks: {
+      total_count: 1,
+      check_runs: [
+        {
+          name: 'external-check',
+          status: 'completed',
+          conclusion: 'success',
+          head_sha: head,
+          html_url: null,
+        },
+      ],
+    },
+    statuses: {
+      sha: head,
+      total_count: 1,
+      statuses: [{ context: 'external-status', state: 'success', target_url: null }],
+    },
+    workflows: {
+      total_count: 1,
+      workflow_runs: [
+        {
+          id: 123,
+          name: 'Checks',
+          path: '.github/workflows/test.yml',
+          head_sha: head,
+          status: 'completed',
+          conclusion: 'success',
+        },
+      ],
+    },
+  };
+  const normalized = normalizeFeedback(raw, []);
+  expect(normalized.reviewDecision).toBe('CHANGES_REQUESTED');
+  expect(normalized.feedback.map((item) => item.key)).toEqual(['review:10', 'review:11']);
+  expect(normalized.statusCheckRollup[0]).toEqual({
+    name: 'external-check',
+    headSha: head,
+    workflowName: '',
+    status: 'COMPLETED',
+    conclusion: 'SUCCESS',
+  });
+  expect(normalized.statusCheckRollup[2]).toEqual({
+    name: 'external-status',
+    headSha: head,
+    state: 'SUCCESS',
+  });
+});

@@ -13,7 +13,7 @@ interface Review {
   state: string;
   submitted_at: string | null;
   html_url: string;
-  user: { login: string };
+  user: { login: string } | null;
 }
 interface Page<T> {
   nodes: T[];
@@ -32,7 +32,7 @@ interface Check {
   head_sha: string;
   status: string;
   conclusion: string | null;
-  html_url: string;
+  html_url: string | null;
 }
 export interface GitHubFeedback {
   pr: {
@@ -49,7 +49,11 @@ export interface GitHubFeedback {
   reviews: Review[][];
   threads: Page<FeedbackSnapshot['threads'][number]>[];
   checks: { total_count: number; check_runs: Check[] };
-  statuses: { sha: string; total_count: number; statuses: { context: string; state: string; target_url: string }[] };
+  statuses: {
+    sha: string;
+    total_count: number;
+    statuses: { context: string; state: string; target_url: string | null }[];
+  };
   workflows: { total_count: number; workflow_runs: Workflow[] };
 }
 
@@ -98,7 +102,10 @@ export function normalizeFeedback(
     throw new Error('Submitted review has no submission timestamp.');
   const latest = new Map<string, Review>();
   for (const review of [...submitted].sort((a, b) => a.submitted_at!.localeCompare(b.submitted_at!) || a.id - b.id)) {
-    if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) latest.set(review.user.login, review);
+    if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) {
+      const login = typeof review.user?.login === 'string' && review.user.login.length > 0 ? review.user.login : null;
+      latest.set(login ? `user:${login}` : `deleted-review:${review.id}`, review);
+    }
   }
   const feedback = incomingFeedback(
     [
@@ -144,14 +151,17 @@ export function normalizeFeedback(
     threads,
     statusCheckRollup: [
       ...raw.checks.check_runs.map((check) => {
-        const run = raw.workflows.workflow_runs.find((run) => check.html_url.includes(`/actions/runs/${run.id}/`));
+        const detailsUrl = typeof check.html_url === 'string' ? check.html_url : undefined;
+        const run = detailsUrl
+          ? raw.workflows.workflow_runs.find((run) => detailsUrl.includes(`/actions/runs/${run.id}/`))
+          : undefined;
         return {
           name: check.name,
           headSha: check.head_sha,
           workflowName: run?.path === '.github/workflows/test.yml' ? run.name : '',
           status: check.status.toUpperCase(),
           conclusion: check.conclusion?.toUpperCase(),
-          detailsUrl: check.html_url,
+          ...(detailsUrl !== undefined ? { detailsUrl } : {}),
         };
       }),
       ...raw.workflows.workflow_runs.map((run) => ({
@@ -164,7 +174,7 @@ export function normalizeFeedback(
         name: status.context,
         headSha: pr.head.sha,
         state: status.state.toUpperCase(),
-        targetUrl: status.target_url,
+        ...(typeof status.target_url === 'string' ? { targetUrl: status.target_url } : {}),
       })),
     ],
   };

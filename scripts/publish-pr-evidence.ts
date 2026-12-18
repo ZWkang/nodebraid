@@ -10,26 +10,34 @@ import {
   resolveEvidencePullRequest,
 } from './pr-evidence';
 
+function parsePullRequestNumber(raw: string | undefined): number {
+  assert.ok(raw !== undefined && /^[1-9]\d*$/.test(raw), 'PR number must be a canonical positive integer');
+  const pr = Number(raw);
+  assert.ok(Number.isSafeInteger(pr) && pr > 0, 'PR number must be a canonical positive integer');
+  return pr;
+}
+
 const arguments_ = process.argv.slice(2);
 if (arguments_[0] === 'prepare') {
   const [, directory, repository, prArgument, head] = arguments_;
   assert.ok(
-    directory && repository && head && Number.isSafeInteger(Number(prArgument)),
+    directory && repository && head && prArgument !== undefined,
     'Usage: publish-pr-evidence prepare <directory> <repository> <pr> <head>',
   );
+  const pr = parsePullRequestNumber(prArgument);
   assert.match(repository, /^[\w.-]+\/[\w.-]+$/);
   const bundle = await loadEvidenceBundle(directory, head);
   const plan = {
     repository,
-    pr: Number(prArgument),
+    pr,
     source: bundle.source,
     branch: 'pr-evidence',
-    prefix: `pr-${prArgument}/${head}`,
+    prefix: `pr-${pr}/${head}`,
     files: [...bundle.files].map(([path, bytes]) => ({
       path,
       sha256: createHash('sha256').update(bytes).digest('hex'),
     })),
-    block: renderEvidenceBlock(bundle, repository, Number(prArgument)),
+    block: renderEvidenceBlock(bundle, repository, pr),
   };
   await writeFile(resolve(directory, 'publication-input.json'), `${JSON.stringify(plan, null, 2)}\n`);
   console.log(resolve(directory, 'publication-input.json'));
@@ -43,10 +51,10 @@ assert.ok(
   repository && token,
   'GITHUB_REPOSITORY and GITHUB_TOKEN are required; use connected GitHub tools for local publication when no authenticated token is available.',
 );
-let pr = Number(prArgument),
+let pr = prArgument === undefined ? Number.NaN : parsePullRequestNumber(prArgument),
   head = headArgument,
   previewOnly = false;
-if (!prArgument) {
+if (prArgument === undefined) {
   assert.ok(process.env.GITHUB_EVENT_PATH, 'Missing workflow_run event');
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const id = event.workflow_run?.id;
