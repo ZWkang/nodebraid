@@ -132,7 +132,7 @@ function captureMigrations(
   if (Reflect.ownKeys(options).some((key) => key !== 'migrations')) {
     throw new CanvasDocumentError('INVALID_MIGRATION', 'Document deserialization options contain an unknown field.');
   }
-  const rawMigrations = options.migrations;
+  const rawMigrations = Object.hasOwn(options, 'migrations') ? options.migrations : undefined;
   if (rawMigrations === undefined) return migrations;
   if (typeof rawMigrations !== 'object' || rawMigrations === null || Array.isArray(rawMigrations)) {
     throw new CanvasDocumentError(
@@ -413,7 +413,10 @@ function captureArray<Value>(value: unknown, capture: (item: unknown) => Value):
   // Read actual indexed values; caller-owned iterators, map and species do not control validation.
   const length = +value.length;
   const captured: Value[] = [];
-  for (const index of Array.prototype.keys.call({ length })) captured.push(capture(value[index]));
+  for (const index of Array.prototype.keys.call({ length })) {
+    if (!Object.hasOwn(value, index)) invalid('Document entities must not contain sparse array holes.');
+    captured.push(capture(value[index]));
+  }
   return captured;
 }
 
