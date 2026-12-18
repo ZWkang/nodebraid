@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   loadEvidenceBundle,
   renderEvidenceBlock,
@@ -339,4 +339,23 @@ test('preserving a previous report requires its original artifact bytes to match
   } finally {
     await server.stop(true);
   }
+});
+
+test('publish-pr-evidence prepare rejects non-canonical or non-positive PR numbers and aligns prefix with block URLs', () => {
+  const { directory } = fixture();
+  const script = resolve('scripts/publish-pr-evidence.ts');
+  for (const badPr of ['0', '-5', '', '042', ' 42 ', '42.5', 'abc']) {
+    const rejected = Bun.spawnSync([process.execPath, script, 'prepare', directory, 'ZWkang/nodebraid', badPr, head]);
+    expect(rejected.exitCode).not.toBe(0);
+  }
+  const ok = Bun.spawnSync([process.execPath, script, 'prepare', directory, 'ZWkang/nodebraid', '42', head]);
+  expect(ok.exitCode).toBe(0);
+  const plan = JSON.parse(readFileSync(join(directory, 'publication-input.json'), 'utf8')) as {
+    pr: number;
+    prefix: string;
+    block: string;
+  };
+  expect(plan.pr).toBe(42);
+  expect(plan.prefix).toBe(`pr-42/${head}`);
+  expect(plan.block).toContain(`pr-42/${head}/`);
 });

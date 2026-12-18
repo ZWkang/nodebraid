@@ -384,3 +384,48 @@ test('approved task frontier respects native blockers, active owners and explici
     f.cleanup();
   }
 }, 30_000);
+
+test('reconcile handles a closed delivered task with an open blocker without crashing and keeps downstream tasks blocked', () => {
+  const f = fixture();
+  try {
+    f.git('switch', '-q', 'main');
+    f.git('merge', '--no-ff', '-qm', 'integrate delivery', 'feat/issue-41');
+    f.input.main = f.git('rev-parse', 'HEAD');
+    f.git('update-ref', 'refs/remotes/origin/main', f.input.main);
+    f.input.specs = [];
+
+    const deliveredTask = f.input.tasks[0]!;
+    deliveredTask.parent = null;
+    deliveredTask.issue.number = 42;
+    deliveredTask.issue.state = 'CLOSED';
+    deliveredTask.blockers = [[{ number: 41 }]];
+
+    const openBlocker = structuredClone(deliveredTask);
+    openBlocker.issue.number = 41;
+    openBlocker.issue.state = 'OPEN';
+    openBlocker.blockers = [[]];
+    openBlocker.pullRequests = [];
+    openBlocker.delivery = null;
+    openBlocker.acceptance = [{ id: 'blocker', evidence: null }];
+
+    const downstream = structuredClone(openBlocker);
+    downstream.issue.number = 43;
+    downstream.blockers = [[{ number: 42 }]];
+    downstream.acceptance = [{ id: 'downstream', evidence: null }];
+
+    f.input.tasks = [openBlocker, deliveredTask, downstream];
+    const result = f.invoke();
+    expect(result.status).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.frontier).toEqual([41]);
+    expect(report.tasks.find((t: { number: number }) => t.number === 41).status).toBe('ready');
+    expect(report.tasks.find((t: { number: number }) => t.number === 42).status).toBe('delivered');
+    expect(report.tasks.find((t: { number: number }) => t.number === 43).status).toBe('blocked');
+
+    // Cycles involving closed tasks are still rejected.
+    openBlocker.blockers = [[{ number: 42 }]];
+    expect(f.invoke().stderr).toContain('cycle');
+  } finally {
+    f.cleanup();
+  }
+}, 30_000);

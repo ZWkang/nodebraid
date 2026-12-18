@@ -121,6 +121,20 @@ test.each(['initial', 'append', 'main-sync'] as const)(
         parents: [{ sha: mode === 'initial' ? '0'.repeat(40) : base }],
       });
       expect(invoke(cli, 'publication', '.tmp/run', '.tmp/wrong-parent.json').status).not.toBe(0);
+      json('.tmp/non-sha-parent.json', {
+        sha: head,
+        tree: { sha: tree },
+        parents: [{ sha: parent }, { sha: 'HEAD' }],
+      });
+      expect(invoke(cli, 'publication', '.tmp/run', '.tmp/non-sha-parent.json').status).not.toBe(0);
+      json('.tmp/unreadable-extra-parent.json', {
+        sha: head,
+        tree: { sha: tree },
+        parents: [{ sha: parent }, { sha: '0'.repeat(40) }],
+      });
+      const unreadableExtra = invoke(cli, 'publication', '.tmp/run', '.tmp/unreadable-extra-parent.json');
+      expect(unreadableExtra.status).not.toBe(0);
+      expect(unreadableExtra.stderr).toContain('Cannot verify remote parent ancestry:');
       if (mode === 'main-sync') {
         const flattened = git(
           '-c',

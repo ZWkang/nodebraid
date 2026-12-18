@@ -141,18 +141,23 @@ if (mode === 'archive-issue') {
       throw new Error('Local source changed after verification.');
     const remote = read<{ sha: string; tree: { sha: string }; parents: { sha: string }[] }>(second);
     if (
+      typeof remote?.sha !== 'string' ||
       !/^[a-f0-9]{40}$/.test(remote.sha) ||
+      typeof remote?.tree?.sha !== 'string' ||
       remote.tree.sha !== verified.tree ||
+      !Array.isArray(remote?.parents) ||
+      !remote.parents.length ||
+      remote.parents.some((parent) => typeof parent?.sha !== 'string' || !/^[a-f0-9]{40}$/.test(parent.sha)) ||
       remote.parents[0]?.sha !== task.expectedParent
     )
       throw new Error('Remote tree or append-only parent differs from the prepared/verified source.');
-    const inheritsBase = remote.parents.some(({ sha }) => {
+    let inheritsBase = false;
+    for (const { sha } of remote.parents) {
       const ancestry = spawnSync('git', ['merge-base', '--is-ancestor', task.base, sha], { encoding: 'utf8' });
       if (ancestry.error) throw ancestry.error;
-      if (ancestry.status === 0) return true;
-      if (ancestry.status === 1) return false;
-      throw new Error(`Cannot verify remote parent ancestry: ${ancestry.stderr}`);
-    });
+      if (ancestry.status === 0) inheritsBase = true;
+      else if (ancestry.status !== 1) throw new Error(`Cannot verify remote parent ancestry: ${ancestry.stderr}`);
+    }
     if (!inheritsBase) throw new Error('Remote parents do not inherit the prepared review base.');
     const publication = {
       taskDigest: task.digest,
