@@ -339,6 +339,51 @@ test('Paste rejects a materialized Node ID that collides with an external parent
   }
 });
 
+test('Copy and Paste preserve NaN abort reasons instead of wrapping them as transport failures', async () => {
+  const harness = await createHarness({
+    transport: {
+      readText: (signal) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+      writeText: (_text, signal) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+    },
+    codec: { encode: () => 'encoded', decode: () => undefined },
+    materializeIds: () => ({ nodes: [], edges: [] }),
+  });
+
+  try {
+    const readController = new AbortController();
+    const pasteRun = harness.commands.execute(pasteClipboardCommand, undefined, { signal: readController.signal });
+    readController.abort(Number.NaN);
+    let readRejection: unknown;
+    try {
+      await pasteRun;
+    } catch (error) {
+      readRejection = error;
+    }
+    expect(Object.is(readRejection, Number.NaN)).toBeTrue();
+
+    const writeController = new AbortController();
+    const copyRun = harness.commands.execute(copySelectionToClipboardCommand, undefined, {
+      signal: writeController.signal,
+    });
+    writeController.abort(Number.NaN);
+    let writeRejection: unknown;
+    try {
+      await copyRun;
+    } catch (error) {
+      writeRejection = error;
+    }
+    expect(Object.is(writeRejection, Number.NaN)).toBeTrue();
+  } finally {
+    await harness.host.dispose();
+  }
+});
+
 async function createHarness(options: CreateClipboardPluginOptions): Promise<{
   readonly host: ReturnType<typeof createPluginHost>;
   readonly commands: CommandService;
