@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { resolve, sep, extname } from 'node:path';
+import { assertPublicEvidenceClean } from './evidence-privacy';
 
 export interface EvidenceSource {
   base: string;
@@ -81,6 +82,34 @@ async function readArtifact(directory: string, path: string): Promise<Buffer> {
 }
 
 type EvidenceKind = 'preview' | 'review';
+
+const ALLOWED_REVIEW_ARTIFACT_PATTERNS = [
+  /^report\.md$/,
+  /^reviews\/(?:standards|spec)\.md$/,
+  /^logs\/full-check\.log$/,
+  /^logs\/behavior-[1-9]\d*\.log$/,
+];
+
+const DISALLOWED_PREVIEW_ARTIFACT_PATTERNS = [
+  /(?:^|\/)ffmpeg\.log$/,
+  /(?:^|\/)review-encoding\.log$/,
+  /(?:^|\/)recording\.mp4$/,
+];
+
+function validateArtifactNamespacePath(kind: EvidenceKind, path: string): void {
+  validatePath(path);
+  if (kind === 'review') {
+    assert.ok(
+      ALLOWED_REVIEW_ARTIFACT_PATTERNS.some((pattern) => pattern.test(path)),
+      `Disallowed review artifact path: ${path}`,
+    );
+    return;
+  }
+  assert.ok(
+    !DISALLOWED_PREVIEW_ARTIFACT_PATTERNS.some((pattern) => pattern.test(path)),
+    `Disallowed preview process artifact path: ${path}`,
+  );
+}
 type EvidenceReader = (kind: EvidenceKind, path: string) => Promise<Buffer | undefined>;
 
 async function collectEvidence(
@@ -123,7 +152,7 @@ async function collectEvidence(
     for (const artifact of manifest.artifacts) {
       assert.ok(!declared.has(artifact.path), 'Duplicate artifact path');
       declared.add(artifact.path);
-      validatePath(artifact.path);
+      validateArtifactNamespacePath(kind, artifact.path);
       const content = await read(kind, artifact.path);
       assert.ok(content, `Missing declared artifact: ${kind}/${artifact.path}`);
       assert.equal(hash(content), artifact.sha256, 'Artifact digest does not match its bytes');
@@ -146,6 +175,7 @@ async function collectEvidence(
       files.set(`${kind}/${artifact.path}`, content);
     }
     files.set(`${kind}/${name}`, bytes);
+    assertPublicEvidenceClean([...files].filter(([filePath]) => filePath.startsWith(`${kind}/`)));
     if (name === 'preview.json') {
       preview = manifest as PreviewEvidence;
       assert.ok(['passed', 'failed', 'not-applicable'].includes(preview.status), 'Invalid preview outcome');
@@ -290,6 +320,7 @@ export async function publishEvidence(bundle: EvidenceBundle, options: PublishOp
     Number.isSafeInteger(options.pr) && options.pr > 0 && options.token,
     'Repository, PR and token are required',
   );
+  assertPublicEvidenceClean(bundle.files);
   const root = `/repos/${options.repository}`;
   async function request<T>(path: string, method = 'GET', data?: unknown, absent = false): Promise<T | undefined> {
     const response = await fetch(`${options.api ?? 'https://api.github.com'}${path}`, {
@@ -372,7 +403,7 @@ export async function publishEvidence(bundle: EvidenceBundle, options: PublishOp
   const next = (await request<{ sha: string }>(`${root}/git/commits`, 'POST', {
     message: `docs: publish evidence for #${options.pr} at ${bundle.source.head.slice(0, 7)}`,
     tree: tree.sha,
-    parents: previous ? [previous.object.sha] : [bundle.source.head],
+    parents: previous ? [previous.object.sha] : [],
   }))!;
   await current();
   if (previous) await request(`${root}/git/refs/heads/${BRANCH}`, 'PATCH', { sha: next.sha, force: false });

@@ -1,4 +1,23 @@
-import type { ElkLayoutAlgorithm, ElkLayoutConfig, ElkLayoutDirection } from './contracts';
+import type {
+  ElkContainerPadding,
+  ElkEdgeRouting,
+  ElkHierarchyHandling,
+  ElkLayoutAlgorithm,
+  ElkLayoutConfig,
+  ElkLayoutDirection,
+  ElkPortConstraints,
+} from './contracts';
+
+const DEFAULT_CONTAINER_PADDING = 24;
+const INT32_MIN = -2_147_483_648;
+const INT32_MAX = 2_147_483_647;
+
+export interface ResolvedElkContainerPadding {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
 
 export interface EffectiveElkLayoutConfig {
   readonly algorithm: ElkLayoutAlgorithm;
@@ -7,12 +26,14 @@ export interface EffectiveElkLayoutConfig {
   readonly layerSpacing: number;
   readonly padding: number;
   readonly randomSeed: number;
+  readonly hierarchyHandling?: ElkHierarchyHandling;
+  readonly portConstraints?: ElkPortConstraints;
+  readonly edgeRouting?: ElkEdgeRouting;
+  readonly containerPadding: ResolvedElkContainerPadding;
+  readonly emitWaypoints: boolean;
 }
 
-const INT32_MIN = -2_147_483_648;
-const INT32_MAX = 2_147_483_647;
-
-export function resolveElkLayoutConfig(config: ElkLayoutConfig): EffectiveElkLayoutConfig {
+export function resolveElkLayoutAlgorithm(config: ElkLayoutConfig): ElkLayoutAlgorithm {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) {
     throw new TypeError('ELK layout config must be an object.');
   }
@@ -21,6 +42,11 @@ export function resolveElkLayoutConfig(config: ElkLayoutConfig): EffectiveElkLay
   if (!(['layered', 'stress'] as const).includes(algorithm)) {
     throw new TypeError('ELK algorithm must be layered or stress.');
   }
+  return algorithm;
+}
+
+export function resolveElkLayoutConfig(config: ElkLayoutConfig): EffectiveElkLayoutConfig {
+  const algorithm = resolveElkLayoutAlgorithm(config);
   const rawDirection = config.direction;
   const direction = rawDirection === undefined ? 'DOWN' : rawDirection;
   if (!(['UP', 'DOWN', 'LEFT', 'RIGHT'] as const).includes(direction)) {
@@ -35,7 +61,48 @@ export function resolveElkLayoutConfig(config: ElkLayoutConfig): EffectiveElkLay
     throw new RangeError('ELK randomSeed must be a safe integer.');
   }
   const randomSeed = normalizeElkRandomSeed(parsedSeed);
-  return Object.freeze({ algorithm, direction, nodeSpacing, layerSpacing, padding, randomSeed });
+  const hierarchyHandling = config.hierarchyHandling;
+  if (
+    hierarchyHandling !== undefined &&
+    !(['INCLUDE_CHILDREN', 'SEPARATE_CHILDREN', 'INHERIT'] as const).includes(hierarchyHandling)
+  ) {
+    throw new TypeError('ELK hierarchyHandling must be INCLUDE_CHILDREN, SEPARATE_CHILDREN, or INHERIT.');
+  }
+  const portConstraints = config.portConstraints;
+  if (
+    portConstraints !== undefined &&
+    !(['UNDEFINED', 'FREE', 'FIXED_SIDE', 'FIXED_ORDER', 'FIXED_RATIO', 'FIXED_POS'] as const).includes(portConstraints)
+  ) {
+    throw new TypeError(
+      'ELK portConstraints must be UNDEFINED, FREE, FIXED_SIDE, FIXED_ORDER, FIXED_RATIO, or FIXED_POS.',
+    );
+  }
+  const edgeRouting = config.edgeRouting;
+  if (
+    edgeRouting !== undefined &&
+    !(['UNDEFINED', 'POLYLINE', 'ORTHOGONAL', 'SPLINES'] as const).includes(edgeRouting)
+  ) {
+    throw new TypeError('ELK edgeRouting must be UNDEFINED, POLYLINE, ORTHOGONAL, or SPLINES.');
+  }
+  const containerPadding = resolveContainerPadding(config.containerPadding);
+  const rawEmitWaypoints = config.emitWaypoints;
+  const emitWaypoints = rawEmitWaypoints === undefined ? false : rawEmitWaypoints;
+  if (typeof emitWaypoints !== 'boolean') {
+    throw new TypeError('ELK emitWaypoints must be a boolean.');
+  }
+  return Object.freeze({
+    algorithm,
+    direction,
+    nodeSpacing,
+    layerSpacing,
+    padding,
+    randomSeed,
+    ...(hierarchyHandling === undefined ? {} : { hierarchyHandling }),
+    ...(portConstraints === undefined ? {} : { portConstraints }),
+    ...(edgeRouting === undefined ? {} : { edgeRouting }),
+    containerPadding,
+    emitWaypoints,
+  });
 }
 
 function readNonNegativeNumber(
@@ -61,4 +128,38 @@ function normalizeElkRandomSeed(seed: number): number {
   mixed = Math.imul(mixed ^ (mixed >>> 13), 0xc2b2ae35) | 0;
   mixed = (mixed ^ (mixed >>> 16)) | 0;
   return mixed === 0 ? 1 : mixed;
+}
+
+function resolveContainerPadding(raw: number | ElkContainerPadding | undefined): ResolvedElkContainerPadding {
+  if (raw === undefined) {
+    return Object.freeze({
+      top: DEFAULT_CONTAINER_PADDING,
+      right: DEFAULT_CONTAINER_PADDING,
+      bottom: DEFAULT_CONTAINER_PADDING,
+      left: DEFAULT_CONTAINER_PADDING,
+    });
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) {
+      throw new RangeError('ELK containerPadding must be a finite non-negative number.');
+    }
+    const normalized = raw === 0 ? 0 : raw;
+    return Object.freeze({ top: normalized, right: normalized, bottom: normalized, left: normalized });
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new TypeError('ELK containerPadding must be a finite non-negative number or padding object.');
+  }
+  const top = acceptPaddingSide(raw.top, 'top');
+  const right = acceptPaddingSide(raw.right, 'right');
+  const bottom = acceptPaddingSide(raw.bottom, 'bottom');
+  const left = acceptPaddingSide(raw.left, 'left');
+  return Object.freeze({ top, right, bottom, left });
+}
+
+function acceptPaddingSide(value: number | undefined, side: keyof ElkContainerPadding): number {
+  const resolved = value === undefined ? DEFAULT_CONTAINER_PADDING : value;
+  if (typeof resolved !== 'number' || !Number.isFinite(resolved) || resolved < 0) {
+    throw new RangeError(`ELK containerPadding.${side} must be a finite non-negative number.`);
+  }
+  return resolved === 0 ? 0 : resolved;
 }

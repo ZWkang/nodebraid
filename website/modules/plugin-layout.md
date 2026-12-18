@@ -24,8 +24,8 @@ Layout Engine 可以异步计算位置，但不能直接修改权威 Document。
 
 ## 提供的能力
 
-- `createLayoutPlugin({ engine, command })`：创建一个具名 Runtime Plugin；
-- `LayoutCommandInput<Config>`：mode、Fixed Node IDs 与 Provider-specific config；
+- `createLayoutPlugin({ engine, command, concurrency?, getNodePorts?, getPortService? })`：创建一个具名 Runtime Plugin，支持 `'first-commit-wins' | 'cancel-previous'` 并发策略与可选端口投影桥接；
+- `LayoutCommandInput<Config>`：mode、Fixed Node IDs、可选子集 `nodeIds`、可选 `portAware` 开关与 Provider-specific config；
 - `LayoutCommandResult`：提交产生的 `CanvasCommit | null`；
 - 自动创建与冻结 Layout Input；
 - capability 与 Proposal validation；
@@ -37,7 +37,7 @@ Layout Engine 可以异步计算位置，但不能直接修改权威 Document。
 
 每个生成的 Plugin 静态要求 `KernelService` 和 `CommandService`。它依赖 `@nodebraid/layout-api`、`@nodebraid/plugin-kernel`、`@nodebraid/plugin-command` 与 NodeBraid Plugin Host seam，不依赖 `@nodebraid/core`。
 
-带 Port 的 Document 也使用这条 Node 拓扑布局链路，无需安装 Port Plugin。Layout 不读取 Port Snapshot 或 Contribution generation，不增加 Port 定义校验；Port Geometry 仍归 Renderer 所有。
+默认情况下带 Port 的 Document 继续使用 Node 拓扑布局链路，无需安装 Port Plugin。需要 Port-aware 布局时，应用可通过可选 `getNodePorts` 或 `getPortService` 桥接并在请求中显式传入 `portAware: true`，无需将 `@nodebraid/plugin-port` 作为必选依赖。
 
 应用需要自行：
 
@@ -67,7 +67,7 @@ Plugin Activation 注册 Command，并把 registration 作为 Owned Resource。A
 
 Command 在每个异步边界前后检查调用方的 `AbortSignal`。Proposal validation 后会立即比较当前 Kernel revision；如果不再等于 source revision，则以 `STALE_PROPOSAL` 失败，不提交部分结果。修改 Endpoint `portId` 同样推进 Document revision，使旧 Proposal stale；只有 Port Contribution generation 变化不会使 Proposal stale。
 
-只有实际变化的 Node position 在一个同步 Transaction 中替换；其余 Node 字段、Edge、Endpoint、`portId` 和领域 data 保留。Transaction metadata 使用 `origin: 'layout'` 与实际 Command ID，使 Diagnostics 和 History 可以识别行为来源，但 metadata 不控制正确性。
+只有实际变化的 Node position、容器 `size` 与 `edgeWaypoints` 在一个同步 Transaction 中替换（省略 `edgeWaypoints` 时保留 `full` 模式清理手工折点的行为，子集布局仅触碰子集内实体）；其余 Node 字段、Edge、Endpoint、`portId` 和领域 data 保留。Transaction metadata 使用 `origin: 'layout'` 与实际 Command ID，使 Diagnostics 和 History 可以识别行为来源，但 metadata 不控制正确性。
 
 净变化对应一次 Canvas Commit 和一个 History Entry，可单步 Undo/Redo；所有位置不变时返回 `null`，不推进 revision 或历史。Layout 不写 Session，Selection 和 Viewport 保持不变，也不自动 Fit View。
 
@@ -77,7 +77,7 @@ Command 在每个异步边界前后检查调用方的 `AbortSignal`。Proposal v
 - 不提供动态 Provider Registry 或默认 Provider；
 - 不排队、重试或 rebase stale Proposal；
 - 不为每个 Node 创建独立 Transaction；
-- 不处理 preview、animation、Edge Routing 或 persistence；
+- 不处理 preview、animation 或 persistence；
 - 不把 Provider-specific config 合并成通用 schema。
 
 ## 验证依据

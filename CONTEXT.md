@@ -21,7 +21,7 @@ Document 中连接两个 Endpoint 的图实体，可包含可选的绝对世界�
 _Avoid_: Renderer Line, Connection Object
 
 **Waypoint**:
-Edge 上可选的绝对世界坐标中间路径约束点；空数组归一化为省略，由 Kernel 校验有限数值，并随双端平移、复制粘贴同步偏移，在改接边或全量自动布局时原子清空。
+Edge 上可选的绝对世界坐标中间路径约束点；空数组归一化为省略，由 Kernel 校验有限数值，并随双端平移、复制粘贴同步偏移；改接边时原子清空；全量自动布局在 `LayoutProposal.edgeWaypoints` 给出折点时原子替换，省略时原子清空手工折点（子集布局仅影响子集内部边）。
 _Avoid_: Control Handle, Screen Anchor, Renderer Control Point
 
 **Edge Routing**:
@@ -562,15 +562,15 @@ _Avoid_: Document Import, History Replay, Clipboard Restore
 _Avoid_: Layout Writer, Auto-layout Transaction, Graph Mutator
 
 **Layout Request**:
-一次布局计算意图，将全量或增量模式、固定 Node 约束与某个 Layout Provider 的类型化配置组合起来。
+一次布局计算意图，将全量或增量模式、可选子集范围与端口投影开关、固定 Node 约束以及某个 Layout Provider 的类型化配置组合起来。
 _Avoid_: Layout Command, Layout Transaction, Layout Job
 
 **Layout Input**:
-从一个已提交 Canvas View 规范化得到的不可变、Provider-neutral 布局图投影。
+从一个已提交 Canvas View 规范化得到的不可变、Provider-neutral 布局图投影，可按需包含父子层级 `parentId`、节点端口方位顺序、边端口引用与局部子集标记。
 _Avoid_: Canvas View, Layout Snapshot, Kernel Query
 
 **Layout Proposal**:
-一次 Layout Engine 基于一个已提交 revision 产生的、精确覆盖输入 Node 的候选位置集合；它不是已提交变化，也不表达 Edge Routing、Node Size 或任意实体补丁。
+一次 Layout Engine 基于一个已提交 revision 产生的、精确覆盖输入 Node 的候选位置集合，并可按需附带复合容器自适应 `sizes` 与候选边 `edgeWaypoints`；它不是已提交变化，也不表达任意实体补丁。
 _Avoid_: Layout Patch, Change Set, Positioned Document
 
 **Layout Provider**:
@@ -578,8 +578,12 @@ _Avoid_: Layout Patch, Change Set, Positioned Document
 _Avoid_: Layout Plugin, Default Layout, Algorithm Registry Entry
 
 **Layout Capability**:
-Layout Provider 对 incremental、Fixed Node 或自环等可选布局语义的显式支持声明。
+Layout Provider 对 incremental、Fixed Node、自环、嵌套复合图、局部子集、Port 约束或边折点路由等可选布局语义的显式支持声明，可按具体配置通过 `resolveCapabilities` 精确解析。
 _Avoid_: Provider Registry, Silent Fallback, Feature Guess
+
+**Subset Layout**:
+仅针对选定非空 Node 子集及其内部父子关系与两端均在子集内的 Edge 执行的局部布局；子集外 Node 与跨边界 Edge 保持原坐标与原属性不变。
+_Avoid_: Partial Document Mutation, Incremental Layout, Hidden Node Layout
 
 **Incremental Layout**:
 对整张布局图重新计算，同时将非固定 Node 的现有位置视为尽量减少移动的软约束。

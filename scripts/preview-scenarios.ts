@@ -38,7 +38,7 @@ export function selectPreviewScenes(files: readonly string[], all = false): read
       /^(package\.json|bun\.lock|packages\/[^/]+\/package\.json|examples\/app\/(package\.json|index\.html|vite\.config\.ts))$/.test(
         file,
       ) ||
-      /^scripts\/(collect-preview|preview-scenarios)\.ts$/.test(file) ||
+      /^scripts\/(collect-preview|preview-scenarios|evidence-privacy)\.ts$/.test(file) ||
       file.startsWith('.agents/skills/verify-nodebraid/')
     ) {
       return previewScenes;

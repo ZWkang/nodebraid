@@ -33,17 +33,18 @@ missing, use the repository's documented `bun install` and
 
 ## Doctor
 
-The collector saves `ffmpeg -version` in `ffmpeg.log` and requires success before
-starting a browser. Each fresh session opens the Example, sets an even 1280×720
-viewport, then uses `record restart recording.mp4` to begin on that configured
-page. Agent-browser 0.20's `record start` creates another page with an odd default
-height, and its H.264 encoder requires even dimensions; `restart` preserves the
-configured page even when no recording exists yet. Doctor runs after recording
-begins and verifies `[data-example-status="ready"]`, exactly one
-`[data-nodebraid-renderer-svg-root]`, and the initial metrics: revision 1,
-three Nodes, one Edge, no Selection, and zoom 1.00×. A listening port alone is not
-readiness. After a failed drive, inspect failure evidence and use a fresh run;
-do not continue driving an unknown state.
+The collector verifies `ffmpeg -version` succeeds before starting a browser
+(without publishing an `ffmpeg.log` host fingerprint). Each fresh session opens
+the Example, sets an even 1280×720 viewport, then uses a temporary `recording.mp4`
+via `record restart` to begin on that configured page. Agent-browser 0.20's
+`record start` creates another page with an odd default height, and its H.264
+encoder requires even dimensions; `restart` preserves the configured page even
+when no recording exists yet. Doctor runs after recording begins and verifies
+`[data-example-status="ready"]`, exactly one `[data-nodebraid-renderer-svg-root]`,
+and the initial metrics: revision 1, three Nodes, one Edge, no Selection, and
+zoom 1.00×. A listening port alone is not readiness. After a failed drive,
+inspect failure evidence and use a fresh run; do not continue driving an unknown
+state.
 
 ## Drive
 
@@ -68,18 +69,20 @@ Layout interaction separately when providing evidence for a Layout change.
 
 `preview.json` binds the approved base, recorded HEAD, tree and binary diff digest
 to each scene's result, action steps, relative artifact paths and SHA-256 hashes.
-Every scene retains before/after PNGs, accessibility snapshots, the original
-`recording.mp4`, and `actions.log`; intermediate states make zoom, duplication and connection
-visible. **Before/after means before/after the interaction at the same HEAD**, not
-a visual comparison with the base commit. The collector checks real page metrics
-and resulting SVG entities, not just screenshots.
+Every scene retains before/after PNGs, accessibility snapshots, the 15× slow
+`review.mp4`, and sanitized `actions.log`; intermediate states make zoom,
+duplication and connection visible. **Before/after means before/after the
+interaction at the same HEAD**, not a visual comparison with the base commit. The
+collector checks real page metrics and resulting SVG entities, not just
+screenshots.
 
 Agent-browser 0.20 encodes changed frames into very short videos. After successful
 recording, the collector uses ffmpeg to make `review.mp4`, a clearly labeled 15×
-slow playback of those captured frames. Both videos retain their own hashes;
-the original is not overwritten. `review-encoding.log` keeps the actual command
-and encoder output. Slow playback is for inspection and cannot measure performance
-or real elapsed time. Encoding failure fails the scene while retaining its evidence.
+slow playback of those captured frames, and deletes the temporary `recording.mp4`
+without publishing `ffmpeg.log` or `review-encoding.log`. Slow playback is for
+inspection and cannot measure performance or real elapsed time. Encoding failure
+fails the scene while retaining its sanitized evidence. All text logs, snapshots,
+and `preview.json` must pass the repository's [privacy red line](../../../docs/agents/pr-evidence.md#隐私与本地信息红线).
 
 A failing scene attempts a failure screenshot/snapshot, stops its recording and
 returns a nonzero overall exit status. Build failure keeps `build.log`. Inspect

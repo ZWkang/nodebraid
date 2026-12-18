@@ -9,6 +9,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -21,6 +22,12 @@ import {
   downloadBrowserFile,
   readAgentBrowserCdpUrl,
 } from '../examples/app/browser-tests/browser-test-harness';
+import {
+  assertPublicEvidenceClean,
+  isTextEvidencePath,
+  sanitizeEvidenceText,
+  type EvidencePrivacyOptions,
+} from './evidence-privacy';
 import { patchDigest } from './local-agent-run';
 import { previewLimitations, selectPreviewScenes, type PreviewScene } from './preview-scenarios';
 
@@ -118,9 +125,12 @@ async function main(): Promise<void> {
     return;
   }
   const out = resolve(values.out!);
-  if (existsSync(out) && readdirSync(out).length)
+  const outExistedBefore = existsSync(out);
+  if (outExistedBefore && readdirSync(out).length)
     throw new Error('Preview output must be empty; previous evidence is retained.');
   mkdirSync(out, { recursive: true });
+  const root = git('rev-parse', '--show-toplevel');
+  const privacy: EvidencePrivacyOptions = { workspaceRoot: root, evidenceOutDir: out };
   const preview: Preview = {
     schemaVersion: 1,
     source,
@@ -133,34 +143,37 @@ async function main(): Promise<void> {
     if (!selected.length)
       preview.reason = 'No changed Examples Application or Canvas runtime source selects a visible scene.';
     else {
-      const log = openSync(join(out, 'build.log'), 'wx');
+      const buildLogPath = join(out, 'build.log');
+      const log = openSync(buildLogPath, 'wx');
       let build;
       try {
         build = spawnSync('bun', ['run', 'example:build'], { stdio: ['ignore', log, log] });
       } finally {
         closeSync(log);
+        const sanitizedBuildLog = Buffer.from(
+          sanitizeEvidenceText(readFileSync(buildLogPath, 'utf8'), privacy),
+          'utf8',
+        );
+        writeFileSync(buildLogPath, sanitizedBuildLog);
         preview.artifacts.push({
           path: 'build.log',
           kind: 'log',
-          sha256: digest(readFileSync(join(out, 'build.log'))),
+          sha256: digest(sanitizedBuildLog),
         });
       }
       if (build.error) throw build.error;
       assert.equal(build.status, 0, `Examples production build failed (${build.status}); see build.log.`);
       const ffmpeg = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' });
-      writeFileSync(join(out, 'ffmpeg.log'), `${ffmpeg.stdout ?? ''}${ffmpeg.stderr ?? ''}${ffmpeg.error ?? ''}`);
-      preview.artifacts.push({
-        path: 'ffmpeg.log',
-        kind: 'log',
-        sha256: digest(readFileSync(join(out, 'ffmpeg.log'))),
-      });
       if (ffmpeg.error) throw ffmpeg.error;
-      assert.equal(ffmpeg.status, 0, 'ffmpeg is required for real recording; see ffmpeg.log.');
-      const root = git('rev-parse', '--show-toplevel');
+      assert.equal(
+        ffmpeg.status,
+        0,
+        `ffmpeg is required for real recording: ${sanitizeEvidenceText(`${ffmpeg.stderr ?? ''}`.trim(), privacy) || `exit ${ffmpeg.status}`}`,
+      );
       const server = await createProductionAppServer(join(root, 'examples/app'));
       try {
         for (const scene of selected) {
-          const result = await collectScene(scene, root, server.url.origin, out, preview.artifacts);
+          const result = await collectScene(scene, root, server.url.origin, out, preview.artifacts, privacy);
           preview.scenes.push(result);
           if (result.status === 'failed') preview.status = 'failed';
         }
@@ -171,9 +184,30 @@ async function main(): Promise<void> {
     assert.deepEqual(sourceAt(base), source, 'Source changed while collecting preview evidence.');
   } catch (error) {
     preview.status = 'failed';
-    preview.reason = String(error);
+    preview.reason = sanitizeEvidenceText(String(error), privacy);
   }
-  writeFileSync(join(out, 'preview.json'), `${JSON.stringify(preview, null, 2)}\n`);
+  const previewJson = `${JSON.stringify(preview, null, 2)}\n`;
+  try {
+    assertPublicEvidenceClean(
+      [
+        ...preview.artifacts
+          .filter((artifact) => isTextEvidencePath(artifact.path))
+          .map((artifact) => [artifact.path, readFileSync(join(out, artifact.path))] as const),
+        ['preview.json', previewJson],
+      ],
+      privacy,
+    );
+  } catch (error) {
+    if (!outExistedBefore) {
+      rmSync(out, { recursive: true, force: true });
+    } else {
+      for (const entry of readdirSync(out)) {
+        rmSync(join(out, entry), { recursive: true, force: true });
+      }
+    }
+    throw error;
+  }
+  writeFileSync(join(out, 'preview.json'), previewJson);
   console.log(JSON.stringify({ status: preview.status, manifest: join(out, 'preview.json') }));
   if (preview.status === 'failed') process.exitCode = 1;
 }
@@ -184,6 +218,7 @@ async function collectScene(
   origin: string,
   out: string,
   artifacts: PreviewArtifact[],
+  privacy: EvidencePrivacyOptions,
 ): Promise<SceneResult> {
   const result: SceneResult = { ...scene, status: 'passed', steps: [], artifacts: [] };
   const failures: string[] = [];
@@ -191,13 +226,14 @@ async function collectScene(
   mkdirSync(directory);
   const actionLog = join(directory, 'actions.log');
   writeFileSync(actionLog, `Scene: ${scene.title}\n`, { flag: 'wx' });
-  const logAction = (line: string) => appendFileSync(actionLog, `${line}\n`);
+  const logAction = (line: string) => appendFileSync(actionLog, `${sanitizeEvidenceText(line, privacy)}\n`);
   const session = `nb-preview-${process.pid}-${randomUUID().slice(0, 8)}`;
   const config = join(directory, 'browser-config.json');
   const execute = createPreviewBrowserRunner(join(root, 'node_modules/.bin/agent-browser'), root, session, config);
   const run = async (args: readonly string[]): Promise<string> => {
+    const loggedArgs = args.map((arg) => JSON.stringify(sanitizeEvidenceText(arg, privacy))).join(' ');
     logAction(
-      `${new Date().toISOString()} $ agent-browser --session ${session} --config ${JSON.stringify(config)} ${args.map((arg) => JSON.stringify(arg)).join(' ')}`,
+      `${new Date().toISOString()} $ agent-browser --session ${session} --config "browser-config.json" ${loggedArgs}`,
     );
     try {
       const output = await execute(args);
@@ -220,7 +256,14 @@ async function collectScene(
   };
   const remember = (file: string, kind: PreviewArtifact['kind']) => {
     const path = `${scene.id}/${file}`;
-    const content = readFileSync(join(out, path));
+    const fullPath = join(out, path);
+    let content: Buffer;
+    if (kind === 'log' || kind === 'snapshot') {
+      content = Buffer.from(sanitizeEvidenceText(readFileSync(fullPath, 'utf8'), privacy), 'utf8');
+      writeFileSync(fullPath, content);
+    } else {
+      content = readFileSync(fullPath);
+    }
     assert.ok(content.length, `Empty evidence: ${path}`);
     artifacts.push({ path, kind, sha256: digest(content) });
     result.artifacts.push(path);
@@ -660,14 +703,16 @@ async function collectScene(
       failures.push(`Failure capture: ${String(captureError)}`);
     }
   } finally {
+    const recordingPath = join(directory, 'recording.mp4');
     if (recording) {
       try {
         await run(['record', 'stop']);
-        remember('recording.mp4', 'recording');
         const args = [
           '-n',
           '-i',
-          join(directory, 'recording.mp4'),
+          recordingPath,
+          '-map_metadata',
+          '-1',
           '-vf',
           'setpts=15*PTS',
           '-r',
@@ -681,36 +726,35 @@ async function collectScene(
           '+faststart',
           join(directory, 'review.mp4'),
         ];
-        const command = `ffmpeg ${args.map((arg) => JSON.stringify(arg)).join(' ')}`;
-        logAction(`REVIEW VIDEO: 15× slow playback of captured frames; not a performance measurement.\n$ ${command}`);
-        const logPath = join(directory, 'review-encoding.log');
-        writeFileSync(logPath, `$ ${command}\n`, { flag: 'wx' });
-        const log = openSync(logPath, 'a');
-        let encoding;
-        try {
-          encoding = spawnSync('ffmpeg', args, { stdio: ['ignore', log, log] });
-        } finally {
-          closeSync(log);
-          remember('review-encoding.log', 'log');
-        }
+        logAction(
+          'REVIEW VIDEO: 15× slow playback of captured frames; not a performance measurement.\n$ ffmpeg -n -i "recording.mp4" -map_metadata -1 -vf "setpts=15*PTS" -r "30" -an -c:v "libx264" -pix_fmt "yuv420p" -movflags "+faststart" "review.mp4"',
+        );
+        const encoding = spawnSync('ffmpeg', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
         assert.ifError(encoding.error);
-        assert.equal(encoding.status, 0, 'Review video encoding failed; see review-encoding.log.');
+        assert.equal(
+          encoding.status,
+          0,
+          `Review video encoding failed (${encoding.status}): ${sanitizeEvidenceText((encoding.stderr ?? '').trim().slice(-400), privacy)}`,
+        );
         remember('review.mp4', 'recording');
       } catch (error) {
-        failures.push(`Recording: ${String(error)}`);
+        failures.push(`Recording: ${sanitizeEvidenceText(String(error), privacy)}`);
       }
     }
+    rmSync(recordingPath, { force: true });
     client?.close();
     try {
       await run(['close']);
     } catch (error) {
-      failures.push(`Cleanup: ${String(error)}`);
+      failures.push(`Cleanup: ${sanitizeEvidenceText(String(error), privacy)}`);
+    } finally {
+      rmSync(config, { force: true });
     }
     remember('actions.log', 'log');
   }
   if (failures.length) {
     result.status = 'failed';
-    result.error = failures.join('\n');
+    result.error = sanitizeEvidenceText(failures.join('\n'), privacy);
   }
   return result;
 }

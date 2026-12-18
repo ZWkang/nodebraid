@@ -42,7 +42,7 @@ test('invalid mode and Fixed Node identities are rejected as invalid Layout Requ
   ]);
 });
 
-test('nested Nodes are rejected as unsupported Layout Inputs', () => {
+test('nested Nodes project parentId onto LayoutInputNode for capability-checked layout', () => {
   const parentId = nodeId('parent');
   const childId = nodeId('child');
   const nestedKernel = createCanvasKernel();
@@ -64,16 +64,23 @@ test('nested Nodes are rejected as unsupported Layout Inputs', () => {
     });
   });
 
-  let failure: LayoutError | undefined;
-  try {
-    createLayoutInput(nestedKernel.read(), { mode: 'full', fixedNodeIds: [] });
-  } catch (error) {
-    failure = error as LayoutError;
-  }
-  expect({ code: failure?.code, details: failure?.details }).toEqual({
-    code: 'INVALID_INPUT',
-    details: { issue: 'UNSUPPORTED_NESTING', nodeId: childId, parentId },
-  });
+  const input = createLayoutInput(nestedKernel.read(), { mode: 'full', fixedNodeIds: [] });
+  expect(input.nodes).toEqual([
+    {
+      id: childId,
+      position: { x: 20, y: 20 },
+      size: { width: 80, height: 40 },
+      fixed: false,
+      parentId,
+    },
+    {
+      id: parentId,
+      position: { x: 0, y: 0 },
+      size: { width: 200, height: 120 },
+      fixed: false,
+    },
+  ]);
+  expect('parentId' in input.nodes[1]!).toBeFalse();
 });
 
 test('mixed Port Endpoints project to Node topology without changing the Document', () => {

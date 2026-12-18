@@ -49,6 +49,7 @@ const requiredFiles = [
   'scripts/discovery.ts',
   'scripts/discovery-queue.ts',
   'scripts/collect-preview.ts',
+  'scripts/evidence-privacy.ts',
   'scripts/pr-evidence.ts',
   'scripts/verification-report.ts',
   'docs/agents/legacy-recovery.md',
@@ -142,6 +143,67 @@ function defaultRunCommand(command: string, args: string[], env: NodeJS.ProcessE
   };
 }
 
+function parseGitUserSection(configContent: string): { name?: string; email?: string } {
+  let inUser = false;
+  let name: string | undefined;
+  let email: string | undefined;
+  for (const rawLine of configContent.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    const sectionMatch = /^\[([^\]]+)\](?:\s*[#;].*)?$/.exec(line);
+    if (sectionMatch) {
+      inUser = sectionMatch[1]!.trim().toLowerCase() === 'user';
+      continue;
+    }
+    if (!inUser) continue;
+    const kv = /^([a-zA-Z0-9-]+)\s*=\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    const key = kv[1]!.toLowerCase();
+    const rawValue = kv[2]!.trim();
+    let value: string;
+    if (rawValue.startsWith('"')) {
+      const quoted = /^"((?:\\.|[^"\\])*)"(?:\s*[#;].*)?$/.exec(rawValue);
+      value = (quoted ? quoted[1]!.replace(/\\(.)/g, '$1') : rawValue.replace(/^"|"$/g, '')).trim();
+    } else {
+      value = rawValue.replace(/\s*[#;].*$/, '').trim();
+    }
+    if (key === 'name' && value) name = value;
+    if (key === 'email' && value) email = value;
+  }
+  return { name, email };
+}
+
+export function checkRepoLocalGitIdentity(rootDir: string): { configured: boolean; checked: boolean } {
+  const dotGit = join(rootDir, '.git');
+  if (!existsSync(dotGit)) return { configured: true, checked: false };
+  let gitDir = dotGit;
+  if (statSync(dotGit).isFile()) {
+    const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
+    if (!match) return { configured: false, checked: true };
+    gitDir = resolve(rootDir, match[1]!.trim());
+  }
+  const configFiles: string[] = [];
+  const commonDirFile = join(gitDir, 'commondir');
+  if (existsSync(commonDirFile) && statSync(commonDirFile).isFile()) {
+    const commonDir = resolve(gitDir, readFileSync(commonDirFile, 'utf8').trim());
+    configFiles.push(join(commonDir, 'config'));
+  }
+  configFiles.push(join(gitDir, 'config'));
+  configFiles.push(join(gitDir, 'config.worktree'));
+
+  let name: string | undefined;
+  let email: string | undefined;
+  const seen = new Set<string>();
+  for (const file of configFiles) {
+    if (seen.has(file) || !existsSync(file) || !statSync(file).isFile()) continue;
+    seen.add(file);
+    const parsed = parseGitUserSection(readFileSync(file, 'utf8'));
+    if (parsed.name) name = parsed.name;
+    if (parsed.email) email = parsed.email;
+  }
+  return { configured: Boolean(name && email), checked: true };
+}
+
 export async function checkAgentWorkflows(options: WorkflowCheckOptions = {}): Promise<WorkflowCheckResult> {
   if (!options.local && options.executor !== undefined) {
     throw new Error('--executor requires --local.');
@@ -182,6 +244,13 @@ export async function checkAgentWorkflows(options: WorkflowCheckOptions = {}): P
   if (env.CODEX_API_KEY || env.OPENAI_API_KEY) {
     throw new Error(
       'API-key environment variables (CODEX_API_KEY/OPENAI_API_KEY) are set; local workflow forbids paid API keys.',
+    );
+  }
+
+  const gitIdentity = checkRepoLocalGitIdentity(rootDir);
+  if (gitIdentity.checked && !gitIdentity.configured) {
+    throw new Error(
+      'Repository-local git user.name and user.email must be configured (`git config --local user.name ... && git config --local user.email ...`) so public commits never fall back to global ~/.gitconfig.',
     );
   }
 

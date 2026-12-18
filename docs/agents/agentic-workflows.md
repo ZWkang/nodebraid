@@ -46,7 +46,7 @@ bun test tests/agent-workflow-check.test.ts tests/agent-issue.test.ts tests/pr-f
 
 `agents:local-check` 支持 `--executor local|antigravity|codex`（亦支持 `--executor=<name>`）：
 
-- 始终拒绝 `CODEX_API_KEY`、`OPENAI_API_KEY` 与仓库中残留的托管 API workflow。
+- 始终拒绝 `CODEX_API_KEY`、`OPENAI_API_KEY` 与仓库中残留的托管 API workflow，并在 Git 工作区中要求显式配置 repo-local `user.name` / `user.email`（禁止回退到全局 `~/.gitconfig`）。
 - 默认（`local`）与 `antigravity` 校验已认证的 `gh auth status`（不输出 token），不强依赖未运行的 `codex` CLI。
 - 显式 `--executor codex` 或环境中 `CODEX_THREAD_ID` 非空时校验 `codex login status`（ChatGPT 登录）。
 

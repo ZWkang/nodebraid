@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -117,6 +117,14 @@ test('clipboard and preview maintenance select their real scenes, with uncovered
     'document-files',
     'node-authoring',
   ]);
+  expect(selectPreviewScenes(['scripts/evidence-privacy.ts']).map((scene) => scene.id)).toEqual([
+    'viewport',
+    'selection-history',
+    'port-connection',
+    'clipboard',
+    'document-files',
+    'node-authoring',
+  ]);
   expect(selectPreviewScenes(['packages/layout-elk/src/index.ts']).length).toBe(6);
   expect(previewLimitations(['packages/layout-elk/src/index.ts']).join('\n')).toContain('not Layout execution');
 });
@@ -191,4 +199,49 @@ test('Node Editing changes select the real authoring workflow', () => {
   expect(selectPreviewScenes(['packages/plugin-node-editing/src/index.ts']).map((scene) => scene.id)).toEqual([
     'node-authoring',
   ]);
+});
+
+test('preview red-line failure purges dirty artifacts from output directory so CI cannot upload leaks', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'nodebraid-preview-redline-'));
+  const script = resolve(import.meta.dir, '../scripts/collect-preview.ts');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
+  const disallowedEmail = ['person', 'corp-internal.net'].join('@');
+  try {
+    git('init', '-q');
+    git('config', 'user.name', 'Preview test');
+    git('config', 'user.email', 'preview@example.test');
+    writeFileSync(join(directory, 'README.md'), 'base\n');
+    git('add', 'README.md');
+    git('commit', '-qm', 'base');
+    const base = git('rev-parse', 'HEAD');
+    writeFileSync(
+      join(directory, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          'example:build': `bun -e "console.error('leak: ' + ${JSON.stringify(disallowedEmail)}); process.exit(1)"`,
+        },
+      }),
+    );
+    git('add', 'package.json');
+    git('commit', '-qm', 'leaky build output');
+
+    // Case 1: output directory did not exist before the run -> removed completely on red-line failure.
+    const freshOut = join(directory, '.git', 'leaky-fresh');
+    const fresh = Bun.spawnSync(['bun', script, '--base', base, '--out', freshOut], { cwd: directory });
+    expect(fresh.exitCode).not.toBe(0);
+    expect(fresh.stderr.toString()).toMatch(/privacy red line/i);
+    expect(fresh.stderr.toString()).not.toContain(disallowedEmail);
+    expect(existsSync(freshOut)).toBe(false);
+
+    // Case 2: output directory already existed (empty) -> left completely empty on red-line failure.
+    const existingOut = join(directory, '.git', 'leaky-existing');
+    mkdirSync(existingOut, { recursive: true });
+    const existing = Bun.spawnSync(['bun', script, '--base', base, '--out', existingOut], { cwd: directory });
+    expect(existing.exitCode).not.toBe(0);
+    expect(existing.stderr.toString()).toMatch(/privacy red line/i);
+    expect(existsSync(existingOut)).toBe(true);
+    expect(readdirSync(existingOut)).toEqual([]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

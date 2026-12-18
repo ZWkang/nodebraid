@@ -28,6 +28,8 @@ import {
   topologicalSort,
 } from '@nodebraid/kernel';
 import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@nodebraid/layout-api';
+import { dagreLayoutEngine } from '@nodebraid/layout-dagre';
+import { createElkLayoutEngine, elkLayoutEngine } from '@nodebraid/layout-elk';
 import { createClipboardPlugin, createClipboardShortcutPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
@@ -396,7 +398,25 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         tx.edges.add(t(edge(), 'edge'));
       }),
   ],
-  ['createLayoutInput', (t) => createLayoutInput(view(), t({ mode: 'full', fixedNodeIds: [a] }, 'options'))],
+  [
+    'createLayoutInput',
+    (t) =>
+      createLayoutInput(
+        view(),
+        t(
+          {
+            mode: 'full',
+            fixedNodeIds: [a],
+            nodeIds: [a, b],
+            ports: {
+              [a]: [{ id: 'out', side: 'right', order: 0, offset: 0.5 }],
+              [b]: [{ id: 'in', side: 'left', order: 0 }],
+            },
+          },
+          'options',
+        ),
+      ),
+  ],
   [
     'validateLayoutProposal',
     (t) => {
@@ -410,6 +430,8 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
               { id: a, position: { x: 1, y: 2 } },
               { id: b, position: { x: 3, y: 4 } },
             ],
+            sizes: [{ id: a, size: { width: 120, height: 60 } }],
+            edgeWaypoints: [{ id: ab, waypoints: [{ x: 50, y: 30 }] }],
           },
           'proposal',
         ),
@@ -419,10 +441,96 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
   [
     'defineLayoutEngine',
     async (t) => {
-      const defined = defineLayoutEngine(t(engine(), 'engine'));
+      const defined = defineLayoutEngine(
+        t(
+          {
+            ...engine(),
+            capabilities: {
+              incremental: false,
+              fixedNodes: false,
+              selfLoops: false,
+              nested: false,
+              subset: true,
+              ports: false,
+              edgeRouting: false,
+            },
+            resolveCapabilities: () => ({ incremental: false, fixedNodes: false, selfLoops: false }),
+          },
+          'engine',
+        ),
+      );
       const input = createLayoutInput(createCanvasKernel().read(), { mode: 'full', fixedNodeIds: [] });
       await defined.compute(input, {}, { signal: new AbortController().signal });
       await defined.compute(input, {}, { signal: new AbortController().signal });
+    },
+  ],
+  [
+    'dagreLayoutEngine.compute',
+    async (t) => {
+      const input = createLayoutInput(view(), { mode: 'full', fixedNodeIds: [] });
+      await dagreLayoutEngine.compute(
+        input,
+        t(
+          {
+            direction: 'LR',
+            nodeSpacing: 20,
+            edgeSpacing: 10,
+            rankSpacing: 50,
+            marginX: 0,
+            marginY: 0,
+            emitWaypoints: true,
+          },
+          'config',
+        ),
+        { signal: new AbortController().signal },
+      );
+    },
+  ],
+  [
+    'elkLayoutEngine.compute',
+    async (t) => {
+      const input = createLayoutInput(view(), { mode: 'full', fixedNodeIds: [] });
+      await elkLayoutEngine.compute(
+        input,
+        t(
+          {
+            algorithm: 'layered',
+            direction: 'RIGHT',
+            nodeSpacing: 20,
+            layerSpacing: 50,
+            padding: 0,
+            randomSeed: 1,
+            hierarchyHandling: 'INCLUDE_CHILDREN',
+            portConstraints: 'FIXED_ORDER',
+            edgeRouting: 'ORTHOGONAL',
+            containerPadding: { top: 24, right: 24, bottom: 24, left: 24 },
+            emitWaypoints: true,
+          },
+          'config',
+        ),
+        { signal: new AbortController().signal },
+      );
+    },
+  ],
+  [
+    'createElkLayoutEngine',
+    async (t) => {
+      const customEngine = createElkLayoutEngine(
+        t(
+          {
+            id: 'scan-elk',
+            elkFactory: () => ({
+              layout: async (graph) => ({
+                ...graph,
+                children: (graph.children ?? []).map((child) => ({ ...child, x: 0, y: 0 })),
+              }),
+            }),
+          },
+          'options',
+        ),
+      );
+      const input = createLayoutInput(view(), { mode: 'full', fixedNodeIds: [] });
+      await customEngine.compute(input, {}, { signal: new AbortController().signal });
     },
   ],
   ['acceptCanvasFragment', (t) => acceptCanvasFragment(t(fragment(), 'fragment'))],
@@ -522,7 +630,18 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
     async (t) => {
       const command = defineCommand<LayoutCommandInput<Record<string, never>>, LayoutCommandResult>('scan.layout');
       const plugin = createLayoutPlugin(
-        t({ engine: defineLayoutEngine<Record<string, never>>(engine()), command }, 'config'),
+        t(
+          {
+            engine: defineLayoutEngine<Record<string, never>>({
+              ...engine(),
+              capabilities: { incremental: false, fixedNodes: false, selfLoops: false, subset: true, ports: true },
+            }),
+            command,
+            concurrency: 'cancel-previous',
+            getNodePorts: () => [],
+          },
+          'config',
+        ),
       );
       const host = createPluginHost();
       let commands!: CommandService;
@@ -543,12 +662,92 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
             installation.whenActive(),
           ),
         );
-        await commands.execute(command, { mode: 'full', fixedNodeIds: [], config: {} });
+        await commands.execute(command, t({ mode: 'full', fixedNodeIds: [], portAware: true, config: {} }, 'input'));
         await kernelInstallation.dispose();
         const nextConsumerActivation = consumerInstallation.whenActive();
         const replacement = host.install(kernelPlugin);
         await Promise.all([replacement.whenActive(), layoutInstallation.whenActive(), nextConsumerActivation]);
         await commands.execute(command, { mode: 'full', fixedNodeIds: [], config: {} });
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createLayoutPlugin (resolveCapabilities + getPortService + nodeIds)',
+    async (t) => {
+      const command = defineCommand<
+        LayoutCommandInput<{ algorithm?: 'layered' | 'stress'; direction?: 'RIGHT' }>,
+        LayoutCommandResult
+      >('scan.layout.elk-ports');
+      const plugin = createLayoutPlugin(
+        t(
+          {
+            engine: elkLayoutEngine,
+            command,
+            concurrency: 'cancel-previous',
+            getPortService: () => ({
+              snapshot: () => ({
+                nodes: [
+                  {
+                    nodeId: a,
+                    ports: [t({ id: 'out', role: 'source' as const, order: 0, offset: 0.5 }, 'port-a')],
+                  },
+                  {
+                    nodeId: b,
+                    ports: [t({ id: 'in', side: 'left' as const, role: 'target' as const, order: 0 }, 'port-b')],
+                  },
+                ],
+              }),
+            }),
+          },
+          'options',
+        ),
+      );
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let commands!: CommandService;
+      const kernelInstallation = host.install(kernelPlugin);
+      const commandInstallation = host.install(commandPlugin);
+      const layoutInstallation = host.install(plugin);
+      const consumerInstallation = host.install(
+        definePlugin({
+          requires: { kernel: kernelService, commands: commandService },
+          setup({ services }) {
+            kernel = services.kernel;
+            commands = services.commands;
+          },
+        }),
+      );
+      try {
+        await Promise.all(
+          [kernelInstallation, commandInstallation, layoutInstallation, consumerInstallation].map((installation) =>
+            installation.whenActive(),
+          ),
+        );
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+          tx.edges.add(edge());
+        });
+        await commands.execute(
+          command,
+          t(
+            {
+              mode: 'full' as const,
+              fixedNodeIds: [],
+              nodeIds: [a, b],
+              portAware: true,
+              config: {
+                algorithm: 'layered' as const,
+                direction: 'RIGHT' as const,
+                containerPadding: { top: 16, right: 16, bottom: 16, left: 16 },
+                emitWaypoints: true,
+              },
+            },
+            'input',
+          ),
+        );
       } finally {
         await host.dispose();
       }

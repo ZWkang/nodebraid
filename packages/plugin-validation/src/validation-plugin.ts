@@ -13,10 +13,13 @@ export const validationPlugin = definePlugin({
   requires: { kernel: kernelService, ports: portService },
   provides: { validation: validationService },
   setup(context) {
-    const runtime = createValidationRuntime(context.services.kernel, context.services.ports, context.diagnostics);
-    context.signal.addEventListener('abort', runtime.close, { once: true });
+    const runtime = createValidationRuntime(
+      context.services.kernel,
+      context.services.ports,
+      context.diagnostics,
+      context.signal,
+    );
     context.own(() => {
-      context.signal.removeEventListener('abort', runtime.close);
       runtime.dispose();
     });
     return { validation: runtime.service };
