@@ -265,5 +265,6 @@ function createOccupiedRendererService(): RendererService {
     capturePointer() {},
     releasePointer() {},
     focus() {},
+    setCursor() {},
   });
 }

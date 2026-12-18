@@ -6,10 +6,15 @@ import type { ScreenPoint as SessionScreenPoint, SessionSnapshot } from '@nodebr
 
 import type {
   CanvasRenderer,
+  ContextMenuInput,
+  DoubleClickInput,
   HitResult,
   InputDisposition,
+  KeyboardInput,
   OverlayAnchorTarget,
   OverlayGeometry,
+  PointerLeaveInput,
+  RendererCursor,
   RendererDocumentUpdate,
   RendererFactory,
   RendererInput,
@@ -25,6 +30,7 @@ test('keeps Renderer construction and updates strongly typed', () => {
     snapshot: SessionSnapshot,
     factory: RendererFactory<{ target: string }>,
     input: RendererInput,
+    cursor: RendererCursor,
     targetNodeId: NodeId,
     targetEdgeId: EdgeId,
   ) => {
@@ -55,6 +61,36 @@ test('keeps Renderer construction and updates strongly typed', () => {
       const endpoint: 'source' | 'target' = hit.endpoint;
       void endpoint;
     }
+    renderer.setCursor?.(cursor);
+    const minimalRenderer: CanvasRenderer = {
+      updateDocument() {},
+      updateSession() {},
+      updateInteraction() {},
+      getProjectionSnapshot: () => projection,
+      subscribeProjection: () => () => {},
+      resolveOverlayGeometry: () => null,
+      subscribeInput: () => () => {},
+      hitTest: () => null,
+      capturePointer() {},
+      releasePointer() {},
+      focus() {},
+      dispose: async () => {},
+    };
+    void minimalRenderer;
+    if (input.type === 'pointer.leave') {
+      const leave: PointerLeaveInput = input;
+      void leave.pointerId;
+    } else if (input.type === 'double-click') {
+      const dbl: DoubleClickInput = input;
+      void dbl.button;
+    } else if (input.type === 'context-menu') {
+      const menu: ContextMenuInput = input;
+      void menu.screenPoint;
+    } else if (input.type === 'key.down' || input.type === 'key.up') {
+      const keyboard: KeyboardInput = input;
+      const composing: boolean | undefined = keyboard.isComposing;
+      void composing;
+    }
     const created: CanvasRenderer | PromiseLike<CanvasRenderer> = factory({ target: 'surface' });
     renderer.subscribeInput(
       (received): InputDisposition | void => {
@@ -67,6 +103,8 @@ test('keeps Renderer construction and updates strongly typed', () => {
     renderer.mount(document.body);
     // @ts-expect-error Session updates require the shared Session Snapshot contract.
     renderer.updateSession({ selection: { nodeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+    // @ts-expect-error Cursor values are restricted to the narrow RendererCursor union.
+    renderer.setCursor?.('wait');
     // @ts-expect-error Renderer Projection Snapshots are read-only.
     projection.interactive = false;
     // @ts-expect-error Overlay Geometry results are read-only.

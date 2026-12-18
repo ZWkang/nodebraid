@@ -5,10 +5,12 @@
 Runtime integration for NodeBraid Renderer Providers.
 
 The package owns one Renderer Instance per Activation, synchronizes Kernel and
-Session updates, exposes a narrow Renderer Service to Interaction Plugins and
-read-only overlay/projection consumers (`getProjectionSnapshot`,
-`subscribeProjection`, `resolveOverlayGeometry`), and binds input and projection
-listener Fault reporting and cleanup to Plugin Host lifecycle.
+Session updates, exposes a narrow Renderer Service (input subscription, hit
+testing, pointer capture, focus, validated semantic `setCursor`, and read-only
+overlay/projection consumers `getProjectionSnapshot`, `subscribeProjection`,
+`resolveOverlayGeometry`) to Interaction Plugins and overlay consumers, and
+binds input and projection listener Fault reporting and cleanup to Plugin Host
+lifecycle.
 
 One exclusive Interaction Projection Binding connects transient Interaction
 state without exposing Document or Session update authority. Internal sync

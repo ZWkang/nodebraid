@@ -8,6 +8,7 @@ import { definePlugin } from '@nodebraid/runtime-cordis';
 
 import type { InteractionConfig } from './contracts';
 import { gridSnapService } from './grid-snap';
+import { interactionHoverService } from './hover-service';
 import { resolveInteractionConfig } from './interaction-config';
 import { activateInteractionRuntime } from './interaction-runtime';
 import { interactionShortcutService } from './shortcut-service';
@@ -36,6 +37,7 @@ export const interactionPlugin = definePlugin({
     shortcuts: interactionShortcutService,
     placement: nodePlacementService,
     gridSnap: gridSnapService,
+    hover: interactionHoverService,
     tools: interactionToolService,
   },
   captureConfig(config: InteractionConfig | undefined): InteractionConfig {

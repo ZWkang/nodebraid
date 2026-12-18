@@ -12,6 +12,7 @@ export type RendererErrorCode =
   | 'INVALID_PROJECTION_SUBSCRIBER'
   | 'INVALID_INPUT_DISPOSITION'
   | 'INVALID_POINTER'
+  | 'INVALID_CURSOR'
   | 'RENDERER_DISPOSED';
 
 export class RendererError extends NodeBraidError<'renderer', RendererErrorCode> {

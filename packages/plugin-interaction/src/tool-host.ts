@@ -63,6 +63,7 @@ export interface InteractionToolHostOptions {
   readonly diagnostics: PluginDiagnostics;
   readonly signal: AbortSignal;
   readonly onBeforeLeaveSelect: () => void;
+  readonly onActiveGesture?: () => void;
 }
 
 export interface InteractionToolHost {
@@ -79,7 +80,18 @@ export interface InteractionToolHost {
 
 /** @internal */
 export function createInteractionToolHost(options: InteractionToolHostOptions): InteractionToolHost {
-  const { projection, renderer, kernel, session, commands, ports, diagnostics, signal, onBeforeLeaveSelect } = options;
+  const {
+    projection,
+    renderer,
+    kernel,
+    session,
+    commands,
+    ports,
+    diagnostics,
+    signal,
+    onBeforeLeaveSelect,
+    onActiveGesture,
+  } = options;
   const registeredTools = new Map<string, RegisteredToolEntry>();
   const listeners = new Set<() => void>();
   const pendingNotifications: InteractionToolSnapshot[] = [];
@@ -230,11 +242,22 @@ export function createInteractionToolHost(options: InteractionToolHostOptions): 
           }
           throw error;
         }
+        if (
+          captured !== null &&
+          !activation.revoked &&
+          activeActivation === activation &&
+          activation.projectionGeneration === writeGeneration
+        ) {
+          onActiveGesture?.();
+        }
       },
       capturePointer(pointerId: number): void {
         assertWritable();
         renderer.capturePointer(pointerId);
         capturedPointerIds.add(pointerId);
+        if (!activation.revoked && activeActivation === activation) {
+          onActiveGesture?.();
+        }
       },
       releasePointer(pointerId: number): void {
         assertWritable();

@@ -56,6 +56,27 @@ export interface PointerInput {
   readonly modifiers: InputModifiers;
 }
 
+export interface PointerLeaveInput {
+  readonly type: 'pointer.leave';
+  readonly pointerId: number;
+  readonly pointerType: PointerType;
+}
+
+export interface DoubleClickInput {
+  readonly type: 'double-click';
+  readonly screenPoint: ScreenPoint;
+  readonly worldPoint: Point;
+  readonly button: PointerButton;
+  readonly modifiers: InputModifiers;
+}
+
+export interface ContextMenuInput {
+  readonly type: 'context-menu';
+  readonly screenPoint: ScreenPoint;
+  readonly worldPoint: Point;
+  readonly modifiers: InputModifiers;
+}
+
 export interface WheelInput {
   readonly type: 'wheel';
   readonly screenPoint: ScreenPoint;
@@ -71,6 +92,8 @@ export interface KeyboardInput {
   readonly key: string;
   readonly code: string;
   readonly repeat: boolean;
+  /** Defaults to false when omitted by older tests or Providers. */
+  readonly isComposing?: boolean;
   readonly modifiers: InputModifiers;
 }
 
@@ -78,7 +101,10 @@ export interface FocusInput {
   readonly type: 'focus.gained' | 'focus.lost';
 }
 
-export type RendererInput = PointerInput | WheelInput | KeyboardInput | FocusInput;
+export type RendererInput =
+  PointerInput | PointerLeaveInput | DoubleClickInput | ContextMenuInput | WheelInput | KeyboardInput | FocusInput;
+
+export type RendererCursor = 'default' | 'pointer' | 'grab' | 'grabbing' | 'crosshair' | 'move' | 'not-allowed';
 
 export interface InputDisposition {
   readonly defaultAction: 'prevent';
@@ -129,6 +155,7 @@ export interface CanvasRenderer {
   capturePointer(pointerId: number): void;
   releasePointer(pointerId: number): void;
   focus(): void;
+  setCursor?(cursor: RendererCursor): void;
   /** Terminal, asynchronous, and idempotent for one target-bound Renderer Instance. */
   dispose(): Promise<void>;
 }

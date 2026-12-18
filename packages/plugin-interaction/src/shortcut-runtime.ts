@@ -86,7 +86,7 @@ export function createShortcutRuntime(options: {
   });
 
   const handleInput = (input: KeyboardInput): InputDisposition | undefined => {
-    if (disposed || input.type !== 'key.down') return undefined;
+    if (disposed || input.type !== 'key.down' || input.isComposing === true) return undefined;
     const entry = entriesByKey.get(bindingKey(input.code, input.modifiers));
     if (!entry) return undefined;
     if (entry.disposePromise) return preventDefaultDisposition;
@@ -108,7 +108,7 @@ export function createShortcutRuntime(options: {
   };
 
   const decideDisposition = (input: KeyboardInput): InputDisposition | undefined => {
-    if (disposed || input.type !== 'key.down') return undefined;
+    if (disposed || input.type !== 'key.down' || input.isComposing === true) return undefined;
     return entriesByKey.has(bindingKey(input.code, input.modifiers)) ? preventDefaultDisposition : undefined;
   };
 

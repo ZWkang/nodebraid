@@ -11,22 +11,16 @@ import {
   type TitleDraft,
 } from '../example-runtime/node-draft';
 
-export function InlineNodeTitle({
-  runtime,
-  target,
-  lang,
-}: {
-  runtime: ExampleRuntime;
-  target: SVGSVGElement;
-  lang: 'en' | 'zh';
-}) {
+export function InlineNodeTitle({ runtime, lang }: { runtime: ExampleRuntime; lang: 'en' | 'zh' }) {
   const [draft, setDraft] = useState<TitleDraft>();
   const [failure, setFailure] = useState<string>();
-  const input = useRef<HTMLInputElement>(null);
-  const mounted = useRef(true);
   const view = useKernelView(runtime.kernel);
   const currentNode = draft ? view.query.getNode(draft.expectedNode.id) : undefined;
   const activeDraft = reconcileTitleDraft(draft, currentNode);
+  const activeDraftRef = useRef<TitleDraft | undefined>(activeDraft);
+  activeDraftRef.current = activeDraft;
+  const input = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
   const geometry = useOverlayGeometry(
     runtime.renderer,
     activeDraft ? { type: 'node', nodeId: activeDraft.expectedNode.id } : null,
@@ -46,20 +40,19 @@ export function InlineNodeTitle({
   }, [activeDraft, draft]);
 
   useEffect(() => {
-    function open(event: MouseEvent) {
-      if (activeDraft && isTitleDraftDirty(activeDraft)) {
+    return runtime.renderer.subscribeInput((received) => {
+      if (received.type !== 'double-click') return;
+      const current = activeDraftRef.current;
+      if (current && isTitleDraftDirty(current)) {
         input.current?.focus();
         return;
       }
-      const bounds = target.getBoundingClientRect();
-      const node = readInlineTitleHitNode(runtime, { x: event.clientX - bounds.left, y: event.clientY - bounds.top });
+      const node = readInlineTitleHitNode(runtime, received.screenPoint);
       if (!node) return;
       setFailure(undefined);
-      setDraft((current) => createTitleDraft(node, (current?.openCount ?? 0) + 1));
-    }
-    target.addEventListener('dblclick', open);
-    return () => target.removeEventListener('dblclick', open);
-  }, [activeDraft, runtime, target]);
+      setDraft((previous) => createTitleDraft(node, (previous?.openCount ?? 0) + 1));
+    });
+  }, [runtime]);
 
   const openCount = activeDraft?.openCount;
   useEffect(() => {
@@ -78,7 +71,7 @@ export function InlineNodeTitle({
   const finish = () => {
     setDraft(undefined);
     setFailure(undefined);
-    target.focus();
+    runtime.renderer.focus();
   };
   async function submit(edit: TitleDraft) {
     try {

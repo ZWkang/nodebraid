@@ -47,6 +47,7 @@ import {
   historyPlugin,
   historyService,
   interactionDiagnosticEvents,
+  interactionHoverService,
   interactionPlugin,
   interactionToolService,
   kernelPlugin,
@@ -79,9 +80,15 @@ import {
   ungroupNodeCommand,
   updateEdgeDataCommand,
   updateNodeDataCommand,
+  type ContextMenuInput,
+  type DoubleClickInput,
   type FitViewportOptions,
+  type HoverSnapshot,
+  type InteractionHoverService,
   type KernelService,
   type PluginInstallation,
+  type PointerLeaveInput,
+  type RendererCursor,
   type InteractionProjection,
   type InteractionTool,
   type InteractionToolContext,
@@ -414,6 +421,33 @@ describe('@nodebraid/core', () => {
 
   test('publishes Interaction select-all Command through the public facade', () => {
     expect(selectAllCommand.id).toBe('interaction.selection.select-all');
+  });
+
+  test('publishes extended Renderer Input, Cursor, and Hover Service seams through the public facade', () => {
+    const leave: PointerLeaveInput = { type: 'pointer.leave', pointerId: 1, pointerType: 'mouse' };
+    const dbl: DoubleClickInput = {
+      type: 'double-click',
+      screenPoint: { x: 1, y: 2 },
+      worldPoint: { x: 1, y: 2 },
+      button: 'primary',
+      modifiers: { alt: false, control: false, meta: false, shift: false },
+    };
+    const menu: ContextMenuInput = {
+      type: 'context-menu',
+      screenPoint: { x: 1, y: 2 },
+      worldPoint: { x: 1, y: 2 },
+      modifiers: { alt: false, control: false, meta: false, shift: false },
+    };
+    const cursor: RendererCursor = 'grab';
+    const hover: HoverSnapshot = { target: null, screenPoint: null };
+    const verifyHover = (service: InteractionHoverService) => service.getSnapshot();
+    void leave;
+    void dbl;
+    void menu;
+    void cursor;
+    void hover;
+    void verifyHover;
+    expect(interactionHoverService).toBeDefined();
   });
 
   test('publishes Node and Edge data editing seams through the public facade', () => {

@@ -12,6 +12,10 @@ const forbiddenPlatformType =
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const indexDeclaration = await readFile(join(dist, 'index.d.ts'), 'utf8');
 assert.match(indexDeclaration, /CanvasRenderer/);
+assert.match(indexDeclaration, /ContextMenuInput/);
+assert.match(indexDeclaration, /DoubleClickInput/);
+assert.match(indexDeclaration, /PointerLeaveInput/);
+assert.match(indexDeclaration, /RendererCursor/);
 assert.match(indexDeclaration, /RendererFactory/);
 assert.match(indexDeclaration, /InputDisposition/);
 assert.match(indexDeclaration, /RendererInputDispositionListener/);

@@ -172,6 +172,7 @@ assert.ok(corePackage.historyService);
 assert.equal(corePackage.historyDiagnosticEvents.recordFilterFault, 'nodebraid.plugin.history.record-filter.fault');
 assert.ok(corePackage.interactionPlugin);
 assert.ok(corePackage.gridSnapService);
+assert.ok(corePackage.interactionHoverService);
 assert.ok(corePackage.interactionToolService);
 assert.equal(typeof corePackage.createBasicCanvasPlugin, 'function');
 assert.equal(corePackage.moveNodesCommand.id, 'interaction.nodes.move');

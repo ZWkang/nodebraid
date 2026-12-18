@@ -6,6 +6,7 @@ import {
   type CanvasRenderer,
   type InputDisposition,
   type OverlayAnchorTarget,
+  type RendererCursor,
   type RendererDocumentUpdate,
   type RendererInput,
   type RendererInputDispositionListener,
@@ -30,8 +31,12 @@ import { hitTestProjection } from './hit-test';
 import {
   applyDomEventPolicy,
   assertActivePointer,
+  assertValidRendererCursor,
+  normalizeContextMenuInput,
+  normalizeDoubleClickInput,
   normalizeKeyboardInput,
   normalizePointerInput,
+  normalizePointerLeaveInput,
   normalizeWheelInput,
   releaseNativePointerCapture,
 } from './input-normalization';
@@ -101,6 +106,10 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   }
 
   const addedTabIndex = !target.hasAttribute('tabindex');
+  const hadInlineStyleAttribute = target.hasAttribute('style');
+  const initialInlineCursor = target.style.getPropertyValue('cursor');
+  const initialInlineCursorPriority = target.style.getPropertyPriority('cursor');
+  let cursorModified = false;
   const projection = createSvgElement(document, 'g');
   projection.setAttribute('class', 'nodebraid-renderer-svg');
   projection.setAttribute('data-nodebraid-renderer-svg-root', '');
@@ -440,11 +449,45 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     refreshProjectionMapping();
     emitInput(normalizeKeyboardInput(event), () => event.preventDefault());
   };
+  const handleDoubleClick = (event: MouseEvent): void => {
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
+    if (!baselineSnapshot || !acceptedSession) {
+      throw new RendererError('INVALID_SESSION_SNAPSHOT', 'SVG Renderer Input requires Document and Session state.', {
+        issue: 'RENDERER_STATE_INCOMPLETE',
+      });
+    }
+    refreshProjectionMapping();
+    const normalized = normalizeDoubleClickInput(
+      event,
+      target,
+      createEffectiveSession(acceptedSession, acceptedInteraction),
+    );
+    if (!normalized) return;
+    emitInput(normalized, () => event.preventDefault());
+  };
   const handleContextMenu = (event: MouseEvent): void => {
     if (disposed) return;
     assertNoObservedResizeError();
     assertProjectionSynchronized();
     applyDomEventPolicy(event, inputPolicies.contextMenu);
+    if (!baselineSnapshot || !acceptedSession) {
+      throw new RendererError('INVALID_SESSION_SNAPSHOT', 'SVG Renderer Input requires Document and Session state.', {
+        issue: 'RENDERER_STATE_INCOMPLETE',
+      });
+    }
+    refreshProjectionMapping();
+    emitInput(
+      normalizeContextMenuInput(event, target, createEffectiveSession(acceptedSession, acceptedInteraction)),
+      () => event.preventDefault(),
+    );
+  };
+  const handlePointerLeave = (event: PointerEvent): void => {
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
+    emitInput(normalizePointerLeaveInput(event));
   };
   const handleFocus = (event: FocusEvent): void => {
     if (disposed) return;
@@ -518,6 +561,8 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     addTargetListener('contextmenu', handleContextMenu);
     addTargetListener('focus', handleFocus);
     addTargetListener('blur', handleFocus);
+    addTargetListener('pointerleave', handlePointerLeave);
+    addTargetListener('dblclick', handleDoubleClick);
   } catch (error) {
     const rollbackErrors: unknown[] = [];
     for (const removeListener of [...removeListeners].reverse()) {
@@ -1383,6 +1428,17 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         throw new SvgRendererError('TARGET_UNAVAILABLE', 'SVG Renderer Target could not receive Focus.');
       }
     },
+    setCursor(cursor: RendererCursor): void {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      assertValidRendererCursor(cursor);
+      if (target.style.getPropertyValue('cursor') === cursor && target.style.getPropertyPriority('cursor') === '') {
+        return;
+      }
+      target.style.setProperty('cursor', cursor);
+      cursorModified = true;
+    },
     dispose(): Promise<void> {
       if (disposePromise) return disposePromise;
       disposed = true;
@@ -1401,6 +1457,20 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         attemptCleanup(cleanupErrors, () => activeResizeObserver.disconnect());
         attemptCleanup(cleanupErrors, () => projection.remove());
         if (addedTabIndex) attemptCleanup(cleanupErrors, () => target.removeAttribute('tabindex'));
+        if (cursorModified) {
+          attemptCleanup(cleanupErrors, () => {
+            if (initialInlineCursor.length > 0) {
+              target.style.setProperty('cursor', initialInlineCursor, initialInlineCursorPriority);
+            } else {
+              target.style.removeProperty('cursor');
+              if (!hadInlineStyleAttribute && target.style.length === 0) {
+                // Flush Blink's lazy inline style attribute sync before removing the empty attribute.
+                target.getAttribute('style');
+                target.removeAttribute('style');
+              }
+            }
+          });
+        }
         if (cleanupErrors.length > 0) throw new AggregateError(cleanupErrors, 'SVG Renderer cleanup failed.');
         targetReservations.delete(target);
       });
