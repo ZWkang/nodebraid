@@ -143,3 +143,129 @@ test('Layout preserves a Fixed Node iterator failure after one mode capture', ()
   expect(received).toBe(failure);
   expect(modeReads).toBe(1);
 });
+
+test('createLayoutInput rejects non-object options and non-string/malformed fixedNodeIds with bounded details', () => {
+  const view = createView();
+
+  for (const [badOptions, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['full', 'string'],
+    [[], 'array'],
+    [() => undefined, 'function'],
+  ] as const) {
+    expect(() => createLayoutInput(view, badOptions as never)).toThrow(
+      expect.objectContaining({
+        name: 'LayoutError',
+        code: 'INVALID_REQUEST',
+        details: { issue: 'INVALID_OPTIONS', receivedType },
+      }),
+    );
+  }
+
+  for (const [badFixed, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['a', 'string'],
+    [true, 'boolean'],
+    [1n, 'bigint'],
+    [Symbol('ids'), 'symbol'],
+    [{ secret: 'domain-secret' }, 'object'],
+    [{ [Symbol.iterator]: () => null }, 'object'],
+    [{ [Symbol.iterator]: () => ({ next: 42 }) }, 'object'],
+    [{ [Symbol.iterator]: () => ({ next: () => null }) }, 'object'],
+  ] as const) {
+    let error: unknown;
+    try {
+      createLayoutInput(view, { mode: 'full', fixedNodeIds: badFixed as never });
+    } catch (reason) {
+      error = reason;
+    }
+    expect(error).toMatchObject({
+      name: 'LayoutError',
+      code: 'INVALID_REQUEST',
+      details: { issue: 'INVALID_FIXED_NODES', receivedType },
+    });
+    expect(JSON.stringify(error)).not.toContain('domain-secret');
+  }
+
+  // Preserves Set and stateful iterable receiver via Reflect.apply with single-read [Symbol.iterator].
+  const setInput = createLayoutInput(view, { mode: 'full', fixedNodeIds: new Set([id]) as never });
+  expect(setInput.nodes[0]?.fixed).toBeTrue();
+
+  let iteratorReads = 0;
+  const statefulIterable = {
+    targetId: id,
+    get [Symbol.iterator]() {
+      iteratorReads += 1;
+      return function (this: { targetId: typeof id }) {
+        expect(this).toBe(statefulIterable);
+        let done = false;
+        return {
+          next: () => {
+            if (done) return { done: true as const, value: undefined };
+            done = true;
+            return { done: false as const, value: this.targetId };
+          },
+        };
+      };
+    },
+  };
+  const customInput = createLayoutInput(view, { mode: 'full', fixedNodeIds: statefulIterable as never });
+  expect(customInput.nodes[0]?.fixed).toBeTrue();
+  expect(iteratorReads).toBe(1);
+
+  // Closes iterators cleanly on early loop-body validation failure without masking the LayoutError.
+  let closed = false;
+  const throwingReturnIterable = {
+    [Symbol.iterator]() {
+      let yielded = false;
+      return {
+        next() {
+          if (yielded) return { done: true as const, value: undefined };
+          yielded = true;
+          return { done: false as const, value: nodeId('missing') };
+        },
+        return(): never {
+          closed = true;
+          throw new Error('cleanup failure must not mask LayoutError');
+        },
+      };
+    },
+  };
+  expect(() => createLayoutInput(view, { mode: 'full', fixedNodeIds: throwingReturnIterable as never })).toThrow(
+    expect.objectContaining({
+      name: 'LayoutError',
+      code: 'INVALID_REQUEST',
+      details: { issue: 'UNKNOWN_FIXED_NODE', nodeId: nodeId('missing') },
+    }),
+  );
+  expect(closed).toBeTrue();
+
+  // Propagates original iterator next() failure without invoking return().
+  const nextFailure = new Error('original iterator next failure');
+  let returnCalls = 0;
+  const failingNextIterable = {
+    [Symbol.iterator]() {
+      return {
+        next(): never {
+          throw nextFailure;
+        },
+        return() {
+          returnCalls += 1;
+          return { done: true as const, value: undefined };
+        },
+      };
+    },
+  };
+  let receivedNextError: unknown;
+  try {
+    createLayoutInput(view, { mode: 'full', fixedNodeIds: failingNextIterable as never });
+  } catch (error) {
+    receivedNextError = error;
+  }
+  expect(receivedNextError).toBe(nextFailure);
+  expect(returnCalls).toBe(0);
+});
