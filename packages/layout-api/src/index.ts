@@ -2,13 +2,18 @@ export { assertLayoutCapabilities } from './capability-validation';
 export type {
   LayoutCapabilities,
   LayoutComputeContext,
+  LayoutEdgeWaypoints,
   LayoutEngine,
   LayoutEngineDefinition,
   LayoutInput,
   LayoutInputEdge,
   LayoutInputNode,
   LayoutInputOptions,
+  LayoutInputPort,
   LayoutMode,
+  LayoutNodePortsResolver,
+  LayoutNodeSize,
+  LayoutPortSide,
   LayoutPosition,
   LayoutProposal,
 } from './contracts';

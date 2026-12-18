@@ -24,8 +24,8 @@ If you only need to compute a Proposal offline without committing the Document, 
 
 ## What it provides
 
-- `createLayoutPlugin({ engine, command })`: creates a named Runtime Plugin;
-- `LayoutCommandInput<Config>`: mode, Fixed Node IDs, and Provider-specific configuration;
+- `createLayoutPlugin({ engine, command, concurrency?, getNodePorts?, getPortService? })`: creates a named Runtime Plugin with `'first-commit-wins' | 'cancel-previous'` concurrency and optional port projection bridging;
+- `LayoutCommandInput<Config>`: mode, Fixed Node IDs, optional subset `nodeIds`, optional `portAware`, and Provider-specific configuration;
 - `LayoutCommandResult`: the resulting `CanvasCommit | null`;
 - automatic creation and freezing of the Layout Input;
 - capability and Proposal validation;
@@ -37,7 +37,7 @@ If you only need to compute a Proposal offline without committing the Document, 
 
 Every generated Plugin statically requires `KernelService` and `CommandService`. It depends on `@nodebraid/layout-api`, `@nodebraid/plugin-kernel`, `@nodebraid/plugin-command`, and the NodeBraid Plugin Host seam, but not on `@nodebraid/core`.
 
-Documents with Ports use the same Node-topology layout path without installing a Port Plugin. Layout reads no Port Snapshot or Contribution generation and adds no Port definition validation; the Renderer still owns Port Geometry.
+By default, Documents with Ports continue using Node-topology layout without installing a Port Plugin. When port-aware layout is desired, applications can configure `getNodePorts` or `getPortService` and pass `portAware: true` without making `@nodebraid/plugin-port` a required dependency.
 
 The application must:
 
@@ -67,7 +67,7 @@ Plugin Activation registers the Command and treats the registration as an Owned 
 
 The Command checks the caller's `AbortSignal` before and after every asynchronous boundary. Immediately after Proposal validation, it compares the current Kernel revision; if it no longer matches the source revision, the operation fails with `STALE_PROPOSAL` and commits no partial results. An Endpoint `portId` edit also advances Document revision and makes the old Proposal stale; a Port Contribution generation change alone does not.
 
-Only changed Node positions are replaced within one synchronous Transaction; all other Node fields, Edges, Endpoints, `portId`, and domain data are preserved. Transaction metadata uses `origin: 'layout'` and the actual Command ID so Diagnostics and History can identify the source of the behavior, but metadata does not govern correctness.
+Only changed Node positions, adaptive container `sizes`, and `edgeWaypoints` are replaced within one synchronous Transaction (when `edgeWaypoints` is omitted, `full` mode continues clearing stale manual waypoints, and subset layouts touch only subset entities); all other Node fields, Edges, Endpoints, `portId`, and domain data are preserved. Transaction metadata uses `origin: 'layout'` and the actual Command ID so Diagnostics and History can identify the source of the behavior, but metadata does not govern correctness.
 
 Net changes produce one Canvas Commit and one History Entry for one-step Undo/Redo. Unchanged positions return `null` without advancing revision or history. Layout does not write Session state, so Selection and Viewport remain unchanged, with no automatic Fit View.
 
@@ -77,7 +77,7 @@ Net changes produce one Canvas Commit and one History Entry for one-step Undo/Re
 - it does not provide a dynamic Provider Registry or default Provider;
 - it does not queue, retry, or rebase stale Proposals;
 - it does not create a separate Transaction for every Node;
-- it does not handle previews, animation, Edge Routing, or persistence;
+- it does not handle previews, animation, or persistence;
 - it does not merge Provider-specific configuration into a generic schema.
 
 ## Verification evidence

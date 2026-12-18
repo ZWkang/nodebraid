@@ -24,10 +24,13 @@ If you only need a lighter-weight deterministic full layout without incremental 
 
 ## What it provides
 
-`elkLayoutEngine` declares:
+`elkLayoutEngine` and `createElkLayoutEngine()` expose algorithm-accurate capabilities via `resolveCapabilities(config)`:
 
 ```ts
-{ incremental: true, fixedNodes: true, selfLoops: true }
+// algorithm: 'layered' (default)
+{ incremental: false, fixedNodes: false, selfLoops: true, nested: true, subset: true, ports: true, edgeRouting: true }
+// algorithm: 'stress'
+{ incremental: true, fixedNodes: true, selfLoops: true, nested: false, subset: true, ports: false, edgeRouting: false }
 ```
 
 Supported configuration:
@@ -37,9 +40,10 @@ Supported configuration:
 - `nodeSpacing`;
 - `layerSpacing`;
 - `padding`;
-- `randomSeed`: accepts safe integers; omitted values and `0` use the fixed default seed `1`. Nonzero signed 32-bit integers (`[-2147483648, 2147483647]`) pass through unchanged, and safe integers outside signed 32-bit range are deterministically folded into a nonzero signed 32-bit integer.
+- `randomSeed`: accepts safe integers; omitted values and `0` use the fixed default seed `1`. Nonzero signed 32-bit integers (`[-2147483648, 2147483647]`) pass through unchanged, and safe integers outside signed 32-bit range are deterministically folded into a nonzero signed 32-bit integer;
+- `hierarchyHandling`, `portConstraints`, `edgeRouting`, `containerPadding`, and `emitWaypoints` (default `false`).
 
-`incremental` mode and any Fixed Nodes require `stress`. With any other algorithm, the request fails explicitly with `UNSUPPORTED_FEATURE` instead of being ignored.
+`incremental` mode and Fixed Nodes require `stress`; nested compound graphs, port-aware constraints, and `emitWaypoints` require `layered`. Mismatched requests fail explicitly with `UNSUPPORTED_FEATURE` before ELK runs.
 
 ## Dependencies and composition
 
@@ -51,10 +55,12 @@ Using the Engine directly computes an uncommitted Proposal. In a Canvas Runtime,
 
 ```ts
 import {
+  createElkLayoutEngine,
   elkLayoutEngine,
   type ElkLayoutAlgorithm,
   type ElkLayoutConfig,
   type ElkLayoutDirection,
+  type ElkLayoutEngineOptions,
 } from '@nodebraid/layout-elk';
 ```
 
@@ -66,7 +72,7 @@ ELK may translate disconnected components independently. The adapter computes a 
 
 - with Fixed Nodes, every Fixed Node must prove the same translation and its final position must remain exactly unchanged;
 - in incremental mode without Fixed Nodes, the component's average translation keeps the result close to its original position;
-- in full layout without Fixed Nodes, the result receives no additional translation.
+- in whole-canvas full layout without Fixed Nodes, the result receives no additional translation; in subset layout (`isSubset: true`) without Fixed Nodes, the result is anchored to the subset's original top-left bounding box.
 
 If the Fixed Nodes in one component cannot all be preserved by a single translation, the Proposal fails with `INVALID_PROPOSAL`.
 
@@ -74,15 +80,13 @@ If the Fixed Nodes in one component cannot all be preserved by a single translat
 
 The Engine checks cancellation at the asynchronous boundaries around loading ELK, invoking layout, and returning the Proposal. The Provider validates algorithm, direction, spacing, padding, and seed configuration; shared requests and Proposals are still validated by `@nodebraid/layout-api`.
 
-The initial release uses ELK's bundled in-process worker implementation and includes a Bun loader compatibility path. It does not expose Worker ownership or separate Worker configuration.
+The default `elkLayoutEngine` uses ELK's bundled in-process implementation with a Bun loader compatibility path and clears its cached initialization promise on failure so subsequent retries succeed. `createElkLayoutEngine({ workerFactory, elkFactory })` supports Web Worker offloading with immediate Worker termination on `AbortSignal`, as well as custom ELK instances.
 
 ## Limitations and non-goals
 
-- `incremental` mode and Fixed Nodes do not work with `layered`;
+- `incremental` mode and Fixed Nodes do not work with `layered`; nested compound graphs, port-aware constraints, and `emitWaypoints` do not work with `stress`;
 - it does not provide a Runtime Plugin, predefined Command, or default-configuration Registry;
 - it does not commit to the Kernel;
-- it does not return Edge Routing;
-- it does not provide caller-managed Worker execution;
 - it does not include caching, previews, or persistence.
 
 ## Verification evidence

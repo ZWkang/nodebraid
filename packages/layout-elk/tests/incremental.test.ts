@@ -160,11 +160,11 @@ test('ELK rejects incremental and Fixed Node requests for unproven algorithms', 
   expect(errors).toEqual([
     {
       code: 'UNSUPPORTED_FEATURE',
-      details: { feature: 'incremental', providerId: 'elk', algorithm: 'layered' },
+      details: { feature: 'incremental', providerId: 'elk' },
     },
     {
       code: 'UNSUPPORTED_FEATURE',
-      details: { feature: 'fixedNodes', providerId: 'elk', algorithm: 'layered' },
+      details: { feature: 'fixedNodes', providerId: 'elk' },
     },
   ]);
 });

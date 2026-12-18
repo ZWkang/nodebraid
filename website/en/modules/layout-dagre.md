@@ -1,6 +1,6 @@
 ---
 title: '@nodebraid/layout-dagre'
-description: A deterministic, whole-canvas full Layout Provider based on Dagre.
+description: A deterministic full and subset Layout Provider based on Dagre with optional edge waypoints.
 ---
 
 # `@nodebraid/layout-dagre`
@@ -15,7 +15,7 @@ This name describes the current source module boundary; it does not mean the pac
 
 ## When to use it
 
-- You need whole-canvas full layout;
+- You need full or subset layered layout (with optional interior edge waypoints);
 - you need straightforward, deterministic layered direction and spacing configuration;
 - your request does not require incremental stability or Fixed Nodes;
 - you want to support empty graphs, disconnected components, parallel Edges, directed cycles, and self-loop input.
@@ -27,7 +27,7 @@ If existing Nodes must remain fixed at absolute positions, or you need increment
 `dagreLayoutEngine` declares:
 
 ```ts
-{ incremental: false, fixedNodes: false, selfLoops: true }
+{ incremental: false, fixedNodes: false, selfLoops: true, nested: false, subset: true, ports: false, edgeRouting: true }
 ```
 
 Supported configuration:
@@ -36,9 +36,10 @@ Supported configuration:
 - `nodeSpacing`;
 - `edgeSpacing`;
 - `rankSpacing`;
-- `marginX` and `marginY`.
+- `marginX` and `marginY`;
+- `emitWaypoints` (optional boolean, default `false`): extracts interior edge routing waypoints.
 
-All spacing and margin values must be finite and non-negative. The default direction is `TB`; default spacing values are fixed and validated by the Provider adapter.
+Subset layouts (`isSubset: true`) anchor computed positions and waypoints to the subset's original top-left bounding box. All spacing and margin values must be finite and non-negative. The default direction is `TB`; default spacing values are fixed and validated by the Provider adapter.
 
 ## Dependencies and composition
 
@@ -62,11 +63,9 @@ The `AbortSignal` is checked before and after computation. Configuration errors 
 
 ## Limitations and non-goals
 
-- It does not support `incremental` mode;
-- it does not support Fixed Nodes;
+- It does not support `incremental` mode, Fixed Nodes, nested compound graphs, or port-aware constraints;
 - it does not provide a Runtime Plugin or predefined Command;
 - it does not commit to the Kernel;
-- it does not return Edge Routing;
 - it does not become the default Provider or enter a Registry.
 
 ## Verification evidence

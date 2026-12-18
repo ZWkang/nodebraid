@@ -102,7 +102,15 @@ registerFullLayoutProviderContract({
   name: 'ELK',
   engine: elkLayoutEngine,
   config: {},
-  capabilities: { incremental: true, fixedNodes: true, selfLoops: true },
+  capabilities: {
+    incremental: false,
+    fixedNodes: false,
+    selfLoops: true,
+    nested: true,
+    subset: true,
+    ports: true,
+    edgeRouting: true,
+  },
 });
 
 test('ELK rejects a non-finite Provider configuration before layout', async () => {

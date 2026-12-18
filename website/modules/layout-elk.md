@@ -24,10 +24,13 @@ description: 基于 ELK 的 full Layout Provider，并通过 Stress 支持 incre
 
 ## 提供的能力
 
-`elkLayoutEngine` 声明：
+`elkLayoutEngine` 与 `createElkLayoutEngine()` 通过 `resolveCapabilities(config)` 精确声明算法能力：
 
 ```ts
-{ incremental: true, fixedNodes: true, selfLoops: true }
+// algorithm: 'layered'（默认）
+{ incremental: false, fixedNodes: false, selfLoops: true, nested: true, subset: true, ports: true, edgeRouting: true }
+// algorithm: 'stress'
+{ incremental: true, fixedNodes: true, selfLoops: true, nested: false, subset: true, ports: false, edgeRouting: false }
 ```
 
 配置支持：
@@ -37,9 +40,10 @@ description: 基于 ELK 的 full Layout Provider，并通过 Stress 支持 incre
 - `nodeSpacing`；
 - `layerSpacing`；
 - `padding`；
-- `randomSeed`：接受 safe integer；省略或设为 `0` 时使用固定默认种子 `1`，非零有符号 32 位整数（`[-2147483648, 2147483647]`）保持原值，超出有符号 32 位范围的 safe integer 会确定性折叠为非零有符号 32 位整数。
+- `randomSeed`：接受 safe integer；省略或设为 `0` 时使用固定默认种子 `1`，非零有符号 32 位整数（`[-2147483648, 2147483647]`）保持原值，超出有符号 32 位范围的 safe integer 会确定性折叠为非零有符号 32 位整数；
+- `hierarchyHandling`、`portConstraints`、`edgeRouting`、`containerPadding` 与 `emitWaypoints`（默认 `false`）。
 
-`incremental` mode 和任何 Fixed Node 都要求 `stress`。使用其他 algorithm 时会以 `UNSUPPORTED_FEATURE` 明确失败，而不是忽略请求。
+`incremental` mode 与 Fixed Node 要求 `stress`；嵌套复合图、Port-aware 约束与 `emitWaypoints` 要求 `layered`，不匹配时在调用 ELK 前以 `UNSUPPORTED_FEATURE` 明确失败。
 
 ## 依赖与组合
 
@@ -51,10 +55,12 @@ description: 基于 ELK 的 full Layout Provider，并通过 Stress 支持 incre
 
 ```ts
 import {
+  createElkLayoutEngine,
   elkLayoutEngine,
   type ElkLayoutAlgorithm,
   type ElkLayoutConfig,
   type ElkLayoutDirection,
+  type ElkLayoutEngineOptions,
 } from '@nodebraid/layout-elk';
 ```
 
@@ -66,7 +72,7 @@ ELK 可能分别平移断连分量。adapter 为每个连接分量计算回到 N
 
 - 有 Fixed Node 时，所有 Fixed Node 必须证明同一个 translation，且最终位置完全不变；
 - incremental 且没有 Fixed Node 时，使用分量平均 translation 保持整体接近原位置；
-- full layout 且没有 Fixed Node 时，不额外平移结果。
+- 全图 full layout 且没有 Fixed Node 时，不额外平移结果；子集布局（`isSubset: true`）且无 Fixed Node 时，锚定到子集原包围盒左上角。
 
 如果同一分量的 Fixed Node 无法由一个 translation 同时保持，Proposal 以 `INVALID_PROPOSAL` 失败。
 
@@ -74,15 +80,13 @@ ELK 可能分别平移断连分量。adapter 为每个连接分量计算回到 N
 
 Engine 在加载 ELK、调用布局和返回 Proposal 的异步边界检查取消。algorithm/direction/spacing/padding/seed 配置由 Provider 验证；共享请求与 Proposal 仍由 `@nodebraid/layout-api` 验证。
 
-首版使用 ELK bundled in-process worker implementation，并包含 Bun loader compatibility path。它没有暴露 Worker ownership 或独立 Worker 配置。
+默认 `elkLayoutEngine` 使用 ELK bundled 实现并包含 Bun loader 兼容路径，初始化失败后会清理缓存允许重试。`createElkLayoutEngine({ workerFactory, elkFactory })` 支持通过 Web Worker 卸载计算并在 `AbortSignal` 中止时安全终止过期 Worker，也支持自定义 ELK 实例工厂。
 
 ## 限制与非目标
 
-- incremental 与 Fixed Node 不适用于 `layered`；
+- `incremental` 与 Fixed Node 不适用于 `layered`；嵌套复合图、Port-aware 约束与 `emitWaypoints` 不适用于 `stress`；
 - 不提供 Runtime Plugin、预定义 Command 或默认配置 Registry；
 - 不提交 Kernel；
-- 不返回 Edge Routing；
-- 不提供调用方管理的 Worker execution；
 - 不包含 cache、preview 或 persistence。
 
 ## 验证依据

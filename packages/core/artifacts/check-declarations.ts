@@ -201,9 +201,15 @@ assert.equal(corePackage.interactionDiagnosticEvents.inputRejected, 'nodebraid.p
 assert.equal(corePackage.interactionDiagnosticEvents.modeFault, 'nodebraid.plugin.interaction.mode.fault');
 assert.equal(corePackage.undoCommand.id, 'history.undo');
 assert.equal(corePackage.redoCommand.id, 'history.redo');
+assert.equal(typeof corePackage.assertLayoutCapabilities, 'function');
 assert.equal(typeof corePackage.createLayoutInput, 'function');
 assert.equal(typeof corePackage.defineLayoutEngine, 'function');
+assert.equal(typeof corePackage.validateLayoutProposal, 'function');
+assert.equal(typeof corePackage.LayoutError, 'function');
 assert.equal(typeof corePackage.createLayoutPlugin, 'function');
+assert.equal('dagreLayoutEngine' in corePackage, false);
+assert.equal('elkLayoutEngine' in corePackage, false);
+assert.equal('createElkLayoutEngine' in corePackage, false);
 const spatialIndex = corePackage.createSpatialIndex<string>();
 spatialIndex.insert({ id: 'node-a', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } });
 assert.deepEqual(spatialIndex.queryPoint({ x: 5, y: 5 }), ['node-a']);

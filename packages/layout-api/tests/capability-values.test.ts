@@ -3,9 +3,9 @@ import { createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
 
 import { createLayoutInput, defineLayoutEngine, type LayoutCapabilities, type LayoutEngineDefinition } from '../src';
 
-type Capability = keyof LayoutCapabilities;
-type Shape = 'prototype' | 'hidden-own' | 'enumerable-own';
 const capabilityNames = ['incremental', 'fixedNodes', 'selfLoops'] as const;
+type Capability = (typeof capabilityNames)[number];
+type Shape = 'prototype' | 'hidden-own' | 'enumerable-own';
 const shapes: Shape[] = ['prototype', 'hidden-own', 'enumerable-own'];
 
 function expectThrownValue(action: () => unknown, original: unknown): void {

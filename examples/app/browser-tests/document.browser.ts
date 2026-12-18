@@ -478,11 +478,11 @@ try {
     document.querySelector('[aria-label="Auto layout"]').click();
   })()`);
   await waitForCondition(
-    `document.querySelector('.error-card')?.textContent?.includes('not supported') === true`,
+    `document.querySelector('.error-card')?.textContent?.includes('does not support nested') === true`,
     'Expected active Auto layout rejection to surface error-card',
   );
   await waitForCondition(
-    `window.__staleErrors.some((entry) => /not supported/i.test(entry))`,
+    `window.__staleErrors.some((entry) => /does not support nested/i.test(entry))`,
     'Expected active Auto layout rejection to propagate uncaught LayoutError',
   );
   await browser(['click', '[aria-label="Reset example"]']);

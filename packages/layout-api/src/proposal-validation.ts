@@ -1,8 +1,10 @@
 import { describeNonFiniteNumber, type DiagnosticAttributes } from '@nodebraid/diagnostics';
+import type { EdgeId, NodeId, Point } from '@nodebraid/kernel';
 
-import type { LayoutInput, LayoutPosition, LayoutProposal } from './contracts';
+import type { LayoutEdgeWaypoints, LayoutInput, LayoutNodeSize, LayoutPosition, LayoutProposal } from './contracts';
 import { describeValueType, LayoutError } from './layout-error';
 import { freezeLayoutProposal } from './owned-values';
+import { describeInputType, iterateSafely } from './safe-iterable';
 
 export function validateLayoutProposal(input: LayoutInput, proposal: LayoutProposal): LayoutProposal {
   const expectedRevision = input.revision;
@@ -18,7 +20,7 @@ export function validateLayoutProposal(input: LayoutInput, proposal: LayoutPropo
     });
   }
   const inputNodes = new Map(input.nodes.map((node) => [node.id, node]));
-  const seenNodeIds = new Set<LayoutPosition['id']>();
+  const seenNodeIds = new Set<NodeId>();
   const positions: LayoutPosition[] = [];
   for (const result of proposal.positions) {
     const id = result.id;
@@ -60,14 +62,146 @@ export function validateLayoutProposal(input: LayoutInput, proposal: LayoutPropo
       });
     }
   }
+  const rawSizes = proposal.sizes;
+  let sizes: LayoutNodeSize[] | undefined;
+  if (rawSizes !== undefined) {
+    const seenSizeNodeIds = new Set<NodeId>();
+    sizes = [];
+    iterateSafely(
+      rawSizes,
+      () =>
+        throwInvalidProposal('INVALID_SIZES', 'Layout Proposal sizes must be iterable.', {
+          receivedType: describeInputType(rawSizes),
+        }),
+      (rawEntry) => {
+        if (typeof rawEntry !== 'object' || rawEntry === null || Array.isArray(rawEntry)) {
+          throwInvalidProposal('INVALID_SIZE', 'Layout Proposal contains an invalid Node size entry.', {
+            receivedType: describeInputType(rawEntry),
+          });
+        }
+        const entry = rawEntry as LayoutNodeSize;
+        const id = entry.id;
+        if (typeof id !== 'string') {
+          throwInvalidProposal('UNKNOWN_NODE', 'Layout Proposal size contains an unknown Node.', {
+            receivedType: describeValueType(id),
+          });
+        }
+        if (seenSizeNodeIds.has(id)) {
+          throwInvalidProposal(
+            'DUPLICATE_NODE_SIZE',
+            `Layout Proposal contains size for Node "${id}" more than once.`,
+            {
+              nodeId: id,
+            },
+          );
+        }
+        if (!inputNodes.has(id)) {
+          throwInvalidProposal('UNKNOWN_NODE', `Layout Proposal size contains unknown Node "${id}".`, {
+            nodeId: id,
+          });
+        }
+        seenSizeNodeIds.add(id);
+        const receivedSize = entry.size;
+        if (typeof receivedSize !== 'object' || receivedSize === null || Array.isArray(receivedSize)) {
+          throwInvalidProposal('INVALID_SIZE', `Layout Proposal contains an invalid size for Node "${id}".`, {
+            nodeId: id,
+            receivedType: describeInputType(receivedSize),
+          });
+        }
+        const size = {
+          width: acceptDimension(receivedSize.width, 'width', id),
+          height: acceptDimension(receivedSize.height, 'height', id),
+        };
+        sizes!.push({ id, size });
+      },
+    );
+    sizes.sort((left, right) => compareIds(left.id, right.id));
+  }
+  const rawEdgeWaypoints = proposal.edgeWaypoints;
+  let edgeWaypoints: LayoutEdgeWaypoints[] | undefined;
+  if (rawEdgeWaypoints !== undefined) {
+    const inputEdges = new Map(input.edges.map((edge) => [edge.id, edge]));
+    const seenEdgeIds = new Set<EdgeId>();
+    edgeWaypoints = [];
+    iterateSafely(
+      rawEdgeWaypoints,
+      () =>
+        throwInvalidProposal('INVALID_EDGE_WAYPOINTS', 'Layout Proposal edgeWaypoints must be iterable.', {
+          receivedType: describeInputType(rawEdgeWaypoints),
+        }),
+      (rawEntry) => {
+        if (typeof rawEntry !== 'object' || rawEntry === null || Array.isArray(rawEntry)) {
+          throwInvalidProposal('INVALID_EDGE_WAYPOINTS', 'Layout Proposal contains an invalid Edge waypoints entry.', {
+            receivedType: describeInputType(rawEntry),
+          });
+        }
+        const entry = rawEntry as LayoutEdgeWaypoints;
+        const id = entry.id;
+        if (typeof id !== 'string') {
+          throwInvalidProposal('UNKNOWN_EDGE', 'Layout Proposal contains an unknown Edge.', {
+            receivedType: describeValueType(id),
+          });
+        }
+        if (seenEdgeIds.has(id)) {
+          throwInvalidProposal(
+            'DUPLICATE_EDGE',
+            `Layout Proposal contains waypoints for Edge "${id}" more than once.`,
+            {
+              edgeId: id,
+            },
+          );
+        }
+        if (!inputEdges.has(id)) {
+          throwInvalidProposal('UNKNOWN_EDGE', `Layout Proposal contains unknown Edge "${id}".`, {
+            edgeId: id,
+          });
+        }
+        seenEdgeIds.add(id);
+        const rawPoints = entry.waypoints;
+        const waypoints: Point[] = [];
+        let index = 0;
+        iterateSafely(
+          rawPoints,
+          () =>
+            throwInvalidProposal('INVALID_WAYPOINT', `Layout Proposal waypoints for Edge "${id}" must be iterable.`, {
+              edgeId: id,
+              receivedType: describeInputType(rawPoints),
+            }),
+          (rawPoint) => {
+            if (typeof rawPoint !== 'object' || rawPoint === null || Array.isArray(rawPoint)) {
+              throwInvalidProposal(
+                'INVALID_WAYPOINT',
+                `Layout Proposal contains an invalid waypoint for Edge "${id}".`,
+                {
+                  edgeId: id,
+                  index,
+                  receivedType: describeInputType(rawPoint),
+                },
+              );
+            }
+            const point = rawPoint as Point;
+            waypoints.push({
+              x: acceptWaypointCoordinate(point.x, 'x', id, index),
+              y: acceptWaypointCoordinate(point.y, 'y', id, index),
+            });
+            index += 1;
+          },
+        );
+        edgeWaypoints!.push({ id, waypoints });
+      },
+    );
+    edgeWaypoints.sort((left, right) => compareIds(left.id, right.id));
+  }
   const sortedProposal: LayoutProposal = {
     sourceRevision,
     positions: positions.sort((left, right) => compareIds(left.id, right.id)),
+    ...(sizes === undefined ? {} : { sizes }),
+    ...(edgeWaypoints === undefined ? {} : { edgeWaypoints }),
   };
   return freezeLayoutProposal(sortedProposal);
 }
 
-function acceptCoordinate(value: number, coordinate: 'x' | 'y', nodeId: LayoutPosition['id']): number {
+function acceptCoordinate(value: number, coordinate: 'x' | 'y', nodeId: NodeId): number {
   if (typeof value !== 'number') {
     throwInvalidProposal('INVALID_POSITION', `Layout Proposal contains an invalid ${coordinate} coordinate.`, {
       nodeId,
@@ -78,6 +212,51 @@ function acceptCoordinate(value: number, coordinate: 'x' | 'y', nodeId: LayoutPo
   if (!Number.isFinite(value)) {
     throwInvalidProposal('INVALID_POSITION', `Layout Proposal contains an invalid ${coordinate} coordinate.`, {
       nodeId,
+      coordinate,
+      receivedNumber: describeNonFiniteNumber(value),
+    });
+  }
+  return value;
+}
+
+function acceptDimension(value: number, dimension: 'width' | 'height', nodeId: NodeId): number {
+  if (typeof value !== 'number') {
+    throwInvalidProposal('INVALID_SIZE', `Layout Proposal contains an invalid ${dimension} dimension.`, {
+      nodeId,
+      dimension,
+      receivedType: describeValueType(value),
+    });
+  }
+  if (!Number.isFinite(value)) {
+    throwInvalidProposal('INVALID_SIZE', `Layout Proposal contains an invalid ${dimension} dimension.`, {
+      nodeId,
+      dimension,
+      receivedNumber: describeNonFiniteNumber(value),
+    });
+  }
+  if (value < 0) {
+    throwInvalidProposal('INVALID_SIZE', `Layout Proposal contains a negative ${dimension} dimension.`, {
+      nodeId,
+      dimension,
+      value,
+    });
+  }
+  return value === 0 ? 0 : value;
+}
+
+function acceptWaypointCoordinate(value: number, coordinate: 'x' | 'y', edgeId: EdgeId, index: number): number {
+  if (typeof value !== 'number') {
+    throwInvalidProposal('INVALID_WAYPOINT', `Layout Proposal contains an invalid waypoint ${coordinate} coordinate.`, {
+      edgeId,
+      index,
+      coordinate,
+      receivedType: describeValueType(value),
+    });
+  }
+  if (!Number.isFinite(value)) {
+    throwInvalidProposal('INVALID_WAYPOINT', `Layout Proposal contains an invalid waypoint ${coordinate} coordinate.`, {
+      edgeId,
+      index,
       coordinate,
       receivedNumber: describeNonFiniteNumber(value),
     });
