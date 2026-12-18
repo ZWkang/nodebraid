@@ -138,6 +138,9 @@ test('subscriber faults report explicitly without hiding an accepted registratio
   expect(() => ports.snapshot(createCanvasKernel().read().snapshot)).toThrow(
     expect.objectContaining({ domain: 'plugin.port', code: 'SERVICE_DISPOSED' }),
   );
+  expect(() => ports.invalidate()).toThrow(
+    expect.objectContaining({ domain: 'plugin.port', code: 'SERVICE_DISPOSED' }),
+  );
 });
 
 test('isConnectionTargetDefined rejects undefined roles for missing ports and captures target fields once', async () => {
@@ -486,6 +489,331 @@ test('subscribe isolates duplicate callbacks and delivers reentrant notification
     expect(midDispatch).toEqual(['mid1', 'mid3']);
     unsubMid1();
     unsubMid3();
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('Port definitions preserve placement metadata and sort by explicit order before canonical ID', async () => {
+  const host = createPluginHost();
+  host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+  const kernel = createCanvasKernel();
+  const branchNode = nodeId('branch');
+  kernel.transact((transaction) => {
+    transaction.nodes.add({
+      id: branchNode,
+      type: 'switch',
+      position: { x: 0, y: 0 },
+      size: { width: 120, height: 80 },
+      data: null,
+    });
+  });
+
+  ports.register({
+    id: 'switch-ports',
+    definePorts() {
+      return [
+        { id: 'fallback-b', role: 'source', side: 'right' },
+        { id: 'branch-10', role: 'source', side: 'bottom', offset: 1, order: 10, label: 'Branch 10' },
+        { id: 'branch-2', role: 'source', side: 'bottom', offset: 0.5, order: 2, label: 'Branch 2' },
+        { id: 'branch-1', role: 'source', side: 'bottom', offset: -0, order: -0, label: '' },
+        { id: 'tie-b', role: 'source', order: 2 },
+        { id: 'tie-a', role: 'source', order: 2 },
+        { id: 'in', role: 'target', side: 'top', order: -1, label: 'In' },
+        { id: 'fallback-a', role: 'target', side: 'left' },
+      ];
+    },
+  });
+
+  const snapshot = ports.snapshot(kernel.read().snapshot);
+  expect(snapshot.nodes[0]?.ports).toEqual([
+    { id: 'in', role: 'target', side: 'top', order: -1, label: 'In' },
+    { id: 'branch-1', role: 'source', side: 'bottom', offset: 0, order: 0, label: '' },
+    { id: 'branch-2', role: 'source', side: 'bottom', offset: 0.5, order: 2, label: 'Branch 2' },
+    { id: 'tie-a', role: 'source', order: 2 },
+    { id: 'tie-b', role: 'source', order: 2 },
+    { id: 'branch-10', role: 'source', side: 'bottom', offset: 1, order: 10, label: 'Branch 10' },
+    { id: 'fallback-a', role: 'target', side: 'left' },
+    { id: 'fallback-b', role: 'source', side: 'right' },
+  ]);
+  expect(Object.is(snapshot.nodes[0]!.ports[1]!.offset, 0)).toBeTrue();
+  expect(Object.is(snapshot.nodes[0]!.ports[1]!.order, 0)).toBeTrue();
+  expect(Object.keys(snapshot.nodes[0]!.ports[6]!)).toEqual(['id', 'role', 'side']);
+  await host.dispose();
+});
+
+test('PortService caches snapshots by (document.revision, generation) without skipping input validation', async () => {
+  const host = createPluginHost();
+  host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+  const kernel = createCanvasKernel();
+  const node = nodeId('cached-node');
+  kernel.transact((transaction) => {
+    transaction.nodes.add({
+      id: node,
+      type: 'task',
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 60 },
+      data: { schema: 'v1' },
+    });
+  });
+
+  let evaluations = 0;
+  let schemaSide: 'right' | 'bottom' = 'right';
+  const registration = ports.register({
+    id: 'dynamic-schema',
+    definePorts() {
+      evaluations += 1;
+      return [{ id: 'out', role: 'source', side: schemaSide }];
+    },
+  });
+
+  const rev1 = kernel.read().snapshot;
+  const first = ports.snapshot(rev1);
+  const second = ports.snapshot(rev1);
+  expect(second).toBe(first);
+  expect(Object.isFrozen(first)).toBeTrue();
+  expect(evaluations).toBe(1);
+
+  // Different kernel snapshot at the same revision must not collide with the cached snapshot.
+  const otherKernel = createCanvasKernel();
+  const otherNode = nodeId('other-kernel-node');
+  otherKernel.transact((transaction) => {
+    transaction.nodes.add({
+      id: otherNode,
+      type: 'task',
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 60 },
+      data: null,
+    });
+  });
+  const otherRev1 = otherKernel.read().snapshot;
+  expect(otherRev1.revision).toBe(rev1.revision);
+  const otherSnap = ports.snapshot(otherRev1);
+  expect(otherSnap).not.toBe(first);
+  expect(otherSnap.nodes.map((entry) => entry.nodeId)).toEqual([otherNode]);
+  expect(ports.snapshot(otherRev1)).toBe(otherSnap);
+
+  // Re-prime cache with rev1 before testing invalid inputs and invalidate().
+  const reprimed = ports.snapshot(rev1);
+  expect(ports.snapshot(rev1)).toBe(reprimed);
+  const evalsBeforeInvalid = evaluations;
+
+  // Malformed snapshots with the same revision must still be rejected rather than hitting cache.
+  for (const invalid of [
+    null,
+    { revision: rev1.revision, nodes: null, edges: [] },
+    { revision: rev1.revision, nodes: [], edges: null },
+    { revision: rev1.revision, nodes: [{ id: '' }], edges: [] },
+    { revision: -1, nodes: [], edges: [] },
+  ]) {
+    expect(() => ports.snapshot(invalid as never)).toThrow(
+      expect.objectContaining({ domain: 'plugin.port', code: 'INVALID_CONTRIBUTION' }),
+    );
+  }
+  expect(ports.snapshot(rev1)).toBe(reprimed);
+  expect(evaluations).toBe(evalsBeforeInvalid);
+
+  // invalidate() advances generation, clears cache, and re-evaluates external schema changes.
+  schemaSide = 'bottom';
+  ports.invalidate();
+  const afterInvalidate = ports.snapshot(rev1);
+  expect(afterInvalidate).not.toBe(reprimed);
+  expect(afterInvalidate.generation).toBe(reprimed.generation + 1);
+  expect(afterInvalidate.nodes[0]?.ports).toEqual([{ id: 'out', role: 'source', side: 'bottom' }]);
+  expect(evaluations).toBe(evalsBeforeInvalid + 1);
+  expect(ports.snapshot(rev1)).toBe(afterInvalidate);
+  expect(evaluations).toBe(evalsBeforeInvalid + 1);
+
+  // New document revision recomputes and caches the new revision.
+  kernel.transact((transaction) => {
+    const current = transaction.query.getNode(node)!;
+    transaction.nodes.replace(node, { ...current, position: { x: 20, y: 20 } });
+  });
+  const rev2 = kernel.read().snapshot;
+  const third = ports.snapshot(rev2);
+  expect(third).not.toBe(afterInvalidate);
+  expect(third.documentRevision).toBe(rev2.revision);
+  expect(evaluations).toBe(evalsBeforeInvalid + 2);
+  expect(ports.snapshot(rev2)).toBe(third);
+  expect(evaluations).toBe(evalsBeforeInvalid + 2);
+
+  // Disposing registration invalidates cache.
+  registration.dispose();
+  const afterDispose = ports.snapshot(rev2);
+  expect(afterDispose.nodes).toEqual([]);
+  expect(afterDispose.generation).toBe(third.generation + 1);
+  await host.dispose();
+});
+
+test('PortService.invalidate notifies subscribers breadth-first without duplicate generation fanout', async () => {
+  const host = createPluginHost();
+  host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+  const emptyDoc = createCanvasKernel().read().snapshot;
+
+  const events: string[] = [];
+  let triggeredReentrant = false;
+  ports.subscribe(() => {
+    events.push(`L1:${ports.snapshot(emptyDoc).generation}`);
+    if (!triggeredReentrant) {
+      triggeredReentrant = true;
+      ports.invalidate();
+    }
+  });
+  ports.subscribe(() => {
+    events.push(`L2:${ports.snapshot(emptyDoc).generation}`);
+  });
+
+  ports.invalidate();
+  expect(events).toEqual(['L1:1', 'L2:2', 'L1:2']);
+  expect(ports.snapshot(emptyDoc).generation).toBe(2);
+  await host.dispose();
+});
+
+test('re-entrant invalidate inside definePorts does not cache a torn snapshot under the new generation', async () => {
+  const host = createPluginHost();
+  host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+  const kernel = createCanvasKernel();
+  kernel.transact((transaction) => {
+    transaction.nodes.add({ id: nodeId('n'), type: 'task', position: { x: 0, y: 0 }, data: null });
+  });
+
+  let callCount = 0;
+  ports.register({
+    id: 'reentrant',
+    definePorts() {
+      callCount += 1;
+      if (callCount === 1) {
+        ports.invalidate();
+        return [{ id: 'stale', role: 'source' }];
+      }
+      return [{ id: 'fresh', role: 'source', side: 'bottom' }];
+    },
+  });
+
+  const doc = kernel.read().snapshot;
+  const first = ports.snapshot(doc);
+  expect(first.generation).toBe(1);
+  expect(first.nodes[0]?.ports).toEqual([{ id: 'stale', role: 'source' }]);
+  const second = ports.snapshot(doc);
+  expect(second).not.toBe(first);
+  expect(second.generation).toBe(2);
+  expect(second.nodes[0]?.ports).toEqual([{ id: 'fresh', role: 'source', side: 'bottom' }]);
+  expect(ports.snapshot(doc)).toBe(second);
+  expect(callCount).toBe(2);
+  await host.dispose();
+});
+
+test('PortService.snapshot does not serve stale cached ports for mutable-then-frozen or getter-backed nodes', async () => {
+  const host = createPluginHost();
+  host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+
+  ports.register({
+    id: 'type-and-data-ports',
+    definePorts(node) {
+      if (node.type === 'a') return [{ id: 'port-a', role: 'source', side: 'right' }];
+      if (node.type === 'b') return [{ id: 'port-b', role: 'source', side: 'bottom' }];
+      return [{ id: `data-${String(node.data)}`, role: 'target', side: 'top' }];
+    },
+  });
+
+  try {
+    // 1. Mutable node evaluated, then mutated and frozen at the same revision must NOT hit stale cache.
+    const mutableNode = {
+      id: nodeId('mut'),
+      type: 'a',
+      position: Object.freeze({ x: 0, y: 0 }),
+      data: null,
+    };
+    const mutableDoc = { revision: 1, nodes: [mutableNode], edges: [] };
+    expect(ports.snapshot(mutableDoc).nodes[0]?.ports).toEqual([{ id: 'port-a', role: 'source', side: 'right' }]);
+
+    mutableNode.type = 'b';
+    Object.freeze(mutableNode);
+    const afterFreeze = ports.snapshot(mutableDoc);
+    expect(afterFreeze.nodes[0]?.ports).toEqual([{ id: 'port-b', role: 'source', side: 'bottom' }]);
+    // Now that the node is genuinely frozen plain data, repeated reads reuse the fresh cached snapshot.
+    expect(ports.snapshot(mutableDoc)).toBe(afterFreeze);
+
+    // 2. Frozen node with a getter on `type` or `data` must NOT be treated as immutable in cache.
+    let dynamicData = 'v1';
+    const getterNode = Object.freeze(
+      Object.defineProperties(
+        {},
+        {
+          id: { enumerable: true, value: nodeId('getter-node') },
+          type: { enumerable: true, value: 'dynamic' },
+          position: { enumerable: true, value: Object.freeze({ x: 0, y: 0 }) },
+          data: {
+            enumerable: true,
+            get() {
+              return dynamicData;
+            },
+          },
+        },
+      ),
+    );
+    const frozenGetterDoc = Object.freeze({
+      revision: 2,
+      nodes: Object.freeze([getterNode]),
+      edges: Object.freeze([]),
+    });
+    expect(ports.snapshot(frozenGetterDoc as never).nodes[0]?.ports).toEqual([
+      { id: 'data-v1', role: 'target', side: 'top' },
+    ]);
+    dynamicData = 'v2';
+    expect(ports.snapshot(frozenGetterDoc as never).nodes[0]?.ports).toEqual([
+      { id: 'data-v2', role: 'target', side: 'top' },
+    ]);
   } finally {
     await host.dispose();
   }

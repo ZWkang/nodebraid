@@ -12,6 +12,7 @@ export interface PortRegistration {
 
 export interface PortService {
   register(contribution: PortContribution): PortRegistration;
+  invalidate(): void;
   snapshot(document: CanvasSnapshot): PortSnapshot;
   isConnectionTargetDefined(node: CanvasNode, target: ConnectionTargetReference): boolean;
   subscribe(listener: () => void): () => void;

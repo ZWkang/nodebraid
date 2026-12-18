@@ -9,7 +9,7 @@ import type {
   Point,
   Size,
 } from '@nodebraid/kernel';
-import type { PortSnapshot } from '@nodebraid/port-api';
+import type { PortDefinition, PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 
@@ -102,21 +102,53 @@ export function acceptPortSnapshot(value: unknown, document: CanvasSnapshot): Po
       }
       const rawPorts = candidate.ports;
       if (!Array.isArray(rawPorts)) throwInvalidPortSnapshot('INVALID_NODE_PORTS');
-      let previousPortId: string | undefined;
+      let previousPort: PortDefinition | undefined;
+      const seenPortIds = new Set<string>();
       const ports = captureIndexedArray(
         rawPorts,
         (port) => {
-          if (!isRecord(port)) throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+          if (!isRecord(port) || Array.isArray(port)) throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
           const id = port.id;
-          if (typeof id !== 'string' || id.length === 0 || (previousPortId !== undefined && previousPortId >= id)) {
+          if (typeof id !== 'string' || id.length === 0 || seenPortIds.has(id)) {
             throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
           }
           const role = port.role;
           if (role !== 'source' && role !== 'target') {
             throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
           }
-          previousPortId = id;
-          return Object.freeze({ id, role });
+          const side = port.side;
+          if (side !== undefined && !isPortSide(side)) {
+            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+          }
+          const offset = port.offset;
+          if (
+            offset !== undefined &&
+            (typeof offset !== 'number' || !Number.isFinite(offset) || offset < 0 || offset > 1)
+          ) {
+            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+          }
+          const order = port.order;
+          if (order !== undefined && (typeof order !== 'number' || !Number.isFinite(order))) {
+            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+          }
+          const label = port.label;
+          if (label !== undefined && typeof label !== 'string') {
+            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+          }
+          const captured: PortDefinition = Object.freeze({
+            id,
+            role,
+            ...(side === undefined ? {} : { side }),
+            ...(offset === undefined ? {} : { offset: offset === 0 ? 0 : offset }),
+            ...(order === undefined ? {} : { order: order === 0 ? 0 : order }),
+            ...(label === undefined ? {} : { label }),
+          });
+          if (previousPort !== undefined && comparePortDefinitions(previousPort, captured) >= 0) {
+            throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+          }
+          seenPortIds.add(id);
+          previousPort = captured;
+          return captured;
         },
         () => throwInvalidPortSnapshot('INVALID_PORT_DEFINITION'),
       );
@@ -131,6 +163,20 @@ export function acceptPortSnapshot(value: unknown, document: CanvasSnapshot): Po
     generation,
     nodes: Object.freeze(nodes),
   });
+}
+
+function isPortSide(value: unknown): value is PortSide {
+  return value === 'top' || value === 'right' || value === 'bottom' || value === 'left';
+}
+
+function comparePortDefinitions(left: PortDefinition, right: PortDefinition): number {
+  const leftHasOrder = left.order !== undefined;
+  const rightHasOrder = right.order !== undefined;
+  if (leftHasOrder !== rightHasOrder) return leftHasOrder ? -1 : 1;
+  if (leftHasOrder && rightHasOrder && left.order! !== right.order!) {
+    return left.order! < right.order! ? -1 : 1;
+  }
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 }
 
 function throwInvalidPortSnapshot(issue: string): never {

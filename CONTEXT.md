@@ -25,7 +25,7 @@ Edge 的一端，引用一个 Node，并可以带有由上层领域能力解释�
 _Avoid_: Port, Anchor Object, Renderer Handle
 
 **Port**:
-附着于一个 Node、具有稳定局部标识与 source 或 target role 的连接能力定义；它不是 Document 实体，也不脱离所属 Node 独立存在。
+附着于一个 Node、具有稳定局部标识、source 或 target role 及可选方位（side）、归一化偏移（offset）、显式排序键（order）与纯文本标签（label）的连接能力定义；它不是 Document 实体，也不脱离所属 Node 独立存在。
 _Avoid_: Port Entity, Port Node, Renderer Handle
 
 **Port Contribution**:

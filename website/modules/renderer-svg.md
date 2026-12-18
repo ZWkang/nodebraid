@@ -172,7 +172,7 @@ const renderer = createSvgRenderer({
 
 Document 更新时捕获并验证应用结果；Session、Viewport、拖动与命中复用已接受的值。标签保留原文本，空串合法，不裁剪或解析 HTML。应用异常保留原身份；非法结果显式失败，DOM/几何接受沿用原子更新与回滚规则。
 
-新模式普通 Endpoint 使用 source 右边界、target 左边界；带 Port 的端点使用真实 Port Geometry。同一无向端点对（包含 Port ID）的平行边按 Edge ID 确定性分道，增删同组 Edge 可使路径重新排布。短距离、反向和节点重叠保持可表示，不保证自动避障或消除遮挡；自环仍拒绝。
+新模式普通 Endpoint 使用 source 右边界、target 左边界；带 Port 的端点依据解析后的 `side`（`top` / `right` / `bottom` / `left`，缺省为 `target -> left`、`source -> right`）与 `offset`（`[0, 1]` 或同侧按快照顺序均匀分布）计算世界坐标，SVG 端口元素同步输出 `data-nodebraid-port-side`（以及设置 `label` 时的 `data-nodebraid-port-label`），正交/贝塞尔路由、平行分道、新建与改接预览及方向箭头统一遵循四向出射／入射法向量。同一无向端点对（包含 Port ID）的平行边按 Edge ID 确定性分道，增删同组 Edge 可使路径重新排布。短距离、反向和节点重叠保持可表示，不保证自动避障或消除遮挡；自环仍拒绝。
 
 每条 Edge 使用一个稳定的 `g[data-nodebraid-edge-id]`，其内为 `path[data-nodebraid-edge-path]`、`path[data-nodebraid-edge-arrow]` 与可选 `text[data-nodebraid-edge-label]`。路径属性值为 `orthogonal` 或 `bezier`；连续提交和路径切换保持外层 identity。已选中 Edge 在交互层沿路径两端向内偏移投影 `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` 改接手柄，精确 Port/Anchor 中心仍优先于手柄。新建与改接预览均使用 `g[data-nodebraid-connection-preview]`（内含路径与箭头，不含标签），改接期间原边带有 `data-nodebraid-reconnecting="true"`。
 
@@ -188,4 +188,4 @@ Document 更新时捕获并验证应用结果；Session、Viewport、拖动与�
 
 所有候选内容先构造再修改 live DOM，子树替换也参与回滚。非法输出和原始构造失败显式暴露。Renderer 原子性不能撤销 Runtime 已收到的 Kernel Commit；应用的数据校验应发生在提交前。
 
-独立注册或释放 Port Contribution 时，Runtime 会在同一 Document revision 发送 reset，该路径同样重建全部内容。普通增量中的 Port 几何变化与这种 Port-only reset 不同；现有 Renderer 协议保持不变。
+独立注册、释放 Port Contribution 或调用 `portService.invalidate()` 时，Runtime 会在同一 Document revision 发送 reset，该路径同样重建全部内容。普通增量中的 Port 几何变化与这种 Port-only reset 不同；现有 Renderer 协议保持不变。

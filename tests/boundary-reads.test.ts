@@ -20,7 +20,7 @@ import {
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { createLayoutPlugin, type LayoutCommandInput, type LayoutCommandResult } from '@nodebraid/plugin-layout';
 import { nodeEditingPlugin, updateEdgeDataCommand } from '@nodebraid/plugin-node-editing';
-import { portPlugin } from '@nodebraid/plugin-port';
+import { portPlugin, portService, type PortService } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
 import { sessionPlugin } from '@nodebraid/plugin-session';
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
@@ -612,6 +612,57 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
           host.install(historyPlugin, t({ maxEntries: 10, shouldCoalesce: () => false, now: () => 0 }, 'config')),
         ];
         await Promise.all(installations.map((installation) => installation.whenActive()));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'PortService register, snapshot, and isConnectionTargetDefined with full PortDefinition',
+    async (t) => {
+      const host = createPluginHost();
+      let ports!: PortService;
+      const installations = [
+        host.install(portPlugin),
+        host.install(
+          definePlugin({
+            requires: { ports: portService },
+            setup({ services }) {
+              ports = services.ports;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+        const registration = ports.register(
+          t(
+            {
+              id: 'boundary-ports',
+              definePorts: () => [
+                t(
+                  {
+                    id: 'branch-1',
+                    role: 'source' as const,
+                    side: 'bottom' as const,
+                    offset: 0.25,
+                    order: 1,
+                    label: 'Branch 1',
+                  },
+                  'portDefinition',
+                ),
+              ],
+            },
+            'portContribution',
+          ),
+        );
+        const currentView = view();
+        ports.snapshot(currentView.snapshot);
+        ports.isConnectionTargetDefined(
+          currentView.query.getNode(a)!,
+          t({ nodeId: a, portId: 'branch-1', role: 'source' as const }, 'connectionTarget'),
+        );
+        registration.dispose();
       } finally {
         await host.dispose();
       }

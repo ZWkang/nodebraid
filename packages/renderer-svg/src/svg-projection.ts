@@ -12,13 +12,20 @@ import type { PortSnapshot } from '@nodebraid/port-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 
 import { validateSessionSnapshot, type CapturedCanvasCommit } from './renderer-state';
-import { getNodePortGeometries, resolveConnectionAnchorPoint, resolveEdgeEndpointPoint } from './port-geometry';
+import {
+  getNodePortGeometries,
+  oppositePortSide,
+  resolveConnectionAnchorGeometry,
+  resolveEdgeEndpointPoint,
+  type ResolvedEndpointGeometry,
+} from './port-geometry';
 import type { NodeContentBuilder } from './node-content';
 import {
   createEdgeGeometry,
   resolveEdgeEndpointHandles,
   type EdgeGeometries,
   type EdgeGeometryErrorCode,
+  type EdgeRouteBounds,
 } from './edge-geometry';
 import { appendEdgeVisuals, createRoutedEdgeElement } from './edge-projection';
 import type { SvgEdgePath } from './contracts';
@@ -172,7 +179,12 @@ export function syncConnectionTargets(
       const key = connectionTargetKey(candidate);
       const existing = existingTargetsByKey.get(key);
       if (existing) {
-        copyGeometryAttributes(candidate, existing, ['cx', 'cy'], journal);
+        copyGeometryAttributes(
+          candidate,
+          existing,
+          ['cx', 'cy', 'data-nodebraid-port-side', 'data-nodebraid-port-label'],
+          journal,
+        );
         ordered.push(existing);
         existingTargetsByKey.delete(key);
       } else {
@@ -284,8 +296,12 @@ function createConnectionTargetElements(
       element.setAttribute('data-nodebraid-port-node-id', node.id);
       element.setAttribute('data-nodebraid-port-id', geometry.portId);
       element.setAttribute('data-nodebraid-port-role', geometry.role);
+      element.setAttribute('data-nodebraid-port-side', geometry.side);
       element.setAttribute('cx', String(geometry.worldPoint.x));
       element.setAttribute('cy', String(geometry.worldPoint.y));
+      if (geometry.label !== undefined) {
+        element.setAttribute('data-nodebraid-port-label', geometry.label);
+      }
       return element;
     });
   }
@@ -327,21 +343,23 @@ export function applyConnectionPreview(
   path?: SvgEdgePath,
   errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
 ): void {
-  const source = resolveConnectionAnchorPoint(snapshot, ports, preview.source);
+  const source = resolveConnectionAnchorGeometry(snapshot, ports, preview.source);
   const previewTarget = preview.target;
   const endpoint =
     previewTarget.type === 'none'
-      ? preview.pointerWorldPoint
-      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor);
+      ? { point: preview.pointerWorldPoint, side: oppositePortSide(source.side) }
+      : resolveConnectionAnchorGeometry(snapshot, ports, previewTarget.anchor);
   const sourceNode = snapshot.nodes.find((node) => node.id === preview.source.nodeId)!;
-  const targetTop =
-    previewTarget.type === 'none'
-      ? endpoint.y
-      : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
+  const targetNode =
+    previewTarget.type === 'none' ? undefined : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId);
+  const bounds: EdgeRouteBounds = {
+    top: Math.min(sourceNode.position.y, targetNode ? targetNode.position.y : endpoint.point.y),
+    left: Math.min(sourceNode.position.x, targetNode ? targetNode.position.x : endpoint.point.x),
+  };
   renderConnectionPreviewElement(
     source,
     endpoint,
-    Math.min(sourceNode.position.y, targetTop),
+    bounds,
     previewTarget.type,
     interactionLayer,
     journal,
@@ -360,23 +378,25 @@ export function applyEdgeReconnectionPreview(
   path?: SvgEdgePath,
   errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
 ): void {
-  const fixedPoint = resolveConnectionAnchorPoint(snapshot, ports, preview.fixedAnchor);
+  const fixed = resolveConnectionAnchorGeometry(snapshot, ports, preview.fixedAnchor);
   const previewTarget = preview.target;
-  const movingPoint =
+  const moving =
     previewTarget.type === 'none'
-      ? preview.pointerWorldPoint
-      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor);
-  const source = preview.endpoint === 'target' ? fixedPoint : movingPoint;
-  const target = preview.endpoint === 'target' ? movingPoint : fixedPoint;
+      ? { point: preview.pointerWorldPoint, side: oppositePortSide(fixed.side) }
+      : resolveConnectionAnchorGeometry(snapshot, ports, previewTarget.anchor);
+  const source = preview.endpoint === 'target' ? fixed : moving;
+  const target = preview.endpoint === 'target' ? moving : fixed;
   const fixedNode = snapshot.nodes.find((node) => node.id === preview.fixedAnchor.nodeId)!;
-  const movingTop =
-    previewTarget.type === 'none'
-      ? movingPoint.y
-      : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId)!.position.y;
+  const movingNode =
+    previewTarget.type === 'none' ? undefined : snapshot.nodes.find((node) => node.id === previewTarget.anchor.nodeId);
+  const bounds: EdgeRouteBounds = {
+    top: Math.min(fixedNode.position.y, movingNode ? movingNode.position.y : moving.point.y),
+    left: Math.min(fixedNode.position.x, movingNode ? movingNode.position.x : moving.point.x),
+  };
   renderConnectionPreviewElement(
     source,
     target,
-    Math.min(fixedNode.position.y, movingTop),
+    bounds,
     previewTarget.type,
     interactionLayer,
     journal,
@@ -386,9 +406,9 @@ export function applyEdgeReconnectionPreview(
 }
 
 function renderConnectionPreviewElement(
-  source: Point,
-  endpoint: Point,
-  top: number,
+  source: ResolvedEndpointGeometry,
+  endpoint: ResolvedEndpointGeometry,
+  bounds: EdgeRouteBounds,
   targetState: 'none' | 'valid' | 'invalid',
   interactionLayer: SVGGElement,
   journal: DomMutationJournal,
@@ -396,7 +416,7 @@ function renderConnectionPreviewElement(
   errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
 ): void {
   if (path) {
-    const geometry = createEdgeGeometry(source, endpoint, { path }, 0, 1, top, errorCode);
+    const geometry = createEdgeGeometry(source, endpoint, { path }, 0, 1, bounds, errorCode);
     const candidate = createSvgElement(interactionLayer.ownerDocument, 'g');
     appendEdgeVisuals(candidate, geometry);
     let element = interactionLayer.querySelector<SVGGElement>('[data-nodebraid-connection-preview]');
@@ -418,10 +438,10 @@ function renderConnectionPreviewElement(
     element.setAttribute('data-nodebraid-connection-preview', '');
     interactionLayer.append(element);
   }
-  setElementAttribute(element, 'x1', String(source.x), journal);
-  setElementAttribute(element, 'y1', String(source.y), journal);
-  setElementAttribute(element, 'x2', String(endpoint.x), journal);
-  setElementAttribute(element, 'y2', String(endpoint.y), journal);
+  setElementAttribute(element, 'x1', String(source.point.x), journal);
+  setElementAttribute(element, 'y1', String(source.point.y), journal);
+  setElementAttribute(element, 'x2', String(endpoint.point.x), journal);
+  setElementAttribute(element, 'y2', String(endpoint.point.y), journal);
   setElementAttribute(element, 'data-nodebraid-connection-target', targetState, journal);
 }
 

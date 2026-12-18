@@ -1,8 +1,8 @@
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeEndpoint, EdgeId, NodeId, Point } from '@nodebraid/kernel';
-import type { PortSnapshot } from '@nodebraid/port-api';
+import type { PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SvgEdgeConfig, SvgEdgePath, SvgEdgePresentation } from './contracts';
-import { resolveEdgeEndpointPoint } from './port-geometry';
+import { resolveEdgeEndpointGeometry, resolveEdgeEndpointPoint, type ResolvedEndpointGeometry } from './port-geometry';
 import { SvgRendererError } from './svg-renderer-error';
 
 export type EdgePresentations = ReadonlyMap<EdgeId, Readonly<SvgEdgePresentation>>;
@@ -92,13 +92,18 @@ export function createEdgeGeometries(
         edgeId: edge.id,
       });
     }
-    const source = resolveEdgeEndpointPoint(nodes, ports, edge.source, 'source', edge.id, true);
-    const target = resolveEdgeEndpointPoint(nodes, ports, edge.target, 'target', edge.id, true);
+    const source = resolveEdgeEndpointGeometry(nodes, ports, edge.source, 'source', edge.id, true);
+    const target = resolveEdgeEndpointGeometry(nodes, ports, edge.target, 'target', edge.id, true);
     const lane = lanes.get(edge.id)!;
     const presentation = presentations.get(edge.id);
     if (!presentation) throw new Error('Accepted Edge presentation is missing.');
-    const top = Math.min(nodes.get(edge.source.nodeId)!.position.y, nodes.get(edge.target.nodeId)!.position.y);
-    result.set(edge.id, createEdgeGeometry(source, target, presentation, lane.index, lane.count, top, errorCode));
+    const sourceNode = nodes.get(edge.source.nodeId)!;
+    const targetNode = nodes.get(edge.target.nodeId)!;
+    const bounds: EdgeRouteBounds = {
+      top: Math.min(sourceNode.position.y, targetNode.position.y),
+      left: Math.min(sourceNode.position.x, targetNode.position.x),
+    };
+    result.set(edge.id, createEdgeGeometry(source, target, presentation, lane.index, lane.count, bounds, errorCode));
   }
   return result;
 }
@@ -110,51 +115,271 @@ function endpointPair(source: EdgeEndpoint, target: EdgeEndpoint): string {
   return JSON.stringify(a < b ? [a, b] : [b, a]);
 }
 
+export interface EdgeRouteBounds {
+  readonly top: number;
+  readonly left: number;
+}
+
+function sideNormal(side: PortSide): Point {
+  switch (side) {
+    case 'top':
+      return { x: 0, y: -1 };
+    case 'right':
+      return { x: 1, y: 0 };
+    case 'bottom':
+      return { x: 0, y: 1 };
+    case 'left':
+      return { x: -1, y: 0 };
+  }
+}
+
+function polylineSegments(points: readonly Point[]): Line[] {
+  return points
+    .slice(1)
+    .map((point, index) => [points[index]!, point] as const)
+    .filter(([start, end]) => start.x !== end.x || start.y !== end.y);
+}
+
 export function createEdgeGeometry(
-  source: Point,
-  target: Point,
+  sourceEndpoint: ResolvedEndpointGeometry,
+  targetEndpoint: ResolvedEndpointGeometry,
   presentation: Readonly<SvgEdgePresentation>,
   laneIndex = 0,
   laneCount = 1,
-  top = Math.min(source.y, target.y),
+  bounds: EdgeRouteBounds = {
+    top: Math.min(sourceEndpoint.point.y, targetEndpoint.point.y),
+    left: Math.min(sourceEndpoint.point.x, targetEndpoint.point.x),
+  },
   errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): EdgeGeometry {
+  const source = sourceEndpoint.point;
+  const target = targetEndpoint.point;
+  const sourceSide = sourceEndpoint.side;
+  const targetSide = targetEndpoint.side;
   const stub = 24;
-  const separateTurns = presentation.path === 'orthogonal' && laneCount > 1 && target.x - source.x <= stub * 2;
-  const midpointX = source.x / 2 + target.x / 2;
-  const laneY =
-    target.x - source.x >= stub * 2 && !separateTurns
-      ? source.y / 2 + target.y / 2 + (laneIndex - (laneCount - 1) / 2) * 24
-      : top - 32 - laneIndex * 24;
-  const middle = { x: midpointX, y: laneY };
+  const sn = sideNormal(sourceSide);
+  const tn = sideNormal(targetSide);
+  const sourceHorizontal = sn.x !== 0;
+  const targetHorizontal = tn.x !== 0;
+
   let segments: (Line | Cubic)[];
-  if (presentation.path === 'orthogonal') {
-    // When the entry/exit stubs meet, distinct turn columns and outer lanes keep siblings independently hittable.
-    const turn = separateTurns ? stub * (laneIndex + 1) : stub;
-    const points = [
-      source,
-      { x: source.x + turn, y: source.y },
-      { x: source.x + turn, y: laneY },
-      { x: target.x - turn, y: laneY },
-      { x: target.x - turn, y: target.y },
-      target,
-    ];
-    segments = points
-      .slice(1)
-      .map((point, index) => [points[index]!, point] as const)
-      .filter(([start, end]) => start.x !== end.x || start.y !== end.y);
+  let labelPoint: Point;
+
+  if (sourceHorizontal && targetHorizontal && sn.x === -tn.x) {
+    // Opposite horizontal sides: LR (dir = +1) or RL (dir = -1).
+    const dir = sn.x;
+    const forwardSpan = (target.x - source.x) * dir;
+    const separateTurns = presentation.path === 'orthogonal' && laneCount > 1 && forwardSpan <= stub * 2;
+    const midpointX = source.x / 2 + target.x / 2;
+    const laneY =
+      forwardSpan >= stub * 2 && !separateTurns
+        ? source.y / 2 + target.y / 2 + (laneIndex - (laneCount - 1) / 2) * 24
+        : bounds.top - 32 - laneIndex * 24;
+    const middle = { x: midpointX, y: laneY };
+    labelPoint = middle;
+    if (presentation.path === 'orthogonal') {
+      // When the entry/exit stubs meet, distinct turn columns and outer lanes keep siblings independently hittable.
+      const turn = separateTurns ? stub * (laneIndex + 1) : stub;
+      segments = polylineSegments([
+        source,
+        { x: source.x + dir * turn, y: source.y },
+        { x: source.x + dir * turn, y: laneY },
+        { x: target.x - dir * turn, y: laneY },
+        { x: target.x - dir * turn, y: target.y },
+        target,
+      ]);
+    } else {
+      const bend = Math.max(stub, Math.abs(target.x / 2 - source.x / 2));
+      segments = [
+        [source, { x: source.x + dir * bend, y: source.y }, { x: middle.x - (dir * bend) / 2, y: middle.y }, middle],
+        [middle, { x: middle.x + (dir * bend) / 2, y: middle.y }, { x: target.x - dir * bend, y: target.y }, target],
+      ];
+    }
+  } else if (!sourceHorizontal && !targetHorizontal && sn.y === -tn.y) {
+    // Opposite vertical sides: TB (dir = +1) or BT (dir = -1).
+    const dir = sn.y;
+    const forwardSpan = (target.y - source.y) * dir;
+    const separateTurns = presentation.path === 'orthogonal' && laneCount > 1 && forwardSpan <= stub * 2;
+    const midpointY = source.y / 2 + target.y / 2;
+    const laneX =
+      forwardSpan >= stub * 2 && !separateTurns
+        ? source.x / 2 + target.x / 2 + (laneIndex - (laneCount - 1) / 2) * 24
+        : bounds.left - 32 - laneIndex * 24;
+    const middle = { x: laneX, y: midpointY };
+    labelPoint = middle;
+    if (presentation.path === 'orthogonal') {
+      const turn = separateTurns ? stub * (laneIndex + 1) : stub;
+      segments = polylineSegments([
+        source,
+        { x: source.x, y: source.y + dir * turn },
+        { x: laneX, y: source.y + dir * turn },
+        { x: laneX, y: target.y - dir * turn },
+        { x: target.x, y: target.y - dir * turn },
+        target,
+      ]);
+    } else {
+      const bend = Math.max(stub, Math.abs(target.y / 2 - source.y / 2));
+      segments = [
+        [source, { x: source.x, y: source.y + dir * bend }, { x: middle.x, y: middle.y - (dir * bend) / 2 }, middle],
+        [middle, { x: middle.x, y: middle.y + (dir * bend) / 2 }, { x: target.x, y: target.y - dir * bend }, target],
+      ];
+    }
+  } else if (sourceSide === targetSide) {
+    // Same-side U-turn along shared outward normal; aligned ports detour on the cross axis to prevent 180-degree folds.
+    if (sourceHorizontal) {
+      const dir = sn.x;
+      if (source.y === target.y) {
+        const detourY = Math.min(bounds.top, source.y) - 32 - laneIndex * 24;
+        if (presentation.path === 'orthogonal') {
+          const sStubX = source.x + dir * (stub + laneIndex * 24);
+          const tStubX = target.x + dir * ((source.x === target.x ? stub * 1.5 : stub) + laneIndex * 24);
+          segments = polylineSegments([
+            source,
+            { x: sStubX, y: source.y },
+            { x: sStubX, y: detourY },
+            { x: tStubX, y: detourY },
+            { x: tStubX, y: target.y },
+            target,
+          ]);
+          labelPoint = { x: sStubX / 2 + tStubX / 2, y: detourY };
+        } else {
+          const midX = source.x === target.x ? source.x + dir * (stub + laneIndex * 24) : source.x / 2 + target.x / 2;
+          const middle = { x: midX, y: detourY };
+          const travel = source.x === target.x ? dir : source.x < target.x ? 1 : -1;
+          const bend = Math.max(stub, Math.abs(target.x / 2 - source.x / 2));
+          segments = [
+            [
+              source,
+              { x: source.x + dir * bend, y: source.y },
+              { x: middle.x - (travel * bend) / 2, y: middle.y },
+              middle,
+            ],
+            [
+              middle,
+              { x: middle.x + (travel * bend) / 2, y: middle.y },
+              { x: target.x + dir * bend, y: target.y },
+              target,
+            ],
+          ];
+          labelPoint = middle;
+        }
+      } else {
+        const laneX =
+          dir > 0
+            ? Math.max(source.x, target.x) + stub + laneIndex * 24
+            : Math.min(source.x, target.x) - stub - laneIndex * 24;
+        if (presentation.path === 'orthogonal') {
+          segments = polylineSegments([source, { x: laneX, y: source.y }, { x: laneX, y: target.y }, target]);
+          labelPoint = { x: laneX, y: source.y / 2 + target.y / 2 };
+        } else {
+          const controlX = laneX + dir * stub;
+          const curve: Cubic = [source, { x: controlX, y: source.y }, { x: controlX, y: target.y }, target];
+          segments = [curve];
+          labelPoint = cubicPoint(curve, 0.5);
+        }
+      }
+    } else {
+      const dir = sn.y;
+      if (source.x === target.x) {
+        const detourX = Math.min(bounds.left, source.x) - 32 - laneIndex * 24;
+        if (presentation.path === 'orthogonal') {
+          const sStubY = source.y + dir * (stub + laneIndex * 24);
+          const tStubY = target.y + dir * ((source.y === target.y ? stub * 1.5 : stub) + laneIndex * 24);
+          segments = polylineSegments([
+            source,
+            { x: source.x, y: sStubY },
+            { x: detourX, y: sStubY },
+            { x: detourX, y: tStubY },
+            { x: target.x, y: tStubY },
+            target,
+          ]);
+          labelPoint = { x: detourX, y: sStubY / 2 + tStubY / 2 };
+        } else {
+          const midY = source.y === target.y ? source.y + dir * (stub + laneIndex * 24) : source.y / 2 + target.y / 2;
+          const middle = { x: detourX, y: midY };
+          const travel = source.y === target.y ? dir : source.y < target.y ? 1 : -1;
+          const bend = Math.max(stub, Math.abs(target.y / 2 - source.y / 2));
+          segments = [
+            [
+              source,
+              { x: source.x, y: source.y + dir * bend },
+              { x: middle.x, y: middle.y - (travel * bend) / 2 },
+              middle,
+            ],
+            [
+              middle,
+              { x: middle.x, y: middle.y + (travel * bend) / 2 },
+              { x: target.x, y: target.y + dir * bend },
+              target,
+            ],
+          ];
+          labelPoint = middle;
+        }
+      } else {
+        const laneY =
+          dir > 0
+            ? Math.max(source.y, target.y) + stub + laneIndex * 24
+            : Math.min(source.y, target.y) - stub - laneIndex * 24;
+        if (presentation.path === 'orthogonal') {
+          segments = polylineSegments([source, { x: source.x, y: laneY }, { x: target.x, y: laneY }, target]);
+          labelPoint = { x: source.x / 2 + target.x / 2, y: laneY };
+        } else {
+          const controlY = laneY + dir * stub;
+          const curve: Cubic = [source, { x: source.x, y: controlY }, { x: target.x, y: controlY }, target];
+          segments = [curve];
+          labelPoint = cubicPoint(curve, 0.5);
+        }
+      }
+    }
   } else {
-    const bend = Math.max(stub, Math.abs(target.x / 2 - source.x / 2));
-    segments = [
-      [source, { x: source.x + bend, y: source.y }, { x: middle.x - bend / 2, y: middle.y }, middle],
-      [middle, { x: middle.x + bend / 2, y: middle.y }, { x: target.x - bend, y: target.y }, target],
-    ];
+    // Perpendicular sides (one horizontal normal, one vertical normal).
+    const turn = stub + laneIndex * 24;
+    if (presentation.path === 'orthogonal') {
+      let sStub = { x: source.x + sn.x * turn, y: source.y + sn.y * turn };
+      let tStub = { x: target.x + tn.x * turn, y: target.y + tn.y * turn };
+      const cleanL =
+        laneCount === 1 &&
+        (tStub.x - sStub.x) * sn.x + (tStub.y - sStub.y) * sn.y >= 0 &&
+        (sStub.x - tStub.x) * tn.x + (sStub.y - tStub.y) * tn.y >= 0;
+      if (cleanL) {
+        const corner = sourceHorizontal ? { x: target.x, y: source.y } : { x: source.x, y: target.y };
+        segments = polylineSegments([source, corner, target]);
+        labelPoint = corner;
+      } else {
+        // Half-step shifts avoid 180-degree folds when a stub lands on the opposite endpoint's axis and keep parallel lanes distinct.
+        if (sourceHorizontal ? sStub.x === target.x : sStub.y === target.y) {
+          sStub = { x: sStub.x + sn.x * (stub / 2), y: sStub.y + sn.y * (stub / 2) };
+        }
+        if (sourceHorizontal ? tStub.y === source.y : tStub.x === source.x) {
+          tStub = { x: tStub.x + tn.x * (stub / 2), y: tStub.y + tn.y * (stub / 2) };
+        }
+        const corner = sourceHorizontal ? { x: sStub.x, y: tStub.y } : { x: tStub.x, y: sStub.y };
+        segments = polylineSegments([source, sStub, corner, tStub, target]);
+        labelPoint = corner;
+      }
+    } else {
+      const bend =
+        Math.max(stub, Math.hypot(target.x / 2 - source.x / 2, target.y / 2 - source.y / 2) * 0.8) + laneIndex * 24;
+      const curve: Cubic = [
+        source,
+        { x: source.x + sn.x * bend, y: source.y + sn.y * bend },
+        { x: target.x + tn.x * bend, y: target.y + tn.y * bend },
+        target,
+      ];
+      segments = [curve];
+      labelPoint = cubicPoint(curve, 0.5);
+    }
   }
-  // Both routes approach the target from its left, matching the Provider's target Anchor/Port direction.
-  const arrow = [target, { x: target.x - 10, y: target.y - 5 }, { x: target.x - 10, y: target.y + 5 }] as const;
+
+  // Approach the target along -tn, so the arrowhead base trails along +tn with perpendicular wings.
+  const arrow = [
+    target,
+    { x: target.x + tn.x * 10 - tn.y * 5, y: target.y + tn.y * 10 + tn.x * 5 },
+    { x: target.x + tn.x * 10 + tn.y * 5, y: target.y + tn.y * 10 - tn.x * 5 },
+  ] as const;
   const { source: sourceHandle, target: targetHandle } = computeHandlesAlongSegments(source, target, segments);
   if (
-    ![...segments.flat(), ...arrow, middle, sourceHandle, targetHandle].every(
+    ![...segments.flat(), ...arrow, labelPoint, sourceHandle, targetHandle].every(
       (point) => Number.isFinite(point.x) && Number.isFinite(point.y),
     )
   ) {
@@ -178,7 +403,7 @@ export function createEdgeGeometry(
     sourceHandle,
     targetHandle,
     ...(presentation.label === undefined ? {} : { label: presentation.label }),
-    labelPoint: middle,
+    labelPoint,
   };
 }
 
