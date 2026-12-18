@@ -32,6 +32,7 @@ Execution & History 能力族把“发起一个行为”和“记录已经提交
 | ---------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | 行为执行         | [`@nodebraid/plugin-command`](/modules/plugin-command)           | Command 定义、Activation-scoped 注册与执行、协作式取消、in-flight cleanup                          |
 | Node Editing     | [`@nodebraid/plugin-node-editing`](/modules/plugin-node-editing) | 原子创建 Node 与精确源值保护的 Node/Edge data 更新                                                 |
+| Node Grouping    | [`@nodebraid/plugin-grouping`](/modules/plugin-grouping)         | 原子节点成组、解组、重设父级与世界包围盒辅助函数                                                   |
 | Document History | [`@nodebraid/plugin-history`](/modules/plugin-history)           | Commit 记录、Undo/Redo Command、稳定 History Snapshot、栈深度上限、显式分组与提交合并、单飞 Replay |
 
 典型链路如下：

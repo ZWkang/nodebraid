@@ -59,6 +59,7 @@
     "@nodebraid/plugin-command": "workspace:*",
     "@nodebraid/plugin-clipboard": "workspace:*",
     "@nodebraid/plugin-duplicate-selection": "workspace:*",
+    "@nodebraid/plugin-grouping": "workspace:*",
     "@nodebraid/plugin-history": "workspace:*",
     "@nodebraid/plugin-interaction": "workspace:*",
     "@nodebraid/plugin-kernel": "workspace:*",
