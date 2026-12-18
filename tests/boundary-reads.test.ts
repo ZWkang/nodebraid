@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { formatViewportCssTransform } from '@nodebraid/adapter-react';
 import { acceptCanvasFragment, captureCanvasFragment, materializeCanvasFragment } from '@nodebraid/canvas-fragment';
 import { serializeCanvasDocument } from '@nodebraid/document';
 import { createWorldRect } from '@nodebraid/interaction-api';
@@ -28,7 +29,7 @@ import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plug
 import { createLayoutPlugin, type LayoutCommandInput, type LayoutCommandResult } from '@nodebraid/plugin-layout';
 import { nodeEditingPlugin, updateEdgeDataCommand } from '@nodebraid/plugin-node-editing';
 import { portPlugin } from '@nodebraid/plugin-port';
-import { createRendererPlugin } from '@nodebraid/plugin-renderer';
+import { createRendererPlugin, rendererService, type RendererService } from '@nodebraid/plugin-renderer';
 import { sessionPlugin, sessionService, type SessionService } from '@nodebraid/plugin-session';
 import {
   createValidationRulePlugin,
@@ -105,12 +106,35 @@ async function activate(plugin: Plugin) {
 }
 
 function scanRenderer(): CanvasRenderer & { readonly emit: (input: RendererInput) => void } {
+  const projectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+    documentRevision: 0,
+    interactive: false,
+  });
   let currentListener: RendererInputListener | undefined;
   let currentDecideDisposition: RendererInputDispositionListener | undefined;
   return {
     updateDocument() {},
     updateSession() {},
     updateInteraction() {},
+    getProjectionSnapshot() {
+      return projectionSnapshot;
+    },
+    subscribeProjection() {
+      return () => undefined;
+    },
+    resolveOverlayGeometry(target) {
+      const type = target.type;
+      if (type === 'node') void target.nodeId;
+      else if (type === 'edge-label') void target.edgeId;
+      else if (type === 'port') {
+        void target.nodeId;
+        void target.portId;
+      }
+      return null;
+    },
     subscribeInput(listener, decideDisposition) {
       currentListener = listener;
       currentDecideDisposition = decideDisposition;
@@ -693,6 +717,41 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
           ),
         );
         await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'formatViewportCssTransform',
+    (t) => {
+      formatViewportCssTransform(t({ x: 10, y: -20, zoom: 1.5 }, 'viewport'));
+    },
+  ],
+  [
+    'RendererService.resolveOverlayGeometry',
+    async (t) => {
+      const host = createPluginHost();
+      let renderer!: RendererService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(sessionPlugin),
+        host.install(createRendererPlugin(() => scanRenderer())),
+        host.install(
+          definePlugin({
+            requires: { renderer: rendererService },
+            setup({ services }) {
+              renderer = services.renderer;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        renderer.resolveOverlayGeometry(t({ type: 'node' as const, nodeId: a }, 'nodeTarget'));
+        renderer.resolveOverlayGeometry(t({ type: 'edge-label' as const, edgeId: ab }, 'edgeLabelTarget'));
+        renderer.resolveOverlayGeometry(t({ type: 'port' as const, nodeId: a, portId: 'out' }, 'portTarget'));
       } finally {
         await host.dispose();
       }

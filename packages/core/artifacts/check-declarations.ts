@@ -154,6 +154,10 @@ assert.equal(typeof corePackage.fitViewport, 'function');
 assert.equal(typeof corePackage.RendererError, 'function');
 assert.equal(typeof corePackage.createRendererPlugin, 'function');
 assert.ok(corePackage.rendererService);
+assert.equal(
+  corePackage.rendererDiagnosticEvents.projectionListenerFault,
+  'nodebraid.plugin.renderer.projection-listener.fault',
+);
 assert.equal(corePackage.defineCommand('artifact.command').id, 'artifact.command');
 assert.ok(corePackage.historyGroupService);
 assert.ok(corePackage.historyPlugin);
