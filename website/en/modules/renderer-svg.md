@@ -32,7 +32,9 @@ If the product needs HTML/React component Nodes, arbitrary Port shapes/positions
 - Node Drag, Viewport Pan, Box Selection marquee, Connection/Edge Reconnection Preview, and `TransientPathOverlayProjection` plus Port, Node-level source/target Anchor, and selected-Edge endpoint Hit Results;
 - canonical boundary Geometry, stable DOM seams, and port-qualified Edge endpoints for source/target Ports;
 - CSS-screen-pixel to SVG-user-space conversion, semantic Hit Testing, and Effective Renderer State queries via `getProjectionSnapshot()`, `subscribeProjection()`, and `resolveOverlayGeometry()` (`node`, `edge-label`, `port`, and `ResizeObserver` size updates);
-- Stable classes, `data-nodebraid-*` attributes, canonical layer order, and keyed DOM identity;
+- Stable classes, `data-nodebraid-*` attributes (including `data-nodebraid-node-type` / `data-nodebraid-edge-type`), canonical layer order, and keyed DOM identity;
+- Non-persistent runtime decoration projection (`updateDecorations(snapshot)`): updates entity decoration attributes, managed classes, and CSS custom properties in place with zero `createNodeContent` subtree rebuilds, while rendering node badges and world decorations in a non-interactive `.nodebraid-renderer-svg__decorations` layer;
+- Opt-in world-aligned background grid/dots (`SvgRendererConfig.background`) and extended edge styling (`dashed`, `animated`, `arrow`, and `labelStyle` multi-line / pill labels);
 - Atomic Document/Session updates, continuous revision validation, rollback on failure, and reset recovery;
 - Provider-specific `SvgRendererError` values plus the complete structured Renderer contract errors.
 
@@ -50,16 +52,20 @@ Applications can create the Renderer directly. To get Runtime lifecycle and Kern
 import {
   createSvgRenderer,
   SvgRendererError,
+  type SvgBackgroundConfig,
+  type SvgBackgroundVariant,
   type SvgDomEventPolicy,
-  type SvgInputPolicies,
-  type SvgRendererConfig,
-  type SvgViewportCullingConfig,
-  type SvgNodeContentContext,
-  type SvgNodeContentFactory,
+  type SvgEdgeArrow,
+  type SvgEdgeConfig,
+  type SvgEdgeLabelStyle,
   type SvgEdgePath,
   type SvgEdgePresentation,
-  type SvgEdgeConfig,
+  type SvgInputPolicies,
+  type SvgNodeContentContext,
+  type SvgNodeContentFactory,
+  type SvgRendererConfig,
   type SvgRendererErrorCode,
+  type SvgViewportCullingConfig,
 } from '@nodebraid/renderer-svg';
 
 const target = document.querySelector<SVGSVGElement>('#canvas');
@@ -81,7 +87,7 @@ try {
 }
 ```
 
-Factory config is an immutable Provider-specific value. `target` is required; `edgeHitTolerance` and `connectionAnchorHitTolerance` are non-negative CSS-pixel values; `input` controls `preventDefault` / `stopPropagation` policies separately for Pointer, Wheel, Keyboard, and Context Menu events; and optional `viewportCulling` enables viewport culling with a CSS-pixel overscan margin (default `120`).
+Factory config is an immutable Provider-specific value. `target` is required; `edgeHitTolerance` and `connectionAnchorHitTolerance` are non-negative CSS-pixel values; `input` controls `preventDefault` / `stopPropagation` policies separately for Pointer, Wheel, Keyboard, and Context Menu events; optional `viewportCulling` enables viewport culling with a CSS-pixel overscan margin (default `120`); and optional `background` mounts a world-aligned dot or line grid background layer.
 
 ## DOM and styling seam
 
@@ -122,20 +128,20 @@ The Provider writes geometry, stable classes, and `data-nodebraid-*` attributes,
 }
 ```
 
-These attributes are stable seams for CSS, tests, and light DOM integration, not a business-component API. Mounted Nodes emit `data-nodebraid-depth` and, when `parentId` is set, `data-nodebraid-parent-id`. Flat graphs without `parentId` retain the existing 3-layer DOM (`edges -> nodes -> interaction`) and canonical ascending ID order unchanged. When nesting is present, container Nodes mount in `.nodebraid-renderer-svg__containers` below `edgesLayer` and leaf Nodes mount in `.nodebraid-renderer-svg__nodes` above it, ordered by `(ancestryDepth asc, canonical id asc)` per layer and paired with depth-aware semantic Hit Testing (Ports/Anchors/Handles → leaf Nodes → Edges → container Nodes → Canvas). Semantic Node and Edge Hit Testing follows the Provider's Geometry model rather than the browser paint target.
+These attributes are stable seams for CSS, tests, and light DOM integration, not a business-component API. Mounted Nodes and Edges emit `data-nodebraid-node-type` and `data-nodebraid-edge-type`, and Nodes also emit `data-nodebraid-depth` and optional `data-nodebraid-parent-id`. Flat graphs without `parentId`, background config, or overlay decorations retain the existing 3-layer DOM (`edges -> nodes -> interaction`) and canonical ascending ID order unchanged. When nesting is present, container Nodes mount in `.nodebraid-renderer-svg__containers` below `edgesLayer` and leaf Nodes mount in `.nodebraid-renderer-svg__nodes` above it, ordered by `(ancestryDepth asc, canonical id asc)` per layer and paired with depth-aware semantic Hit Testing (Ports/Anchors/Handles → leaf Nodes → Edges → container Nodes → Canvas). Semantic Node and Edge Hit Testing follows the Provider's Geometry model rather than the browser paint target.
 
 ## Lifecycle and error semantics
 
 An available Target can host only one SVG Renderer Instance at a time. The Factory synchronously validates config, Target type, connection state, dimensions, coordinate transforms, and occupancy. The Target remains reserved from creation until asynchronous cleanup finishes so two instances cannot interleave ownership of one projection.
 
-| Code                        | Applicable failure                                                                     |
-| --------------------------- | -------------------------------------------------------------------------------------- |
-| `INVALID_CONFIG`            | Unknown config keys, an invalid tolerance, input policies, or `viewportCulling` config |
-| `INVALID_NODE_CONTENT`      | Invalid, mounted or already-owned SVG content                                          |
-| `INVALID_EDGE_PRESENTATION` | An application returns an invalid path or non-text label                               |
-| `INVALID_TARGET`            | `target` is not a valid `SVGSVGElement`                                                |
-| `TARGET_OCCUPIED`           | Another active or still-cleaning-up Instance owns the Target                           |
-| `TARGET_UNAVAILABLE`        | The Target is disconnected, has no usable size, or has no invertible CTM               |
+| Code                        | Applicable failure                                                                                   |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `INVALID_CONFIG`            | Unknown config keys, an invalid tolerance, input policies, `viewportCulling`, or `background` config |
+| `INVALID_NODE_CONTENT`      | Invalid, mounted or already-owned SVG content                                                        |
+| `INVALID_EDGE_PRESENTATION` | An application returns an invalid path, arrow, dashed, animated, non-text label, or `labelStyle`     |
+| `INVALID_TARGET`            | `target` is not a valid `SVGSVGElement`                                                              |
+| `TARGET_OCCUPIED`           | Another active or still-cleaning-up Instance owns the Target                                         |
+| `TARGET_UNAVAILABLE`        | The Target is disconnected, has no usable size, or has no invertible CTM                             |
 
 Document revision, Session, Input subscriber, Pointer, and disposed-state failures continue to use `RendererError` from `@nodebraid/renderer-api`. The Provider does not swallow failures. Structural validation occurs before projection changes, and a failure that cannot be rolled back safely explicitly requires the next `reset` to rebuild the Baseline.
 
@@ -175,7 +181,7 @@ Document updates capture and validate application results. Session, Viewport, dr
 
 New paths delegate to [`@nodebraid/edge-routing`](/en/modules/edge-routing) and support `'straight' | 'orthogonal' | 'bezier' | 'orthogonal-avoid'`, Edge `waypoints`, and self-loop routes. Ordinary Endpoints attach to the source's right and target's left boundary, while Port Endpoints derive world coordinates from resolved `side` (`top` / `right` / `bottom` / `left`, defaulting `target -> left` and `source -> right`) and `offset` (`[0, 1]` or evenly distributed per side in snapshot order). SVG port elements emit `data-nodebraid-port-side` (plus `data-nodebraid-port-label` when `label` is set), and routed paths, parallel lanes, connection/reconnection previews, and arrowheads honor all four side normals. Parallel Edges sharing an unordered Endpoint pair (including Port IDs and self-loops) use deterministic Edge-ID lanes. Adding or removing a sibling may rearrange those paths.
 
-Each Edge has one stable `g[data-nodebraid-edge-id]`, containing `path[data-nodebraid-edge-path]`, `path[data-nodebraid-edge-arrow]` and optional `text[data-nodebraid-edge-label]`. Path attribute values are `straight`, `orthogonal`, `bezier`, or `orthogonal-avoid`; commits and path-kind changes retain the outer identity. Selected Edges project inset `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` handles along the Edge geometry while exact Port/Anchor centers retain hit priority. Creation and reconnection previews share `g[data-nodebraid-connection-preview]` with a path and arrow (no label), and the reconnecting Edge carries `data-nodebraid-reconnecting="true"`.
+Each Edge has one stable `g[data-nodebraid-edge-id]` (with `data-nodebraid-edge-type`), containing `path[data-nodebraid-edge-path]`, `path[data-nodebraid-edge-arrow]` elements according to `arrow` (`'none' | 'end' | 'start' | 'both'`, default `'end'`), and optional `text[data-nodebraid-edge-label]` (plus a pill background `rect.nodebraid-renderer-svg__edge-label-pill` when `labelStyle.pill` is enabled). `dashed?: boolean | string` emits `stroke-dasharray` and `data-nodebraid-edge-dashed`; `animated?: boolean` emits `data-nodebraid-edge-animated="true"`; multi-line labels split into `<tspan>` rows and support `labelStyle.maxLines` (emitting `data-nodebraid-edge-label-truncated="true"` when truncated) and `labelStyle.className`. Path attribute values are `straight`, `orthogonal`, `bezier`, or `orthogonal-avoid`; commits and path-kind changes retain the outer identity. Selected Edges project inset `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` handles along the Edge geometry while exact Port/Anchor centers retain hit priority. Creation and reconnection previews share `g[data-nodebraid-connection-preview]` with a path and arrow (no label), and the reconnecting Edge carries `data-nodebraid-reconnecting="true"`.
 
 Hit Test chooses the closest path/arrow within the CSS-pixel tolerance, with reverse-ID priority for exact ties. Port, Anchor and Node priority remains unchanged. Labels are decorative, with no additional text hit area. Drawing, arrows, label placement and hits share accepted geometry.
 
@@ -211,3 +217,8 @@ When omitted or `enabled: false`, the Provider preserves full SVG DOM mounting, 
 - Custom `createNodeContent` is deferred for offscreen Nodes until they enter the culling rect and discarded on exit, while missing Node sizes, unavailable Port references, invalid `edges.resolve` presentations, and non-finite Edge geometry still fail deterministically during Document/Interaction preflight;
 - Visibility mount/unmount transitions during pan/zoom, live `viewport-pan` / `node-drag` previews, Commits, and `ResizeObserver` target resizes are applied and rolled back atomically via the internal DOM mutation journal;
 - `hitTest()`, `getProjectionSnapshot()` (with unexpanded `visibleWorldRect`), and `resolveOverlayGeometry()` continue to operate on the complete accepted graph and spatial indexes with identical semantics.
+
+## Runtime decorations and opt-in background grid
+
+- **Runtime decorations (`updateDecorations`)**: consumes immutable `DecorationSnapshot` updates completely decoupled from `Document`, `History`, `Session`, and `InteractionProjection`. Mounted Node and Edge elements are updated in place via `data-nodebraid-decoration-*` attributes, managed classes, and `--nodebraid-decoration-highlight-color` without rebuilding `createNodeContent` subtrees or committing to Kernel. Node badges and world decorations (`cursor` / `badge`) mount in a dedicated non-interactive `.nodebraid-renderer-svg__decorations` layer (`pointer-events="none"`, unmounted when empty, excluded from `hitTest`), with full support for `viewportCulling`, nested containers, live `node-drag` badge tracking, `reset`, and atomic rollback.
+- **Opt-in background grid (`SvgRendererConfig.background`)**: disabled by default; configuring `SvgBackgroundConfig` (`variant: 'dots' | 'lines'`, optional positive finite `gap`, `size`, `minScreenGap`, and non-empty `color`) mounts a non-interactive `.nodebraid-renderer-svg__background` layer (`pointer-events="none"`) backed by an instance-scoped world-aligned `<pattern>` that updates atomically across pan, zoom, live `viewport-pan`, and `ResizeObserver`, automatically doubles its world step when zoomed out below `minScreenGap`, and never participates in `hitTest`.

@@ -27,8 +27,7 @@ target focus before applying `input.keyboard` policy, and `setCursor` updates
 inline cursor only on change and restores the target's initial inline cursor on
 `dispose()`, without exposing browser event objects.
 
-The Provider writes geometry plus stable classes and data attributes (including `data-nodebraid-depth` and optional `data-nodebraid-parent-id` for nested graphs, mounting container Nodes in `.nodebraid-renderer-svg__containers` below `.nodebraid-renderer-svg__edges` and leaf Nodes in `.nodebraid-renderer-svg__nodes` above it sorted by `(ancestryDepth asc, canonical id asc)` with matching depth-aware Hit Testing, while keeping flat graphs 100% unchanged in 3-layer DOM order and behavior), but no
-runtime theme. A minimal application stylesheet can start with:
+The Provider writes geometry plus stable classes and data attributes (including `data-nodebraid-node-type`, `data-nodebraid-edge-type`, `data-nodebraid-depth`, and optional `data-nodebraid-parent-id` for nested graphs, mounting container Nodes in `.nodebraid-renderer-svg__containers` below `.nodebraid-renderer-svg__edges` and leaf Nodes in `.nodebraid-renderer-svg__nodes` above it sorted by `(ancestryDepth asc, canonical id asc)` with matching depth-aware Hit Testing, while keeping flat graphs 100% unchanged in 3-layer DOM order and behavior), but no runtime theme. A minimal application stylesheet can start with:
 
 ```css
 .nodebraid-renderer-svg__node {
@@ -91,7 +90,8 @@ const renderer = createSvgRenderer({
 });
 ```
 
-`SvgEdgePath`, `SvgEdgePresentation` and `SvgEdgeConfig` are exported types.
+`SvgEdgePath`, `SvgEdgeArrow`, `SvgEdgeLabelStyle`, `SvgEdgePresentation` and `SvgEdgeConfig` are exported types.
+`SvgEdgePresentation` also accepts optional `dashed?: boolean | string` (emitting `stroke-dasharray` and `data-nodebraid-edge-dashed`), `animated?: boolean` (`data-nodebraid-edge-animated="true"`), `arrow?: 'none' | 'end' | 'start' | 'both'` (default `'end'`), and `labelStyle?: { pill?: boolean; maxLines?: number; className?: string }` (supporting multi-line `\n`/`\r\n` `<tspan>` rows, `data-nodebraid-edge-label-truncated="true"` when clipped, and an optional `.nodebraid-renderer-svg__edge-label-pill` `<rect>` behind the text).
 `previewPath` is required because a Connection Preview has no Edge yet. It does
 not call `resolve` or materialize an Edge; applications align the preview choice
 with the eventual Edge. Committed lane ordering is determined once its ID exists.
@@ -212,6 +212,11 @@ When `viewportCulling.enabled === true`:
 - Custom `createNodeContent` construction is deferred for offscreen Nodes until they enter the culling rect and discarded when they leave, while missing Node sizes, unavailable Port references, invalid `edges.resolve` presentations, and non-finite Edge geometry still fail deterministically during Document/Interaction preflight.
 - Visibility mount/unmount updates during `reset`, `commit`, `updateSession`, live `viewport-pan` and `node-drag` previews, and `ResizeObserver` target resizes are applied and rolled back atomically via the internal DOM mutation journal.
 - `hitTest()`, `getProjectionSnapshot()`, and `resolveOverlayGeometry()` continue to query the complete accepted graph and spatial indexes with identical semantics.
+
+## Runtime decorations and opt-in background grid
+
+- **Runtime decorations (`updateDecorations`)**: consumes immutable `DecorationSnapshot` updates decoupled from Document, History, Session, and `InteractionProjection`. Node and Edge elements are updated in place via `data-nodebraid-decoration-*` attributes, managed classes, and `--nodebraid-decoration-highlight-color` without rebuilding `createNodeContent` subtrees or committing to Kernel. Node badges and world decorations (`cursor` / `badge`) render in a non-interactive `.nodebraid-renderer-svg__decorations` layer (`pointer-events="none"`, excluded from `hitTest` and unmounted when empty), compatible with `viewportCulling`, nested containers, `reset`, and atomic DOM rollback.
+- **Opt-in background grid (`SvgRendererConfig.background`)**: configure `SvgBackgroundConfig` (`variant: 'dots' | 'lines'`, optional `gap`, `size`, `color`, `minScreenGap`) to mount a non-interactive `.nodebraid-renderer-svg__background` layer (`pointer-events="none"`) backed by an instance-scoped world-aligned `<pattern>` whose world step automatically doubles when zoomed out below `minScreenGap`. Default off; never participates in `hitTest`.
 
 ## Development
 

@@ -7,6 +7,9 @@ import type { Plugin } from '@nodebraid/runtime-cordis';
 
 import {
   createRendererPlugin,
+  type DecorationLayerBinding,
+  type DecorationLayerInput,
+  type DecorationSnapshot,
   type OverlayAnchorTarget,
   type OverlayGeometry,
   type RendererProjectionSnapshot,
@@ -26,6 +29,21 @@ test('binds Provider config without exposing CanvasRenderer update authority', (
     binding.update(projection);
     binding.update(null);
     binding.dispose();
+    const layer: DecorationLayerBinding = service.registerDecorationLayer('execution');
+    const autoLayer: DecorationLayerBinding = service.registerDecorationLayer();
+    const decorationInput: DecorationLayerInput = {
+      nodes: [{ nodeId: targetNodeId, status: 'running', className: 'running', highlightColor: '#22c55e', badge: '1' }],
+      world: [{ id: 'cursor-1', position: { x: 10, y: 20 }, kind: 'cursor', label: 'Alice', color: '#3b82f6' }],
+    };
+    layer.update(decorationInput);
+    layer.update(null);
+    layer.dispose();
+    autoLayer.dispose();
+    const decorationSnapshot: DecorationSnapshot = service.getDecorationSnapshot();
+    const stopDecorations: () => void = service.subscribeDecorations(() => undefined);
+    void decorationSnapshot.revision;
+    void decorationSnapshot.layers;
+    void stopDecorations;
     const snapshot: RendererProjectionSnapshot = service.getProjectionSnapshot();
     const stopProjection: () => void = service.subscribeProjection(() => undefined);
     const target: OverlayAnchorTarget = { type: 'node', nodeId: targetNodeId };
@@ -36,6 +54,8 @@ test('binds Provider config without exposing CanvasRenderer update authority', (
     void rect;
     service.focus();
     service.setCursor('grab');
+    // @ts-expect-error DecorationSnapshot is read-only.
+    decorationSnapshot.revision = 99;
     // @ts-expect-error Cursor values are restricted to RendererCursor.
     service.setCursor('wait');
     // @ts-expect-error State projection belongs only to the CanvasRenderer Provider seam.

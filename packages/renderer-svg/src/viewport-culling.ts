@@ -611,7 +611,13 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     if (addedEdges.size > 0 || edgePartition.removedIds.size > 0) journal.captureLayer(edgesLayer);
     for (const id of edgePartition.removedIds) projectionIndex.edgeElements.get(id)!.remove();
     for (const entry of preparedDirtyEdges.routed) {
-      updateRoutedEdgeElement(projectionIndex.edgeElements.get(entry.edgeId)!, entry.geometry, document, journal);
+      updateRoutedEdgeElement(
+        projectionIndex.edgeElements.get(entry.edgeId)!,
+        entry.geometry,
+        document,
+        journal,
+        entry.edgeType,
+      );
     }
     for (const entry of preparedDirtyEdges.straight) {
       const existing = projectionIndex.edgeElements.get(entry.edgeId)!;
@@ -827,7 +833,13 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
   if (edgePartition.removedIds.size > 0 || addedEdges.size > 0) journal.captureLayer(edgesLayer);
   for (const id of edgePartition.removedIds) projectionIndex.edgeElements.get(id)!.remove();
   for (const entry of preparedDirtyEdges.routed) {
-    updateRoutedEdgeElement(projectionIndex.edgeElements.get(entry.edgeId)!, entry.geometry, document, journal);
+    updateRoutedEdgeElement(
+      projectionIndex.edgeElements.get(entry.edgeId)!,
+      entry.geometry,
+      document,
+      journal,
+      entry.edgeType,
+    );
   }
   for (const entry of preparedDirtyEdges.straight) {
     const existing = projectionIndex.edgeElements.get(entry.edgeId)!;
@@ -1096,16 +1108,16 @@ function prepareSurvivingDirtyEdges(
   geometries: EdgeGeometries | undefined,
   errorCode: EdgeGeometryErrorCode,
 ): {
-  readonly routed: Array<{ readonly edgeId: EdgeId; readonly geometry: EdgeGeometry }>;
+  readonly routed: Array<{ readonly edgeId: EdgeId; readonly edgeType: string; readonly geometry: EdgeGeometry }>;
   readonly straight: Array<{ readonly edgeId: EdgeId; readonly prepared: PreparedStraightEdge }>;
 } {
-  const routed: Array<{ readonly edgeId: EdgeId; readonly geometry: EdgeGeometry }> = [];
+  const routed: Array<{ readonly edgeId: EdgeId; readonly edgeType: string; readonly geometry: EdgeGeometry }> = [];
   const straight: Array<{ readonly edgeId: EdgeId; readonly prepared: PreparedStraightEdge }> = [];
   for (const id of survivingDirtyEdgeIds) {
     const edge = getEdge(id);
     if (!edge) continue;
     if (geometries) {
-      routed.push({ edgeId: id, geometry: requireEdgeGeometry(geometries, id) });
+      routed.push({ edgeId: id, edgeType: edge.type, geometry: requireEdgeGeometry(geometries, id) });
     } else {
       straight.push({ edgeId: id, prepared: prepareStraightEdge(edge, getNode, ports, portsByNode, errorCode) });
     }
@@ -1123,7 +1135,7 @@ function buildEdgeElement(
   errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): SVGElement {
   return geometries
-    ? createRoutedEdgeElement(document, edge.id, requireEdgeGeometry(geometries, edge.id))
+    ? createRoutedEdgeElement(document, edge.id, edge.type, requireEdgeGeometry(geometries, edge.id))
     : createEdgeElement(document, edge, nodesLookup, ports, portsByNode, errorCode);
 }
 

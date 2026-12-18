@@ -1,13 +1,17 @@
 export type {
+  SvgBackgroundConfig,
+  SvgBackgroundVariant,
   SvgDomEventPolicy,
-  SvgInputPolicies,
-  SvgRendererConfig,
-  SvgViewportCullingConfig,
-  SvgNodeContentContext,
-  SvgNodeContentFactory,
+  SvgEdgeArrow,
+  SvgEdgeConfig,
+  SvgEdgeLabelStyle,
   SvgEdgePath,
   SvgEdgePresentation,
-  SvgEdgeConfig,
+  SvgInputPolicies,
+  SvgNodeContentContext,
+  SvgNodeContentFactory,
+  SvgRendererConfig,
+  SvgViewportCullingConfig,
 } from './contracts';
 export { createSvgRenderer } from './svg-renderer';
 export { SvgRendererError, type SvgRendererErrorCode } from './svg-renderer-error';

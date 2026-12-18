@@ -541,6 +541,9 @@ function createRendererProjectionSource() {
 
   const renderer: RendererService = {
     bindInteractionProjection: () => ({ update() {}, dispose() {} }),
+    registerDecorationLayer: (layerId = 'stub') => ({ layerId, update() {}, dispose() {} }),
+    getDecorationSnapshot: () => ({ revision: 0, layers: [] }),
+    subscribeDecorations: () => () => {},
     getProjectionSnapshot: () => projection,
     subscribeProjection(listener) {
       subscribeCalls += 1;

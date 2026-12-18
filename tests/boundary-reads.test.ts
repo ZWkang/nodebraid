@@ -1730,6 +1730,68 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         );
       }),
   ],
+  [
+    'rendererService.registerDecorationLayer.update',
+    async (t) => {
+      const host = createPluginHost();
+      let renderer!: RendererService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(sessionPlugin),
+        host.install(createRendererPlugin(() => scanRenderer())),
+        host.install(
+          definePlugin({
+            requires: { renderer: rendererService },
+            setup({ services }) {
+              renderer = services.renderer;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        const layer = renderer.registerDecorationLayer('scan-layer');
+        layer.update(
+          t(
+            {
+              nodes: [
+                {
+                  nodeId: a,
+                  status: 'running',
+                  className: 'is-running',
+                  highlightColor: '#2563eb',
+                  badge: '1/3',
+                },
+              ],
+              edges: [
+                {
+                  edgeId: ab,
+                  status: 'active',
+                  className: 'is-flowing',
+                  highlightColor: '#2563eb',
+                  animated: true,
+                },
+              ],
+              world: [
+                {
+                  id: 'cursor-a',
+                  position: { x: 10, y: 20 },
+                  kind: 'cursor' as const,
+                  label: 'User',
+                  color: '#10b981',
+                },
+              ],
+            },
+            'decorationLayerInput',
+          ),
+        );
+        layer.dispose();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
 ];
 
 test.each(boundaries)('%s reads each caller input property once', async (_, call) => {

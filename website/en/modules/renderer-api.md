@@ -26,7 +26,8 @@ Ordinary applications interact with this seam directly only when selecting or im
 
 ## What it provides
 
-- `CanvasRenderer`: Document/Session/Interaction projection, read-only `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`, Input subscription, Hit Testing, Pointer Capture, Focus, and terminal disposal;
+- `CanvasRenderer`: Document/Session/Interaction projection, optional `updateDecorations?(snapshot)` non-persistent runtime decoration channel, read-only `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`, Input subscription, Hit Testing, Pointer Capture, Focus, and terminal disposal;
+- `NodeDecoration`, `EdgeDecoration`, `WorldDecoration` (`'cursor' | 'badge'`), `DecorationLayerInput`, `DecorationLayerSnapshot`, and `DecorationSnapshot`: immutable runtime decoration contracts completely decoupled from Document, History, Session, and `InteractionProjection`;
 - `RendererProjectionSnapshot`, `ScreenRect`, `OverlayAnchorTarget`, and `OverlayGeometry`: referentially stable viewport/target-size projection snapshots and `node` / `edge-label` / `port` overlay geometry values derived from Effective Renderer State;
 - `RendererFactory<Config>`: creates one Renderer Instance from immutable Provider-specific config;
 - `RendererDocumentUpdate`: `reset` establishes a complete Baseline, while `commit` delivers one complete Canvas Commit;
@@ -50,16 +51,25 @@ A Provider package should depend only on this contract and export a named Factor
 import {
   RendererError,
   type CanvasRenderer,
+  type ContextMenuInput,
+  type DecorationLayerInput,
+  type DecorationLayerSnapshot,
+  type DecorationSnapshot,
+  type DoubleClickInput,
+  type EdgeDecoration,
   type FocusInput,
   type HitResult,
   type InputDisposition,
   type InputModifiers,
   type KeyboardInput,
+  type NodeDecoration,
   type OverlayAnchorTarget,
   type OverlayGeometry,
   type PointerButton,
   type PointerInput,
+  type PointerLeaveInput,
   type PointerType,
+  type RendererCursor,
   type RendererDocumentUpdate,
   type RendererErrorCode,
   type RendererFactory,
@@ -70,6 +80,8 @@ import {
   type ScreenPoint,
   type ScreenRect,
   type WheelInput,
+  type WorldDecoration,
+  type WorldDecorationKind,
 } from '@nodebraid/renderer-api';
 ```
 
@@ -96,6 +108,7 @@ Renderer Input Subscription first runs synchronous Disposition control listeners
 | `INVALID_POINTER`                | Invalid Pointer capture/release request                                  |
 | `INVALID_INTERACTION_PROJECTION` | Invalid Interaction Projection structure                                 |
 | `INTERACTION_OUT_OF_SYNC`        | Stale Document or Viewport evidence for a Projection                     |
+| `INVALID_DECORATION_SNAPSHOT`    | Invalid Decoration Snapshot structure, layer ID, or decoration entry     |
 | `RENDERER_DISPOSED`              | Terminal disposal of the Renderer Instance has begun                     |
 
 Concrete Providers implement these constraints. Structural validation must happen before the Baseline or logical state is changed. Original Provider Factory, backend projection, and disposal failures preserve their identity.

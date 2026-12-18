@@ -26,7 +26,8 @@ description: NodeBraid-owned、backend-neutral 的 Renderer Provider contract。
 
 ## 提供的能力
 
-- `CanvasRenderer`：Document/Session/Interaction 投影、只读 `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`、Input subscription、Hit Test、Pointer Capture、Focus 与 terminal dispose；
+- `CanvasRenderer`：Document/Session/Interaction 投影、可选 `updateDecorations?(snapshot)` 非持久化运行态装饰通道、只读 `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`、Input subscription、Hit Test、Pointer Capture、Focus 与 terminal dispose；
+- `NodeDecoration`、`EdgeDecoration`、`WorldDecoration`（`'cursor' | 'badge'`）、`DecorationLayerInput`、`DecorationLayerSnapshot` 与 `DecorationSnapshot`：与 Document、History、Session 及 `InteractionProjection` 完全解耦的不可变运行态装饰值契约；
 - `RendererProjectionSnapshot`、`ScreenRect`、`OverlayAnchorTarget` 与 `OverlayGeometry`：基于 Effective Renderer State 的引用稳定视口/尺寸投影与 `node` / `edge-label` / `port` 浮层几何值契约；
 - `RendererFactory<Config>`：用 Provider-specific immutable config 创建一份 Renderer Instance；
 - `RendererDocumentUpdate`：`reset` 完整建立 Baseline，`commit` 交付一个完整 Canvas Commit；
@@ -50,16 +51,25 @@ Provider package 应只依赖本 contract，自行导出具名 Factory 与具体
 import {
   RendererError,
   type CanvasRenderer,
+  type ContextMenuInput,
+  type DecorationLayerInput,
+  type DecorationLayerSnapshot,
+  type DecorationSnapshot,
+  type DoubleClickInput,
+  type EdgeDecoration,
   type FocusInput,
   type HitResult,
   type InputDisposition,
   type InputModifiers,
   type KeyboardInput,
+  type NodeDecoration,
   type OverlayAnchorTarget,
   type OverlayGeometry,
   type PointerButton,
   type PointerInput,
+  type PointerLeaveInput,
   type PointerType,
+  type RendererCursor,
   type RendererDocumentUpdate,
   type RendererErrorCode,
   type RendererFactory,
@@ -70,6 +80,8 @@ import {
   type ScreenPoint,
   type ScreenRect,
   type WheelInput,
+  type WorldDecoration,
+  type WorldDecorationKind,
 } from '@nodebraid/renderer-api';
 ```
 
@@ -96,6 +108,7 @@ Renderer Input Subscription 先同步运行 Disposition 控制 listener，再把
 | `INVALID_POINTER`                | Pointer capture/release 请求无效              |
 | `INVALID_INTERACTION_PROJECTION` | Interaction Projection 结构无效               |
 | `INTERACTION_OUT_OF_SYNC`        | Projection 的 Document/Viewport evidence 失效 |
+| `INVALID_DECORATION_SNAPSHOT`    | Decoration Snapshot 结构、层标识或实体项无效  |
 | `RENDERER_DISPOSED`              | Renderer Instance 已开始终态释放              |
 
 这些约束由 concrete Provider 实现。结构校验必须发生在修改 Baseline 或逻辑状态之前；Provider Factory、后端投影和 dispose 的原始失败保留身份。

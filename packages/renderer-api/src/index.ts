@@ -1,12 +1,17 @@
 export type {
   CanvasRenderer,
   ContextMenuInput,
+  DecorationLayerInput,
+  DecorationLayerSnapshot,
+  DecorationSnapshot,
   DoubleClickInput,
+  EdgeDecoration,
   FocusInput,
   HitResult,
   InputDisposition,
   InputModifiers,
   KeyboardInput,
+  NodeDecoration,
   OverlayAnchorTarget,
   OverlayGeometry,
   PointerButton,
@@ -22,6 +27,8 @@ export type {
   RendererProjectionSnapshot,
   ScreenRect,
   WheelInput,
+  WorldDecoration,
+  WorldDecorationKind,
 } from './contracts';
 export type { ScreenPoint } from '@nodebraid/session-api';
 export { RendererError, type RendererErrorCode } from './renderer-error';

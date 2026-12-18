@@ -67,8 +67,10 @@ Change Set or History entry.
 
 `createRendererPlugin(factory)` binds one concrete Renderer Factory to the
 Kernel and Session Services while exposing only the narrow `RendererService`
-to Interaction Plugins. Core does not select or re-export concrete Renderer
-Providers.
+(including multi-contributor runtime Decoration layers via
+`registerDecorationLayer`, `getDecorationSnapshot`, and `subscribeDecorations`)
+to Interaction Plugins and runtime contributors. Core does not select or
+re-export concrete Renderer Providers.
 
 `interactionPlugin` interprets normalized Renderer Input as Selection,
 Node Drag, Pan, Wheel Zoom, focused Delete Selection, independent Duplicate Selection, and optional Node-level Edge Connection. It keeps transient Preview in an exclusive

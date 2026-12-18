@@ -98,6 +98,9 @@ function createServerServices() {
   });
   const renderer: RendererService = {
     bindInteractionProjection: () => ({ update() {}, dispose() {} }),
+    registerDecorationLayer: (layerId = 'stub') => ({ layerId, update() {}, dispose() {} }),
+    getDecorationSnapshot: () => ({ revision: 0, layers: [] }),
+    subscribeDecorations: () => () => {},
     getProjectionSnapshot: () => projectionSnapshot,
     subscribeProjection: () => () => {},
     resolveOverlayGeometry: () => null,

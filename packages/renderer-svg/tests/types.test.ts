@@ -6,14 +6,18 @@ import type { CanvasRenderer } from '@nodebraid/renderer-api';
 import {
   createSvgRenderer,
   SvgRendererError,
+  type SvgBackgroundConfig,
+  type SvgBackgroundVariant,
+  type SvgEdgeArrow,
+  type SvgEdgeConfig,
+  type SvgEdgeLabelStyle,
+  type SvgEdgePath,
+  type SvgEdgePresentation,
+  type SvgNodeContentContext,
+  type SvgNodeContentFactory,
   type SvgRendererConfig,
   type SvgRendererErrorCode,
   type SvgViewportCullingConfig,
-  type SvgNodeContentContext,
-  type SvgNodeContentFactory,
-  type SvgEdgeConfig,
-  type SvgEdgePath,
-  type SvgEdgePresentation,
 } from '../src';
 import * as rendererSvgExports from '../src';
 
@@ -133,4 +137,44 @@ test('publishes optional readonly viewportCulling configuration on SvgRendererCo
   };
   void verifyTypes;
   expect('SvgViewportCullingConfig' in rendererSvgExports).toBeFalse();
+});
+
+test('publishes optional background and extended edge presentation contracts on SvgRendererConfig', () => {
+  const verifyTypes = (target: SVGSVGElement, background: SvgBackgroundConfig, labelStyle: SvgEdgeLabelStyle) => {
+    const variants: readonly SvgBackgroundVariant[] = ['dots', 'lines'];
+    const arrows: readonly SvgEdgeArrow[] = ['none', 'end', 'start', 'both'];
+    const bg: SvgBackgroundConfig = {
+      variant: variants[0]!,
+      gap: 24,
+      size: 2,
+      color: '#94a3b8',
+      minScreenGap: 8,
+    };
+    const presentation: SvgEdgePresentation = {
+      path: 'bezier',
+      label: 'Line 1\nLine 2',
+      dashed: '6 4',
+      animated: true,
+      arrow: arrows[3]!,
+      labelStyle: { pill: true, maxLines: 2, className: 'edge-pill' },
+    };
+    createSvgRenderer({
+      target,
+      background: bg,
+      edges: { previewPath: 'bezier', resolve: () => presentation },
+    });
+    createSvgRenderer({ target, background });
+    // @ts-expect-error background.variant is restricted to 'dots' | 'lines'.
+    const badVariant: SvgBackgroundConfig = { variant: 'cross' };
+    // @ts-expect-error background fields are readonly.
+    background.gap = 10;
+    // @ts-expect-error arrow is restricted to 'none' | 'end' | 'start' | 'both'.
+    const badArrow: SvgEdgePresentation = { path: 'straight', arrow: 'middle' };
+    // @ts-expect-error labelStyle fields are readonly.
+    labelStyle.pill = false;
+    return [badVariant, badArrow];
+  };
+  void verifyTypes;
+  expect('SvgBackgroundConfig' in rendererSvgExports).toBeFalse();
+  expect('SvgEdgeLabelStyle' in rendererSvgExports).toBeFalse();
 });

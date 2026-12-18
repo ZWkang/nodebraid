@@ -4,6 +4,7 @@ import type { PortSnapshot } from '@nodebraid/port-api';
 import {
   RendererError,
   type CanvasRenderer,
+  type DecorationSnapshot,
   type InputDisposition,
   type OverlayAnchorTarget,
   type RendererCursor,
@@ -67,6 +68,16 @@ import {
   type ReadonlyEntityLookup,
 } from './renderer-state';
 import { normalizeInputPolicies, validateConfig } from './svg-config';
+import { createBackgroundLayer, updateBackgroundLayer } from './svg-background';
+import {
+  acceptDecorationSnapshot,
+  compileDecorationState,
+  EMPTY_COMPILED_DECORATIONS,
+  syncDecorationsOverlayLayer,
+  syncEdgeElementDecoration,
+  syncNodeElementDecoration,
+  type CompiledDecorationState,
+} from './svg-decorations';
 import {
   applyBoxSelection,
   applyCommit,
@@ -113,8 +124,15 @@ const targetReservations = new WeakSet<SVGSVGElement>();
 const emptyIdSet: ReadonlySet<string> = new Set();
 
 export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRenderer {
-  const { target, edgeHitTolerance, connectionAnchorHitTolerance, createNodeContent, edges, viewportCulling } =
-    validateConfig(config);
+  const {
+    target,
+    edgeHitTolerance,
+    connectionAnchorHitTolerance,
+    createNodeContent,
+    edges,
+    viewportCulling,
+    background,
+  } = validateConfig(config);
   const inputPolicies = normalizeInputPolicies(config.input);
   readTargetMatrix(target, 'INVALID_TARGET');
   if (targetReservations.has(target) || target.querySelector(':scope > [data-nodebraid-renderer-svg-root]')) {
@@ -134,14 +152,20 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   const projection = createSvgElement(document, 'g');
   projection.setAttribute('class', 'nodebraid-renderer-svg');
   projection.setAttribute('data-nodebraid-renderer-svg-root', '');
+  const backgroundLayerState = background ? createBackgroundLayer(document, background) : undefined;
   const containersLayer = createSvgElement(document, 'g');
   containersLayer.setAttribute('class', 'nodebraid-renderer-svg__containers');
   const edgesLayer = createSvgElement(document, 'g');
   edgesLayer.setAttribute('class', 'nodebraid-renderer-svg__edges');
   const nodesLayer = createSvgElement(document, 'g');
   nodesLayer.setAttribute('class', 'nodebraid-renderer-svg__nodes');
+  const decorationsLayer = createSvgElement(document, 'g');
+  decorationsLayer.setAttribute('class', 'nodebraid-renderer-svg__decorations');
+  decorationsLayer.setAttribute('data-nodebraid-decorations', '');
+  decorationsLayer.setAttribute('pointer-events', 'none');
   const interactionLayer = createSvgElement(document, 'g');
   interactionLayer.setAttribute('class', 'nodebraid-renderer-svg__interaction');
+  if (backgroundLayerState) projection.append(backgroundLayerState.layer);
   projection.append(edgesLayer, nodesLayer, interactionLayer);
 
   const projectionIndex = new SvgProjectionIndex();
@@ -154,6 +178,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   let acceptedPorts: PortSnapshot | undefined;
   let acceptedEdgePresentations: EdgePresentations | undefined;
   let acceptedEdgeGeometries: Map<EdgeId, EdgeGeometry> | undefined;
+  let compiledDecorations: CompiledDecorationState = EMPTY_COMPILED_DECORATIONS;
   let projectionSnapshot: RendererProjectionSnapshot | undefined;
   let projectionOutOfSync = false;
   let observedResizeError: unknown;
@@ -227,10 +252,11 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   const applyViewportTransform = (
     viewport: SessionSnapshot['viewport'],
     journal?: DomMutationJournal,
-    acceptedTargetMatrix?: AffineMatrix,
+    acceptedTargetMetrics?: TargetMetrics,
   ): void => {
     const { x, y, zoom } = viewport;
-    const localToUser = acceptedTargetMatrix ?? readTargetMatrix(target, 'TARGET_UNAVAILABLE');
+    const metrics = acceptedTargetMetrics ?? readTargetMetrics(target, 'TARGET_UNAVAILABLE');
+    const localToUser = metrics.matrix;
     const matrix: AffineMatrix = {
       a: localToUser.a * zoom,
       b: localToUser.b * zoom,
@@ -240,6 +266,58 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       f: localToUser.b * x + localToUser.d * y + localToUser.f,
     };
     setElementAttribute(projection, 'transform', formatSvgMatrix(matrix), journal);
+    if (backgroundLayerState) {
+      updateBackgroundLayer(backgroundLayerState, viewport, metrics.size, journal);
+    }
+  };
+
+  const applyDecorationsToMountedNodes = (
+    nodeElements: ReadonlyMap<NodeId, SVGElement>,
+    journal: DomMutationJournal,
+  ): void => {
+    if (compiledDecorations.nodes.size === 0 || nodeElements.size === 0) return;
+    for (const [id, element] of nodeElements) {
+      const dec = compiledDecorations.nodes.get(id);
+      if (dec) syncNodeElementDecoration(element, undefined, dec, journal);
+    }
+  };
+
+  const applyDecorationsToMountedEdges = (
+    edgeElements: ReadonlyMap<EdgeId, SVGElement>,
+    journal: DomMutationJournal,
+  ): void => {
+    if (compiledDecorations.edges.size === 0 || edgeElements.size === 0) return;
+    for (const [id, element] of edgeElements) {
+      const dec = compiledDecorations.edges.get(id);
+      if (dec) syncEdgeElementDecoration(element, undefined, dec, journal);
+    }
+  };
+
+  const syncDecorationsOverlay = (
+    getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
+    mountedNodeIds: Readonly<{ has(id: NodeId): boolean }>,
+    cullingBounds: WorldBounds | undefined,
+    journal: DomMutationJournal,
+  ): void => {
+    if (
+      compiledDecorations.badgedNodeIds.length === 0 &&
+      compiledDecorations.world.length === 0 &&
+      decorationsLayer.parentNode !== projection
+    ) {
+      return;
+    }
+    syncDecorationsOverlayLayer({
+      document,
+      projection,
+      decorationsLayer,
+      interactionLayer,
+      compiled: compiledDecorations,
+      getEffectiveNode,
+      mountedNodeIds,
+      cullingEnabled: viewportCulling.enabled,
+      cullingBounds,
+      journal,
+    });
   };
 
   const applySelectionDelta = (
@@ -330,6 +408,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     try {
       if (shouldSyncCulling) {
         cullingResult = syncCullingForProjection(nextCullingBounds, ports, journal);
+        applyDecorationsToMountedNodes(cullingResult.domDelta.addedNodes, journal);
+        applyDecorationsToMountedEdges(cullingResult.domDelta.addedEdges, journal);
+        syncDecorationsOverlay(
+          projectionIndex.getEffectiveNode,
+          createMountedNodeLookup(projectionIndex.nodeElements, cullingResult.domDelta),
+          nextCullingBounds,
+          journal,
+        );
         if (session.selection.edgeIds.length > 0) {
           nextEdgeEndpoints = syncEdgeEndpoints(
             projectionIndex.getEffectiveNode,
@@ -352,7 +438,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           );
         }
       }
-      applyViewportTransform(effectiveViewport, journal, targetMetrics.matrix);
+      applyViewportTransform(effectiveViewport, journal, targetMetrics);
     } finally {
       if (shouldSyncCulling) updatingProjection = false;
     }
@@ -768,8 +854,11 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                   nodeContent,
                   nextGeometries,
                 );
+            applyDecorationsToMountedNodes(dom.nodeElements, journal);
+            applyDecorationsToMountedEdges(dom.edgeElements, journal);
+            syncDecorationsOverlay((id) => nextNodesById.get(id), dom.nodeElements, nextCullingBounds, journal);
             if (acceptedSession) {
-              applyViewportTransform(acceptedSession.viewport, journal, targetMetrics.matrix);
+              applyViewportTransform(acceptedSession.viewport, journal, targetMetrics);
               applySelectionDelta(
                 emptyIdSet as ReadonlySet<NodeId>,
                 emptyIdSet as ReadonlySet<EdgeId>,
@@ -1017,6 +1106,15 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             delta: ReturnType<typeof applyCommit>,
             visibleEdgeIds?: ReturnType<typeof createVisibleEdgeIdLookup>,
           ): void => {
+            applyDecorationsToMountedNodes(delta.addedNodes, journal);
+            applyDecorationsToMountedEdges(delta.addedEdges, journal);
+            applyDecorationsToMountedEdges(delta.replacedEdges, journal);
+            syncDecorationsOverlay(
+              effectiveAfterNode,
+              createMountedNodeLookup(projectionIndex.nodeElements, delta),
+              nextCullingBounds,
+              journal,
+            );
             if (!session) return;
             const resolveNodeEl = (id: NodeId): SVGElement | undefined =>
               delta.addedNodes.get(id) ??
@@ -1025,11 +1123,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               delta.replacedEdges.get(id) ??
               delta.addedEdges.get(id) ??
               (delta.removedEdgeIds.has(id) ? undefined : projectionIndex.edgeElements.get(id));
-            applyViewportTransform(
-              createEffectiveSession(session, nextInteraction).viewport,
-              journal,
-              targetMetrics.matrix,
-            );
+            applyViewportTransform(createEffectiveSession(session, nextInteraction).viewport, journal, targetMetrics);
             applySelectionDelta(
               projectionIndex.selectedNodeIds,
               projectionIndex.selectedEdgeIds,
@@ -1291,8 +1385,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               selectedNodeIds: nextSelectedNodeIds,
               selectedEdgeIds: nextSelectedEdgeIds,
             });
+            applyDecorationsToMountedNodes(cullingResult.domDelta.addedNodes, journal);
+            applyDecorationsToMountedEdges(cullingResult.domDelta.addedEdges, journal);
+            syncDecorationsOverlay(
+              projectionIndex.getEffectiveNode,
+              createMountedNodeLookup(projectionIndex.nodeElements, cullingResult.domDelta),
+              nextCullingBounds,
+              journal,
+            );
           }
-          applyViewportTransform(effectiveViewport, journal, targetMetrics.matrix);
+          applyViewportTransform(effectiveViewport, journal, targetMetrics);
           applySelectionDelta(
             projectionIndex.selectedNodeIds,
             projectionIndex.selectedEdgeIds,
@@ -1470,18 +1572,24 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 errorCode: 'INVALID_INTERACTION_PROJECTION',
               });
               visibleEdgeIds = culledDragResult.visibleEdgeIds;
+              applyDecorationsToMountedNodes(culledDragResult.domDelta.addedNodes, journal);
+              applyDecorationsToMountedEdges(culledDragResult.domDelta.addedEdges, journal);
+              applyDecorationsToMountedEdges(culledDragResult.domDelta.replacedEdges, journal);
             } else if (!worldChanged && cullingBoundsChanged) {
               cullingSyncResult = syncCullingForProjection(nextCullingBounds, acceptedPorts, journal, {
                 edgeGeometries: geometriesOverlay,
                 reconnectingEdgeId: nextReconnectingEdgeId,
               });
               visibleEdgeIds = cullingSyncResult.visibleEdgeIds;
+              applyDecorationsToMountedNodes(cullingSyncResult.domDelta.addedNodes, journal);
+              applyDecorationsToMountedEdges(cullingSyncResult.domDelta.addedEdges, journal);
+              applyDecorationsToMountedEdges(cullingSyncResult.domDelta.replacedEdges, journal);
             } else {
               visibleEdgeIds = createVisibleEdgeIdLookup(projectionIndex.edgeElements);
             }
-            applyViewportTransform(effectiveViewport, journal, targetMetrics.matrix);
+            applyViewportTransform(effectiveViewport, journal, targetMetrics);
           } else {
-            applyViewportTransform(effectiveViewport, journal, targetMetrics.matrix);
+            applyViewportTransform(effectiveViewport, journal, targetMetrics);
             if (worldChanged && dirtyNodeIds.size > 0) {
               updateDirtyDragConnectionTargets(
                 dirtyNodeIds,
@@ -1506,10 +1614,22 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 acceptedEdgePresentations !== undefined,
                 'INVALID_INTERACTION_PROJECTION',
               );
+              applyDecorationsToMountedEdges(replacedDragEdges, journal);
               if (dirtyEdgeGeometries) {
                 applyRoutedEdgeGeometries(dirtyEdgeGeometries, projectionIndex.edgeElements, document, journal);
               }
             }
+          }
+          if (cullingBoundsChanged || (worldChanged && hasDirtyBadgedNode(dirtyNodeIds, compiledDecorations))) {
+            syncDecorationsOverlay(
+              nextEffectiveNode,
+              createMountedNodeLookup(
+                projectionIndex.nodeElements,
+                culledDragResult?.domDelta ?? cullingSyncResult?.domDelta,
+              ),
+              nextCullingBounds,
+              journal,
+            );
           }
 
           const hadPreview = previous?.type === 'connection-preview' || previous?.type === 'edge-reconnection';
@@ -1661,6 +1781,56 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         updatingProjection = false;
       }
       if (shouldNotify) notifyProjectionListeners();
+    },
+    updateDecorations(snapshot: DecorationSnapshot): void {
+      assertActive();
+      assertNotUpdatingProjection();
+      updatingProjection = true;
+      try {
+        assertNoObservedResizeError();
+        assertProjectionSynchronized();
+        const accepted = acceptDecorationSnapshot(snapshot);
+        assertActive();
+        const nextCompiled = compileDecorationState(accepted);
+        const journal = new DomMutationJournal();
+        try {
+          const touchedNodeIds = new Set<NodeId>([...compiledDecorations.nodes.keys(), ...nextCompiled.nodes.keys()]);
+          for (const id of touchedNodeIds) {
+            const element = projectionIndex.nodeElements.get(id);
+            if (!element) continue;
+            syncNodeElementDecoration(element, compiledDecorations.nodes.get(id), nextCompiled.nodes.get(id), journal);
+          }
+          const touchedEdgeIds = new Set<EdgeId>([...compiledDecorations.edges.keys(), ...nextCompiled.edges.keys()]);
+          for (const id of touchedEdgeIds) {
+            const element = projectionIndex.edgeElements.get(id);
+            if (!element) continue;
+            syncEdgeElementDecoration(element, compiledDecorations.edges.get(id), nextCompiled.edges.get(id), journal);
+          }
+          syncDecorationsOverlayLayer({
+            document,
+            projection,
+            decorationsLayer,
+            interactionLayer,
+            compiled: nextCompiled,
+            getEffectiveNode: projectionIndex.getEffectiveNode,
+            mountedNodeIds: projectionIndex.nodeElements,
+            cullingEnabled: viewportCulling.enabled,
+            cullingBounds: projectionIndex.lastCullingBounds,
+            journal,
+          });
+        } catch (error) {
+          const rollbackErrors = journal.rollback();
+          if (rollbackErrors.length > 0) {
+            projectionOutOfSync = true;
+            acceptedImmutableBaseline = undefined;
+            throw new ProjectionRollbackError([error, ...rollbackErrors]);
+          }
+          throw error;
+        }
+        compiledDecorations = nextCompiled;
+      } finally {
+        updatingProjection = false;
+      }
     },
     getProjectionSnapshot(): RendererProjectionSnapshot {
       assertActive();
@@ -1942,6 +2112,31 @@ function hasSelectedDirtyEdge(
     return false;
   }
   return selectedEdgeIds.some((edgeId) => dirtyEdgeIds.has(edgeId));
+}
+
+function hasDirtyBadgedNode(dirtyNodeIds: ReadonlySet<NodeId>, compiled: CompiledDecorationState): boolean {
+  if (compiled.badgedNodeIds.length === 0 || dirtyNodeIds.size === 0) return false;
+  for (const id of dirtyNodeIds) {
+    const dec = compiled.nodes.get(id);
+    if (dec && dec.badges.length > 0) return true;
+  }
+  return false;
+}
+
+function createMountedNodeLookup(
+  existingNodes: ReadonlyMap<NodeId, SVGElement>,
+  delta?: Readonly<{
+    readonly addedNodes: ReadonlyMap<NodeId, SVGElement>;
+    readonly removedNodeIds: ReadonlySet<NodeId>;
+  }>,
+): Readonly<{ has(id: NodeId): boolean }> {
+  if (!delta) return existingNodes;
+  return {
+    has(id: NodeId): boolean {
+      if (delta.removedNodeIds.has(id)) return false;
+      return delta.addedNodes.has(id) || existingNodes.has(id);
+    },
+  };
 }
 
 function createEffectiveSession(baseline: SessionSnapshot, interaction: InteractionProjection | null): SessionSnapshot {

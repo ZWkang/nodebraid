@@ -6,6 +6,8 @@ import {
   NodeEditingError,
   KernelError,
   RendererError,
+  RendererPluginError,
+  rendererDiagnosticEvents,
   centerViewportOnPoint,
   clampViewport,
   commandPlugin,
@@ -101,7 +103,15 @@ import {
   updateEdgeDataCommand,
   updateNodeDataCommand,
   type ContextMenuInput,
+  type DecorationLayerBinding,
+  type DecorationLayerInput,
+  type DecorationLayerSnapshot,
+  type DecorationSnapshot,
   type DoubleClickInput,
+  type EdgeDecoration,
+  type NodeDecoration,
+  type WorldDecoration,
+  type WorldDecorationKind,
   type FitViewportOptions,
   type HoverSnapshot,
   type InteractionConfig,
@@ -632,5 +642,58 @@ describe('@nodebraid/core', () => {
     expect(config.autoPan?.edgeMargin).toBe(40);
     expect(config.boxSelection?.mode).toBe('directional');
     expect(config.boxSelection?.includeEdges).toBe(true);
+  });
+
+  test('publishes runtime Decoration contracts and Renderer Plugin error/diagnostic seams without re-export collisions', () => {
+    const kind: WorldDecorationKind = 'cursor';
+    const nodeDecoration: NodeDecoration = {
+      nodeId: nodeId('n1'),
+      status: 'running',
+      className: 'is-running',
+      highlightColor: '#2563eb',
+      badge: '1/3',
+    };
+    const edgeDecoration: EdgeDecoration = {
+      edgeId: edgeId('e1'),
+      status: 'active',
+      className: 'is-flowing',
+      highlightColor: '#2563eb',
+      animated: true,
+    };
+    const worldDecoration: WorldDecoration = {
+      id: 'cursor-1',
+      position: { x: 40, y: 60 },
+      kind,
+      label: 'Alice',
+      color: '#10b981',
+    };
+    const layerInput: DecorationLayerInput = {
+      nodes: [nodeDecoration],
+      edges: [edgeDecoration],
+      world: [worldDecoration],
+    };
+    const layerSnapshot: DecorationLayerSnapshot = {
+      layerId: 'execution',
+      nodes: [nodeDecoration],
+      edges: [edgeDecoration],
+      world: [worldDecoration],
+    };
+    const snapshot: DecorationSnapshot = {
+      revision: 1,
+      layers: [layerSnapshot],
+    };
+    const bindingStub: DecorationLayerBinding = {
+      layerId: 'execution',
+      update() {},
+      dispose() {},
+    };
+    expect(layerInput.nodes?.[0]?.status).toBe('running');
+    expect(snapshot.layers[0]?.world[0]?.kind).toBe('cursor');
+    expect(bindingStub.layerId).toBe('execution');
+    expect(rendererDiagnosticEvents.decorationListenerFault).toBe(
+      'nodebraid.plugin.renderer.decoration-listener.fault',
+    );
+    expect(new RendererPluginError('INVALID_DECORATION', 'bad decoration').code).toBe('INVALID_DECORATION');
+    expect(new RendererError('INVALID_DECORATION_SNAPSHOT', 'bad snapshot').code).toBe('INVALID_DECORATION_SNAPSHOT');
   });
 });
