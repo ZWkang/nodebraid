@@ -18,12 +18,12 @@ import type {
   NodeId,
   Point,
 } from '@nodebraid/kernel';
-import type { PortSnapshot } from '@nodebraid/port-api';
+import type { PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { WorldBounds } from '@nodebraid/spatial-index';
 
 import type { SvgEdgeConfig, SvgEdgePath, SvgEdgePresentation } from './contracts';
-import { resolveEdgeEndpointPoint, type PortsByNode } from './port-geometry';
+import { resolveEdgeEndpointGeometry, type PortsByNode, type ResolvedEndpointGeometry } from './port-geometry';
 import { SvgRendererError } from './svg-renderer-error';
 
 export type EdgeLookup<Value> = Readonly<{ get(id: EdgeId): Value | undefined }>;
@@ -60,6 +60,19 @@ export interface CreateEdgeGeometryOptions {
   readonly laneCount?: number;
   readonly isSelfLoop?: boolean;
   readonly errorCode?: EdgeGeometryErrorCode;
+}
+
+function sideNormal(side: PortSide): Point {
+  switch (side) {
+    case 'top':
+      return { x: 0, y: -1 };
+    case 'right':
+      return { x: 1, y: 0 };
+    case 'bottom':
+      return { x: 0, y: 1 };
+    case 'left':
+      return { x: -1, y: 0 };
+  }
 }
 
 export function resolveEdgePresentations(
@@ -244,8 +257,8 @@ export function createEdgeGeometryForEdge(
   allObstacles?: readonly EdgeRouteObstacle[],
   errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): EdgeGeometry {
-  const source = resolveEdgeEndpointPoint(getNode, ports, edge.source, 'source', edge.id, true, portsByNode);
-  const target = resolveEdgeEndpointPoint(getNode, ports, edge.target, 'target', edge.id, true, portsByNode);
+  const source = resolveEdgeEndpointGeometry(getNode, ports, edge.source, 'source', edge.id, true, portsByNode);
+  const target = resolveEdgeEndpointGeometry(getNode, ports, edge.target, 'target', edge.id, true, portsByNode);
   const sourceNode = getNode(edge.source.nodeId)!;
   const targetNode = getNode(edge.target.nodeId)!;
   const sourceBounds = toBounds(sourceNode);
@@ -326,8 +339,8 @@ function clampFiniteCoordinate(value: number): number {
 }
 
 export function createEdgeGeometry(
-  source: Point,
-  target: Point,
+  sourceEndpoint: ResolvedEndpointGeometry,
+  targetEndpoint: ResolvedEndpointGeometry,
   presentation: Readonly<SvgEdgePresentation>,
   options: CreateEdgeGeometryOptions = {},
 ): EdgeGeometry {
@@ -335,10 +348,10 @@ export function createEdgeGeometry(
   try {
     route = routeEdge({
       strategy: presentation.path,
-      source,
-      target,
-      sourceNormal: { x: 1, y: 0 },
-      targetNormal: { x: -1, y: 0 },
+      source: sourceEndpoint.point,
+      target: targetEndpoint.point,
+      sourceNormal: sideNormal(sourceEndpoint.side),
+      targetNormal: sideNormal(targetEndpoint.side),
       sourceBounds: options.sourceBounds,
       targetBounds: options.targetBounds,
       waypoints: options.waypoints,
@@ -383,18 +396,18 @@ export function createDefaultEdgeRoute(
   errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): EdgeRouteResult {
   const isSelfLoop = edge.source.nodeId === edge.target.nodeId;
-  const source = resolveEdgeEndpointPoint(nodesById, ports, edge.source, 'source', edge.id, isSelfLoop, portsByNode);
-  const target = resolveEdgeEndpointPoint(nodesById, ports, edge.target, 'target', edge.id, isSelfLoop, portsByNode);
+  const source = resolveEdgeEndpointGeometry(nodesById, ports, edge.source, 'source', edge.id, isSelfLoop, portsByNode);
+  const target = resolveEdgeEndpointGeometry(nodesById, ports, edge.target, 'target', edge.id, isSelfLoop, portsByNode);
   const lookup = typeof nodesById === 'function' ? nodesById : (id: NodeId) => nodesById.get(id);
   const sourceNode = lookup(edge.source.nodeId);
   const targetNode = lookup(edge.target.nodeId);
   try {
     return routeEdge({
       strategy: isSelfLoop && (edge.waypoints === undefined || edge.waypoints.length === 0) ? 'orthogonal' : 'straight',
-      source,
-      target,
-      sourceNormal: { x: 1, y: 0 },
-      targetNormal: { x: -1, y: 0 },
+      source: source.point,
+      target: target.point,
+      sourceNormal: sideNormal(source.side),
+      targetNormal: sideNormal(target.side),
       sourceBounds: sourceNode ? toBounds(sourceNode) : undefined,
       targetBounds: targetNode ? toBounds(targetNode) : undefined,
       waypoints: edge.waypoints,

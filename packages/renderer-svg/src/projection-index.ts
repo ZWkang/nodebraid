@@ -423,7 +423,16 @@ function nodePortSnapshotsEqual(left: NodePortSnapshot, right: NodePortSnapshot 
   for (let index = 0; index < left.ports.length; index += 1) {
     const a = left.ports[index]!;
     const b = right.ports[index]!;
-    if (a.id !== b.id || a.role !== b.role) return false;
+    if (
+      a.id !== b.id ||
+      a.role !== b.role ||
+      a.side !== b.side ||
+      a.offset !== b.offset ||
+      a.order !== b.order ||
+      a.label !== b.label
+    ) {
+      return false;
+    }
   }
   return true;
 }

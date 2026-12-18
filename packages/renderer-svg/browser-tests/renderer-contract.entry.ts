@@ -4,6 +4,7 @@ import { runNodeContentCases } from './node-content.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
 import { runLargeGraphIndexingCases } from './large-graph-indexing.entry';
 import { runOverlayProjectionCases } from './overlay-projection.entry';
+import { runPortPlacementCases } from './port-placement.entry';
 import { runTransientOverlayCases } from './transient-overlay.entry';
 import { runSemanticInputCursorCases } from './semantic-input-cursor.entry';
 import {
@@ -39,6 +40,7 @@ declare global {
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
   var __nodebraidRendererSvgLargeGraphIndexingCases: typeof runLargeGraphIndexingCases;
   var __nodebraidRendererSvgOverlayProjectionCases: typeof runOverlayProjectionCases;
+  var __nodebraidRendererSvgPortPlacementCases: typeof runPortPlacementCases;
   var __nodebraidRendererSvgTransientOverlayCases: typeof runTransientOverlayCases;
   var __nodebraidRendererSvgSemanticInputCursorCases: typeof runSemanticInputCursorCases;
   var __nodebraidSelectAllSetup: typeof setupSelectAllBrowserScenario;
@@ -58,6 +60,7 @@ globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
 globalThis.__nodebraidRendererSvgLargeGraphIndexingCases = runLargeGraphIndexingCases;
 globalThis.__nodebraidRendererSvgOverlayProjectionCases = runOverlayProjectionCases;
+globalThis.__nodebraidRendererSvgPortPlacementCases = runPortPlacementCases;
 globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCases;
 globalThis.__nodebraidRendererSvgSemanticInputCursorCases = runSemanticInputCursorCases;
 globalThis.__nodebraidSelectAllSetup = setupSelectAllBrowserScenario;

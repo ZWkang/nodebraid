@@ -2,9 +2,15 @@ import type { NodeId } from '@nodebraid/kernel';
 
 export type PortRole = 'source' | 'target';
 
+export type PortSide = 'top' | 'right' | 'bottom' | 'left';
+
 export interface PortDefinition {
   readonly id: string;
   readonly role: PortRole;
+  readonly side?: PortSide;
+  readonly offset?: number;
+  readonly order?: number;
+  readonly label?: string;
 }
 
 export interface ConnectionTargetReference {

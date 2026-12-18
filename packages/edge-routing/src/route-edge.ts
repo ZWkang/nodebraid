@@ -14,6 +14,7 @@ import {
   computeHandlesAndLabel,
   computeRouteArrow,
   computeRouteBounds,
+  cubicPoint,
   freezePoint,
   isPointFinite,
   midpoint,
@@ -336,6 +337,13 @@ function cardinalNormal(normal: EdgeRouteNormal): EdgeRouteNormal {
   return normal.y >= 0 ? Object.freeze({ x: 0, y: 1 }) : Object.freeze({ x: 0, y: -1 });
 }
 
+function isCardinalNormal(normal: EdgeRouteNormal): boolean {
+  return (
+    (Math.abs(Math.abs(normal.x) - 1) < 1e-6 && Math.abs(normal.y) < 1e-6) ||
+    (Math.abs(normal.x) < 1e-6 && Math.abs(Math.abs(normal.y) - 1) < 1e-6)
+  );
+}
+
 function isHorizontalDefaultNormals(input: NormalizedInput): boolean {
   return (
     Math.abs(input.sourceNormal.x - 1) < 1e-6 &&
@@ -381,66 +389,172 @@ function routeOrthogonal(input: NormalizedInput): {
   const { source, target, waypoints, sourceNormal, targetNormal, stubLength, laneIndex, laneCount, laneSpacing } =
     input;
   const top = Math.min(input.sourceBounds?.y ?? source.y, input.targetBounds?.y ?? target.y);
-
-  // Preserve exact classic horizontal-default layout when no waypoints & default right->left normals.
-  if (waypoints.length === 0 && isHorizontalDefaultNormals(input)) {
-    const stub = stubLength;
-    const separateTurns = laneCount > 1 && target.x - source.x <= stub * 2;
-    const midpointX = source.x / 2 + target.x / 2;
-    const laneY =
-      target.x - source.x >= stub * 2 && !separateTurns
-        ? source.y / 2 + target.y / 2 + (laneIndex - (laneCount - 1) / 2) * laneSpacing
-        : top - 32 - laneIndex * laneSpacing;
-    const middle = freezePoint(midpointX, laneY);
-    const turn = separateTurns ? stub * (laneIndex + 1) : stub;
-    const points: EdgeRoutePoint[] = [
-      source,
-      freezePoint(source.x + turn, source.y),
-      freezePoint(source.x + turn, laneY),
-      freezePoint(target.x - turn, laneY),
-      freezePoint(target.x - turn, target.y),
-      target,
-    ];
-    return {
-      segments: polylineToSegments(points, source, target),
-      preferredLabelPoint: middle,
-    };
-  }
-
+  const left = Math.min(input.sourceBounds?.x ?? source.x, input.targetBounds?.x ?? target.x);
   const sn = cardinalNormal(sourceNormal);
   const tn = cardinalNormal(targetNormal);
   const laneShift = (laneIndex - (laneCount - 1) / 2) * laneSpacing;
-  const startStub = freezePoint(source.x + sn.x * stubLength, source.y + sn.y * stubLength);
-  const endStub = freezePoint(target.x + tn.x * stubLength, target.y + tn.y * stubLength);
 
-  if (waypoints.length === 0 && pointsEqual(source, target)) {
-    return { segments: [lineSegment(source, target)] };
-  }
-
-  // Separate coinciding stubs cleanly without diagonals or backtracking.
-  if (waypoints.length === 0 && laneCount > 1 && pointsEqual(startStub, endStub)) {
-    const opposingNormals = sn.x === -tn.x && sn.y === -tn.y;
-    const perpendicularNormals = (sn.x !== 0) !== (tn.x !== 0);
-    if (opposingNormals && laneShift !== 0) {
-      const halfStub = stubLength / 2;
-      const s = freezePoint(source.x + sn.x * halfStub, source.y + sn.y * halfStub);
-      const e = freezePoint(target.x + tn.x * halfStub, target.y + tn.y * halfStub);
-      const pts =
-        sn.x !== 0
-          ? [source, s, freezePoint(s.x, s.y + laneShift), freezePoint(e.x, e.y + laneShift), e, target]
-          : [source, s, freezePoint(s.x + laneShift, s.y), freezePoint(e.x + laneShift, e.y), e, target];
-      return { segments: polylineToSegments(simplifyOrthogonalPolyline(pts), source, target) };
+  if (waypoints.length === 0) {
+    if (!isHorizontalDefaultNormals(input) && pointsEqual(source, target)) {
+      return { segments: [lineSegment(source, target)] };
     }
-    if (perpendicularNormals && laneSpacing > 0) {
-      const ext = stubLength + laneIndex * (laneSpacing / 2);
-      const s = freezePoint(source.x + sn.x * ext, source.y + sn.y * ext);
-      const e = freezePoint(target.x + tn.x * ext, target.y + tn.y * ext);
-      const corner = sn.x !== 0 ? freezePoint(s.x, e.y) : freezePoint(e.x, s.y);
+    const sourceHorizontal = sn.x !== 0;
+    const targetHorizontal = tn.x !== 0;
+
+    if (sourceHorizontal && targetHorizontal && sn.x === -tn.x) {
+      // Opposite horizontal normals: LR (dir = +1) or RL (dir = -1).
+      const dir = sn.x;
+      const forwardSpan = (target.x - source.x) * dir;
+      const separateTurns = laneCount > 1 && forwardSpan <= stubLength * 2;
+      const midpointX = source.x / 2 + target.x / 2;
+      const laneY =
+        forwardSpan >= stubLength * 2 && !separateTurns
+          ? source.y / 2 + target.y / 2 + laneShift
+          : top - 32 - laneIndex * laneSpacing;
+      const middle = freezePoint(midpointX, laneY);
+      const turn = separateTurns ? stubLength * (laneIndex + 1) : stubLength;
+      const points: EdgeRoutePoint[] = [
+        source,
+        freezePoint(source.x + dir * turn, source.y),
+        freezePoint(source.x + dir * turn, laneY),
+        freezePoint(target.x - dir * turn, laneY),
+        freezePoint(target.x - dir * turn, target.y),
+        target,
+      ];
       return {
-        segments: polylineToSegments(simplifyOrthogonalPolyline([source, s, corner, e, target]), source, target),
+        segments: polylineToSegments(simplifyOrthogonalPolyline(points), source, target),
+        preferredLabelPoint: middle,
       };
     }
+
+    if (!sourceHorizontal && !targetHorizontal && sn.y === -tn.y) {
+      // Opposite vertical normals: TB (dir = +1) or BT (dir = -1).
+      const dir = sn.y;
+      const forwardSpan = (target.y - source.y) * dir;
+      const separateTurns = laneCount > 1 && forwardSpan <= stubLength * 2;
+      const midpointY = source.y / 2 + target.y / 2;
+      if (laneCount === 1 && forwardSpan >= stubLength * 2 && source.x !== target.x) {
+        const points: EdgeRoutePoint[] = [
+          source,
+          freezePoint(source.x, midpointY),
+          freezePoint(target.x, midpointY),
+          target,
+        ];
+        return {
+          segments: polylineToSegments(simplifyOrthogonalPolyline(points), source, target),
+          preferredLabelPoint: freezePoint(source.x / 2 + target.x / 2, midpointY),
+        };
+      }
+      const laneX =
+        forwardSpan >= stubLength * 2 && !separateTurns
+          ? source.x / 2 + target.x / 2 + laneShift
+          : left - 32 - laneIndex * laneSpacing;
+      const middle = freezePoint(laneX, midpointY);
+      const turn = separateTurns ? stubLength * (laneIndex + 1) : stubLength;
+      const points: EdgeRoutePoint[] = [
+        source,
+        freezePoint(source.x, source.y + dir * turn),
+        freezePoint(laneX, source.y + dir * turn),
+        freezePoint(laneX, target.y - dir * turn),
+        freezePoint(target.x, target.y - dir * turn),
+        target,
+      ];
+      return {
+        segments: polylineToSegments(simplifyOrthogonalPolyline(points), source, target),
+        preferredLabelPoint: middle,
+      };
+    }
+
+    if (sn.x === tn.x && sn.y === tn.y) {
+      // Same-side U-turn along shared outward normal; aligned ports detour on the cross axis to prevent 180-degree folds.
+      if (sourceHorizontal) {
+        const dir = sn.x;
+        if (source.y === target.y) {
+          const detourY = Math.min(top, source.y) - 32 - laneIndex * laneSpacing;
+          const sStubX = source.x + dir * (stubLength + laneIndex * laneSpacing);
+          const tStubX = target.x + dir * (stubLength + laneIndex * laneSpacing);
+          const points: EdgeRoutePoint[] = [
+            source,
+            freezePoint(sStubX, source.y),
+            freezePoint(sStubX, detourY),
+            freezePoint(tStubX, detourY),
+            freezePoint(tStubX, target.y),
+            target,
+          ];
+          return {
+            segments: polylineToSegments(simplifyOrthogonalPolyline(points), source, target),
+            preferredLabelPoint: freezePoint(sStubX / 2 + tStubX / 2, detourY),
+          };
+        }
+        const laneX =
+          dir > 0
+            ? Math.max(source.x, target.x) + stubLength + laneIndex * laneSpacing
+            : Math.min(source.x, target.x) - stubLength - laneIndex * laneSpacing;
+        const points: EdgeRoutePoint[] = [source, freezePoint(laneX, source.y), freezePoint(laneX, target.y), target];
+        return {
+          segments: polylineToSegments(simplifyOrthogonalPolyline(points), source, target),
+          preferredLabelPoint: freezePoint(laneX, source.y / 2 + target.y / 2),
+        };
+      }
+      const dir = sn.y;
+      if (source.x === target.x) {
+        const detourX = Math.min(left, source.x) - 32 - laneIndex * laneSpacing;
+        const sStubY = source.y + dir * (stubLength + laneIndex * laneSpacing);
+        const tStubY = target.y + dir * (stubLength + laneIndex * laneSpacing);
+        const points: EdgeRoutePoint[] = [
+          source,
+          freezePoint(source.x, sStubY),
+          freezePoint(detourX, sStubY),
+          freezePoint(detourX, tStubY),
+          freezePoint(target.x, tStubY),
+          target,
+        ];
+        return {
+          segments: polylineToSegments(simplifyOrthogonalPolyline(points), source, target),
+          preferredLabelPoint: freezePoint(detourX, sStubY / 2 + tStubY / 2),
+        };
+      }
+      const laneY =
+        dir > 0
+          ? Math.max(source.y, target.y) + stubLength + laneIndex * laneSpacing
+          : Math.min(source.y, target.y) - stubLength - laneIndex * laneSpacing;
+      const points: EdgeRoutePoint[] = [source, freezePoint(source.x, laneY), freezePoint(target.x, laneY), target];
+      return {
+        segments: polylineToSegments(simplifyOrthogonalPolyline(points), source, target),
+        preferredLabelPoint: freezePoint(source.x / 2 + target.x / 2, laneY),
+      };
+    }
+
+    // Perpendicular sides (one horizontal normal, one vertical normal).
+    const turn = stubLength + laneIndex * laneSpacing;
+    let sStub = freezePoint(source.x + sn.x * turn, source.y + sn.y * turn);
+    let tStub = freezePoint(target.x + tn.x * turn, target.y + tn.y * turn);
+    const cleanL =
+      laneCount === 1 &&
+      (tStub.x - sStub.x) * sn.x + (tStub.y - sStub.y) * sn.y >= 0 &&
+      (sStub.x - tStub.x) * tn.x + (sStub.y - tStub.y) * tn.y >= 0;
+    if (cleanL) {
+      const corner = sourceHorizontal ? freezePoint(target.x, source.y) : freezePoint(source.x, target.y);
+      return {
+        segments: polylineToSegments(simplifyOrthogonalPolyline([source, corner, target]), source, target),
+        preferredLabelPoint: corner,
+      };
+    }
+    if (sourceHorizontal ? sStub.x === target.x : sStub.y === target.y) {
+      sStub = freezePoint(sStub.x + sn.x * (stubLength / 2), sStub.y + sn.y * (stubLength / 2));
+    }
+    if (sourceHorizontal ? tStub.y === source.y : tStub.x === source.x) {
+      tStub = freezePoint(tStub.x + tn.x * (stubLength / 2), tStub.y + tn.y * (stubLength / 2));
+    }
+    const corner = sourceHorizontal ? freezePoint(sStub.x, tStub.y) : freezePoint(tStub.x, sStub.y);
+    return {
+      segments: polylineToSegments(simplifyOrthogonalPolyline([source, sStub, corner, tStub, target]), source, target),
+      preferredLabelPoint: corner,
+    };
   }
+
+  const startStub = freezePoint(source.x + sn.x * stubLength, source.y + sn.y * stubLength);
+  const endStub = freezePoint(target.x + tn.x * stubLength, target.y + tn.y * stubLength);
 
   const points: EdgeRoutePoint[] = [source, startStub];
   const anchors: EdgeRoutePoint[] = [...waypoints, endStub];
@@ -449,19 +563,8 @@ function routeOrthogonal(input: NormalizedInput): {
 
   for (let index = 0; index < anchors.length; index += 1) {
     const next = anchors[index]!;
-    const isLastLeg = index === anchors.length - 1;
-    const targetHorizontal = tn.x !== 0;
-
     if (prev.x !== next.x && prev.y !== next.y) {
-      if (waypoints.length === 0 && isLastLeg && (preferHorizontal === targetHorizontal || laneCount > 1)) {
-        if (preferHorizontal) {
-          const midX = prev.x / 2 + next.x / 2 + laneShift;
-          points.push(freezePoint(midX, prev.y), freezePoint(midX, next.y));
-        } else {
-          const midY = prev.y / 2 + next.y / 2 + laneShift;
-          points.push(freezePoint(prev.x, midY), freezePoint(next.x, midY));
-        }
-      } else if (preferHorizontal) {
+      if (preferHorizontal) {
         // Horizontal first, then vertical into `next` -> next leg starts horizontally.
         points.push(freezePoint(next.x, prev.y));
       } else {
@@ -469,17 +572,9 @@ function routeOrthogonal(input: NormalizedInput): {
         points.push(freezePoint(prev.x, next.y));
       }
     } else if (prev.x === next.x && prev.y !== next.y) {
-      if (waypoints.length === 0 && isLastLeg && laneCount > 1 && laneShift !== 0) {
-        const laneX = prev.x + laneShift;
-        points.push(freezePoint(laneX, prev.y), freezePoint(laneX, next.y));
-      }
       // Pure vertical arrival -> prefer horizontal next.
       preferHorizontal = true;
     } else if (prev.y === next.y && prev.x !== next.x) {
-      if (waypoints.length === 0 && isLastLeg && laneCount > 1 && laneShift !== 0) {
-        const laneY = prev.y + laneShift;
-        points.push(freezePoint(prev.x, laneY), freezePoint(next.x, laneY));
-      }
       // Pure horizontal arrival -> prefer vertical next.
       preferHorizontal = false;
     }
@@ -496,33 +591,164 @@ function routeBezier(input: NormalizedInput): { segments: EdgeRouteSegment[]; pr
   const { source, target, waypoints, sourceNormal, targetNormal, stubLength, laneIndex, laneCount, laneSpacing } =
     input;
   const top = Math.min(input.sourceBounds?.y ?? source.y, input.targetBounds?.y ?? target.y);
+  const left = Math.min(input.sourceBounds?.x ?? source.x, input.targetBounds?.x ?? target.x);
 
-  // Preserve exact classic smooth 2-piece cubic for default right->left normals without waypoints.
-  if (waypoints.length === 0 && isHorizontalDefaultNormals(input)) {
-    const stub = stubLength;
-    const midpointX = source.x / 2 + target.x / 2;
-    const laneY =
-      target.x - source.x >= stub * 2
-        ? source.y / 2 + target.y / 2 + (laneIndex - (laneCount - 1) / 2) * laneSpacing
-        : top - 32 - laneIndex * laneSpacing;
-    const middle = freezePoint(midpointX, laneY);
-    const bend = Math.max(stub, Math.abs(target.x / 2 - source.x / 2));
+  if (waypoints.length === 0 && isCardinalNormal(sourceNormal) && isCardinalNormal(targetNormal)) {
+    const sn = cardinalNormal(sourceNormal);
+    const tn = cardinalNormal(targetNormal);
+    const sourceHorizontal = sn.x !== 0;
+    const targetHorizontal = tn.x !== 0;
+    const laneShift = (laneIndex - (laneCount - 1) / 2) * laneSpacing;
+
+    if (sourceHorizontal && targetHorizontal && sn.x === -tn.x) {
+      // Opposite horizontal normals: LR (dir = +1) or RL (dir = -1).
+      const dir = sn.x;
+      const forwardSpan = (target.x - source.x) * dir;
+      const midpointX = source.x / 2 + target.x / 2;
+      const laneY =
+        forwardSpan >= stubLength * 2 ? source.y / 2 + target.y / 2 + laneShift : top - 32 - laneIndex * laneSpacing;
+      const middle = freezePoint(midpointX, laneY);
+      const bend = Math.max(stubLength, Math.abs(target.x / 2 - source.x / 2));
+      return {
+        segments: [
+          cubicSegment(
+            source,
+            freezePoint(source.x + dir * bend, source.y),
+            freezePoint(middle.x - (dir * bend) / 2, middle.y),
+            middle,
+          ),
+          cubicSegment(
+            middle,
+            freezePoint(middle.x + (dir * bend) / 2, middle.y),
+            freezePoint(target.x - dir * bend, target.y),
+            target,
+          ),
+        ],
+        preferredLabelPoint: middle,
+      };
+    }
+
+    if (!sourceHorizontal && !targetHorizontal && sn.y === -tn.y) {
+      // Opposite vertical normals: TB (dir = +1) or BT (dir = -1).
+      const dir = sn.y;
+      const forwardSpan = (target.y - source.y) * dir;
+      const midpointY = source.y / 2 + target.y / 2;
+      const laneX =
+        forwardSpan >= stubLength * 2 ? source.x / 2 + target.x / 2 + laneShift : left - 32 - laneIndex * laneSpacing;
+      const middle = freezePoint(laneX, midpointY);
+      const bend = Math.max(stubLength, Math.abs(target.y / 2 - source.y / 2));
+      return {
+        segments: [
+          cubicSegment(
+            source,
+            freezePoint(source.x, source.y + dir * bend),
+            freezePoint(middle.x, middle.y - (dir * bend) / 2),
+            middle,
+          ),
+          cubicSegment(
+            middle,
+            freezePoint(middle.x, middle.y + (dir * bend) / 2),
+            freezePoint(target.x, target.y - dir * bend),
+            target,
+          ),
+        ],
+        preferredLabelPoint: middle,
+      };
+    }
+
+    if (sn.x === tn.x && sn.y === tn.y) {
+      // Same-side smooth U-turn; aligned ports detour on the cross axis to prevent flat collapse.
+      if (sourceHorizontal) {
+        const dir = sn.x;
+        if (source.y === target.y) {
+          const detourY = Math.min(top, source.y) - 32 - laneIndex * laneSpacing;
+          const midX =
+            source.x === target.x
+              ? source.x + dir * (stubLength + laneIndex * laneSpacing)
+              : source.x / 2 + target.x / 2;
+          const middle = freezePoint(midX, detourY);
+          const travel = source.x === target.x ? dir : source.x < target.x ? 1 : -1;
+          const bend = Math.max(stubLength, Math.abs(target.x / 2 - source.x / 2));
+          return {
+            segments: [
+              cubicSegment(
+                source,
+                freezePoint(source.x + dir * bend, source.y),
+                freezePoint(middle.x - (travel * bend) / 2, middle.y),
+                middle,
+              ),
+              cubicSegment(
+                middle,
+                freezePoint(middle.x + (travel * bend) / 2, middle.y),
+                freezePoint(target.x + dir * bend, target.y),
+                target,
+              ),
+            ],
+            preferredLabelPoint: middle,
+          };
+        }
+        const laneX =
+          dir > 0
+            ? Math.max(source.x, target.x) + stubLength + laneIndex * laneSpacing
+            : Math.min(source.x, target.x) - stubLength - laneIndex * laneSpacing;
+        const controlX = laneX + dir * stubLength;
+        const curve = cubicSegment(source, freezePoint(controlX, source.y), freezePoint(controlX, target.y), target);
+        return {
+          segments: [curve],
+          preferredLabelPoint: cubicPoint(curve, 0.5),
+        };
+      }
+      const dir = sn.y;
+      if (source.x === target.x) {
+        const detourX = Math.min(left, source.x) - 32 - laneIndex * laneSpacing;
+        const midY =
+          source.y === target.y ? source.y + dir * (stubLength + laneIndex * laneSpacing) : source.y / 2 + target.y / 2;
+        const middle = freezePoint(detourX, midY);
+        const travel = source.y === target.y ? dir : source.y < target.y ? 1 : -1;
+        const bend = Math.max(stubLength, Math.abs(target.y / 2 - source.y / 2));
+        return {
+          segments: [
+            cubicSegment(
+              source,
+              freezePoint(source.x, source.y + dir * bend),
+              freezePoint(middle.x, middle.y - (travel * bend) / 2),
+              middle,
+            ),
+            cubicSegment(
+              middle,
+              freezePoint(middle.x, middle.y + (travel * bend) / 2),
+              freezePoint(target.x, target.y + dir * bend),
+              target,
+            ),
+          ],
+          preferredLabelPoint: middle,
+        };
+      }
+      const laneY =
+        dir > 0
+          ? Math.max(source.y, target.y) + stubLength + laneIndex * laneSpacing
+          : Math.min(source.y, target.y) - stubLength - laneIndex * laneSpacing;
+      const controlY = laneY + dir * stubLength;
+      const curve = cubicSegment(source, freezePoint(source.x, controlY), freezePoint(target.x, controlY), target);
+      return {
+        segments: [curve],
+        preferredLabelPoint: cubicPoint(curve, 0.5),
+      };
+    }
+
+    // Perpendicular sides (one horizontal normal, one vertical normal).
+    const bend =
+      Math.max(stubLength, Math.hypot(target.x / 2 - source.x / 2, target.y / 2 - source.y / 2) * 0.8) +
+      laneIndex * laneSpacing;
+    const curve = cubicSegment(
+      source,
+      freezePoint(source.x + sn.x * bend, source.y + sn.y * bend),
+      freezePoint(target.x + tn.x * bend, target.y + tn.y * bend),
+      target,
+    );
     return {
-      segments: [
-        cubicSegment(
-          source,
-          freezePoint(source.x + bend, source.y),
-          freezePoint(middle.x - bend / 2, middle.y),
-          middle,
-        ),
-        cubicSegment(
-          middle,
-          freezePoint(middle.x + bend / 2, middle.y),
-          freezePoint(target.x - bend, target.y),
-          target,
-        ),
-      ],
-      preferredLabelPoint: middle,
+      segments: [curve],
+      preferredLabelPoint: cubicPoint(curve, 0.5),
     };
   }
 

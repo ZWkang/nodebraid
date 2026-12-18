@@ -27,4 +27,4 @@ const taskPorts = createPortContributionPlugin({
 });
 ```
 
-Service 会按 Contribution ID 与 Port ID 确定性解析并冻结 `PortSnapshot`。重复 Contribution ID、同 Node 重复 Port ID、畸形定义与 disposed Service 都显式失败；subscriber fault 通过稳定 diagnostics 报告。本 package 不建立 Port Entity、Persistence、通用 Registry、业务 Validation 或产品 UI。
+Service 会按 Contribution ID 确定性解析每个 Node 的 Port 定义，并按显式有限 `order` 升序优先（有 `order` 排在无 `order` 之前）、相同 `order` 或省略时按规范 `id` 升序冻结 `PortSnapshot`。对结构不可变的已提交快照，`snapshot(document)` 按 `(document.revision, generation)` 缓存并复用同一冻结引用；外部业务 Schema 变更时可调用 `portService.invalidate()` 递增 `generation`、清空缓存并经广度优先通知队列触发 Renderer 与 Interaction 重验。重复 Contribution ID、同 Node 重复 Port ID、非法 `side`/`offset`/`order`/`label` 或未知字段与 disposed Service 都显式失败；subscriber fault 通过稳定 diagnostics 报告。本 package 不建立 Port Entity、Persistence、通用 Registry、业务 Validation 或产品 UI。

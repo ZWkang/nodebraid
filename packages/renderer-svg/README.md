@@ -12,7 +12,11 @@ Renderer.
 The Provider applies Node Drag, Viewport Pan, Box Selection, Connection Preview, Edge Reconnection, and Transient Path Overlay (`transient-overlay`) projections over the same keyed
 geometry used by Hit Test, Input coordinate conversion, `getProjectionSnapshot()`, `subscribeProjection()`, and
 `resolveOverlayGeometry()` (`node`, `edge-label`, and `port` anchors in world and Target-local CSS screen coordinates). Transient path overlays render inside `interactionLayer` as non-hittable `g[data-nodebraid-transient-overlay]` / `path[data-nodebraid-transient-overlay-path]` elements with `pointer-events="none"`, participating in the same atomic DOM rollback journal and clearing on `null` or Document `reset`. It
-derives source/target Port Geometry for Nodes with Port definitions, and Node-level Connection Anchors for Nodes without
+derives source/target Port Geometry for Nodes with Port definitions—honoring optional `side`
+(`top` / `right` / `bottom` / `left`, defaulting `target -> left` and
+`source -> right`) and normalized `offset` (`[0, 1]` or even distribution per
+resolved side in snapshot order), emitting `data-nodebraid-port-side` and
+optional `data-nodebraid-port-label` on SVG port elements—and Node-level Connection Anchors for Nodes without
 them, using a CSS-pixel hit tolerance. Reset or incompatible Document/Session updates clear stale projections; compatible
 commits reapply Preview atomically; `ResizeObserver` updates Target dimensions and notifies projection subscribers.
 Native `lostpointercapture` is normalized to semantic Pointer cancellation,
@@ -100,7 +104,9 @@ the prior accepted DOM and geometry, subject to the existing explicit rollback
 failure contract. No callback failure substitutes a straight line.
 
 New paths connect ordinary Endpoints at source/right and target/left Node boundaries;
-qualified Endpoints retain actual Port Geometry. Parallel Edges sharing an unordered
+qualified Endpoints retain actual Port Geometry and honor all four side normals
+(`top`, `right`, `bottom`, `left`) for orthogonal/Bezier stubs, control points,
+connection/reconnection previews, and arrowhead orientation. Parallel Edges sharing an unordered
 Endpoint pair (including Port IDs) are placed in deterministic lanes by Edge ID.
 Adding or removing a sibling may rearrange that group's derived paths. Short,
 reverse, overlapping, waypoint-constrained, and self-loop connections are routed

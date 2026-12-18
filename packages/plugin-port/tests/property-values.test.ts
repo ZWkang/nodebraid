@@ -203,6 +203,18 @@ test('malformed captured values and unknown own fields retain their Port error c
       null,
       { id: '', role: 'source' },
       { id: 'out', role: 'invalid' },
+      { id: 'out', role: 'source', side: 'center' },
+      { id: 'out', role: 'source', side: null },
+      { id: 'out', role: 'source', offset: -0.01 },
+      { id: 'out', role: 'source', offset: 1.01 },
+      { id: 'out', role: 'source', offset: Number.NaN },
+      { id: 'out', role: 'source', offset: Number.POSITIVE_INFINITY },
+      { id: 'out', role: 'source', offset: '0.5' },
+      { id: 'out', role: 'source', order: Number.NaN },
+      { id: 'out', role: 'source', order: Number.NEGATIVE_INFINITY },
+      { id: 'out', role: 'source', order: '1' },
+      { id: 'out', role: 'source', label: 123 },
+      { id: 'out', role: 'source', label: null },
       { id: 'out', role: 'source', extra: true },
     ]) {
       const registration = ports.register({
@@ -213,6 +225,68 @@ test('malformed captured values and unknown own fields retain their Port error c
         expect.objectContaining({ domain: 'plugin.port', code: 'INVALID_PORT_DEFINITION' }),
       );
       registration.dispose();
+    }
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('optional PortDefinition fields are read once and preserve getter failures', async () => {
+  const { host, ports, kernel } = await createPortHarness();
+  try {
+    const reads = { id: 0, role: 0, side: 0, offset: 0, order: 0, label: 0 };
+    const definition = {
+      get id() {
+        reads.id += 1;
+        return reads.id === 1 ? 'out' : '';
+      },
+      get role() {
+        reads.role += 1;
+        return reads.role === 1 ? ('source' as const) : ('invalid' as never);
+      },
+      get side() {
+        reads.side += 1;
+        return reads.side === 1 ? ('bottom' as const) : ('invalid' as never);
+      },
+      get offset() {
+        reads.offset += 1;
+        return reads.offset === 1 ? 0.25 : 2;
+      },
+      get order() {
+        reads.order += 1;
+        return reads.order === 1 ? 3 : Number.NaN;
+      },
+      get label() {
+        reads.label += 1;
+        return reads.label === 1 ? 'Bottom Out' : (42 as never);
+      },
+    };
+    const registration = ports.register({ id: 'task-ports', definePorts: () => [definition] });
+    const snapshot = ports.snapshot(kernel.read().snapshot);
+    expect(snapshot.nodes[0]?.ports).toEqual([
+      { id: 'out', role: 'source', side: 'bottom', offset: 0.25, order: 3, label: 'Bottom Out' },
+    ]);
+    expect(reads).toEqual({ id: 1, role: 1, side: 1, offset: 1, order: 1, label: 1 });
+    registration.dispose();
+
+    for (const field of ['side', 'offset', 'order', 'label'] as const) {
+      const original = new Error(`Definition ${field} getter failed`);
+      const failing = { id: 'out', role: 'source' as const };
+      Object.defineProperty(failing, field, {
+        enumerable: true,
+        get() {
+          throw original;
+        },
+      });
+      const reg = ports.register({ id: `fail-${field}`, definePorts: () => [failing] });
+      let caught: unknown;
+      try {
+        ports.snapshot(kernel.read().snapshot);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBe(original);
+      reg.dispose();
     }
   } finally {
     await host.dispose();

@@ -25,9 +25,11 @@ import { appendEdgeVisuals, createRoutedEdgeElement } from './edge-projection';
 import type { NodeContentBuilder } from './node-content';
 import {
   getNodePortGeometries,
-  resolveConnectionAnchorPoint,
+  oppositePortSide,
+  resolveConnectionAnchorGeometry,
   resolveEdgeEndpointPoint,
   type PortsByNode,
+  type ResolvedEndpointGeometry,
 } from './port-geometry';
 import type { CommitDomDelta, SvgProjectionIndex } from './projection-index';
 import { validateSessionSnapshot, type CapturedCanvasCommit } from './renderer-state';
@@ -345,7 +347,12 @@ export function syncDirtyConnectionTargets(
     const candidates = createConnectionTargetElements(document, node, ports, portsByNode);
     if (existing.length === candidates.length && sameConnectionTargetKeys(existing, candidates)) {
       for (let index = 0; index < existing.length; index += 1) {
-        copyGeometryAttributes(candidates[index]!, existing[index]!, ['cx', 'cy'], journal);
+        copyGeometryAttributes(
+          candidates[index]!,
+          existing[index]!,
+          ['cx', 'cy', 'data-nodebraid-port-side', 'data-nodebraid-port-label'],
+          journal,
+        );
       }
       continue;
     }
@@ -357,7 +364,12 @@ export function syncDirtyConnectionTargets(
       const key = connectionTargetKey(candidate);
       const reused = existingByKey.get(key);
       if (reused) {
-        copyGeometryAttributes(candidate, reused, ['cx', 'cy'], journal);
+        copyGeometryAttributes(
+          candidate,
+          reused,
+          ['cx', 'cy', 'data-nodebraid-port-side', 'data-nodebraid-port-label'],
+          journal,
+        );
         nextCircles.push(reused);
         existingByKey.delete(key);
       } else {
@@ -531,8 +543,12 @@ function createConnectionTargetElements(
       element.setAttribute('data-nodebraid-port-node-id', node.id);
       element.setAttribute('data-nodebraid-port-id', geometry.portId);
       element.setAttribute('data-nodebraid-port-role', geometry.role);
+      element.setAttribute('data-nodebraid-port-side', geometry.side);
       element.setAttribute('cx', String(geometry.worldPoint.x));
       element.setAttribute('cy', String(geometry.worldPoint.y));
+      if (geometry.label !== undefined) {
+        element.setAttribute('data-nodebraid-port-label', geometry.label);
+      }
       return element;
     });
   }
@@ -587,12 +603,12 @@ export function applyConnectionPreview(
   path?: SvgEdgePath,
   errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
 ): SVGElement {
-  const source = resolveConnectionAnchorPoint(snapshot, ports, preview.source, nodesById, portsByNode);
+  const source = resolveConnectionAnchorGeometry(snapshot, ports, preview.source, nodesById, portsByNode);
   const previewTarget = preview.target;
-  const endpoint =
+  const endpoint: ResolvedEndpointGeometry =
     previewTarget.type === 'none'
-      ? preview.pointerWorldPoint
-      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor, nodesById, portsByNode);
+      ? { point: preview.pointerWorldPoint, side: oppositePortSide(source.side) }
+      : resolveConnectionAnchorGeometry(snapshot, ports, previewTarget.anchor, nodesById, portsByNode);
   const sourceNode = nodesById.get(preview.source.nodeId)!;
   const targetNode = previewTarget.type === 'none' ? undefined : nodesById.get(previewTarget.anchor.nodeId);
   return renderConnectionPreviewElement(
@@ -623,14 +639,14 @@ export function applyEdgeReconnectionPreview(
   path?: SvgEdgePath,
   errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
 ): SVGElement {
-  const fixedPoint = resolveConnectionAnchorPoint(snapshot, ports, preview.fixedAnchor, nodesById, portsByNode);
+  const fixed = resolveConnectionAnchorGeometry(snapshot, ports, preview.fixedAnchor, nodesById, portsByNode);
   const previewTarget = preview.target;
-  const movingPoint =
+  const moving: ResolvedEndpointGeometry =
     previewTarget.type === 'none'
-      ? preview.pointerWorldPoint
-      : resolveConnectionAnchorPoint(snapshot, ports, previewTarget.anchor, nodesById, portsByNode);
-  const source = preview.endpoint === 'target' ? fixedPoint : movingPoint;
-  const target = preview.endpoint === 'target' ? movingPoint : fixedPoint;
+      ? { point: preview.pointerWorldPoint, side: oppositePortSide(fixed.side) }
+      : resolveConnectionAnchorGeometry(snapshot, ports, previewTarget.anchor, nodesById, portsByNode);
+  const source = preview.endpoint === 'target' ? fixed : moving;
+  const target = preview.endpoint === 'target' ? moving : fixed;
   const fixedNode = nodesById.get(preview.fixedAnchor.nodeId)!;
   const movingNode = previewTarget.type === 'none' ? undefined : nodesById.get(previewTarget.anchor.nodeId);
   const sourceNode = preview.endpoint === 'target' ? fixedNode : movingNode;
@@ -651,8 +667,8 @@ export function applyEdgeReconnectionPreview(
 }
 
 function renderConnectionPreviewElement(
-  source: Point,
-  endpoint: Point,
+  source: ResolvedEndpointGeometry,
+  endpoint: ResolvedEndpointGeometry,
   snapshot: CanvasSnapshot,
   sourceNode: CanvasNode | undefined,
   targetNode: CanvasNode | undefined,
@@ -720,10 +736,10 @@ function renderConnectionPreviewElement(
     element.setAttribute('data-nodebraid-connection-preview', '');
     interactionLayer.append(element);
   }
-  setElementAttribute(element, 'x1', String(source.x), journal);
-  setElementAttribute(element, 'y1', String(source.y), journal);
-  setElementAttribute(element, 'x2', String(endpoint.x), journal);
-  setElementAttribute(element, 'y2', String(endpoint.y), journal);
+  setElementAttribute(element, 'x1', String(source.point.x), journal);
+  setElementAttribute(element, 'y1', String(source.point.y), journal);
+  setElementAttribute(element, 'x2', String(endpoint.point.x), journal);
+  setElementAttribute(element, 'y2', String(endpoint.point.y), journal);
   setElementAttribute(element, 'data-nodebraid-connection-target', targetState, journal);
   return element;
 }

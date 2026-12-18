@@ -110,6 +110,15 @@ try {
     'self-loop-routing-and-hit',
   ]);
   console.info('SVG readable Edges: public paths, labels, direction and semantic Hit Test passed.');
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgPortPlacementCases()', [
+    'four-side-geometry-attributes-and-hit',
+    'orthogonal-four-side-routed-edges-and-previews',
+    'bezier-four-side-routed-edges-and-previews',
+    'aligned-same-side-exact-perpendicular-and-narrow-tb',
+    'port-attribute-dom-rollback',
+    'port-service-invalidate-live-sync',
+  ]);
+  console.info('SVG 4-side Ports: placement, offset, attributes, routing normals and invalidate sync passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgNodeContentCases()', [
     'projection-lifecycle',
     'construction-deep-rollback',

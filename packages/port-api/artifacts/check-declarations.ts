@@ -8,6 +8,7 @@ import { collectDeclarations } from '../../../scripts/collect-declarations';
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const indexDeclaration = await readFile(join(dist, 'index.d.ts'), 'utf8');
 assert.match(indexDeclaration, /PortDefinition/);
+assert.match(indexDeclaration, /PortSide/);
 assert.match(indexDeclaration, /PortSnapshot/);
 assert.match(indexDeclaration, /getPortDefinition/);
 
