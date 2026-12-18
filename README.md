@@ -128,20 +128,23 @@ bunx agent-browser install
 
 On Linux CI, use `bunx agent-browser install --with-deps`.
 
-| Command                              | Purpose                                                                          |
-| ------------------------------------ | -------------------------------------------------------------------------------- |
-| `bun run example:dev`                | Build dependencies and start the interactive example.                            |
-| `bun run example:check`              | Build, type-check, and browser-test the example.                                 |
-| `bun run dev`                        | Watch-build the root entry; this does not start the example.                     |
-| `bun run build`                      | Build the root entry and public workspace packages.                              |
-| `bun run check:affected --plan`      | Show checks selected for the current changes.                                    |
-| `bun run check:affected`             | Run selected development checks, including working-tree changes.                 |
-| `bun run check:affected --base main` | Select checks from the merge-base with `main` and working-tree changes.          |
-| `bun run check`                      | Run the full lint, format, build, type, unit, browser, and documentation checks. |
-| `bun run docs:dev`                   | Start the documentation site locally.                                            |
-| `bun run docs:check`                 | Validate documentation, run the Quick Start, and build the site.                 |
-| `bun run docs:preview`               | Preview the built documentation site.                                            |
-| `bun run format`                     | Format supported files.                                                          |
+| Command                              | Purpose                                                                            |
+| ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `bun run example:dev`                | Build dependencies and start the interactive example.                              |
+| `bun run example:check`              | Build, type-check, and browser-test the example.                                   |
+| `bun run dev`                        | Watch-build the root entry; this does not start the example.                       |
+| `bun run build`                      | Build the root entry and public workspace packages.                                |
+| `bun run check:affected --plan`      | Show checks selected for the current changes.                                      |
+| `bun run check:affected`             | Run selected development checks, including working-tree changes.                   |
+| `bun run check:affected --base main` | Select checks from the merge-base with `main` and working-tree changes.            |
+| `bun run check`                      | Run the full lint, format, build, type, unit, browser, and documentation checks.   |
+| `bun run perf:baseline`              | Build dependencies and run the Headless + Chromium/CDP performance baseline suite. |
+| `bun run perf:compare`               | Compare two same-host baseline JSON reports (`base.json head.json`).               |
+| `bun run perf:smoke`                 | Run tiny-graph smoke verification across all performance baseline scenarios.       |
+| `bun run docs:dev`                   | Start the documentation site locally.                                              |
+| `bun run docs:check`                 | Validate documentation, run the Quick Start, and build the site.                   |
+| `bun run docs:preview`               | Preview the built documentation site.                                              |
+| `bun run format`                     | Format supported files.                                                            |
 
 Run an individual package's normal scripts from the root; they prepare required
 workspace dependencies. The `:self` scripts are internal steps for already-built dependencies.
@@ -162,6 +165,7 @@ packages/       Public @nodebraid/* packages
 examples/app/   Private React Examples Application
 website/        Bilingual documentation and the shared Quick Start
 src/            Root TypeScript entry
+benchmarks/     Headless and Chromium/CDP performance baseline integration suite
 tests/          Cross-package and tooling tests
 scripts/        Build, verification, and local workflow tools
 docs/           Architecture decisions and contributor workflows

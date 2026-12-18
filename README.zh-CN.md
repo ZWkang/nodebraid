@@ -115,20 +115,23 @@ bunx agent-browser install
 
 Linux CI 使用 `bunx agent-browser install --with-deps`。
 
-| 命令                                 | 用途                                                          |
-| ------------------------------------ | ------------------------------------------------------------- |
-| `bun run example:dev`                | 构建依赖并启动交互示例。                                      |
-| `bun run example:check`              | 构建示例、检查类型并执行浏览器验收。                          |
-| `bun run dev`                        | 监听根入口构建，不启动示例应用。                              |
-| `bun run build`                      | 构建根入口与公共 workspace package。                          |
-| `bun run check:affected --plan`      | 查看当前变更对应的检查范围。                                  |
-| `bun run check:affected`             | 执行受影响范围的开发检查，包含工作区变更。                    |
-| `bun run check:affected --base main` | 根据与 `main` 的 merge-base 及工作区变更选择检查。            |
-| `bun run check`                      | 执行完整 lint、格式、构建、类型、单元测试、浏览器与文档检查。 |
-| `bun run docs:dev`                   | 启动本地文档站。                                              |
-| `bun run docs:check`                 | 校验文档、运行 Quick Start 并构建站点。                       |
-| `bun run docs:preview`               | 预览已构建的文档站。                                          |
-| `bun run format`                     | 格式化支持的文件。                                            |
+| 命令                                 | 用途                                                            |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `bun run example:dev`                | 构建依赖并启动交互示例。                                        |
+| `bun run example:check`              | 构建示例、检查类型并执行浏览器验收。                            |
+| `bun run dev`                        | 监听根入口构建，不启动示例应用。                                |
+| `bun run build`                      | 构建根入口与公共 workspace package。                            |
+| `bun run check:affected --plan`      | 查看当前变更对应的检查范围。                                    |
+| `bun run check:affected`             | 执行受影响范围的开发检查，包含工作区变更。                      |
+| `bun run check:affected --base main` | 根据与 `main` 的 merge-base 及工作区变更选择检查。              |
+| `bun run check`                      | 执行完整 lint、格式、构建、类型、单元测试、浏览器与文档检查。   |
+| `bun run perf:baseline`              | 构建依赖并运行 Headless 与真实 Chromium/CDP 性能基线集成套件。  |
+| `bun run perf:compare`               | 对比同机采集的两份性能基线 JSON 报告（`base.json head.json`）。 |
+| `bun run perf:smoke`                 | 以极小图运行全部性能基线场景的正确性 smoke 校验。               |
+| `bun run docs:dev`                   | 启动本地文档站。                                                |
+| `bun run docs:check`                 | 校验文档、运行 Quick Start 并构建站点。                         |
+| `bun run docs:preview`               | 预览已构建的文档站。                                            |
+| `bun run format`                     | 格式化支持的文件。                                              |
 
 从根目录执行单个 package 的普通脚本，会自动准备所需 workspace 依赖。
 `:self` 脚本仅供已完成依赖构建的内部调度使用。
@@ -148,6 +151,7 @@ packages/       公共 @nodebraid/* packages
 examples/app/   私有 React Examples Application
 website/        双语文档站与共用 Quick Start
 src/            根 TypeScript 入口
+benchmarks/     Headless 与 Chromium/CDP 性能基线集成套件
 tests/          跨包与工具测试
 scripts/        构建、验证与本地工作流工具
 docs/           架构决策与贡献流程

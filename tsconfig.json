@@ -3,6 +3,9 @@
   "include": [
     "src/**/*.ts",
     "tests/**/*.ts",
+    "benchmarks/*.ts",
+    "benchmarks/headless/**/*.ts",
+    "benchmarks/browser/runner.ts",
     "scripts/build-workspaces.ts",
     "scripts/check-affected.ts",
     "scripts/rewrite-esm-specifiers.ts"

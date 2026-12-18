@@ -114,7 +114,10 @@ GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订�
 - `bun run --filter '@nodebraid/adapter-react' test:browser`：构建 React Adapter 并通过真实 Chromium 验证 Runtime mount/unmount/remount、Strict Mode、竞态取消、失败与 Snapshot projection。
 - `bun run format`：使用 Prettier 格式化支持的文件。
 - `bun run test`：运行 Bun 测试。
-- `bun run test:browser`：通过仓库锁定的 `agent-browser` 在真实 Chromium 中运行 React Adapter 与 SVG Renderer 公共 seam 测试。
+- `bun run test:browser`：通过仓库锁定的 `agent-browser` 在真实 Chromium 中运行 React Adapter、SVG Renderer 公共 seam 测试以及性能基线浏览器 smoke。
+- `bun run perf:baseline [-- --layer headless|browser|all --tier small|medium|large|xlarge|all --scenario <id,...> --out <path.json>]`：构建所需 workspace 并运行 Headless 与真实 Chromium/CDP 性能基线集成套件（默认跑 `small`/`medium`/`large`，`xlarge` 为按需压力档），输出结构化 JSON（默认 `.tmp/perf/`）与 Markdown 摘要。
+- `bun run perf:compare <base.json> <head.json> [-- --threshold <pct> --fail-on-regression]`：比较同机同环境采集的两份基线报告并标注提升、回归与高方差噪声。
+- `bun run perf:smoke`：构建所需 workspace 并以极小图（`12N/18E`）运行全部 Headless 与浏览器性能基线场景以校验正确性。
 - `bun run check:affected`：默认比较 `HEAD`，包含暂存、未暂存和未跟踪文件，按影响范围运行开发检查。
 - `bun run check:affected --base main`：从 `main` 与 `HEAD` 的 merge-base 比较分支及工作区变更。
 - `bun run check:affected --plan`：只展示变更、受影响包、测试与检查范围，不执行检查；可与 `--base` 组合。
