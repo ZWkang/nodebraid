@@ -24,6 +24,12 @@ import {
 } from './history-entry';
 import { HistoryError } from './history-error';
 
+interface SubscriptionRegistration {
+  readonly listener: () => void;
+  active: boolean;
+  notifiedSnapshot: HistorySnapshot | undefined;
+}
+
 interface HistoryGroupSpan {
   readonly startRevision: number;
   endRevision: number | undefined;
@@ -72,17 +78,19 @@ export const historyPlugin = definePlugin({
     const kernel = context.services.kernel;
     const undoEntries: HistoryEntry[] = [];
     const redoEntries: HistoryEntry[] = [];
-    const listeners = new Set<() => void>();
+    const subscriptions = new Set<SubscriptionRegistration>();
     let cleanDepth: number | null = 0;
     let pendingSavepointRevision: number | undefined;
     let snapshot = createSnapshot(0, 0, false);
     let pendingOperation: PendingReplay | PendingBaseline | undefined;
-    let observedRevision = kernel.read().snapshot.revision;
+    let observedRevision = 0;
     const pendingSealRevisions = new Set<number>();
     let activeGroupDepth = 0;
     let activeGroupSpan: HistoryGroupSpan | undefined;
     const groupSpans: HistoryGroupSpan[] = [];
     let evaluatingCallbackRevision: number | undefined;
+    let notifying = false;
+    let notifyPending = false;
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
     let undoRegistration: CommandRegistration | undefined;
@@ -104,7 +112,9 @@ export const historyPlugin = definePlugin({
       pendingSealRevisions.clear();
       pendingSavepointRevision = undefined;
       evaluatingCallbackRevision = undefined;
-      listeners.clear();
+      for (const subscription of subscriptions) subscription.active = false;
+      subscriptions.clear();
+      notifyPending = false;
       completeCommittedOperationAfterClose();
     };
     const releaseState = (): void => {
@@ -119,7 +129,11 @@ export const historyPlugin = definePlugin({
       cleanDepth = 0;
       evaluatingCallbackRevision = undefined;
     };
-    context.signal.addEventListener('abort', close, { once: true });
+    if (context.signal.aborted) {
+      close();
+    } else {
+      context.signal.addEventListener('abort', close, { once: true });
+    }
     context.own(async () => {
       context.signal.removeEventListener('abort', close);
       close();
@@ -141,6 +155,9 @@ export const historyPlugin = definePlugin({
         throw new AggregateError(errors, 'History resource cleanup failed.');
       }
     });
+    if (!disposed) {
+      observedRevision = kernel.read().snapshot.revision;
+    }
 
     const assertActive = (): void => {
       if (disposed) {
@@ -157,16 +174,32 @@ export const historyPlugin = definePlugin({
         return;
       }
       snapshot = createSnapshot(undoCount, redoCount, isDirty);
-      for (const listener of Array.from(listeners)) {
-        if (disposed) return;
-        try {
-          listener();
-        } catch (error) {
-          context.diagnostics.reportFault(error, {
-            name: historyDiagnosticEvents.subscriberFault,
-            attributes: { canUndo: snapshot.canUndo, canRedo: snapshot.canRedo },
-          });
-        }
+      if (notifying) {
+        notifyPending = true;
+        return;
+      }
+      notifying = true;
+      try {
+        do {
+          notifyPending = false;
+          for (const subscription of Array.from(subscriptions)) {
+            if (disposed) return;
+            const deliveredSnapshot = snapshot;
+            if (subscription.notifiedSnapshot === deliveredSnapshot) continue;
+            subscription.notifiedSnapshot = deliveredSnapshot;
+            try {
+              subscription.listener();
+            } catch (error) {
+              context.diagnostics.reportFault(error, {
+                name: historyDiagnosticEvents.subscriberFault,
+                attributes: { canUndo: deliveredSnapshot.canUndo, canRedo: deliveredSnapshot.canRedo },
+              });
+            }
+          }
+        } while (notifyPending && !disposed);
+      } finally {
+        notifyPending = false;
+        notifying = false;
       }
     };
 
@@ -401,76 +434,78 @@ export const historyPlugin = definePlugin({
       pushUndoEntry(createHistoryEntry(changeSet, nextCoalesce));
     };
 
-    unsubscribe = kernel.observeCommits((commit) => {
-      if (disposed) return;
-      if (commit.changeSet.beforeRevision !== observedRevision) {
-        throw new HistoryError(
-          'CONTRACT_VIOLATION',
-          `History expected Commit after revision ${observedRevision}, received ${commit.changeSet.beforeRevision}.`,
-          Object.freeze({
-            expectedBeforeRevision: observedRevision,
-            actualBeforeRevision: commit.changeSet.beforeRevision,
-          }),
-        );
-      }
-      const operation = pendingOperation;
-      const operationState = operation?.state;
-      const matchesOperation =
-        operation !== undefined &&
-        operationState !== undefined &&
-        (operationState.phase === 'transacting' ||
-          (operationState.phase === 'committed' && operationState.expectedCommit === commit));
-      if (matchesOperation) {
-        observedRevision = commit.changeSet.revision;
-        pendingSealRevisions.delete(observedRevision);
-        pruneEndedGroupSpans(observedRevision);
-        operation.state =
-          operationState.phase === 'committed'
-            ? { phase: 'observed', expectedCommit: operationState.expectedCommit, observedCommit: commit }
-            : { phase: 'observed-before-return', observedCommit: commit };
-        if (operation.kind === 'baseline') {
-          undoEntries.length = 0;
-          redoEntries.length = 0;
-          cleanDepth = 0;
-          for (const span of groupSpans) span.entry = undefined;
-        } else if (operation.direction === 'undo') {
-          undoEntries.pop();
-          sealHistoryEntry(operation.entry);
-          redoEntries.push(operation.entry);
-          const nextTop = undoEntries.at(-1);
-          if (nextTop) sealHistoryEntry(nextTop);
-        } else {
-          redoEntries.pop();
-          sealHistoryEntry(operation.entry);
-          undoEntries.push(operation.entry);
-        }
-        applyPendingSavepoint(observedRevision);
-        queueMicrotask(() => {
-          if (
-            operation.state.phase !== 'observed' ||
-            operation.state.expectedCommit !== operation.state.observedCommit
-          ) {
-            if (pendingOperation === operation) pendingOperation = undefined;
-            operation.fail(
-              new HistoryError(
-                'CONTRACT_VIOLATION',
-                'History observed a different Commit while executing its Command.',
-                Object.freeze({ commandId: operation.commandId }),
-              ),
-            );
-            return;
-          }
-          if (pendingOperation === operation) pendingOperation = undefined;
-          operation.complete(commit);
-        });
-      } else {
-        recordCommit(commit);
+    if (!disposed) {
+      unsubscribe = kernel.observeCommits((commit) => {
         if (disposed) return;
-        observedRevision = commit.changeSet.revision;
-        applyPendingSavepoint(observedRevision);
-      }
-      if (observedRevision === kernel.read().snapshot.revision) publishSnapshot();
-    });
+        if (commit.changeSet.beforeRevision !== observedRevision) {
+          throw new HistoryError(
+            'CONTRACT_VIOLATION',
+            `History expected Commit after revision ${observedRevision}, received ${commit.changeSet.beforeRevision}.`,
+            Object.freeze({
+              expectedBeforeRevision: observedRevision,
+              actualBeforeRevision: commit.changeSet.beforeRevision,
+            }),
+          );
+        }
+        const operation = pendingOperation;
+        const operationState = operation?.state;
+        const matchesOperation =
+          operation !== undefined &&
+          operationState !== undefined &&
+          (operationState.phase === 'transacting' ||
+            (operationState.phase === 'committed' && operationState.expectedCommit === commit));
+        if (matchesOperation) {
+          observedRevision = commit.changeSet.revision;
+          pendingSealRevisions.delete(observedRevision);
+          pruneEndedGroupSpans(observedRevision);
+          operation.state =
+            operationState.phase === 'committed'
+              ? { phase: 'observed', expectedCommit: operationState.expectedCommit, observedCommit: commit }
+              : { phase: 'observed-before-return', observedCommit: commit };
+          if (operation.kind === 'baseline') {
+            undoEntries.length = 0;
+            redoEntries.length = 0;
+            cleanDepth = 0;
+            for (const span of groupSpans) span.entry = undefined;
+          } else if (operation.direction === 'undo') {
+            undoEntries.pop();
+            sealHistoryEntry(operation.entry);
+            redoEntries.push(operation.entry);
+            const nextTop = undoEntries.at(-1);
+            if (nextTop) sealHistoryEntry(nextTop);
+          } else {
+            redoEntries.pop();
+            sealHistoryEntry(operation.entry);
+            undoEntries.push(operation.entry);
+          }
+          applyPendingSavepoint(observedRevision);
+          queueMicrotask(() => {
+            if (
+              operation.state.phase !== 'observed' ||
+              operation.state.expectedCommit !== operation.state.observedCommit
+            ) {
+              if (pendingOperation === operation) pendingOperation = undefined;
+              operation.fail(
+                new HistoryError(
+                  'CONTRACT_VIOLATION',
+                  'History observed a different Commit while executing its Command.',
+                  Object.freeze({ commandId: operation.commandId }),
+                ),
+              );
+              return;
+            }
+            if (pendingOperation === operation) pendingOperation = undefined;
+            operation.complete(commit);
+          });
+        } else {
+          recordCommit(commit);
+          if (disposed) return;
+          observedRevision = commit.changeSet.revision;
+          applyPendingSavepoint(observedRevision);
+        }
+        if (observedRevision === kernel.read().snapshot.revision) publishSnapshot();
+      });
+    }
 
     const assertCanExecute = (commandId: string, signal: AbortSignal): void => {
       assertActive();
@@ -556,45 +591,51 @@ export const historyPlugin = definePlugin({
       }
     };
 
-    undoRegistration = commands.register(undoCommand, (_input, execution): Promise<CanvasCommit> => {
-      return replay('undo', execution.commandId, execution.signal);
-    });
-    redoRegistration = commands.register(redoCommand, (_input, execution): Promise<CanvasCommit> => {
-      return replay('redo', execution.commandId, execution.signal);
-    });
-    baselineRegistration = commands.register(
-      establishHistoryBaselineCommand,
-      (update: (transaction: TransactionContext) => void, execution): Promise<CanvasCommit | null> => {
-        assertCanExecute(execution.commandId, execution.signal);
-        const pending: PendingBaseline = {
-          ...createPendingCommit<CanvasCommit | null>(execution.commandId),
-          kind: 'baseline',
-        };
-        pendingOperation = pending;
-        try {
-          const commit = kernel.transact(update, { origin: 'history', commandId: execution.commandId });
-          if (commit) {
-            acceptCommittedOperation(pending, commit);
-          } else {
-            undoEntries.length = 0;
-            redoEntries.length = 0;
-            cleanDepth = 0;
-            pendingSavepointRevision = undefined;
-            for (const span of groupSpans) span.entry = undefined;
-            pending.state = { phase: 'unchanged' };
-            if (!disposed) publishSnapshot();
-            queueMicrotask(() => {
-              if (pendingOperation === pending) pendingOperation = undefined;
-              pending.complete(null);
-            });
+    if (!disposed) {
+      undoRegistration = commands.register(undoCommand, (_input, execution): Promise<CanvasCommit> => {
+        return replay('undo', execution.commandId, execution.signal);
+      });
+    }
+    if (!disposed) {
+      redoRegistration = commands.register(redoCommand, (_input, execution): Promise<CanvasCommit> => {
+        return replay('redo', execution.commandId, execution.signal);
+      });
+    }
+    if (!disposed) {
+      baselineRegistration = commands.register(
+        establishHistoryBaselineCommand,
+        (update: (transaction: TransactionContext) => void, execution): Promise<CanvasCommit | null> => {
+          assertCanExecute(execution.commandId, execution.signal);
+          const pending: PendingBaseline = {
+            ...createPendingCommit<CanvasCommit | null>(execution.commandId),
+            kind: 'baseline',
+          };
+          pendingOperation = pending;
+          try {
+            const commit = kernel.transact(update, { origin: 'history', commandId: execution.commandId });
+            if (commit) {
+              acceptCommittedOperation(pending, commit);
+            } else {
+              undoEntries.length = 0;
+              redoEntries.length = 0;
+              cleanDepth = 0;
+              pendingSavepointRevision = undefined;
+              for (const span of groupSpans) span.entry = undefined;
+              pending.state = { phase: 'unchanged' };
+              if (!disposed) publishSnapshot();
+              queueMicrotask(() => {
+                if (pendingOperation === pending) pendingOperation = undefined;
+                pending.complete(null);
+              });
+            }
+            return pending.completion;
+          } catch (error) {
+            if (pendingOperation === pending) pendingOperation = undefined;
+            throw error;
           }
-          return pending.completion;
-        } catch (error) {
-          if (pendingOperation === pending) pendingOperation = undefined;
-          throw error;
-        }
-      },
-    );
+        },
+      );
+    }
 
     const service: HistoryService = Object.freeze({
       getSnapshot() {
@@ -603,8 +644,17 @@ export const historyPlugin = definePlugin({
       },
       subscribe(listener: () => void): () => void {
         assertActive();
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+        const subscription: SubscriptionRegistration = {
+          listener,
+          active: true,
+          notifiedSnapshot: snapshot,
+        };
+        subscriptions.add(subscription);
+        return () => {
+          if (!subscription.active) return;
+          subscription.active = false;
+          subscriptions.delete(subscription);
+        };
       },
     });
     const groupService: HistoryGroupService = Object.freeze({
