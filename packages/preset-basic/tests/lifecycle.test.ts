@@ -236,9 +236,25 @@ function collectAggregateLeaves(error: unknown): unknown[] {
 }
 
 function createOccupiedRendererService(): RendererService {
+  const snapshot = Object.freeze({
+    viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+    documentRevision: 0,
+    interactive: false,
+  });
   return Object.freeze({
     bindInteractionProjection() {
       return Object.freeze({ update() {}, dispose() {} });
+    },
+    getProjectionSnapshot() {
+      return snapshot;
+    },
+    subscribeProjection() {
+      return () => undefined;
+    },
+    resolveOverlayGeometry() {
+      return null;
     },
     subscribeInput() {
       return () => undefined;

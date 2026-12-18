@@ -32,6 +32,7 @@ If a change remains local to one piece of code and does not need its own action 
 | ---------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Action execution | [`@nodebraid/plugin-command`](/en/modules/plugin-command)           | Command definition, Activation-scoped registration and execution, cooperative cancellation, and in-flight cleanup                    |
 | Node Editing     | [`@nodebraid/plugin-node-editing`](/en/modules/plugin-node-editing) | Atomic Node creation and source-guarded Node/Edge data updates                                                                       |
+| Node Grouping    | [`@nodebraid/plugin-grouping`](/en/modules/plugin-grouping)         | Atomic Node grouping, ungrouping, reparenting, and world bounds helper                                                               |
 | Document History | [`@nodebraid/plugin-history`](/en/modules/plugin-history)           | Commit recording, Undo/Redo Commands, stable History Snapshots, stack bounds, explicit grouping/coalescing, and single-flight Replay |
 
 A typical flow looks like this:

@@ -37,8 +37,9 @@ If you are building an internal NodeBraid package or need only one narrow low-le
 - backend-neutral Renderer contracts from `@nodebraid/renderer-api`;
 - backend-neutral Interaction Projection and connection-feedback values from `@nodebraid/interaction-api`;
 - Port definition/Snapshot values from `@nodebraid/port-api` and the `@nodebraid/plugin-port` Runtime;
+- Graph validation value contracts from `@nodebraid/validation-api` and the `@nodebraid/plugin-validation` Runtime;
 - the NodeBraid-owned Plugin Host API from `@nodebraid/runtime-cordis`;
-- the Kernel, Port, Command, Node Editing (Node/Edge data editing), Session, Renderer, Interaction (reconnection, connection rules/feedback, one-shot placement, shortcuts, grid snap, and extensible Tool Host), Duplicate Selection, Clipboard, and History (bounded stack, coalescing, and `historyGroupService`) Runtime Plugins;
+- the Kernel, Port, Validation, Command, Node Editing (Node/Edge data editing), Node Grouping, Session, Renderer, Interaction (reconnection, connection rules/feedback, one-shot placement, shortcuts, grid snap, and extensible Tool Host), Duplicate Selection, Clipboard, and History (bounded stack, coalescing, and `historyGroupService`) Runtime Plugins;
 - the backend-neutral Basic Canvas Composition from `@nodebraid/preset-basic`;
 - the generic Layout API and Layout Runtime Plugin.
 

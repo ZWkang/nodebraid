@@ -1,15 +1,17 @@
 import type { InteractionProjection } from '@nodebraid/interaction-api';
-import type { CanvasSnapshot } from '@nodebraid/kernel';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import {
   RendererError,
   type CanvasRenderer,
   type InputDisposition,
+  type OverlayAnchorTarget,
   type RendererCursor,
   type RendererDocumentUpdate,
   type RendererInput,
   type RendererInputDispositionListener,
   type RendererInputListener,
+  type RendererProjectionSnapshot,
   type ScreenPoint,
 } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
@@ -55,12 +57,20 @@ import {
   showsEdgeEndpoints,
   syncConnectionTargets,
   syncEdgeEndpoints,
+  translateEdgeForDrag,
   validateCommitPreflight,
 } from './svg-projection';
 import { acceptInteractionProjection, isInteractionCompatibleWithDocument } from './interaction-projection';
 import { SvgRendererError } from './svg-renderer-error';
 import { createNodeContentBuilder } from './node-content';
-import { type AffineMatrix, formatSvgMatrix, readTargetMatrix } from './target-mapping';
+import { type AffineMatrix, formatSvgMatrix, readTargetMatrix, readTargetMetrics } from './target-mapping';
+import {
+  buildProjectionSnapshot,
+  captureOverlayAnchorTarget,
+  projectionSnapshotsEqual,
+  resolveOverlayGeometryValue,
+  sessionSnapshotsEqual,
+} from './overlay-geometry';
 import {
   createEdgeGeometries,
   resolveEdgePresentations,
@@ -104,10 +114,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
   let updatingProjection = false;
   let acceptedSession: SessionSnapshot | undefined;
   let acceptedInteraction: InteractionProjection | null = null;
+  let dragPositionsByNodeId: ReadonlyMap<NodeId, Point> | undefined;
   let baselineSnapshot: CanvasSnapshot | undefined;
+  let baselineNodesById: ReadonlyMap<NodeId, CanvasNode> = new Map();
+  let baselineEdgesById: ReadonlyMap<EdgeId, CanvasEdge> = new Map();
   let acceptedPorts: PortSnapshot | undefined;
   let acceptedEdgePresentations: EdgePresentations | undefined;
   let acceptedEdgeGeometries: EdgeGeometries | undefined;
+  let projectionSnapshot: RendererProjectionSnapshot | undefined;
   let projectionOutOfSync = false;
   let observedResizeError: unknown;
   let disposePromise: Promise<void> | undefined;
@@ -115,6 +129,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     readonly listener: RendererInputListener;
     readonly decideDisposition?: RendererInputDispositionListener;
   }>();
+  const projectionListeners = new Set<{ readonly listener: () => void }>();
   const inputQueue: Array<{
     readonly input: RendererInput;
     readonly applyDisposition?: (disposition: InputDisposition) => void;
@@ -154,6 +169,40 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
 
   const assertProjectionSynchronized = (): void => {
     if (projectionOutOfSync) throwProjectionOutOfSync();
+  };
+
+  const setBaselineSnapshot = (next: CanvasSnapshot): void => {
+    baselineSnapshot = next;
+    baselineNodesById = new Map(next.nodes.map((node) => [node.id, node]));
+    baselineEdgesById = new Map(next.edges.map((edge) => [edge.id, edge]));
+  };
+
+  const setAcceptedInteraction = (next: InteractionProjection | null): void => {
+    acceptedInteraction = next;
+    dragPositionsByNodeId =
+      next?.type === 'node-drag'
+        ? new Map(next.nodes.map((candidate) => [candidate.nodeId, candidate.position]))
+        : undefined;
+  };
+
+  const commitProjectionSnapshot = (next: RendererProjectionSnapshot): boolean => {
+    if (projectionSnapshotsEqual(projectionSnapshot, next)) return false;
+    projectionSnapshot = next;
+    return true;
+  };
+
+  const notifyProjectionListeners = (): void => {
+    const errors: unknown[] = [];
+    for (const subscription of Array.from(projectionListeners)) {
+      if (disposed || !projectionListeners.has(subscription)) continue;
+      try {
+        subscription.listener();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, 'SVG Renderer Projection listeners failed.');
   };
 
   const applySession = (
@@ -273,12 +322,17 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
 
   const refreshProjectionMapping = (): AffineMatrix => {
     assertProjectionSynchronized();
-    const targetMatrix = readTargetMatrix(target, 'TARGET_UNAVAILABLE');
-    if (!acceptedSession) return targetMatrix;
+    const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
+    if (!acceptedSession || !baselineSnapshot) return targetMetrics.matrix;
+    const nextSnapshot = buildProjectionSnapshot(
+      baselineSnapshot,
+      acceptedSession,
+      acceptedInteraction,
+      targetMetrics.size,
+    );
     const journal = new DomMutationJournal(edgesLayer, nodesLayer);
     try {
-      applySession(createEffectiveSession(acceptedSession, acceptedInteraction), journal, targetMatrix);
-      return targetMatrix;
+      applySession(createEffectiveSession(acceptedSession, acceptedInteraction), journal, targetMetrics.matrix);
     } catch (error) {
       const rollbackErrors = journal.rollback();
       if (rollbackErrors.length > 0) {
@@ -287,6 +341,8 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       }
       throw error;
     }
+    if (commitProjectionSnapshot(nextSnapshot)) notifyProjectionListeners();
+    return targetMetrics.matrix;
   };
 
   const assertNoObservedResizeError = (): void => {
@@ -526,11 +582,20 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     target.append(projection);
     projectionAppended = true;
     resizeObserver = new window.ResizeObserver(() => {
-      if (disposed || !acceptedSession || projectionOutOfSync) return;
+      if (disposed || !acceptedSession || !baselineSnapshot || projectionOutOfSync) return;
       const journal = new DomMutationJournal(edgesLayer, nodesLayer);
+      let snapshotChanged = false;
       try {
-        applySession(createEffectiveSession(acceptedSession, acceptedInteraction), journal);
+        const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
+        const nextSnapshot = buildProjectionSnapshot(
+          baselineSnapshot,
+          acceptedSession,
+          acceptedInteraction,
+          targetMetrics.size,
+        );
+        applySession(createEffectiveSession(acceptedSession, acceptedInteraction), journal, targetMetrics.matrix);
         if (isTargetUnavailableError(observedResizeError)) observedResizeError = undefined;
+        snapshotChanged = commitProjectionSnapshot(nextSnapshot);
       } catch (error) {
         const rollbackErrors = journal.rollback();
         const nextError = rollbackErrors.length === 0 ? error : new ProjectionRollbackError([error, ...rollbackErrors]);
@@ -543,6 +608,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               );
         if (rollbackErrors.length > 0) projectionOutOfSync = true;
       }
+      if (snapshotChanged) notifyProjectionListeners();
     });
     resizeObserver.observe(target);
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const) {
@@ -579,6 +645,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       assertActive();
       assertNotUpdatingProjection();
       updatingProjection = true;
+      let shouldNotify = false;
       try {
         const acceptedUpdate = acceptRendererDocumentUpdate(update);
         assertActive();
@@ -586,12 +653,15 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         if (acceptedUpdate.type === 'reset') {
           const nextBaseline = acceptedUpdate.snapshot;
           if (acceptedSession) validateSessionSnapshot(acceptedSession, nextBaseline);
-          const targetMatrix = readTargetMatrix(target, 'TARGET_UNAVAILABLE');
+          const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
           const nextPorts = acceptPortSnapshot(update.ports, nextBaseline);
           assertActive();
           const nextPresentations = edges ? resolveEdgePresentations(nextBaseline, edges, assertActive) : undefined;
           const nextGeometries = nextPresentations
             ? createEdgeGeometries(nextBaseline, nextPorts, nextPresentations)
+            : undefined;
+          const nextSnapshot = acceptedSession
+            ? buildProjectionSnapshot(nextBaseline, acceptedSession, null, targetMetrics.size)
             : undefined;
           try {
             renderReset(
@@ -605,7 +675,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               nextGeometries,
               (journal) => {
                 if (acceptedSession) {
-                  applySession(acceptedSession, journal, targetMatrix);
+                  applySession(acceptedSession, journal, targetMetrics.matrix);
                   syncEdgeEndpoints(
                     nextBaseline,
                     nextPorts,
@@ -623,19 +693,23 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             if (error instanceof ProjectionRollbackError) projectionOutOfSync = true;
             throw error;
           }
-          baselineSnapshot = nextBaseline;
+          setBaselineSnapshot(nextBaseline);
           acceptedPorts = nextPorts;
           acceptedEdgePresentations = nextPresentations;
           acceptedEdgeGeometries = nextGeometries;
-          acceptedInteraction = null;
+          setAcceptedInteraction(null);
           projectionOutOfSync = false;
           observedResizeError = undefined;
+          if (nextSnapshot) {
+            commitProjectionSnapshot(nextSnapshot);
+            shouldNotify = true;
+          }
         } else {
           const capturedCommit = acceptedUpdate.commit;
           if (projectionOutOfSync) throwProjectionOutOfSync(capturedCommit.before.revision);
           const session = acceptedSession;
           validateCommitPreflight(capturedCommit, baselineSnapshot, session);
-          const targetMatrix = readTargetMatrix(target, 'TARGET_UNAVAILABLE');
+          const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
           const nextBaseline = capturedCommit.after;
           const nextPorts = acceptPortSnapshot(update.ports, nextBaseline);
           assertActive();
@@ -645,6 +719,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             : null;
           const nextGeometries = nextPresentations
             ? createEdgeGeometries(createEffectiveSnapshot(nextBaseline, nextInteraction), nextPorts, nextPresentations)
+            : undefined;
+          const nextSnapshot = session
+            ? buildProjectionSnapshot(nextBaseline, session, nextInteraction, targetMetrics.size)
             : undefined;
           try {
             applyCommit(
@@ -666,7 +743,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                     nextPorts,
                     session,
                     journal,
-                    targetMatrix,
+                    targetMetrics.matrix,
                     nextPresentations,
                     nextGeometries,
                     true,
@@ -678,20 +755,26 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             if (error instanceof ProjectionRollbackError) projectionOutOfSync = true;
             throw error;
           }
-          baselineSnapshot = nextBaseline;
+          setBaselineSnapshot(nextBaseline);
           acceptedPorts = nextPorts;
           acceptedEdgePresentations = nextPresentations;
           acceptedEdgeGeometries = nextGeometries;
-          acceptedInteraction = nextInteraction;
+          setAcceptedInteraction(nextInteraction);
+          if (nextSnapshot) {
+            commitProjectionSnapshot(nextSnapshot);
+            shouldNotify = true;
+          }
         }
       } finally {
         updatingProjection = false;
       }
+      if (shouldNotify) notifyProjectionListeners();
     },
     updateSession(snapshot: SessionSnapshot): void {
       assertActive();
       assertNotUpdatingProjection();
       updatingProjection = true;
+      let shouldNotify = false;
       try {
         assertNoObservedResizeError();
         assertProjectionSynchronized();
@@ -702,6 +785,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         }
         const accepted = acceptSessionSnapshot(snapshot, baselineSnapshot);
         assertActive();
+        const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
         const nextInteraction =
           acceptedInteraction?.type === 'viewport-pan' &&
           (accepted.viewport.x !== acceptedInteraction.baseViewport.x ||
@@ -709,6 +793,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             accepted.viewport.zoom !== acceptedInteraction.baseViewport.zoom)
             ? null
             : acceptedInteraction;
+        const nextSnapshot = buildProjectionSnapshot(baselineSnapshot, accepted, nextInteraction, targetMetrics.size);
         const journal = new DomMutationJournal(edgesLayer, nodesLayer, interactionLayer);
         let nextGeometries: EdgeGeometries | undefined;
         try {
@@ -719,6 +804,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             acceptedPorts,
             accepted,
             journal,
+            targetMetrics.matrix,
           );
         } catch (error) {
           const rollbackErrors = journal.rollback();
@@ -728,17 +814,23 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           }
           throw error;
         }
+        const sessionChanged = !sessionSnapshotsEqual(acceptedSession, accepted);
+        const interactionChanged = acceptedInteraction !== nextInteraction;
         acceptedSession = accepted;
-        acceptedInteraction = nextInteraction;
+        setAcceptedInteraction(nextInteraction);
         acceptedEdgeGeometries = nextGeometries;
+        const snapshotChanged = commitProjectionSnapshot(nextSnapshot);
+        shouldNotify = sessionChanged || interactionChanged || snapshotChanged;
       } finally {
         updatingProjection = false;
       }
+      if (shouldNotify) notifyProjectionListeners();
     },
     updateInteraction(projection: InteractionProjection | null): void {
       assertActive();
       assertNotUpdatingProjection();
       updatingProjection = true;
+      let shouldNotify = false;
       try {
         assertNoObservedResizeError();
         assertProjectionSynchronized();
@@ -754,6 +846,8 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             ? null
             : acceptInteractionProjection(projection, baselineSnapshot, acceptedPorts, acceptedSession);
         assertActive();
+        const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
+        const nextSnapshot = buildProjectionSnapshot(baselineSnapshot, acceptedSession, accepted, targetMetrics.size);
         const journal = new DomMutationJournal(edgesLayer, nodesLayer, interactionLayer);
         let nextGeometries: EdgeGeometries | undefined;
         try {
@@ -764,6 +858,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             acceptedPorts,
             acceptedSession,
             journal,
+            targetMetrics.matrix,
           );
         } catch (error) {
           const rollbackErrors = journal.rollback();
@@ -773,11 +868,67 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           }
           throw error;
         }
-        acceptedInteraction = accepted;
+        const hadInteraction = acceptedInteraction !== null;
+        setAcceptedInteraction(accepted);
         acceptedEdgeGeometries = nextGeometries;
+        const snapshotChanged = commitProjectionSnapshot(nextSnapshot);
+        shouldNotify = hadInteraction || accepted !== null || snapshotChanged;
       } finally {
         updatingProjection = false;
       }
+      if (shouldNotify) notifyProjectionListeners();
+    },
+    getProjectionSnapshot(): RendererProjectionSnapshot {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (!baselineSnapshot || !acceptedPorts || !acceptedSession || !projectionSnapshot) {
+        throw new RendererError(
+          'INVALID_SESSION_SNAPSHOT',
+          'SVG Renderer Projection Snapshot requires Document and Session state.',
+          { issue: 'RENDERER_STATE_INCOMPLETE' },
+        );
+      }
+      return projectionSnapshot;
+    },
+    subscribeProjection(listener: () => void): () => void {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (typeof listener !== 'function') {
+        throw new RendererError(
+          'INVALID_PROJECTION_SUBSCRIBER',
+          'SVG Renderer Projection listener must be a function.',
+        );
+      }
+      const subscription = { listener };
+      projectionListeners.add(subscription);
+      let subscribed = true;
+      return () => {
+        if (!subscribed) return;
+        subscribed = false;
+        projectionListeners.delete(subscription);
+      };
+    },
+    resolveOverlayGeometry(anchorTarget: OverlayAnchorTarget) {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      if (!baselineSnapshot || !acceptedPorts || !acceptedSession || !projectionSnapshot) {
+        throw new RendererError(
+          'INVALID_SESSION_SNAPSHOT',
+          'SVG Renderer Overlay Geometry requires Document and Session state.',
+          { issue: 'RENDERER_STATE_INCOMPLETE' },
+        );
+      }
+      const acceptedTarget = captureOverlayAnchorTarget(anchorTarget);
+      return resolveOverlayGeometryValue(
+        acceptedTarget,
+        { nodesById: baselineNodesById, edgesById: baselineEdgesById, dragPositionsByNodeId },
+        acceptedPorts,
+        projectionSnapshot,
+        acceptedEdgeGeometries,
+      );
     },
     subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {
       assertActive();
@@ -866,6 +1017,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       disposed = true;
       inputQueue.length = 0;
       inputListeners.clear();
+      projectionListeners.clear();
       disposePromise = Promise.resolve().then(() => {
         const cleanupErrors: unknown[] = [];
         for (const pointerId of Array.from(capturedPointerIds)) {
@@ -927,14 +1079,14 @@ function isInputDisposition(value: unknown): value is InputDisposition {
 
 function createEffectiveSnapshot(baseline: CanvasSnapshot, interaction: InteractionProjection | null): CanvasSnapshot {
   if (interaction?.type !== 'node-drag') return baseline;
-  const candidates = new Map(interaction.nodes.map((candidate) => [candidate.nodeId, candidate.position]));
+  const candidates = new Map(interaction.nodes.map((candidate) => [candidate.nodeId, candidate]));
   return {
     revision: baseline.revision,
     nodes: baseline.nodes.map((node) => {
-      const position = candidates.get(node.id);
-      return position ? { ...node, position } : node;
+      const candidate = candidates.get(node.id);
+      return candidate ? { ...node, position: candidate.position } : node;
     }),
-    edges: baseline.edges,
+    edges: baseline.edges.map((edge) => translateEdgeForDrag(edge, candidates)),
   };
 }
 

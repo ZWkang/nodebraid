@@ -58,6 +58,24 @@ class SelectAllTestRenderer implements CanvasRenderer {
 
   updateInteraction(_projection: InteractionProjection | null): void {}
 
+  getProjectionSnapshot() {
+    return {
+      viewport: this.session.viewport,
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+
+  resolveOverlayGeometry() {
+    return null;
+  }
+
   subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {
     this.listener = listener;
     this.dispositionListener = decideDisposition;

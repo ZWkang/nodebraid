@@ -4,11 +4,14 @@ import { renderToString } from 'react-dom/server';
 import { createCanvasKernel, nodeId } from '@nodebraid/kernel';
 import type { HistoryService, HistorySnapshot } from '@nodebraid/plugin-history';
 import type { KernelService } from '@nodebraid/plugin-kernel';
+import type { RendererService } from '@nodebraid/plugin-renderer';
 import type { SessionService, SessionSnapshot } from '@nodebraid/plugin-session';
 
 import {
   useHistorySnapshot,
   useKernelView,
+  useOverlayGeometry,
+  useRendererProjection,
   useRuntimeMount,
   useServiceSnapshot,
   useSessionSnapshot,
@@ -61,10 +64,22 @@ function createServerServices() {
     getSnapshot: () => sessionSnapshot,
     subscribe: () => () => {},
     setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
     clearSelection() {},
     setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
   };
-  const historySnapshot: HistorySnapshot = Object.freeze({ canUndo: true, canRedo: false });
+  const historySnapshot: HistorySnapshot = Object.freeze({
+    canUndo: true,
+    canRedo: false,
+    undoCount: 1,
+    redoCount: 0,
+    isDirty: true,
+  });
   const history: HistoryService = {
     getSnapshot: () => historySnapshot,
     subscribe: () => () => {},
@@ -74,7 +89,26 @@ function createServerServices() {
     getSnapshot: () => gridSnapSnapshot,
     subscribe: () => () => {},
   };
-  return { kernel, session, history, gridSnap };
+  const projectionSnapshot = Object.freeze({
+    viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+    targetSize: Object.freeze({ width: 800, height: 600 }),
+    visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+    documentRevision: 0,
+    interactive: false,
+  });
+  const renderer: RendererService = {
+    bindInteractionProjection: () => ({ update() {}, dispose() {} }),
+    getProjectionSnapshot: () => projectionSnapshot,
+    subscribeProjection: () => () => {},
+    resolveOverlayGeometry: () => null,
+    subscribeInput: () => () => {},
+    hitTest: () => null,
+    capturePointer() {},
+    releasePointer() {},
+    focus() {},
+    setCursor() {},
+  };
+  return { kernel, session, history, gridSnap, renderer };
 }
 
 test('server-renders full and selector Snapshot Hooks via getServerSnapshot without errors or warnings', () => {
@@ -120,6 +154,24 @@ test('server-renders full and selector Snapshot Hooks via getServerSnapshot with
   expect(selectedRender.errors).toEqual([]);
   expect(selectedRender.warnings).toEqual([]);
   expect(selectedRender.result).toBe('<div data-selected="true">Start|1|false|grid:16</div>');
+});
+
+test('fails explicitly when Renderer projection/overlay hooks are server-rendered without a hydration contract', () => {
+  const { renderer } = createServerServices();
+
+  function ProjectionConsumer() {
+    const snapshot = useRendererProjection(renderer);
+    return <span>{snapshot.documentRevision}</span>;
+  }
+
+  function OverlayConsumer({ active }: Readonly<{ active: boolean }>) {
+    const geometry = useOverlayGeometry(renderer, active ? { type: 'node', nodeId: nodeId('n1') } : null);
+    return <span>{String(geometry?.visible ?? false)}</span>;
+  }
+
+  expect(() => renderToString(<ProjectionConsumer />)).toThrow();
+  expect(() => renderToString(<OverlayConsumer active />)).toThrow();
+  expect(() => renderToString(<OverlayConsumer active={false} />)).toThrow();
 });
 
 test('server-renders useRuntimeMount in pending status without invoking the factory or emitting useLayoutEffect warnings', () => {

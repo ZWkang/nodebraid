@@ -32,14 +32,16 @@ Graph State 能力族用两个所有权边界解决这个问题：
 
 ## 它提供什么
 
-| 模块                                                     | 角色                   | 关键能力                                                                              |
-| -------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------- |
-| [`@nodebraid/document`](/modules/document)               | 完整图文本             | 显式应用 Data Codec、版本与完整图验证、文件往返                                       |
-| [`@nodebraid/kernel`](/modules/kernel)                   | 纯图内核               | Document、同步 Transaction、revision-bound Canvas View、Canvas Query、可逆 Change Set |
-| [`@nodebraid/canvas-fragment`](/modules/canvas-fragment) | 纯内存子图片段         | selected-Node induced subgraph 的捕获、校验与 fresh-ID 物化值契约                     |
-| [`@nodebraid/plugin-kernel`](/modules/plugin-kernel)     | Kernel Runtime adapter | 每次 Activation 一份新 Kernel、窄 `KernelService`、有序 Canvas Commit 观察            |
-| [`@nodebraid/session-api`](/modules/session-api)         | Session 值契约         | Renderer-independent 的 `SelectionSnapshot`、`Viewport`、`SessionSnapshot`            |
-| [`@nodebraid/plugin-session`](/modules/plugin-session)   | Session Runtime Plugin | Selection/Viewport mutation、订阅、Selection 与 Kernel View 协调                      |
+| 模块                                                         | 角色                      | 关键能力                                                                              |
+| ------------------------------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------- |
+| [`@nodebraid/document`](/modules/document)                   | 完整图文本                | 显式应用 Data Codec、版本与完整图验证、文件往返                                       |
+| [`@nodebraid/kernel`](/modules/kernel)                       | 纯图内核                  | Document、同步 Transaction、revision-bound Canvas View、Canvas Query、可逆 Change Set |
+| [`@nodebraid/canvas-fragment`](/modules/canvas-fragment)     | 纯内存子图片段            | selected-Node induced subgraph 的捕获、校验与 fresh-ID 物化值契约                     |
+| [`@nodebraid/plugin-kernel`](/modules/plugin-kernel)         | Kernel Runtime adapter    | 每次 Activation 一份新 Kernel、窄 `KernelService`、有序 Canvas Commit 观察            |
+| [`@nodebraid/session-api`](/modules/session-api)             | Session 值契约            | Renderer-independent 的 `SelectionSnapshot`、`Viewport`、`SessionSnapshot`            |
+| [`@nodebraid/plugin-session`](/modules/plugin-session)       | Session Runtime Plugin    | Selection/Viewport mutation、订阅、Selection 与 Kernel View 协调                      |
+| [`@nodebraid/validation-api`](/modules/validation-api)       | Validation 值契约         | 渲染器无关的 `ValidationIssue`、`ValidationSnapshot` 与只读查询 helper                |
+| [`@nodebraid/plugin-validation`](/modules/plugin-validation) | Validation Runtime Plugin | Activation-scoped `node` / `edge` / `graph` 增量图级校验、单规则故障隔离与快照订阅    |
 
 这些模块允许调用方按层级选择：纯算法代码可以只使用 Kernel；Renderer Provider 可以只依赖 Session 值契约；Canvas Runtime 则安装两个 Runtime Plugin，获得完整的 Document 与 Session 生命周期。
 

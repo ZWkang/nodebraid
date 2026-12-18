@@ -42,6 +42,21 @@ class HeadlessRenderer implements CanvasRenderer {
   updateDocument(_update: RendererDocumentUpdate): void {}
   updateSession(_snapshot: SessionSnapshot): void {}
   updateInteraction(): void {}
+  getProjectionSnapshot() {
+    return {
+      viewport: { x: 0, y: 0, zoom: 1 },
+      targetSize: { width: 800, height: 600 },
+      visibleWorldRect: { x: 0, y: 0, width: 800, height: 600 },
+      documentRevision: 0,
+      interactive: false,
+    };
+  }
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+  resolveOverlayGeometry() {
+    return null;
+  }
   subscribeInput(_listener: RendererInputListener): () => void {
     return () => undefined;
   }
@@ -141,12 +156,24 @@ test('align left aligns different-sized selected nodes by left edge in one rever
       edgeIds: [],
     });
     const beforeRevision = runtime.kernel.read().snapshot.revision;
-    expect(runtime.history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(runtime.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
 
     const commit = await arrangeSelectedNodes(runtime, 'align-left');
     expect(commit?.changeSet.commandId).toBe('interaction.nodes.move');
     expect(runtime.kernel.read().snapshot.revision).toBe(beforeRevision + 1);
-    expect(runtime.history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(runtime.history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     expect(positionsOf(runtime.kernel)).toEqual({
       medium: { x: 120, y: 320 },
       narrow: { x: 120, y: 200 },
@@ -155,7 +182,13 @@ test('align left aligns different-sized selected nodes by left edge in one rever
     });
 
     await runtime.commands.execute(undoCommand, undefined);
-    expect(runtime.history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(runtime.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
     expect(positionsOf(runtime.kernel)).toEqual({
       medium: { x: 310, y: 320 },
       narrow: { x: 120, y: 200 },
@@ -230,7 +263,13 @@ test('distribute horizontally preserves end nodes and equalizes adjacent gaps ac
     const commit = await arrangeSelectedNodes(runtime, 'distribute-horizontal');
     expect(commit?.changeSet.commandId).toBe('interaction.nodes.move');
     expect(runtime.kernel.read().snapshot.revision).toBe(beforeRevision + 1);
-    expect(runtime.history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(runtime.history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     expect(positionsOf(runtime.kernel)).toEqual({
       'a-right': { x: 540, y: 20 },
       'b-mid-2': { x: 420, y: 150 },
@@ -251,7 +290,13 @@ test('distribute horizontally preserves end nodes and equalizes adjacent gaps ac
 
     // 1-step Undo restores all moved nodes cleanly.
     await runtime.commands.execute(undoCommand, undefined);
-    expect(runtime.history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(runtime.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
     expect(positionsOf(runtime.kernel)).toEqual({
       'a-right': { x: 540, y: 20 },
       'b-mid-2': { x: 360, y: 150 },
@@ -530,7 +575,13 @@ test('no-op align and distribute commit nothing and leave History unchanged', as
     runtime.session.setSelection({ nodeIds: [nodeId('a'), nodeId('b'), nodeId('c')], edgeIds: [] });
     expect(await arrangeSelectedNodes(runtime, 'distribute-horizontal')).toBeNull();
     expect(runtime.kernel.read()).toBe(beforeTwoView);
-    expect(runtime.history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(runtime.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
 
     // 4 nodes with repeating-fraction gap: (422 - 100 - (50 + 70)) / 3 = 202 / 3.
     runtime.kernel.transact((transaction) => {

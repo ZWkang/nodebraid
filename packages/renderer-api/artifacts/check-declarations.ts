@@ -19,6 +19,10 @@ assert.match(indexDeclaration, /RendererCursor/);
 assert.match(indexDeclaration, /RendererFactory/);
 assert.match(indexDeclaration, /InputDisposition/);
 assert.match(indexDeclaration, /RendererInputDispositionListener/);
+assert.match(indexDeclaration, /RendererProjectionSnapshot/);
+assert.match(indexDeclaration, /OverlayAnchorTarget/);
+assert.match(indexDeclaration, /OverlayGeometry/);
+assert.match(indexDeclaration, /ScreenRect/);
 assert.match(indexDeclaration, /RendererError/);
 for (const declaration of await collectDeclarations(dist)) {
   assert.doesNotMatch(declaration.contents, forbiddenImport, declaration.path);

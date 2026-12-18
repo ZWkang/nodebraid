@@ -296,11 +296,22 @@ export async function createExampleRuntime(
       disposeDuplicateShortcut: () => duplicateSelectionShortcut.dispose(),
       async dispose() {
         draft.dispose();
+        const errors: unknown[] = [];
+        try {
+          // Tear down the canvas composition (including Renderer) before host.dispose() removes Port Contributions concurrently.
+          await composition.dispose();
+        } catch (error) {
+          errors.push(error);
+        }
         try {
           await host.dispose();
+        } catch (error) {
+          errors.push(error);
         } finally {
           clipboardFailureListeners.clear();
         }
+        if (errors.length === 1) throw errors[0];
+        if (errors.length > 1) throw new AggregateError(errors, 'Example Runtime cleanup failed.');
       },
     });
   } catch (error) {

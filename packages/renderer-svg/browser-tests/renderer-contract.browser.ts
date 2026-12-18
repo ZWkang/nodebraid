@@ -58,6 +58,14 @@ const server = Bun.serve({
 
 try {
   await runAgentBrowser(['open', server.url.href]);
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgOverlayProjectionCases()', [
+    'projection-snapshot-and-stability',
+    'live-interaction-tracking',
+    'visibility-and-missing-targets',
+    'validation-and-lifecycle',
+    'runtime-plugin-integration',
+  ]);
+  console.info('SVG projection snapshot and overlay geometry cases passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgBoundaryCaptureCases()', [
     'port-snapshot-indexed-capture',
     'session-snapshot-single-pass',
@@ -98,6 +106,8 @@ try {
     'bezier-port-endpoints',
     'bezier-remote-degenerate-arrow',
     'edge-reconnection-handles-and-preview',
+    'edge-routing-avoid-and-waypoints',
+    'self-loop-routing-and-hit',
   ]);
   console.info('SVG readable Edges: public paths, labels, direction and semantic Hit Test passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgNodeContentCases()', [
@@ -180,7 +190,7 @@ try {
         await assertBrowserScenario('globalThis.__nodebraidSelectAllRead()', {
           selection: { nodeIds: ['select-all-a', 'select-all-b'], edgeIds: [] },
           revision: 1,
-          history: { canUndo: true, canRedo: false },
+          history: { canUndo: true, canRedo: false, undoCount: 1, redoCount: 0, isDirty: true },
           domSelectedText: '',
           lastKeyDown: { code: 'KeyA', ctrlKey, metaKey, defaultPrevented: true },
           customShortcutRuns: 0,
@@ -194,7 +204,7 @@ try {
       await assertBrowserScenario('globalThis.__nodebraidSelectAllRead()', {
         selection: { nodeIds: [], edgeIds: [] },
         revision: 1,
-        history: { canUndo: true, canRedo: false },
+        history: { canUndo: true, canRedo: false, undoCount: 1, redoCount: 0, isDirty: true },
         domSelectedText: '',
         lastKeyDown: { code: 'KeyA', ctrlKey: true, metaKey: false, defaultPrevented: true },
         customShortcutRuns: 1,
@@ -205,6 +215,278 @@ try {
     }
   });
   console.info('SVG Ctrl/Cmd+A select-all: built-in selection, preventDefault, and custom shortcut override passed.');
+
+  await withRendererPageCdp(async (send) => {
+    type TouchWheelState = {
+      viewport: { x: number; y: number; zoom: number };
+      selection: { nodeIds: string[]; edgeIds: string[] };
+      nodes: Record<string, { x: number; y: number }>;
+      edges: { id: string; source: { nodeId: string }; target: { nodeId: string } }[];
+      rootTransform: string | null;
+      capturedCount: number;
+      pointerCaptures: boolean[];
+      seenCount: number;
+      wheelEvents: { ctrlKey: boolean; defaultPrevented: boolean }[];
+      viewportUpdateCount: number;
+      diagnostics: { name: string; attributes: Record<string, unknown> }[];
+    };
+    const readTw = () => evaluateBrowserScenario<TouchWheelState>('globalThis.__nodebraidTouchWheelRead()');
+
+    // 1. Two-finger touch pinch-zoom + pan, below-threshold upgrade on unselected node without click selection,
+    //    third-finger ignore, single viewport commit on lift, and full pointer capture release.
+    const pts = await evaluateBrowserScenario<{
+      n1Center: { x: number; y: number };
+      n1SourceAnchor: { x: number; y: number };
+      n3TargetAnchor: { x: number; y: number };
+      e1TargetHandle: { x: number; y: number };
+    }>('globalThis.__nodebraidTouchWheelSetup({ touchGestures: true, wheelMode: "pan-and-pinch" })');
+
+    // Finger 1 lands on unselected n1 (110,110) and moves 3px (< dragThreshold 8): no selection, no drag.
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: pts.n1Center.x, y: pts.n1Center.y, id: 1 }],
+    });
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: pts.n1Center.x + 3, y: pts.n1Center.y, id: 1 }],
+    });
+    let state = await readTw();
+    assert.deepEqual(state.selection, { nodeIds: [], edgeIds: [] });
+    assert.equal(state.capturedCount, 1);
+
+    // Finger 2 lands at (213, 110) -> upgrades seamlessly to pinch (startDistance 100, startMidpoint (163, 110)).
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: 113, y: 110, id: 1 },
+        { x: 213, y: 110, id: 2 },
+      ],
+    });
+    state = await readTw();
+    assert.equal(state.capturedCount, 2);
+
+    // Spread to distance 200 and translate midpoint by (+20, +10) -> preview zoom 2, viewport (-143, -100, 2).
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { x: 83, y: 120, id: 1 },
+        { x: 283, y: 120, id: 2 },
+      ],
+    });
+    state = await readTw();
+    assert.deepEqual(state.viewport, { x: 0, y: 0, zoom: 1 });
+    assert.equal(state.viewportUpdateCount, 0);
+    assert.ok(state.rootTransform?.includes('2'), `Expected zoomed preview transform, got ${state.rootTransform}`);
+
+    // Third touch pointer arrives -> rejected by Interaction without disturbing active pinch captures
+    // (Chromium grants implicit W3C touch capture on pointerdown, so verify pinch captures [0, 1] and rejection diagnostic).
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: 83, y: 120, id: 1 },
+        { x: 283, y: 120, id: 2 },
+        { x: 40, y: 40, id: 3 },
+      ],
+    });
+    state = await readTw();
+    assert.deepEqual(state.pointerCaptures.slice(0, 2), [true, true]);
+    assert.ok(
+      state.diagnostics.some(
+        (event) =>
+          event.name === 'nodebraid.plugin.interaction.pointer.rejected' &&
+          event.attributes.gestureType === 'viewport-pinch' &&
+          event.attributes.reason === 'additional-pointer',
+      ),
+      'Expected additional-pointer rejection diagnostic for third touch finger.',
+    );
+    // Lift third finger only -> pinch captures [0, 1] remain active and viewport is still uncommitted.
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [{ x: 40, y: 40, id: 3 }],
+    });
+    state = await readTw();
+    assert.equal(state.capturedCount, 2);
+    assert.deepEqual(state.pointerCaptures, [true, true, false]);
+    assert.equal(state.viewportUpdateCount, 0);
+
+    // Lift finger 1 only (leaving finger 2 still down) -> single viewport commit, all captures released, no click selection.
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [{ x: 83, y: 120, id: 1 }],
+    });
+    state = await readTw();
+    assert.equal(state.capturedCount, 0);
+    assert.equal(state.viewportUpdateCount, 1);
+    assert.equal(Math.round(state.viewport.zoom * 100) / 100, 2);
+    assert.equal(Math.round(state.viewport.x), -143);
+    assert.equal(Math.round(state.viewport.y), -100);
+    assert.deepEqual(state.selection, { nodeIds: [], edgeIds: [] });
+
+    // Lift remaining finger 2.
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [{ x: 283, y: 120, id: 2 }],
+    });
+    state = await readTw();
+    assert.equal(state.viewportUpdateCount, 1);
+
+    // 2. touchCancel mid-pinch releases all captured pointers and restores committed viewport & SVG transform.
+    await evaluateBrowserScenario('globalThis.__nodebraidTouchWheelSetup({ touchGestures: true })');
+    const baselineTransform = (await readTw()).rootTransform;
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: 100, y: 300, id: 1 }],
+    });
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: 100, y: 300, id: 1 },
+        { x: 200, y: 300, id: 2 },
+      ],
+    });
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { x: 50, y: 300, id: 1 },
+        { x: 250, y: 300, id: 2 },
+      ],
+    });
+    assert.equal((await readTw()).capturedCount, 2);
+    await send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    state = await readTw();
+    assert.equal(state.capturedCount, 0);
+    assert.deepEqual(state.viewport, { x: 0, y: 0, zoom: 1 });
+    assert.equal(state.rootTransform, baselineTransform);
+
+    // 3. Plugin disposal mid-pinch releases all captured pointers and restores SVG transform & viewport.
+    await evaluateBrowserScenario('globalThis.__nodebraidTouchWheelSetup({ touchGestures: true })');
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: 100, y: 300, id: 1 }],
+    });
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: 100, y: 300, id: 1 },
+        { x: 200, y: 300, id: 2 },
+      ],
+    });
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { x: 50, y: 300, id: 1 },
+        { x: 250, y: 300, id: 2 },
+      ],
+    });
+    assert.equal((await readTw()).capturedCount, 2);
+    await evaluateBrowserScenario('globalThis.__nodebraidTouchWheelDisposeInteraction()');
+    state = await readTw();
+    assert.equal(state.capturedCount, 0);
+    assert.deepEqual(state.viewport, { x: 0, y: 0, zoom: 1 });
+    assert.equal(state.rootTransform, baselineTransform);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    // 4. Single-finger touch drag, connection, and edge reconnection.
+    const touchPts = await evaluateBrowserScenario<typeof pts>(
+      'globalThis.__nodebraidTouchWheelSetup({ touchGestures: true })',
+    );
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: touchPts.n1Center.x, y: touchPts.n1Center.y, id: 1 }],
+    });
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: touchPts.n1Center.x + 20, y: touchPts.n1Center.y + 15, id: 1 }],
+    });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    state = await readTw();
+    assert.deepEqual(state.nodes.n1, { x: 80, y: 95 });
+
+    // Connect n1 source anchor (now at 180, 125) to n3 target anchor (260, 250) with touch.
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: 180, y: 125, id: 2 }],
+    });
+    await send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: touchPts.n3TargetAnchor.x, y: touchPts.n3TargetAnchor.y, id: 2 }],
+    });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    state = await readTw();
+    assert.equal(state.edges.length, 2);
+
+    // Reconnect selected e1 target handle to n3 target anchor (260, 250) with pen.
+    const handlePt = await evaluateBrowserScenario<{ x: number; y: number }>(
+      'globalThis.__nodebraidTouchWheelSelectEdge("e1")',
+    );
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: handlePt.x,
+      y: handlePt.y,
+      pointerType: 'pen',
+      buttons: 0,
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: handlePt.x,
+      y: handlePt.y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+      pointerType: 'pen',
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: touchPts.n3TargetAnchor.x,
+      y: touchPts.n3TargetAnchor.y,
+      button: 'left',
+      buttons: 1,
+      pointerType: 'pen',
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: touchPts.n3TargetAnchor.x,
+      y: touchPts.n3TargetAnchor.y,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+      pointerType: 'pen',
+    });
+    state = await readTw();
+    assert.equal(state.edges.find((edge) => edge.id === 'e1')?.target.nodeId, 'n3');
+
+    // 5. wheelMode: 'pan-and-pinch' pans on plain wheel (not defaultPrevented) and zooms with preventDefault on ctrlKey+wheel.
+    await evaluateBrowserScenario('globalThis.__nodebraidTouchWheelSetup({ wheelMode: "pan-and-pinch" })');
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel',
+      x: 200,
+      y: 150,
+      deltaX: 30,
+      deltaY: 40,
+      modifiers: 0,
+    });
+    state = await readTw();
+    assert.deepEqual(state.viewport, { x: -30, y: -40, zoom: 1 });
+    assert.equal(state.wheelEvents[0]?.ctrlKey, false);
+    assert.equal(state.wheelEvents[0]?.defaultPrevented, false);
+
+    // modifiers: 2 is Control in CDP Input.dispatchMouseEvent.
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel',
+      x: 200,
+      y: 150,
+      deltaX: 0,
+      deltaY: -50,
+      modifiers: 2,
+    });
+    state = await readTw();
+    assert.equal(state.wheelEvents[1]?.ctrlKey, true);
+    assert.equal(state.wheelEvents[1]?.defaultPrevented, true);
+    assert.ok(state.viewport.zoom > 1.5, `Expected ctrl+wheel zoom > 1.5, got ${state.viewport.zoom}`);
+
+    await evaluateBrowserScenario('globalThis.__nodebraidTouchWheelTeardown()');
+  });
+  console.info('SVG touch pinch-zoom, single touch/pen interaction, and wheelMode pan-and-pinch passed.');
   const declaredGeometry = await evaluateBrowserScenario('globalThis.__nodebraidRendererSvgDeclaredGeometryTracer()');
   assert.deepEqual(declaredGeometry, { x: '80', y: '90', baselineUnchanged: true });
 
@@ -1460,17 +1742,10 @@ try {
     projectionUnchanged: true,
   });
 
-  await assertBrowserScenario('globalThis.__nodebraidRendererSvgTicket02SelfLoopError()', {
-    error: {
-      name: 'RendererError',
-      domain: 'renderer',
-      code: 'INVALID_DOCUMENT_UPDATE',
-      details: {
-        issue: 'UNSUPPORTED_SELF_LOOP',
-        edgeId: 'loop-edge',
-      },
-    },
-    projectionUnchanged: true,
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgTicket02SelfLoopRouting()', {
+    tagName: 'path',
+    hasPath: true,
+    hitEdgeId: 'loop-edge',
   });
 
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgTicket02MissingSizeError()', {

@@ -11,10 +11,21 @@ const forbiddenCordisType = /\b(?:Context|CordisError|Effect|Fiber|FiberState)\b
 
 const pluginDist = fileURLToPath(new URL('../dist/', import.meta.url));
 const pluginDeclaration = await readFile(join(pluginDist, 'index.d.ts'), 'utf8');
-assert.match(
-  pluginDeclaration,
-  /export type \{ SelectionInput, SelectionSnapshot, SessionService, SessionSnapshot, Viewport \}/,
-);
+for (const expectedType of [
+  'SelectionInput',
+  'SelectionSnapshot',
+  'SessionConfig',
+  'SessionService',
+  'SessionSnapshot',
+  'Viewport',
+  'ViewportConstraints',
+  'ViewportTransitionFrameScheduler',
+  'ViewportTransitionOptions',
+  'ViewportTranslateExtent',
+  'ZoomLimits',
+]) {
+  assert.match(pluginDeclaration, new RegExp(`\\b${expectedType}\\b`));
+}
 assert.match(pluginDeclaration, /export \{ SessionError/);
 assert.match(pluginDeclaration, /export \{ sessionDiagnosticEvents \}/);
 assert.match(pluginDeclaration, /export \{ sessionPlugin, sessionService \}/);

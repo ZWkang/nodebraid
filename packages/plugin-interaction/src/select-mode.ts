@@ -14,7 +14,7 @@ import { createNodeCommand } from '@nodebraid/plugin-node-editing';
 import type { PortService } from '@nodebraid/plugin-port';
 import type { InteractionProjectionBinding, RendererService } from '@nodebraid/plugin-renderer';
 import type { SessionService, Viewport } from '@nodebraid/plugin-session';
-import type { HitResult, InputDisposition, KeyboardInput, RendererInput } from '@nodebraid/renderer-api';
+import type { HitResult, InputDisposition, KeyboardInput, PointerType, RendererInput } from '@nodebraid/renderer-api';
 
 import { computeBoxSelection } from './box-selection';
 import { ConnectionRules } from './connection-rule';
@@ -50,13 +50,18 @@ import { computeClickSelection } from './selection-transition';
 interface SelectionGesture {
   readonly type: 'selection';
   readonly pointerId: number;
+  readonly pointerType: PointerType;
+  readonly startScreenPoint: Point;
+  currentScreenPoint: Point;
   completeClick?: () => void;
 }
 
 interface NodeDragGesture {
   readonly type: 'node-drag';
   readonly pointerId: number;
+  readonly pointerType: PointerType;
   readonly startScreenPoint: Point;
+  currentScreenPoint: Point;
   readonly startWorldPoint: Point;
   readonly anchorNodeId: NodeId;
   readonly anchorBasePosition: Point;
@@ -64,14 +69,32 @@ interface NodeDragGesture {
   readonly nodes: readonly Readonly<{ nodeId: NodeId; basePosition: Point }>[];
   active: boolean;
   moves?: readonly MoveNodeInput[];
+  selectOnActivate?: () => void;
   completeClick?: () => void;
 }
 
 interface ViewportPanGesture {
   readonly type: 'viewport-pan';
   readonly pointerId: number;
+  readonly pointerType: PointerType;
   readonly startScreenPoint: Point;
+  currentScreenPoint: Point;
   readonly baseViewport: Viewport;
+  active: boolean;
+  viewport?: Viewport;
+}
+
+interface PinchPointer {
+  readonly id: number;
+  screenPoint: Point;
+}
+
+interface ViewportPinchGesture {
+  readonly type: 'viewport-pinch';
+  readonly baseViewport: Viewport;
+  readonly startWorldMidpoint: Point;
+  readonly startDistance: number;
+  readonly pointers: readonly [PinchPointer, PinchPointer];
   active: boolean;
   viewport?: Viewport;
 }
@@ -79,7 +102,9 @@ interface ViewportPanGesture {
 interface BoxSelectionGesture {
   readonly type: 'box-selection';
   readonly pointerId: number;
+  readonly pointerType: PointerType;
   readonly startScreenPoint: Point;
+  currentScreenPoint: Point;
   readonly startWorldPoint: Point;
   readonly baseViewport: Viewport;
   readonly additive: boolean;
@@ -108,6 +133,7 @@ type ActiveGesture =
   | SelectionGesture
   | NodeDragGesture
   | ViewportPanGesture
+  | ViewportPinchGesture
   | BoxSelectionGesture
   | ConnectionGesture
   | EdgeReconnectionGesture
@@ -171,7 +197,11 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
   const reapplyGestureProjection = (gesture: ActiveGesture): void => {
     if (gesture.type === 'node-drag' && gesture.active && gesture.moves) {
       projection.update({ type: 'node-drag', nodes: gesture.moves });
-    } else if (gesture.type === 'viewport-pan' && gesture.active && gesture.viewport) {
+    } else if (
+      (gesture.type === 'viewport-pan' || gesture.type === 'viewport-pinch') &&
+      gesture.active &&
+      gesture.viewport
+    ) {
       projection.update({
         type: 'viewport-pan',
         baseViewport: gesture.baseViewport,
@@ -240,7 +270,11 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       }
     };
     if (hasPreview(gesture)) attempt(() => projection.update(null));
-    if (releasePointer) attempt(() => renderer.releasePointer(gesture.pointerId));
+    if (releasePointer) {
+      for (const pointerId of gesturePointerIds(gesture)) {
+        attempt(() => renderer.releasePointer(pointerId));
+      }
+    }
     if ((gesture.type === 'connection' || gesture.type === 'edge-reconnection') && latestConnection === gesture) {
       publishFeedback({ type: 'idle' });
     }
@@ -471,7 +505,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         });
         if (stale) cancelGesture(gesture, 'stale', true);
         else reapplyGestureProjection(gesture);
-      } else if (gesture.type === 'viewport-pan') {
+      } else if (gesture.type === 'viewport-pan' || gesture.type === 'viewport-pinch') {
         reapplyGestureProjection(gesture);
       } else if (gesture.type === 'connection' || gesture.type === 'edge-reconnection') {
         refreshActiveConnection(gesture);
@@ -495,7 +529,12 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         return;
       }
       const gesture = activeGesture;
-      if (gesture.type === 'viewport-pan' || gesture.type === 'box-selection' || gesture.type === 'node-placement') {
+      if (
+        gesture.type === 'viewport-pan' ||
+        gesture.type === 'viewport-pinch' ||
+        gesture.type === 'box-selection' ||
+        gesture.type === 'node-placement'
+      ) {
         if (!viewportsEqual(session.getSnapshot().viewport, gesture.baseViewport)) {
           try {
             cancelGesture(gesture, 'stale', true);
@@ -517,6 +556,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     decideDisposition(input: RendererInput): InputDisposition | undefined {
       if ((input.type === 'key.down' || input.type === 'key.up') && input.isComposing === true) {
         return undefined;
+      }
+      if (input.type === 'wheel' && config.wheelMode === 'pan-and-pinch' && input.modifiers.control) {
+        return { defaultAction: 'prevent' };
       }
       if (
         input.type === 'key.down' &&
@@ -613,6 +655,17 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           return;
         }
         const current = session.getSnapshot().viewport;
+        if (config.wheelMode === 'pan-and-pinch' && !input.modifiers.control) {
+          const nextX = normalizeZero(current.x - input.deltaX);
+          const nextY = normalizeZero(current.y - input.deltaY);
+          if (nextX === current.x && nextY === current.y) return;
+          session.setViewport({
+            x: nextX,
+            y: nextY,
+            zoom: current.zoom,
+          });
+          return;
+        }
         const zoom = Math.max(
           config.minZoom,
           Math.min(config.maxZoom, current.zoom * Math.exp(-input.deltaY * config.wheelZoomSensitivity)),
@@ -634,7 +687,59 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       }
       if (input.type === 'pointer.down') {
         if (activeGesture) {
-          if (input.pointerId !== activeGesture.pointerId && !rejectedPointerIds.has(input.pointerId)) {
+          if (
+            config.touchGestures &&
+            input.pointerType === 'touch' &&
+            input.button === 'primary' &&
+            !gestureOwnsPointer(activeGesture, input.pointerId)
+          ) {
+            const firstScreenPoint = getPinchFirstScreenPoint(activeGesture, config.dragThreshold);
+            if (firstScreenPoint && activeGesture.type !== 'viewport-pinch') {
+              rejectedPointerIds.delete(input.pointerId);
+              const firstPointerId = activeGesture.pointerId;
+              const previousGesture = activeGesture;
+              try {
+                renderer.capturePointer(input.pointerId);
+              } catch (error) {
+                try {
+                  cancelGesture(previousGesture, 'cancelled', true);
+                } catch (cleanupError) {
+                  throw new AggregateError(
+                    [error, cleanupError],
+                    'Touch pinch pointer capture and cleanup both failed.',
+                  );
+                }
+                throw error;
+              }
+              if (isClosing() || activeGesture !== previousGesture) {
+                renderer.releasePointer(input.pointerId);
+                return;
+              }
+              const baseViewport = session.getSnapshot().viewport;
+              const startMidpoint = midpointOf(firstScreenPoint, input.screenPoint);
+              const startWorldMidpoint = {
+                x: (startMidpoint.x - baseViewport.x) / baseViewport.zoom,
+                y: (startMidpoint.y - baseViewport.y) / baseViewport.zoom,
+              };
+              const startDistance = Math.hypot(
+                input.screenPoint.x - firstScreenPoint.x,
+                input.screenPoint.y - firstScreenPoint.y,
+              );
+              activeGesture = {
+                type: 'viewport-pinch',
+                baseViewport,
+                startWorldMidpoint,
+                startDistance,
+                pointers: [
+                  { id: firstPointerId, screenPoint: firstScreenPoint },
+                  { id: input.pointerId, screenPoint: input.screenPoint },
+                ],
+                active: false,
+              };
+              return;
+            }
+          }
+          if (!gestureOwnsPointer(activeGesture, input.pointerId) && !rejectedPointerIds.has(input.pointerId)) {
             rejectedPointerIds.add(input.pointerId);
             diagnostics.emit({
               name: interactionDiagnosticEvents.pointerRejected,
@@ -648,6 +753,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           }
           return;
         }
+        rejectedPointerIds.delete(input.pointerId);
         if (input.button !== 'primary' && input.button !== 'auxiliary') return;
         let hit: HitResult | null;
         try {
@@ -695,7 +801,12 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         const additive = input.modifiers.shift || input.modifiers.meta || input.modifiers.control;
         const connectionHit = toConnectionAnchor(hit);
         const edgeEndpointHit = isEdgeEndpointHit(hit) ? hit : undefined;
-        if (connectionHit?.role === 'source' && config.connection && !additive && input.pointerType !== 'mouse') {
+        if (
+          connectionHit?.role === 'source' &&
+          config.connection &&
+          !additive &&
+          !isSupportedConnectionPointer(input.pointerType, config.touchGestures)
+        ) {
           diagnostics.emit({
             name: interactionDiagnosticEvents.inputRejected,
             level: 'info',
@@ -708,7 +819,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           !additive &&
           input.button === 'primary' &&
           !spacePressed &&
-          input.pointerType !== 'mouse'
+          !isSupportedConnectionPointer(input.pointerType, config.touchGestures)
         ) {
           diagnostics.emit({
             name: interactionDiagnosticEvents.inputRejected,
@@ -719,14 +830,22 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         }
         renderer.focus();
         renderer.capturePointer(input.pointerId);
-        const selectionGesture: SelectionGesture = { type: 'selection', pointerId: input.pointerId };
+        const selectionGesture: SelectionGesture = {
+          type: 'selection',
+          pointerId: input.pointerId,
+          pointerType: input.pointerType,
+          startScreenPoint: input.screenPoint,
+          currentScreenPoint: input.screenPoint,
+        };
         activeGesture = selectionGesture;
         try {
           if (input.button === 'auxiliary' || spacePressed) {
             activeGesture = {
               type: 'viewport-pan',
               pointerId: input.pointerId,
+              pointerType: input.pointerType,
               startScreenPoint: input.screenPoint,
+              currentScreenPoint: input.screenPoint,
               baseViewport: session.getSnapshot().viewport,
               active: false,
             };
@@ -778,7 +897,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             activeGesture = {
               type: 'box-selection',
               pointerId: input.pointerId,
+              pointerType: input.pointerType,
               startScreenPoint: input.screenPoint,
+              currentScreenPoint: input.screenPoint,
               startWorldPoint: input.worldPoint,
               baseViewport: session.getSnapshot().viewport,
               additive,
@@ -808,7 +929,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             activeGesture = {
               type: 'node-drag',
               pointerId: input.pointerId,
+              pointerType: input.pointerType,
               startScreenPoint: input.screenPoint,
+              currentScreenPoint: input.screenPoint,
               startWorldPoint: input.worldPoint,
               anchorNodeId: hit.nodeId,
               anchorBasePosition,
@@ -831,6 +954,17 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
               return;
             }
           }
+          if (config.touchGestures && input.pointerType === 'touch') {
+            const selectHit = () =>
+              session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, false));
+            if (activeGesture.type === 'node-drag') {
+              activeGesture.selectOnActivate = selectHit;
+              activeGesture.completeClick = selectHit;
+            } else if (activeGesture.type === 'selection') {
+              activeGesture.completeClick = selectHit;
+            }
+            return;
+          }
           session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, false));
         } catch (error) {
           activeGesture = undefined;
@@ -844,17 +978,50 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         return;
       }
       const gesture = activeGesture;
-      if (input.type === 'pointer.move' && gesture && input.pointerId === gesture.pointerId) {
-        if (gesture.type === 'node-placement') {
+      if (input.type === 'pointer.move' && gesture && gestureOwnsPointer(gesture, input.pointerId)) {
+        if (gesture.type === 'viewport-pinch') {
+          const moved = gesture.pointers[0].id === input.pointerId ? gesture.pointers[0] : gesture.pointers[1];
+          moved.screenPoint = input.screenPoint;
+          const [first, second] = gesture.pointers;
+          const midpoint = midpointOf(first.screenPoint, second.screenPoint);
+          const distance = Math.hypot(
+            second.screenPoint.x - first.screenPoint.x,
+            second.screenPoint.y - first.screenPoint.y,
+          );
+          const zoom =
+            gesture.startDistance > 0
+              ? Math.max(
+                  config.minZoom,
+                  Math.min(config.maxZoom, gesture.baseViewport.zoom * (distance / gesture.startDistance)),
+                )
+              : gesture.baseViewport.zoom;
+          gesture.active = true;
+          gesture.viewport = {
+            x: normalizeZero(midpoint.x - gesture.startWorldMidpoint.x * zoom),
+            y: normalizeZero(midpoint.y - gesture.startWorldMidpoint.y * zoom),
+            zoom,
+          };
+          reapplyGestureProjection(gesture);
+        } else if (gesture.type === 'selection') {
+          gesture.currentScreenPoint = input.screenPoint;
+        } else if (gesture.type === 'node-placement') {
           if (!isPlacementClick(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)) {
             gesture.eligible = false;
           }
         } else if (gesture.type === 'node-drag') {
+          gesture.currentScreenPoint = input.screenPoint;
           if (
             !gesture.active &&
             isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
           ) {
             return;
+          }
+          if (!gesture.active && gesture.selectOnActivate) {
+            const selectOnActivate = gesture.selectOnActivate;
+            gesture.selectOnActivate = undefined;
+            gesture.completeClick = undefined;
+            selectOnActivate();
+            if (activeGesture !== gesture) return;
           }
           gesture.active = true;
           gesture.completeClick = undefined;
@@ -888,6 +1055,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           }
           reapplyGestureProjection(gesture);
         } else if (gesture.type === 'viewport-pan') {
+          gesture.currentScreenPoint = input.screenPoint;
           const deltaX = input.screenPoint.x - gesture.startScreenPoint.x;
           const deltaY = input.screenPoint.y - gesture.startScreenPoint.y;
           if (
@@ -912,6 +1080,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           if (rules) refreshActiveConnection(gesture);
           else reapplyGestureProjection(gesture);
         } else if (gesture.type === 'box-selection') {
+          gesture.currentScreenPoint = input.screenPoint;
           if (
             !gesture.active &&
             isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
@@ -925,7 +1094,30 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         }
         return;
       }
-      if (input.type === 'pointer.up' && gesture && input.pointerId === gesture.pointerId) {
+      if (input.type === 'pointer.up' && gesture && gestureOwnsPointer(gesture, input.pointerId)) {
+        if (gesture.type === 'viewport-pinch') {
+          activeGesture = undefined;
+          const terminalErrors: unknown[] = [];
+          const attempt = (cleanup: () => void): void => {
+            try {
+              cleanup();
+            } catch (error) {
+              terminalErrors.push(error);
+            }
+          };
+          if (gesture.active) attempt(() => projection.update(null));
+          for (const pointerId of gesturePointerIds(gesture)) {
+            attempt(() => renderer.releasePointer(pointerId));
+          }
+          if (terminalErrors.length === 1) throw terminalErrors[0];
+          if (terminalErrors.length > 1) {
+            throw new AggregateError(terminalErrors, 'Viewport Pinch Gesture terminal failed.');
+          }
+          if (gesture.active && gesture.viewport && !viewportsEqual(gesture.viewport, gesture.baseViewport)) {
+            session.setViewport(gesture.viewport);
+          }
+          return;
+        }
         if (gesture.type === 'node-placement') {
           activeGesture = undefined;
           try {
@@ -1078,7 +1270,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         } else if (gesture.type !== 'viewport-pan') {
           gesture.completeClick?.();
         }
-      } else if (input.type === 'pointer.cancel' && gesture && input.pointerId === gesture.pointerId) {
+      } else if (input.type === 'pointer.cancel' && gesture && gestureOwnsPointer(gesture, input.pointerId)) {
         try {
           cancelGesture(gesture, 'pointer-cancel', true);
         } catch (error) {
@@ -1116,7 +1308,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       spacePressed = false;
       rejectedPointerIds.clear();
       if (gesture) {
-        attempt(() => renderer.releasePointer(gesture.pointerId));
+        for (const pointerId of gesturePointerIds(gesture)) {
+          attempt(() => renderer.releasePointer(pointerId));
+        }
         attempt(() => emitGestureCancellation(diagnostics, gesture.type, 'lifecycle'));
       }
     },
@@ -1131,11 +1325,48 @@ function isSelectAllKey(input: RendererInput): boolean {
   return !alt && !shift && control !== meta;
 }
 
+function gesturePointerIds(gesture: ActiveGesture): readonly number[] {
+  return gesture.type === 'viewport-pinch' ? [gesture.pointers[0].id, gesture.pointers[1].id] : [gesture.pointerId];
+}
+
+function gestureOwnsPointer(gesture: ActiveGesture, pointerId: number): boolean {
+  return gesture.type === 'viewport-pinch'
+    ? gesture.pointers[0].id === pointerId || gesture.pointers[1].id === pointerId
+    : gesture.pointerId === pointerId;
+}
+
+function getPinchFirstScreenPoint(gesture: ActiveGesture, threshold: number): Point | undefined {
+  if (gesture.type === 'box-selection' || gesture.type === 'node-drag' || gesture.type === 'viewport-pan') {
+    return gesture.pointerType === 'touch' && !gesture.active ? gesture.currentScreenPoint : undefined;
+  }
+  if (gesture.type === 'selection') {
+    return gesture.pointerType === 'touch' &&
+      isPlacementClick(gesture.startScreenPoint, gesture.currentScreenPoint, threshold)
+      ? gesture.currentScreenPoint
+      : undefined;
+  }
+  return undefined;
+}
+
+function isSupportedConnectionPointer(pointerType: PointerType, touchGestures: boolean): boolean {
+  return pointerType === 'mouse' || (touchGestures && (pointerType === 'touch' || pointerType === 'pen'));
+}
+
+function midpointOf(first: Point, second: Point): Point {
+  return {
+    x: (first.x + second.x) / 2,
+    y: (first.y + second.y) / 2,
+  };
+}
+
 function hasPreview(gesture: ActiveGesture): boolean {
   return (
     gesture.type === 'connection' ||
     gesture.type === 'edge-reconnection' ||
-    ((gesture.type === 'node-drag' || gesture.type === 'viewport-pan' || gesture.type === 'box-selection') &&
+    ((gesture.type === 'node-drag' ||
+      gesture.type === 'viewport-pan' ||
+      gesture.type === 'viewport-pinch' ||
+      gesture.type === 'box-selection') &&
       gesture.active)
   );
 }

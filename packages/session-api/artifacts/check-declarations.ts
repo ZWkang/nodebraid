@@ -16,6 +16,8 @@ for (const expectedType of [
   'SelectionSnapshot',
   'SessionSnapshot',
   'Viewport',
+  'ViewportConstraints',
+  'ViewportTranslateExtent',
   'WorldRect',
   'ZoomLimits',
 ]) {
@@ -28,6 +30,7 @@ for (const declaration of await collectDeclarations(dist)) {
 
 const expectedExports = [
   'centerViewportOnPoint',
+  'clampViewport',
   'createWorldRect',
   'fitViewport',
   'fitViewportToRect',

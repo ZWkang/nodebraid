@@ -7,6 +7,8 @@ export type {
   InputDisposition,
   InputModifiers,
   KeyboardInput,
+  OverlayAnchorTarget,
+  OverlayGeometry,
   PointerButton,
   PointerInput,
   PointerLeaveInput,
@@ -17,6 +19,8 @@ export type {
   RendererInput,
   RendererInputDispositionListener,
   RendererInputListener,
+  RendererProjectionSnapshot,
+  ScreenRect,
   WheelInput,
 } from './contracts';
 export type { ScreenPoint } from '@nodebraid/session-api';

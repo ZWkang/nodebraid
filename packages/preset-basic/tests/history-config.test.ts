@@ -5,10 +5,12 @@ import { commandService, type CommandService } from '@nodebraid/plugin-command';
 import {
   HistoryError,
   historyGroupService,
+  historySavepointService,
   historyService,
   undoCommand,
   type HistoryConfig,
   type HistoryGroupService,
+  type HistorySavepointService,
   type HistoryService,
 } from '@nodebraid/plugin-history';
 import { kernelService, type KernelService } from '@nodebraid/plugin-kernel';
@@ -17,13 +19,14 @@ import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 import { createBasicCanvasPlugin } from '../src';
 import { TestCanvasRenderer } from './test-renderer';
 
-test('Composition forwards optional history config and exposes historyGroupService', async () => {
+test('Composition forwards optional history config and exposes historyGroupService and historySavepointService', async () => {
   let clock = 100;
   const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), {
     history: {
       maxEntries: 2,
       now: () => clock,
       shouldCoalesce: ({ elapsedMs }) => elapsedMs <= 200,
+      shouldRecord: (commit) => commit.changeSet.origin !== 'remote',
     },
   });
   const host = createPluginHost();
@@ -31,6 +34,7 @@ test('Composition forwards optional history config and exposes historyGroupServi
   let commands!: CommandService;
   let history!: HistoryService;
   let historyGroup!: HistoryGroupService;
+  let historySavepoint!: HistorySavepointService;
   const consumer = host.install(
     definePlugin({
       requires: {
@@ -38,12 +42,14 @@ test('Composition forwards optional history config and exposes historyGroupServi
         commands: commandService,
         history: historyService,
         historyGroup: historyGroupService,
+        historySavepoint: historySavepointService,
       },
       setup(context) {
         kernel = context.services.kernel;
         commands = context.services.commands;
         history = context.services.history;
         historyGroup = context.services.historyGroup;
+        historySavepoint = context.services.historySavepoint;
       },
     }),
   );
@@ -56,19 +62,48 @@ test('Composition forwards optional history config and exposes historyGroupServi
     kernel.transact((tx) =>
       tx.nodes.replace(nodeId('n1'), { id: nodeId('n1'), type: 'task', position: { x: 10, y: 0 }, data: null }),
     );
+    historySavepoint.markSaved();
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: false,
+    });
+    // Filtered remote commit does not enter undo stack or flip isDirty.
+    kernel.transact(
+      (tx) => tx.nodes.add({ id: nodeId('remote'), type: 'task', position: { x: 5, y: 0 }, data: null }),
+      {
+        origin: 'remote',
+      },
+    );
+    expect(history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: false,
+    });
     historyGroup.seal();
     clock = 160;
     kernel.transact((tx) => tx.nodes.add({ id: nodeId('n2'), type: 'task', position: { x: 20, y: 0 }, data: null }));
     clock = 500;
     kernel.transact((tx) => tx.nodes.add({ id: nodeId('n3'), type: 'task', position: { x: 30, y: 0 }, data: null }));
 
-    // maxEntries: 2 evicted the coalesced n1 entry; only n3 and n2 remain undoable.
+    // maxEntries: 2 evicted the coalesced n1 entry (the saved point is now the floor); n3 and n2 remain undoable.
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().query.getNode(nodeId('n3'))).toBeUndefined();
     await commands.execute(undoCommand, undefined);
     expect(kernel.read().query.getNode(nodeId('n2'))).toBeUndefined();
     expect(kernel.read().query.getNode(nodeId('n1'))?.position).toEqual({ x: 10, y: 0 });
-    expect(history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(kernel.read().query.getNode(nodeId('remote'))).toBeDefined();
+    expect(history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 2,
+      isDirty: false,
+    });
   } finally {
     await host.dispose();
   }
@@ -79,6 +114,7 @@ test('invalid History options fail the Composition with the original HistoryErro
     null,
     [],
     { maxEntries: 0 },
+    { shouldRecord: 'remote' },
     { maxEntries: 2, unexpected: true },
     Object.defineProperty({ maxEntries: 2 }, 'hidden', { value: true, enumerable: false }),
     {
@@ -145,7 +181,13 @@ test.each(['enumerable', 'non-enumerable', 'inherited'] as const)(
         kernel.transact((tx) => tx.nodes.add({ id: nodeId('a'), type: 'task', position: { x: 0, y: 0 }, data: null }));
         kernel.transact((tx) => tx.nodes.add({ id: nodeId('b'), type: 'task', position: { x: 1, y: 1 }, data: null }));
         await commands.execute(undoCommand, undefined);
-        expect(historySvc.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+        expect(historySvc.getSnapshot()).toEqual({
+          canUndo: false,
+          canRedo: true,
+          undoCount: 0,
+          redoCount: 1,
+          isDirty: true,
+        });
       } finally {
         await host.dispose();
       }

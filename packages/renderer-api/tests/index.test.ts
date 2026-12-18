@@ -1,15 +1,20 @@
 import { expect, test } from 'bun:test';
 
 import { NodeBraidError } from '@nodebraid/diagnostics';
+import { edgeId, nodeId } from '@nodebraid/kernel';
 
 import {
   RendererError,
   type ContextMenuInput,
   type DoubleClickInput,
   type KeyboardInput,
+  type OverlayAnchorTarget,
+  type OverlayGeometry,
   type PointerLeaveInput,
   type RendererCursor,
   type RendererInput,
+  type RendererProjectionSnapshot,
+  type ScreenRect,
 } from '../src';
 
 test('publishes backend-neutral Renderer Input values', () => {
@@ -87,6 +92,33 @@ test('publishes backend-neutral Renderer Input values', () => {
   expect(cursors).toHaveLength(7);
 });
 
+test('publishes backend-neutral Renderer Projection and Overlay Geometry value contracts', () => {
+  const snapshot: RendererProjectionSnapshot = {
+    viewport: { x: 24, y: -16, zoom: 1.5 },
+    targetSize: { width: 960, height: 640 },
+    visibleWorldRect: { x: -16, y: 10, width: 640, height: 426 },
+    documentRevision: 3,
+    interactive: true,
+  };
+  const targets: readonly OverlayAnchorTarget[] = [
+    { type: 'node', nodeId: nodeId('n1') },
+    { type: 'edge-label', edgeId: edgeId('e1') },
+    { type: 'port', nodeId: nodeId('n1'), portId: 'output' },
+  ];
+  const screenRect: ScreenRect = { x: 40, y: 60, width: 160, height: 88 };
+  const geometry: OverlayGeometry = {
+    worldRect: { x: 10, y: 20, width: 160, height: 88 },
+    screenRect,
+    worldPoint: { x: 90, y: 64 },
+    screenPoint: { x: 120, y: 104 },
+    visible: true,
+  };
+
+  expect(snapshot.interactive).toBe(true);
+  expect(targets.map((target) => target.type)).toEqual(['node', 'edge-label', 'port']);
+  expect(geometry.visible).toBe(true);
+});
+
 test('identifies Renderer contract failures structurally', () => {
   const error = new RendererError('DOCUMENT_OUT_OF_SYNC', 'Renderer Commit is not contiguous.', {
     expectedRevision: 2,
@@ -95,6 +127,8 @@ test('identifies Renderer contract failures structurally', () => {
   const cursorError = new RendererError('INVALID_CURSOR', 'Unsupported Renderer cursor.', {
     cursor: 'wait',
   });
+  const subscriberError = new RendererError('INVALID_PROJECTION_SUBSCRIBER', 'Projection listener must be a function.');
+  const targetError = new RendererError('INVALID_OVERLAY_TARGET', 'Overlay Anchor Target is invalid.');
 
   expect(error).toBeInstanceOf(NodeBraidError);
   expect(error).toMatchObject({
@@ -108,4 +142,6 @@ test('identifies Renderer contract failures structurally', () => {
     code: 'INVALID_CURSOR',
     details: { cursor: 'wait' },
   });
+  expect(subscriberError.code).toBe('INVALID_PROJECTION_SUBSCRIBER');
+  expect(targetError.code).toBe('INVALID_OVERLAY_TARGET');
 });

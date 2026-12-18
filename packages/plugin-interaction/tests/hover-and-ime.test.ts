@@ -18,6 +18,7 @@ import type {
   RendererInput,
   RendererInputDispositionListener,
   RendererInputListener,
+  RendererProjectionSnapshot,
   ScreenPoint,
 } from '@nodebraid/renderer-api';
 import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
@@ -55,6 +56,21 @@ class HoverTestRenderer implements CanvasRenderer {
   updateDocument(): void {}
   updateSession(): void {}
   updateInteraction(_projection: InteractionProjection | null): void {}
+  getProjectionSnapshot(): RendererProjectionSnapshot {
+    return Object.freeze({
+      viewport: Object.freeze({ x: 0, y: 0, zoom: 1 }),
+      targetSize: Object.freeze({ width: 800, height: 600 }),
+      visibleWorldRect: Object.freeze({ x: 0, y: 0, width: 800, height: 600 }),
+      documentRevision: 0,
+      interactive: false,
+    });
+  }
+  subscribeProjection(): () => void {
+    return () => undefined;
+  }
+  resolveOverlayGeometry() {
+    return null;
+  }
 
   subscribeInput(listener: RendererInputListener, decideDisposition?: RendererInputDispositionListener): () => void {
     this.#listeners.add(listener);

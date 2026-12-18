@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { createServer, type ViteDevServer } from 'vite';
 
 import {
   CdpClient,
@@ -39,6 +40,7 @@ const browser = async (args: readonly string[]) => {
   return output;
 };
 const server = await createProductionAppServer(applicationRoot);
+let devServer: ViteDevServer | undefined;
 let client: CdpClient | undefined;
 let page: string | undefined;
 
@@ -47,7 +49,7 @@ try {
   await browser(['set', 'viewport', '1280', '960']);
   await wait(`document.querySelector('[data-example-status]')?.getAttribute('data-example-status') === 'ready'`);
   await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
-  await attachPage();
+  await attachPage(server.url.origin);
   await installErrorTrap();
 
   // 1. Minimap renders bottom-right inside .canvas-frame with 3 nodes, viewport rect, and bilingual labels.
@@ -115,17 +117,56 @@ try {
   await wait(`document.querySelector('[data-example-minimap]')?.getAttribute('aria-label') === 'Canvas minimap'`);
   await installErrorTrap();
 
-  // 2. Zoom & pan main canvas -> minimap viewport rect updates accurately.
+  // 2. Zoom & live mid-pan main canvas -> minimap viewport rect and InlineNodeTitle track live without lag.
+  await scrollCanvas();
+  await browser(['dblclick', '[data-nodebraid-node-id="example-discover"]']);
+  await wait(`document.querySelector('[aria-label="Edit node title"]') !== null`);
+  const assertInlineAligned = async (label: string) => {
+    const aligned = await evaluate<{ dx: number; dy: number }>(`(() => {
+      const node = document.querySelector('[data-nodebraid-node-id="example-discover"]')?.getBoundingClientRect();
+      const overlay = document.querySelector('.inline-node-title')?.getBoundingClientRect();
+      if (!node || !overlay) throw new Error('Missing node or inline overlay for alignment check.');
+      return {
+        dx: Math.abs(overlay.left + overlay.width / 2 - (node.left + node.width / 2)),
+        dy: Math.abs(overlay.top + overlay.height / 2 - (node.top + node.height / 2)),
+      };
+    })()`);
+    assert.ok(aligned.dx <= 2 && aligned.dy <= 2, `${label}: inline overlay drifted (${aligned.dx}, ${aligned.dy}).`);
+  };
+  await assertInlineAligned('Initial inline overlay');
+
   await browser(['click', '[aria-label="Zoom in"]']);
   await waitForMetrics({ zoom: '1.20×' });
   const zoomedViewport = await readMinimapViewport();
   assert.ok(zoomedViewport.width < initialMinimap.viewport.width, 'Zooming in must shrink visible world width.');
   assert.ok(zoomedViewport.height < initialMinimap.viewport.height, 'Zooming in must shrink visible world height.');
+  await assertInlineAligned('Zoomed inline overlay');
 
   await scrollCanvas();
   const panStart = await canvasPoint(420, 420);
-  // Middle-drag left & up shifts viewport (-160, -140) -> visible world rect shifts right & down past example-discover.
-  await middleDrag(panStart, { x: panStart.x - 160, y: panStart.y - 140 });
+  const panMid = { x: panStart.x - 160, y: panStart.y - 140 };
+  // Hold middle button and move BEFORE mouseReleased to prove live pan tracking in both minimap and InlineNodeTitle.
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...panStart, buttons: 0 });
+  await send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    ...panStart,
+    button: 'middle',
+    buttons: 4,
+    clickCount: 1,
+  });
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...panMid, button: 'middle', buttons: 4 });
+  await wait(`Number(document.querySelector('[data-minimap-viewport]')?.getAttribute('x')) > ${zoomedViewport.x + 5}`);
+  const livePanViewport = await readMinimapViewport();
+  assert.ok(livePanViewport.x > zoomedViewport.x + 5, 'Live mid-pan must shift minimap viewport right before mouseup.');
+  assert.ok(livePanViewport.y > zoomedViewport.y + 5, 'Live mid-pan must shift minimap viewport down before mouseup.');
+  await assertInlineAligned('Live mid-pan inline overlay');
+  await send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    ...panMid,
+    button: 'middle',
+    buttons: 0,
+    clickCount: 1,
+  });
   const pannedViewport = await readMinimapViewport();
   const discoverDuringPan = await readMinimapNode('example-discover');
   assert.ok(pannedViewport.x > zoomedViewport.x + 5, 'Panning left must shift visible world rect right in minimap.');
@@ -137,23 +178,73 @@ try {
 
   await browser(['click', '[aria-label="Reset view"]']);
   await waitForMetrics({ zoom: '1.00×' });
+  await assertInlineAligned('Reset view inline overlay');
   const resetViewport = await readMinimapViewport();
   assert.ok(Math.abs(resetViewport.x - initialMinimap.viewport.x) < 0.5);
   assert.ok(Math.abs(resetViewport.y - initialMinimap.viewport.y) < 0.5);
   assert.ok(Math.abs(resetViewport.width - initialMinimap.viewport.width) < 0.5);
   assert.ok(Math.abs(resetViewport.height - initialMinimap.viewport.height) < 0.5);
 
-  // 3. Move a node -> minimap node rect syncs immediately.
+  // 3. Multi-frame live node drag -> both minimap node rect and InlineNodeTitle track every frame before mouseup and after commit.
   const discoverBefore = await readMinimapNode('example-discover');
   await scrollCanvas();
-  await browser(['click', '[data-nodebraid-node-id="example-discover"]']);
-  await waitForMetrics({ selection: 'example-discover' });
-  const discoverScreen = await center('[data-nodebraid-node-id="example-discover"]');
-  await drag(discoverScreen, { x: discoverScreen.x + 120, y: discoverScreen.y + 90 });
+  // Grab the top-left corner of example-discover (outside the centered InlineNodeTitle input) to drag while editing.
+  const discoverGrab = await evaluate<{ x: number; y: number }>(`(() => {
+    const r = document.querySelector('[data-nodebraid-node-id="example-discover"]')?.getBoundingClientRect();
+    if (!r) throw new Error('Missing example-discover node.');
+    return { x: r.left + 12, y: r.top + 12 };
+  })()`);
+  const discoverMid1 = { x: discoverGrab.x + 70, y: discoverGrab.y + 50 };
+  const discoverDrop = { x: discoverGrab.x + 160, y: discoverGrab.y + 120 };
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...discoverGrab, buttons: 0 });
+  await send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    ...discoverGrab,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+  });
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...discoverMid1, button: 'left', buttons: 1 });
+  await wait(
+    `Number(document.querySelector('[data-minimap-node-id="example-discover"]')?.getAttribute('x')) > ${discoverBefore.x + 5}`,
+  );
+  // Revision is still 1 mid-drag, yet both minimap node rect and InlineNodeTitle must already track frame 1!
+  await waitForMetrics({ revision: '1' });
+  const discoverFrame1 = await readMinimapNode('example-discover');
+  assert.ok(discoverFrame1.x > discoverBefore.x + 5, 'Frame 1 mid-drag must shift minimap node right before mouseup.');
+  assert.ok(discoverFrame1.y > discoverBefore.y + 5, 'Frame 1 mid-drag must shift minimap node down before mouseup.');
+  await assertInlineAligned('Live mid-drag frame 1 inline overlay');
+  // Frame 2 must advance both minimap and InlineNodeTitle further while revision stays 1 (no dropped frames / freeze).
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...discoverDrop, button: 'left', buttons: 1 });
+  await wait(
+    `Number(document.querySelector('[data-minimap-node-id="example-discover"]')?.getAttribute('x')) > ${discoverFrame1.x + 5}`,
+  );
+  await waitForMetrics({ revision: '1' });
+  const discoverFrame2 = await readMinimapNode('example-discover');
+  assert.ok(
+    discoverFrame2.x > discoverFrame1.x + 5,
+    'Frame 2 mid-drag must advance minimap node right further before mouseup.',
+  );
+  assert.ok(
+    discoverFrame2.y > discoverFrame1.y + 5,
+    'Frame 2 mid-drag must advance minimap node down further before mouseup.',
+  );
+  await assertInlineAligned('Live mid-drag frame 2 inline overlay');
+  await send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    ...discoverDrop,
+    button: 'left',
+    buttons: 0,
+    clickCount: 1,
+  });
   await waitForMetrics({ revision: '2' });
+  await assertInlineAligned('Committed drag inline overlay');
   const discoverAfter = await readMinimapNode('example-discover');
-  assert.ok(discoverAfter.x > discoverBefore.x + 10, 'Moving node right must shift its minimap rect right.');
-  assert.ok(discoverAfter.y > discoverBefore.y + 10, 'Moving node down must shift its minimap rect down.');
+  assert.ok(discoverAfter.x > discoverFrame1.x + 5, 'Moving node right must shift its minimap rect right.');
+  assert.ok(discoverAfter.y > discoverFrame1.y + 5, 'Moving node down must shift its minimap rect down.');
+  await browser(['click', '[aria-label="Edit node title"]']);
+  await browser(['press', 'Escape']);
+  await wait(`document.querySelector('[aria-label="Edit node title"]') === null`);
 
   // 4. Distant node jump via minimap click preserves zoom, Selection, Document, and History.
   const distantFixture = {
@@ -376,7 +467,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('[role="alert"]')`), null);
   assert.deepEqual(await evaluate(`globalThis.__minimapPageErrors`), []);
 
-  // 6. Reset example remounts minimap cleanly without colliding with InlineNodeTitle sibling key/cleanup.
+  // 6. Reset example remounts minimap cleanly and deleting a node with a dirty InlineNodeTitle draft does not deadlock editing.
   await browser(['click', '[aria-label="重置示例"]']);
   await wait(`document.querySelector('[data-example-status]')?.getAttribute('data-example-status') === 'ready'`);
   await waitForMetrics({ revision: '1', nodes: '3', edges: '1' });
@@ -386,8 +477,90 @@ try {
   await scrollCanvas();
   await browser(['dblclick', '[data-nodebraid-node-id="example-discover"]']);
   await wait(`document.querySelector('[aria-label="编辑节点标题"]') !== null`);
+  await browser(['fill', '[aria-label="编辑节点标题"]', 'Unsaved dirty title']);
+  const discoverCorner = await evaluate<{ x: number; y: number }>(`(() => {
+    const r = document.querySelector('[data-nodebraid-node-id="example-discover"]')?.getBoundingClientRect();
+    if (!r) throw new Error('Missing example-discover node.');
+    return { x: r.left + 12, y: r.top + 12 };
+  })()`);
+  await clickPoint(discoverCorner);
+  await waitForMetrics({ selection: 'example-discover' });
+  await evaluate(`document.querySelector('.canvas-target')?.focus()`);
+  await pressDelete();
+  await waitForMetrics({ nodes: '2', selection: '无' });
+  await wait(`document.querySelector('[aria-label="编辑节点标题"]') === null`);
+  await browser(['dblclick', '[data-nodebraid-node-id="example-compose"]']);
+  await wait(`document.querySelector('[aria-label="编辑节点标题"]')?.value === 'step'`);
   await browser(['press', 'Escape']);
   await wait(`document.querySelector('[aria-label="编辑节点标题"]') === null`);
+  assert.deepEqual(await evaluate(`globalThis.__minimapPageErrors`), []);
+
+  // 7. Development-mode React 19 <StrictMode> double-mount & Reset remount verification for InlineNodeTitle and CanvasMinimap.
+  devServer = await createServer({
+    root: applicationRoot,
+    mode: 'development',
+    server: { host: '127.0.0.1', port: 0 },
+    logLevel: 'error',
+  });
+  await devServer.listen();
+  const devOrigin = devServer.resolvedUrls?.local[0]?.replace(/\/$/, '');
+  assert.ok(devOrigin, 'Expected Vite development server URL for StrictMode verification.');
+  client?.close();
+  client = undefined;
+  page = undefined;
+  await browser(['open', `${devOrigin}/basic-svg?lang=en`]);
+  await browser(['set', 'viewport', '1280', '960']);
+  await wait(`document.querySelector('[data-example-status]')?.getAttribute('data-example-status') === 'ready'`);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
+  await attachPage(devOrigin);
+  await installErrorTrap();
+  const isDevStrictEntry = await evaluate<boolean>(`document.querySelector('script[src*="/src/main.tsx"]') !== null`);
+  assert.equal(isDevStrictEntry, true, 'Expected Vite dev-mode /src/main.tsx (<StrictMode>) entrypoint.');
+  await wait(`document.querySelectorAll('[data-example-minimap] [data-minimap-node-id]').length === 3`);
+  await browser(['click', '[aria-label="Reset example"]']);
+  await wait(`document.querySelector('[data-example-status]')?.getAttribute('data-example-status') === 'ready'`);
+  await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
+  await scrollCanvas();
+  await browser(['dblclick', '[data-nodebraid-node-id="example-discover"]']);
+  await wait(`document.querySelector('[aria-label="Edit node title"]') !== null`);
+  await assertInlineAligned('StrictMode remount inline overlay');
+  const strictBefore = await readMinimapNode('example-discover');
+  const strictGrab = await evaluate<{ x: number; y: number }>(`(() => {
+    const r = document.querySelector('[data-nodebraid-node-id="example-discover"]')?.getBoundingClientRect();
+    if (!r) throw new Error('Missing example-discover node in StrictMode.');
+    return { x: r.left + 12, y: r.top + 12 };
+  })()`);
+  const strictMid1 = { x: strictGrab.x + 60, y: strictGrab.y + 40 };
+  const strictMid2 = { x: strictGrab.x + 130, y: strictGrab.y + 90 };
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...strictGrab, buttons: 0 });
+  await send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    ...strictGrab,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+  });
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...strictMid1, button: 'left', buttons: 1 });
+  await wait(
+    `Number(document.querySelector('[data-minimap-node-id="example-discover"]')?.getAttribute('x')) > ${strictBefore.x + 5}`,
+  );
+  const strictFrame1 = await readMinimapNode('example-discover');
+  await assertInlineAligned('StrictMode live drag frame 1');
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...strictMid2, button: 'left', buttons: 1 });
+  await wait(
+    `Number(document.querySelector('[data-minimap-node-id="example-discover"]')?.getAttribute('x')) > ${strictFrame1.x + 5}`,
+  );
+  await waitForMetrics({ revision: '1' });
+  await assertInlineAligned('StrictMode live drag frame 2');
+  await send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    ...strictMid2,
+    button: 'left',
+    buttons: 0,
+    clickCount: 1,
+  });
+  await waitForMetrics({ revision: '2' });
+  await assertInlineAligned('StrictMode committed drag');
   assert.deepEqual(await evaluate(`globalThis.__minimapPageErrors`), []);
   console.log(`Minimap workflow passed; evidence: ${evidence}`);
 } catch (error) {
@@ -397,6 +570,7 @@ try {
 } finally {
   client?.close();
   await browser(['close']);
+  await devServer?.close();
   await server.stop(true);
 }
 
@@ -461,12 +635,12 @@ async function readMinimapNode(id: string): Promise<RectBox> {
   })()`);
 }
 
-async function attachPage(): Promise<void> {
+async function attachPage(expectedOrigin: string): Promise<void> {
   client = await CdpClient.connect(await readAgentBrowserCdpUrl(browser));
   const targets = (await client.send('Target.getTargets')) as {
     targetInfos: { targetId: string; type: string; url: string }[];
   };
-  const target = targets.targetInfos.find((item) => item.type === 'page' && item.url.startsWith(server.url.origin));
+  const target = targets.targetInfos.find((item) => item.type === 'page' && item.url.startsWith(expectedOrigin));
   assert.ok(target);
   const attachment = (await client.send('Target.attachToTarget', { targetId: target.targetId, flatten: true })) as {
     sessionId: string;
@@ -507,32 +681,6 @@ async function clickPoint(point: { x: number; y: number }): Promise<void> {
     type: 'mouseReleased',
     ...point,
     button: 'left',
-    buttons: 0,
-    clickCount: 1,
-  });
-}
-
-async function drag(start: { x: number; y: number }, end: { x: number; y: number }): Promise<void> {
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...start, buttons: 0 });
-  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
-  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
-}
-
-async function middleDrag(start: { x: number; y: number }, end: { x: number; y: number }): Promise<void> {
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...start, buttons: 0 });
-  await send('Input.dispatchMouseEvent', {
-    type: 'mousePressed',
-    ...start,
-    button: 'middle',
-    buttons: 4,
-    clickCount: 1,
-  });
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'middle', buttons: 4 });
-  await send('Input.dispatchMouseEvent', {
-    type: 'mouseReleased',
-    ...end,
-    button: 'middle',
     buttons: 0,
     clickCount: 1,
   });

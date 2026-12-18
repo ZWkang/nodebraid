@@ -1,4 +1,4 @@
-import { nodeId, type Point } from '@nodebraid/kernel';
+import { nodeId, type CanvasEdge, type EdgeId, type Point } from '@nodebraid/kernel';
 import { defineCommand, type CommandHandler } from '@nodebraid/plugin-command';
 import type { KernelService } from '@nodebraid/plugin-kernel';
 
@@ -36,6 +36,7 @@ export function createMoveNodesHandler(kernel: KernelService): CommandHandler<Mo
         throw new InteractionError('INVALID_MOVE', 'Move Nodes Command positions must be finite.');
       }
     }
+    const movesById = new Map(moves.map((move) => [move.nodeId, move]));
     return kernel.transact(
       (transaction) => {
         for (const move of moves) {
@@ -44,10 +45,43 @@ export function createMoveNodesHandler(kernel: KernelService): CommandHandler<Mo
             throw new InteractionError('STALE_GESTURE', 'Move Nodes Command source position is stale.');
           }
         }
+        const affectedEdges = new Map<EdgeId, CanvasEdge>();
+        for (const move of moves) {
+          for (const edge of transaction.query.getIncidentEdges(move.nodeId)) {
+            if (
+              edge.waypoints !== undefined &&
+              edge.waypoints.length > 0 &&
+              movesById.has(edge.source.nodeId) &&
+              movesById.has(edge.target.nodeId)
+            ) {
+              affectedEdges.set(edge.id, edge);
+            }
+          }
+        }
         for (const move of moves) {
           const node = transaction.query.getNode(move.nodeId);
           if (!node) throw new InteractionError('STALE_GESTURE', 'Move Nodes Command target disappeared.');
           transaction.nodes.replace(move.nodeId, { ...node, position: move.position });
+        }
+        for (const edge of [...affectedEdges.values()].sort((left, right) => (left.id < right.id ? -1 : 1))) {
+          const sourceMove = movesById.get(edge.source.nodeId)!;
+          const targetMove = movesById.get(edge.target.nodeId)!;
+          const sourceDx = sourceMove.position.x - sourceMove.basePosition.x;
+          const sourceDy = sourceMove.position.y - sourceMove.basePosition.y;
+          const targetDx = targetMove.position.x - targetMove.basePosition.x;
+          const targetDy = targetMove.position.y - targetMove.basePosition.y;
+          const dx = sourceDx === targetDx ? sourceDx : sourceDx / 2 + targetDx / 2;
+          const dy = sourceDy === targetDy ? sourceDy : sourceDy / 2 + targetDy / 2;
+          if (dx === 0 && dy === 0) continue;
+          const waypoints = edge.waypoints!.map((point) => {
+            const x = point.x + dx;
+            const y = point.y + dy;
+            if (!Number.isFinite(x) || !Number.isFinite(y)) {
+              throw new InteractionError('INVALID_MOVE', 'Move Nodes Command translated waypoints must be finite.');
+            }
+            return { x, y };
+          });
+          transaction.edges.replace(edge.id, { ...edge, waypoints });
         }
       },
       { origin: 'interaction', commandId: execution.commandId },

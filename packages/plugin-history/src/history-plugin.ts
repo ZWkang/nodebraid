@@ -8,6 +8,7 @@ import type {
   HistoryConfig,
   HistoryGroup,
   HistoryGroupService,
+  HistorySavepointService,
   HistoryService,
   HistorySnapshot,
 } from './contracts';
@@ -56,11 +57,12 @@ type PendingCommitState =
 
 export const historyService = defineService<HistoryService>('history');
 export const historyGroupService = defineService<HistoryGroupService>('history.group');
+export const historySavepointService = defineService<HistorySavepointService>('history.savepoint');
 
 export const historyPlugin = definePlugin({
   name: '@nodebraid/plugin-history',
   requires: { commands: commandService, kernel: kernelService },
-  provides: { history: historyService, group: historyGroupService },
+  provides: { history: historyService, group: historyGroupService, savepoint: historySavepointService },
   captureConfig(config: HistoryConfig | undefined): HistoryConfig | undefined {
     return captureHistoryConfig(config);
   },
@@ -71,14 +73,16 @@ export const historyPlugin = definePlugin({
     const undoEntries: HistoryEntry[] = [];
     const redoEntries: HistoryEntry[] = [];
     const listeners = new Set<() => void>();
-    let snapshot = createSnapshot(false, false);
+    let cleanDepth: number | null = 0;
+    let pendingSavepointRevision: number | undefined;
+    let snapshot = createSnapshot(0, 0, false);
     let pendingOperation: PendingReplay | PendingBaseline | undefined;
     let observedRevision = kernel.read().snapshot.revision;
     const pendingSealRevisions = new Set<number>();
     let activeGroupDepth = 0;
     let activeGroupSpan: HistoryGroupSpan | undefined;
     const groupSpans: HistoryGroupSpan[] = [];
-    let evaluatingCoalesce = false;
+    let evaluatingCallback = false;
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
     let undoRegistration: CommandRegistration | undefined;
@@ -98,7 +102,8 @@ export const historyPlugin = definePlugin({
       activeGroupSpan = undefined;
       groupSpans.length = 0;
       pendingSealRevisions.clear();
-      evaluatingCoalesce = false;
+      pendingSavepointRevision = undefined;
+      evaluatingCallback = false;
       listeners.clear();
       completeCommittedOperationAfterClose();
     };
@@ -110,7 +115,9 @@ export const historyPlugin = definePlugin({
       activeGroupSpan = undefined;
       groupSpans.length = 0;
       pendingSealRevisions.clear();
-      evaluatingCoalesce = false;
+      pendingSavepointRevision = undefined;
+      cleanDepth = 0;
+      evaluatingCallback = false;
     };
     context.signal.addEventListener('abort', close, { once: true });
     context.own(async () => {
@@ -143,10 +150,13 @@ export const historyPlugin = definePlugin({
 
     const publishSnapshot = (): void => {
       if (disposed) return;
-      const canUndo = undoEntries.length > 0;
-      const canRedo = redoEntries.length > 0;
-      if (snapshot.canUndo === canUndo && snapshot.canRedo === canRedo) return;
-      snapshot = createSnapshot(canUndo, canRedo);
+      const undoCount = undoEntries.length;
+      const redoCount = redoEntries.length;
+      const isDirty = cleanDepth !== undoCount;
+      if (snapshot.undoCount === undoCount && snapshot.redoCount === redoCount && snapshot.isDirty === isDirty) {
+        return;
+      }
+      snapshot = createSnapshot(undoCount, redoCount, isDirty);
       for (const listener of Array.from(listeners)) {
         if (disposed) return;
         try {
@@ -160,10 +170,34 @@ export const historyPlugin = definePlugin({
       }
     };
 
+    const clearRedoEntries = (): void => {
+      if (cleanDepth !== null && cleanDepth > undoEntries.length) {
+        cleanDepth = null;
+      }
+      redoEntries.length = 0;
+    };
+
+    const applySavepointAtCurrentTop = (): void => {
+      cleanDepth = undoEntries.length;
+      const top = undoEntries.at(-1);
+      if (top) sealHistoryEntry(top);
+    };
+
+    const applyPendingSavepoint = (revision: number): void => {
+      if (pendingSavepointRevision !== undefined && pendingSavepointRevision <= revision) {
+        pendingSavepointRevision = undefined;
+        applySavepointAtCurrentTop();
+      }
+    };
+
     const pushUndoEntry = (entry: HistoryEntry): void => {
       undoEntries.push(entry);
       if (config.maxEntries !== undefined && undoEntries.length > config.maxEntries) {
-        undoEntries.splice(0, undoEntries.length - config.maxEntries);
+        const evictedCount = undoEntries.length - config.maxEntries;
+        undoEntries.splice(0, evictedCount);
+        if (cleanDepth !== null) {
+          cleanDepth = cleanDepth >= evictedCount ? cleanDepth - evictedCount : null;
+        }
       }
     };
 
@@ -210,6 +244,28 @@ export const historyPlugin = definePlugin({
       }
     };
 
+    const evaluateShouldRecord = (
+      predicate: NonNullable<HistoryConfig['shouldRecord']>,
+      commit: CanvasCommit,
+    ): boolean => {
+      try {
+        const decision = predicate(commit);
+        if (typeof decision !== 'boolean') {
+          throw new TypeError('History shouldRecord must return a boolean.');
+        }
+        return decision;
+      } catch (error) {
+        context.diagnostics.reportFault(error, {
+          name: historyDiagnosticEvents.recordFilterFault,
+          attributes: {
+            beforeRevision: commit.changeSet.beforeRevision,
+            revision: commit.changeSet.revision,
+          },
+        });
+        return true;
+      }
+    };
+
     const removeGroupSpan = (span: HistoryGroupSpan): void => {
       const index = groupSpans.indexOf(span);
       if (index !== -1) groupSpans.splice(index, 1);
@@ -240,14 +296,41 @@ export const historyPlugin = definePlugin({
 
     const recordCommit = (commit: CanvasCommit): void => {
       const changeSet = commit.changeSet;
+      const groupDepthBefore = activeGroupDepth;
+      if (config.shouldRecord !== undefined) {
+        let shouldRecord = true;
+        evaluatingCallback = true;
+        try {
+          shouldRecord = evaluateShouldRecord(config.shouldRecord, commit);
+        } finally {
+          evaluatingCallback = false;
+        }
+        if (disposed) return;
+        if (!shouldRecord) {
+          pendingSealRevisions.delete(changeSet.revision);
+          pruneEndedGroupSpans(changeSet.revision);
+          const top = undoEntries.at(-1);
+          if (top) sealHistoryEntry(top);
+          return;
+        }
+      }
       const groupSpan = findGroupSpanForRevision(changeSet.revision);
       if (groupSpan !== undefined) {
         pendingSealRevisions.delete(changeSet.revision);
-        redoEntries.length = 0;
+        clearRedoEntries();
         if (groupSpan.entry !== undefined) {
-          if (!foldIntoHistoryEntry(groupSpan.entry, changeSet, undefined)) {
-            undoEntries.pop();
-            groupSpan.entry = undefined;
+          const foldResult = foldIntoHistoryEntry(groupSpan.entry, changeSet, undefined);
+          if (foldResult === 'non-adjacent') {
+            sealHistoryEntry(groupSpan.entry);
+            const entry = createHistoryEntry(changeSet, undefined);
+            pushUndoEntry(entry);
+            groupSpan.entry = entry;
+          } else {
+            if (cleanDepth === undoEntries.length) cleanDepth = null;
+            if (foldResult === 'net-zero') {
+              undoEntries.pop();
+              groupSpan.entry = undefined;
+            }
           }
         } else {
           const previousTop = undoEntries.at(-1);
@@ -262,11 +345,10 @@ export const historyPlugin = definePlugin({
         return;
       }
 
-      const groupDepthBefore = activeGroupDepth;
       let nextTimestamp: number | undefined;
       let previousTop: HistoryEntry | undefined;
       let coalesce = false;
-      evaluatingCoalesce = true;
+      evaluatingCallback = true;
       try {
         nextTimestamp = readTimestamp(changeSet);
         if (disposed) return;
@@ -290,7 +372,7 @@ export const historyPlugin = definePlugin({
           if (disposed) return;
         }
       } finally {
-        evaluatingCoalesce = false;
+        evaluatingCallback = false;
       }
 
       const sealedAtRevision = pendingSealRevisions.delete(changeSet.revision);
@@ -300,7 +382,7 @@ export const historyPlugin = definePlugin({
           ? Object.freeze({ lastChangeSet: changeSet, lastTimestamp: nextTimestamp })
           : undefined;
 
-      redoEntries.length = 0;
+      clearRedoEntries();
       if (
         coalesce &&
         !groupOpenedDuringEval &&
@@ -308,10 +390,11 @@ export const historyPlugin = definePlugin({
         previousTop.coalesce !== undefined &&
         undoEntries.at(-1) === previousTop
       ) {
-        if (!foldIntoHistoryEntry(previousTop, changeSet, nextCoalesce)) {
-          undoEntries.pop();
+        const foldResult = foldIntoHistoryEntry(previousTop, changeSet, nextCoalesce);
+        if (foldResult !== 'non-adjacent') {
+          if (foldResult === 'net-zero') undoEntries.pop();
+          return;
         }
-        return;
       }
 
       if (previousTop) sealHistoryEntry(previousTop);
@@ -321,8 +404,13 @@ export const historyPlugin = definePlugin({
     unsubscribe = kernel.observeCommits((commit) => {
       if (disposed) return;
       if (commit.changeSet.beforeRevision !== observedRevision) {
-        throw new Error(
+        throw new HistoryError(
+          'CONTRACT_VIOLATION',
           `History expected Commit after revision ${observedRevision}, received ${commit.changeSet.beforeRevision}.`,
+          Object.freeze({
+            expectedBeforeRevision: observedRevision,
+            actualBeforeRevision: commit.changeSet.beforeRevision,
+          }),
         );
       }
       const operation = pendingOperation;
@@ -343,6 +431,7 @@ export const historyPlugin = definePlugin({
         if (operation.kind === 'baseline') {
           undoEntries.length = 0;
           redoEntries.length = 0;
+          cleanDepth = 0;
           for (const span of groupSpans) span.entry = undefined;
         } else if (operation.direction === 'undo') {
           undoEntries.pop();
@@ -355,13 +444,20 @@ export const historyPlugin = definePlugin({
           sealHistoryEntry(operation.entry);
           undoEntries.push(operation.entry);
         }
+        applyPendingSavepoint(observedRevision);
         queueMicrotask(() => {
           if (
             operation.state.phase !== 'observed' ||
             operation.state.expectedCommit !== operation.state.observedCommit
           ) {
             if (pendingOperation === operation) pendingOperation = undefined;
-            operation.fail(new Error('History observed a different Commit while executing its Command.'));
+            operation.fail(
+              new HistoryError(
+                'CONTRACT_VIOLATION',
+                'History observed a different Commit while executing its Command.',
+                Object.freeze({ commandId: operation.commandId }),
+              ),
+            );
             return;
           }
           if (pendingOperation === operation) pendingOperation = undefined;
@@ -371,6 +467,7 @@ export const historyPlugin = definePlugin({
         recordCommit(commit);
         if (disposed) return;
         observedRevision = commit.changeSet.revision;
+        applyPendingSavepoint(observedRevision);
       }
       if (observedRevision === kernel.read().snapshot.revision) publishSnapshot();
     });
@@ -412,7 +509,11 @@ export const historyPlugin = definePlugin({
           observedCommit: pending.state.observedCommit,
         };
       } else {
-        throw new Error(`History Command entered unexpected phase "${pending.state.phase}" before Transaction return.`);
+        throw new HistoryError(
+          'CONTRACT_VIOLATION',
+          `History Command entered unexpected phase "${pending.state.phase}" before Transaction return.`,
+          Object.freeze({ commandId: pending.commandId, phase: pending.state.phase }),
+        );
       }
       completeCommittedOperationAfterClose();
     };
@@ -440,7 +541,13 @@ export const historyPlugin = definePlugin({
           (transaction) => transaction.applyChangeSet(replayChangeSet, direction === 'undo' ? 'reverse' : 'forward'),
           { origin: 'history', commandId },
         );
-        if (!commit) throw new Error(`${direction} replay did not produce a Canvas Commit.`);
+        if (!commit) {
+          throw new HistoryError(
+            'CONTRACT_VIOLATION',
+            `${direction} replay did not produce a Canvas Commit.`,
+            Object.freeze({ commandId, direction }),
+          );
+        }
         acceptCommittedOperation(pending, commit);
         return pending.completion;
       } catch (error) {
@@ -471,6 +578,8 @@ export const historyPlugin = definePlugin({
           } else {
             undoEntries.length = 0;
             redoEntries.length = 0;
+            cleanDepth = 0;
+            pendingSavepointRevision = undefined;
             for (const span of groupSpans) span.entry = undefined;
             pending.state = { phase: 'unchanged' };
             if (!disposed) publishSnapshot();
@@ -539,19 +648,37 @@ export const historyPlugin = definePlugin({
           if (top) sealHistoryEntry(top);
           return;
         }
-        if (evaluatingCoalesce) {
+        if (evaluatingCallback) {
           const top = undoEntries.at(-1);
           if (top) sealHistoryEntry(top);
         }
         pendingSealRevisions.add(currentRevision);
       },
     });
-    return { history: service, group: groupService };
+    const savepointService: HistorySavepointService = Object.freeze({
+      markSaved(): void {
+        assertActive();
+        const currentRevision = kernel.read().snapshot.revision;
+        if (observedRevision === currentRevision) {
+          applySavepointAtCurrentTop();
+          publishSnapshot();
+          return;
+        }
+        pendingSavepointRevision = currentRevision;
+      },
+    });
+    return { history: service, group: groupService, savepoint: savepointService };
   },
 });
 
-function createSnapshot(canUndo: boolean, canRedo: boolean): HistorySnapshot {
-  return Object.freeze({ canUndo, canRedo });
+function createSnapshot(undoCount: number, redoCount: number, isDirty: boolean): HistorySnapshot {
+  return Object.freeze({
+    canUndo: undoCount > 0,
+    canRedo: redoCount > 0,
+    undoCount,
+    redoCount,
+    isDirty,
+  });
 }
 
 function createPendingCommit<Result>(commandId: string): PendingCommit<Result> {

@@ -5,6 +5,7 @@ import { portService } from '@nodebraid/plugin-port';
 import { sessionService, type SessionSnapshot } from '@nodebraid/plugin-session';
 import {
   RendererError,
+  type OverlayAnchorTarget,
   type RendererCursor,
   type RendererFactory,
   type RendererInputDispositionListener,
@@ -48,6 +49,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       let resetThroughRevision: number | undefined;
       const pendingUpdates: PendingRendererUpdate[] = [];
       const inputSubscriptions = new Set<() => void>();
+      const projectionSubscriptions = new Set<() => void>();
       let interactionBindingActive = false;
       let stopKernel = (): void => undefined;
       let stopSession = (): void => undefined;
@@ -292,7 +294,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         interactionBindingActive = false;
         pendingUpdates.length = 0;
         const cleanupErrors: unknown[] = [];
-        for (const stop of [stopPorts, stopSession, stopKernel, ...inputSubscriptions]) {
+        for (const stop of [stopPorts, stopSession, stopKernel, ...inputSubscriptions, ...projectionSubscriptions]) {
           try {
             stop();
           } catch (error) {
@@ -300,6 +302,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
           }
         }
         inputSubscriptions.clear();
+        projectionSubscriptions.clear();
         if (cleanupErrors.length > 0) {
           throw new AggregateError(cleanupErrors, 'Renderer Runtime subscription cleanup failed.');
         }
@@ -340,6 +343,43 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
               interactionBindingActive = false;
             },
           });
+        },
+        getProjectionSnapshot() {
+          assertOperational();
+          return renderer.getProjectionSnapshot();
+        },
+        subscribeProjection(listener: () => void): () => void {
+          assertOperational();
+          if (typeof listener !== 'function') {
+            throw new RendererError(
+              'INVALID_PROJECTION_SUBSCRIBER',
+              'Renderer Projection listener must be a function.',
+              { receivedType: describeReceivedType(listener) },
+            );
+          }
+          let active = true;
+          const stopRenderer = renderer.subscribeProjection(() => {
+            if (!active || disposed || syncFailure) return;
+            try {
+              listener();
+            } catch (error) {
+              context.diagnostics.reportFault(error, {
+                name: rendererDiagnosticEvents.projectionListenerFault,
+              });
+            }
+          });
+          const stop = (): void => {
+            if (!active) return;
+            active = false;
+            projectionSubscriptions.delete(stop);
+            stopRenderer();
+          };
+          projectionSubscriptions.add(stop);
+          return stop;
+        },
+        resolveOverlayGeometry(target: OverlayAnchorTarget) {
+          assertOperational();
+          return renderer.resolveOverlayGeometry(target);
         },
         subscribeInput(
           listener: RendererInputListener,

@@ -32,6 +32,7 @@ import {
   type InteractionToolRegistration,
   type InteractionToolService,
   type InteractionToolSnapshot,
+  type InteractionWheelMode,
   type MoveNodesInput,
   type MoveNodesResult,
   type NodeMaterializer,
@@ -109,6 +110,11 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
     });
     void reason;
   };
+  const verifyConfig = (wheelMode: InteractionWheelMode): InteractionConfig => ({
+    wheelMode,
+    touchGestures: true,
+  });
+  void verifyConfig;
   void placementToken;
   void verifyPlacement;
   void verifyResult;
