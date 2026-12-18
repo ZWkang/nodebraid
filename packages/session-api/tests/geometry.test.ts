@@ -408,4 +408,87 @@ describe('fit viewport helpers', () => {
       RangeError,
     );
   });
+
+  test('getNodesBounds and fitViewport reject sparse/inherited holes and invalid or unstable Proxy lengths', () => {
+    const sampleNode = { position: { x: 10, y: 20 }, size: { width: 30, height: 40 } };
+
+    // 1. Bare sparse hole and custom-prototype inherited element reject with TypeError.
+    const bareSparse: unknown[] = [undefined];
+    delete bareSparse[0];
+    const inheritedSparse: unknown[] = [undefined];
+    delete inheritedSparse[0];
+    Object.setPrototypeOf(
+      inheritedSparse,
+      Object.create(Array.prototype, {
+        0: { value: sampleNode, enumerable: true },
+      }),
+    );
+
+    for (const badNodes of [bareSparse, inheritedSparse]) {
+      expect(() => getNodesBounds(badNodes as never)).toThrow(TypeError);
+      expect(() => fitViewport(badNodes as never, { width: 400, height: 300 })).toThrow(TypeError);
+    }
+
+    // 2. Sparse hole under global Array.prototype[0] pollution rejects with TypeError.
+    const hadOwnZero = Object.hasOwn(Array.prototype, 0);
+    const previousZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 0);
+    const globalSparse: unknown[] = [undefined];
+    delete globalSparse[0];
+    Object.defineProperty(Array.prototype, 0, {
+      configurable: true,
+      writable: true,
+      value: sampleNode,
+    });
+    try {
+      expect(() => getNodesBounds(globalSparse as never)).toThrow(TypeError);
+      expect(() => fitViewport(globalSparse as never, { width: 400, height: 300 })).toThrow(TypeError);
+    } finally {
+      if (hadOwnZero && previousZeroDescriptor) {
+        Object.defineProperty(Array.prototype, 0, previousZeroDescriptor);
+      } else {
+        delete (Array.prototype as unknown as Record<number, unknown>)[0];
+      }
+    }
+
+    // 3. Single-read length capture: a mutating Proxy length is read once and stays consistent.
+    let lengthReads = 0;
+    const shrinkingProxy = new Proxy([sampleNode], {
+      get(target, property, receiver) {
+        if (property === 'length') {
+          lengthReads += 1;
+          return lengthReads === 1 ? 1 : 0;
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    expect(getNodesBounds(shrinkingProxy)).toEqual({ x: 10, y: 20, width: 30, height: 40 });
+    expect(lengthReads).toBe(1);
+
+    // 4. Invalid Proxy lengths fail before accessing any element.
+    for (const [invalidLength, ExpectedError] of [
+      ['1', TypeError],
+      [null, TypeError],
+      [undefined, TypeError],
+      [Number.NaN, RangeError],
+      [-1, RangeError],
+      [1.5, RangeError],
+      [Number.POSITIVE_INFINITY, RangeError],
+      [0x1_0000_0000, RangeError],
+    ] as const) {
+      let elementAccesses = 0;
+      const badLengthProxy = new Proxy([sampleNode], {
+        get(target, property, receiver) {
+          if (property === 'length') return invalidLength;
+          elementAccesses += 1;
+          return Reflect.get(target, property, receiver);
+        },
+        getOwnPropertyDescriptor(target, property) {
+          if (property !== 'length') elementAccesses += 1;
+          return Reflect.getOwnPropertyDescriptor(target, property);
+        },
+      });
+      expect(() => getNodesBounds(badLengthProxy as never)).toThrow(ExpectedError);
+      expect(elementAccesses).toBe(0);
+    }
+  });
 });
