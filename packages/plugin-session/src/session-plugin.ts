@@ -37,11 +37,22 @@ export const sessionPlugin = definePlugin({
     let snapshot: SessionSnapshot = createSessionSnapshot(emptySelection, config.initialViewport);
     const subscriptions: SubscriptionRegistration[] = [];
     const transitions: SessionTransition[] = [];
+    const pendingDiscards = new Set<() => void>();
     let activeTransition: ActiveViewportTransition | undefined;
     let transitioning = false;
     let disposed = false;
+    const isClosed = (): boolean => disposed || context.signal.aborted;
+    const close = (): void => {
+      if (disposed) return;
+      disposed = true;
+      for (const registration of subscriptions) registration.active = false;
+      subscriptions.length = 0;
+      transitions.length = 0;
+      for (const discard of pendingDiscards) discard();
+      pendingDiscards.clear();
+    };
     const assertActive = (): void => {
-      if (disposed) {
+      if (isClosed()) {
         throw new SessionError('SERVICE_DISPOSED', 'Session Service Activation has been disposed.');
       }
     };
@@ -51,20 +62,21 @@ export const sessionPlugin = definePlugin({
       current?.cancel();
     };
     const enqueueTransition = (transition: SessionTransition): void => {
+      if (isClosed()) return;
       transitions.push(transition);
       if (transitioning) return;
       transitioning = true;
       try {
         for (const queuedTransition of transitions) {
+          if (isClosed()) break;
           const nextSnapshot = queuedTransition(snapshot);
-          if (!nextSnapshot) continue;
+          if (!nextSnapshot || isClosed()) continue;
           snapshot = nextSnapshot;
-          const currentListeners = subscriptions
-            .filter((registration) => registration.active)
-            .map(({ listener }) => listener);
-          for (const listener of currentListeners) {
+          for (const registration of Array.from(subscriptions)) {
+            if (isClosed()) break;
+            if (!registration.active) continue;
             try {
-              listener();
+              registration.listener();
             } catch (error) {
               context.diagnostics.reportFault(error, {
                 name: sessionDiagnosticEvents.subscriberFault,
@@ -180,25 +192,50 @@ export const sessionPlugin = definePlugin({
         const nextViewport = resolveViewportInput(viewport);
         try {
           cancelActiveTransition();
-        } finally {
-          publishViewport(nextViewport);
+        } catch (error) {
+          if (!isClosed()) publishViewport(nextViewport);
+          throw error;
         }
+        assertActive();
+        publishViewport(nextViewport);
       },
       async transitionViewport(target: Viewport, options?: ViewportTransitionOptions): Promise<boolean> {
         const nextTarget = resolveViewportInput(target);
         const resolvedOptions = captureTransitionOptions(options);
         assertActive();
         cancelActiveTransition();
+        assertActive();
         if (resolvedOptions.signal?.aborted) return false;
+        assertActive();
         if (resolvedOptions.durationMs === 0) {
-          publishViewport(nextTarget);
-          return true;
+          if (!transitioning) {
+            publishViewport(nextTarget);
+            return true;
+          }
+          let resolveImmediate!: (completed: boolean) => void;
+          const completion = new Promise<boolean>((resolve) => {
+            resolveImmediate = resolve;
+          });
+          const discard = (): void => resolveImmediate(false);
+          pendingDiscards.add(discard);
+          enqueueTransition((current) => {
+            pendingDiscards.delete(discard);
+            if (isClosed()) {
+              resolveImmediate(false);
+              return null;
+            }
+            resolveImmediate(true);
+            return viewportsEqual(current.viewport, nextTarget)
+              ? null
+              : createSessionSnapshot(current.selection, nextTarget);
+          });
+          return completion;
         }
         const transition = createViewportTransition({
           target: nextTarget,
           options: resolvedOptions,
           constraints: config.constraints,
-          isDisposed: () => disposed,
+          isDisposed: isClosed,
           publishViewport,
           onClear: (self) => {
             if (activeTransition === self) activeTransition = undefined;
@@ -206,7 +243,12 @@ export const sessionPlugin = definePlugin({
         });
         activeTransition = transition;
         if (transitioning) {
+          const discardStart = (): void => {
+            if (activeTransition === transition) transition.start(snapshot.viewport);
+          };
+          pendingDiscards.add(discardStart);
           enqueueTransition((current) => {
+            pendingDiscards.delete(discardStart);
             if (activeTransition === transition) {
               transition.start(current.viewport);
             }
@@ -218,6 +260,11 @@ export const sessionPlugin = definePlugin({
         return transition.completion;
       },
     });
+    if (context.signal.aborted) {
+      close();
+    } else {
+      context.signal.addEventListener('abort', close, { once: true });
+    }
     const stopObservingCommits = context.services.kernel.observeCommits((commit) => {
       enqueueTransition((current) => {
         const selection = current.selection;
@@ -229,13 +276,11 @@ export const sessionPlugin = definePlugin({
     });
     context.own(stopObservingCommits);
     context.own(() => {
-      disposed = true;
+      context.signal.removeEventListener('abort', close);
       try {
         cancelActiveTransition();
       } finally {
-        for (const registration of subscriptions) registration.active = false;
-        subscriptions.length = 0;
-        transitions.length = 0;
+        close();
       }
     });
     return { session: service };
