@@ -7,4 +7,5 @@ export interface DagreLayoutConfig {
   readonly rankSpacing?: number;
   readonly marginX?: number;
   readonly marginY?: number;
+  readonly emitWaypoints?: boolean;
 }

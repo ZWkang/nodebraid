@@ -7,6 +7,7 @@ export interface EffectiveDagreLayoutConfig {
   readonly rankSpacing: number;
   readonly marginX: number;
   readonly marginY: number;
+  readonly emitWaypoints: boolean;
 }
 
 export function resolveDagreLayoutConfig(config: DagreLayoutConfig): EffectiveDagreLayoutConfig {
@@ -23,7 +24,12 @@ export function resolveDagreLayoutConfig(config: DagreLayoutConfig): EffectiveDa
   const rankSpacing = readNonNegativeNumber(config, 'rankSpacing', 50);
   const marginX = readNonNegativeNumber(config, 'marginX', 0);
   const marginY = readNonNegativeNumber(config, 'marginY', 0);
-  return Object.freeze({ direction, nodeSpacing, edgeSpacing, rankSpacing, marginX, marginY });
+  const rawEmitWaypoints = config.emitWaypoints;
+  const emitWaypoints = rawEmitWaypoints === undefined ? false : rawEmitWaypoints;
+  if (typeof emitWaypoints !== 'boolean') {
+    throw new TypeError('Dagre emitWaypoints must be a boolean.');
+  }
+  return Object.freeze({ direction, nodeSpacing, edgeSpacing, rankSpacing, marginX, marginY, emitWaypoints });
 }
 
 function readNonNegativeNumber(

@@ -5,6 +5,7 @@ import {
   commandService,
   createLayoutPlugin,
   createPluginHost,
+  createPortContributionPlugin,
   defineCommand,
   defineLayoutEngine,
   definePlugin,
@@ -13,6 +14,8 @@ import {
   kernelPlugin,
   kernelService,
   nodeId,
+  portPlugin,
+  portService,
   redoCommand,
   sessionPlugin,
   sessionService,
@@ -24,10 +27,11 @@ import {
   type LayoutCommandResult,
   type LayoutEngine,
   type NodeId,
+  type PortService,
   type SessionService,
 } from '@nodebraid/core';
 import { dagreLayoutEngine, type DagreLayoutConfig } from '@nodebraid/layout-dagre';
-import { elkLayoutEngine, type ElkLayoutConfig } from '@nodebraid/layout-elk';
+import { createElkLayoutEngine, elkLayoutEngine, type ElkLayoutConfig } from '@nodebraid/layout-elk';
 
 test('Dagre lays out Port topology with one undoable commit and a no-op repeat', () =>
   assertPortLayoutHistory(dagreLayoutEngine, { direction: 'LR' }));
@@ -227,3 +231,311 @@ async function runProvider<Config>(engine: LayoutEngine<Config>, config: Config,
   await host.dispose();
   return result;
 }
+
+test('ELK nested compound graph layout commits container sizes, positions, and waypoints atomically with single-step Undo/Redo', async () => {
+  const command = defineCommand<LayoutCommandInput<ElkLayoutConfig>, LayoutCommandResult>('layout.elk.nested');
+  let kernel: KernelService | undefined;
+  let commands: CommandService | undefined;
+  let ports: PortService | undefined;
+  const host = createPluginHost();
+  try {
+    await Promise.all(
+      [
+        host.install(kernelPlugin),
+        host.install(commandPlugin),
+        host.install(historyPlugin),
+        host.install(portPlugin),
+        host.install(
+          createPortContributionPlugin({
+            id: 'test.elk.ports',
+            definePorts(node) {
+              if (node.type === 'branch') {
+                return [
+                  { id: 'out-top', role: 'source', side: 'right', order: 0 },
+                  { id: 'out-bottom', role: 'source', side: 'right', order: 1 },
+                ];
+              }
+              if (node.type === 'task') {
+                return [
+                  { id: 'in', role: 'target', side: 'left', order: 0 },
+                  { id: 'out', role: 'source', side: 'right', order: 0 },
+                ];
+              }
+              return [];
+            },
+          }),
+        ),
+        host.install(
+          createLayoutPlugin({
+            engine: elkLayoutEngine,
+            command,
+            getPortService: () => ports,
+          }),
+        ),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService, ports: portService },
+            setup(context) {
+              kernel = context.services.kernel;
+              commands = context.services.commands;
+              ports = context.services.ports;
+            },
+          }),
+        ),
+      ].map((inst) => inst.whenActive()),
+    );
+    if (!kernel || !commands) throw new Error('Expected runtime services.');
+
+    const outer = nodeId('outer');
+    const inner = nodeId('inner');
+    const branch = nodeId('branch');
+    const stepTop = nodeId('step-top');
+    const stepBottom = nodeId('step-bottom');
+    const sink = nodeId('sink');
+    const eTop = edgeId('e-top');
+    const eBottom = edgeId('e-bottom');
+    const eExit = edgeId('e-exit');
+
+    kernel.transact((tx) => {
+      tx.nodes.add({
+        id: outer,
+        type: 'group',
+        position: { x: 0, y: 0 },
+        size: { width: 100, height: 100 },
+        data: null,
+      });
+      tx.nodes.add({
+        id: inner,
+        type: 'group',
+        position: { x: 5, y: 5 },
+        size: { width: 80, height: 60 },
+        parentId: outer,
+        data: null,
+      });
+      tx.nodes.add({
+        id: branch,
+        type: 'branch',
+        position: { x: 10, y: 10 },
+        size: { width: 80, height: 60 },
+        parentId: inner,
+        data: null,
+      });
+      tx.nodes.add({
+        id: stepTop,
+        type: 'task',
+        position: { x: 10, y: 10 },
+        size: { width: 80, height: 40 },
+        parentId: outer,
+        data: null,
+      });
+      tx.nodes.add({
+        id: stepBottom,
+        type: 'task',
+        position: { x: 10, y: 10 },
+        size: { width: 80, height: 40 },
+        parentId: outer,
+        data: null,
+      });
+      tx.nodes.add({ id: sink, type: 'task', position: { x: 10, y: 10 }, size: { width: 80, height: 40 }, data: null });
+      tx.edges.add({
+        id: eTop,
+        type: 'flow',
+        source: { nodeId: branch, portId: 'out-top' },
+        target: { nodeId: stepTop, portId: 'in' },
+        data: null,
+      });
+      tx.edges.add({
+        id: eBottom,
+        type: 'flow',
+        source: { nodeId: branch, portId: 'out-bottom' },
+        target: { nodeId: stepBottom, portId: 'in' },
+        data: null,
+      });
+      tx.edges.add({
+        id: eExit,
+        type: 'flow',
+        source: { nodeId: stepTop, portId: 'out' },
+        target: { nodeId: sink, portId: 'in' },
+        data: null,
+      });
+    });
+
+    const before = kernel.read();
+    const commits: CanvasCommit[] = [];
+    kernel.observeCommits((c) => commits.push(c));
+
+    const commit = await commands.execute(command, {
+      mode: 'full',
+      fixedNodeIds: [],
+      portAware: true,
+      config: {
+        algorithm: 'layered',
+        direction: 'RIGHT',
+        edgeRouting: 'ORTHOGONAL',
+        containerPadding: 20,
+        emitWaypoints: true,
+      },
+    });
+    expect(commit).not.toBeNull();
+    expect(commits.length).toBe(1);
+
+    const after = kernel.read();
+    const outerNode = after.query.getNode(outer)!;
+    const innerNode = after.query.getNode(inner)!;
+    const branchNode = after.query.getNode(branch)!;
+    const topNode = after.query.getNode(stepTop)!;
+    const bottomNode = after.query.getNode(stepBottom)!;
+
+    // Containment verified across 3 levels (outer -> inner -> branch).
+    expect(branchNode.position.x).toBeGreaterThanOrEqual(innerNode.position.x + 20 - 1e-6);
+    expect(branchNode.position.x + branchNode.size!.width).toBeLessThanOrEqual(
+      innerNode.position.x + innerNode.size!.width - 20 + 1e-6,
+    );
+    expect(innerNode.position.x).toBeGreaterThanOrEqual(outerNode.position.x + 20 - 1e-6);
+    expect(innerNode.position.x + innerNode.size!.width).toBeLessThanOrEqual(
+      outerNode.position.x + outerNode.size!.width - 20 + 1e-6,
+    );
+    // Port-aware order places stepTop above stepBottom.
+    expect(topNode.position.y).toBeLessThan(bottomNode.position.y);
+
+    // Single-step Undo restores exact initial nodes (positions + container sizes) and edges (waypoints).
+    await commands.execute(undoCommand, undefined);
+    expect(kernel.read().snapshot.nodes).toEqual(before.snapshot.nodes);
+    expect(kernel.read().snapshot.edges).toEqual(before.snapshot.edges);
+
+    // Single-step Redo reapplies exact layout state.
+    await commands.execute(redoCommand, undefined);
+    expect(kernel.read().snapshot.nodes).toEqual(after.snapshot.nodes);
+    expect(kernel.read().snapshot.edges).toEqual(after.snapshot.edges);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('subset layout through Dagre and ELK preserves unselected node coordinates untouched', async () => {
+  for (const provider of [
+    { name: 'dagre', engine: dagreLayoutEngine, config: { direction: 'LR' as const } },
+    { name: 'elk', engine: elkLayoutEngine, config: { algorithm: 'layered' as const, direction: 'RIGHT' as const } },
+  ] as const) {
+    const command = defineCommand<LayoutCommandInput<typeof provider.config>, LayoutCommandResult>(
+      `layout.subset.${provider.name}`,
+    );
+    let kernel: KernelService | undefined;
+    let commands: CommandService | undefined;
+    const host = createPluginHost();
+    try {
+      await Promise.all(
+        [
+          host.install(kernelPlugin),
+          host.install(commandPlugin),
+          host.install(
+            createLayoutPlugin({ engine: provider.engine as LayoutEngine<typeof provider.config>, command }),
+          ),
+          host.install(
+            definePlugin({
+              requires: { kernel: kernelService, commands: commandService },
+              setup(context) {
+                kernel = context.services.kernel;
+                commands = context.services.commands;
+              },
+            }),
+          ),
+        ].map((inst) => inst.whenActive()),
+      );
+      if (!kernel || !commands) throw new Error('Expected services.');
+      const a = nodeId('a');
+      const b = nodeId('b');
+      const untouched = nodeId('untouched');
+      kernel.transact((tx) => {
+        tx.nodes.add({
+          id: a,
+          type: 'task',
+          position: { x: 500, y: 300 },
+          size: { width: 80, height: 40 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: b,
+          type: 'task',
+          position: { x: 400, y: 300 },
+          size: { width: 80, height: 40 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: untouched,
+          type: 'task',
+          position: { x: 50, y: 60 },
+          size: { width: 80, height: 40 },
+          data: null,
+        });
+        tx.edges.add({ id: edgeId('ab'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+      });
+      const beforeUntouched = kernel.read().query.getNode(untouched);
+      const commit = await commands.execute(command, {
+        mode: 'full',
+        fixedNodeIds: [],
+        nodeIds: [a, b],
+        config: provider.config,
+      });
+      expect(commit).not.toBeNull();
+      expect(kernel.read().query.getNode(untouched)).toBe(beforeUntouched);
+      expect(kernel.read().query.getNode(a)!.position.x).toBeLessThan(kernel.read().query.getNode(b)!.position.x);
+    } finally {
+      await host.dispose();
+    }
+  }
+});
+
+test('ELK Web Worker engine composes with cancel-previous Layout Plugin', async () => {
+  const workerUrl = import.meta.resolve('elkjs/lib/elk-worker.min.js');
+  const workerEngine = createElkLayoutEngine({
+    id: 'elk-worker-runtime',
+    workerFactory: () => new Worker(workerUrl),
+  });
+  const command = defineCommand<LayoutCommandInput<ElkLayoutConfig>, LayoutCommandResult>('layout.elk.worker');
+  let kernel: KernelService | undefined;
+  let commands: CommandService | undefined;
+  const host = createPluginHost();
+  try {
+    await Promise.all(
+      [
+        host.install(kernelPlugin),
+        host.install(commandPlugin),
+        host.install(createLayoutPlugin({ engine: workerEngine, command, concurrency: 'cancel-previous' })),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService },
+            setup(context) {
+              kernel = context.services.kernel;
+              commands = context.services.commands;
+            },
+          }),
+        ),
+      ].map((inst) => inst.whenActive()),
+    );
+    if (!kernel || !commands) throw new Error('Expected services.');
+    const a = nodeId('a');
+    const b = nodeId('b');
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: a, type: 'task', position: { x: 300, y: 200 }, size: { width: 100, height: 40 }, data: null });
+      tx.nodes.add({ id: b, type: 'task', position: { x: 50, y: 200 }, size: { width: 100, height: 40 }, data: null });
+      tx.edges.add({ id: edgeId('ab'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    });
+
+    const first = commands
+      .execute(command, { mode: 'full', fixedNodeIds: [], config: { algorithm: 'layered', direction: 'DOWN' } })
+      .catch((err: unknown) => err);
+    const second = await commands.execute(command, {
+      mode: 'full',
+      fixedNodeIds: [],
+      config: { algorithm: 'layered', direction: 'RIGHT', layerSpacing: 50, padding: 0 },
+    });
+    const firstResult = await first;
+    expect((firstResult as Error).name).toBe('AbortError');
+    expect(second).not.toBeNull();
+    expect(kernel.read().query.getNode(a)?.position).toEqual({ x: 0, y: 0 });
+    expect(kernel.read().query.getNode(b)?.position).toEqual({ x: 150, y: 0 });
+  } finally {
+    await host.dispose();
+  }
+});

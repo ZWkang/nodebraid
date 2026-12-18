@@ -15,6 +15,19 @@ export function assertLayoutCapabilities(
   if (input.edges.some((edge) => edge.sourceNodeId === edge.targetNodeId) && !capabilities.selfLoops) {
     throwUnsupportedFeature(providerId, 'selfLoops');
   }
+  if (input.nodes.some((node) => node.parentId !== undefined) && capabilities.nested !== true) {
+    throwUnsupportedFeature(providerId, 'nested');
+  }
+  if (input.isSubset === true && capabilities.subset !== true) {
+    throwUnsupportedFeature(providerId, 'subset');
+  }
+  if (
+    (input.nodes.some((node) => node.ports !== undefined && node.ports.length > 0) ||
+      input.edges.some((edge) => edge.sourcePortId !== undefined || edge.targetPortId !== undefined)) &&
+    capabilities.ports !== true
+  ) {
+    throwUnsupportedFeature(providerId, 'ports');
+  }
 }
 
 function throwUnsupportedFeature(providerId: string, feature: string): never {

@@ -1,12 +1,20 @@
 import { graphlib, layout } from '@dagrejs/dagre';
-import { defineLayoutEngine, type LayoutInput } from '@nodebraid/layout-api';
+import { defineLayoutEngine, type LayoutEdgeWaypoints, type LayoutInput } from '@nodebraid/layout-api';
 
 import type { DagreLayoutConfig } from './contracts';
 import { resolveDagreLayoutConfig, type EffectiveDagreLayoutConfig } from './dagre-config';
 
 export const dagreLayoutEngine = defineLayoutEngine<DagreLayoutConfig>({
   id: 'dagre',
-  capabilities: { incremental: false, fixedNodes: false, selfLoops: true },
+  capabilities: {
+    incremental: false,
+    fixedNodes: false,
+    selfLoops: true,
+    nested: false,
+    subset: true,
+    ports: false,
+    edgeRouting: true,
+  },
   compute(input, config, context) {
     context.signal.throwIfAborted();
     const effectiveConfig = resolveDagreLayoutConfig(config);
@@ -31,18 +39,71 @@ export const dagreLayoutEngine = defineLayoutEngine<DagreLayoutConfig>({
     }
     layout(graph);
     context.signal.throwIfAborted();
+    const rawPositions = input.nodes.map((node) => {
+      const result = graph.node(nodeKeys.get(node.id)!) as { x: number; y: number };
+      return {
+        id: node.id,
+        position: {
+          x: result.x - node.size.width / 2,
+          y: result.y - node.size.height / 2,
+        },
+      };
+    });
+    let offsetX = 0;
+    let offsetY = 0;
+    if (input.isSubset === true && rawPositions.length > 0) {
+      let origMinX = Number.POSITIVE_INFINITY;
+      let origMinY = Number.POSITIVE_INFINITY;
+      for (const node of input.nodes) {
+        if (node.position.x < origMinX) origMinX = node.position.x;
+        if (node.position.y < origMinY) origMinY = node.position.y;
+      }
+      let layoutMinX = Number.POSITIVE_INFINITY;
+      let layoutMinY = Number.POSITIVE_INFINITY;
+      for (const entry of rawPositions) {
+        if (entry.position.x < layoutMinX) layoutMinX = entry.position.x;
+        if (entry.position.y < layoutMinY) layoutMinY = entry.position.y;
+      }
+      offsetX = origMinX - layoutMinX;
+      offsetY = origMinY - layoutMinY;
+    }
+    const positions =
+      offsetX === 0 && offsetY === 0
+        ? rawPositions
+        : rawPositions.map((entry) => ({
+            id: entry.id,
+            position: {
+              x: entry.position.x + offsetX,
+              y: entry.position.y + offsetY,
+            },
+          }));
+    let edgeWaypoints: LayoutEdgeWaypoints[] | undefined;
+    if (effectiveConfig.emitWaypoints) {
+      edgeWaypoints = input.edges.map((edge, index) => {
+        const edgeData = graph.edge(
+          nodeKeys.get(edge.sourceNodeId)!,
+          nodeKeys.get(edge.targetNodeId)!,
+          `edge-${index}`,
+        ) as { readonly points?: ReadonlyArray<{ readonly x: number; readonly y: number }> } | undefined;
+        const points = edgeData?.points;
+        const interior: { x: number; y: number }[] = [];
+        if (points && points.length > 2) {
+          for (let i = 1; i < points.length - 1; i += 1) {
+            const point = points[i]!;
+            const x = point.x + offsetX;
+            const y = point.y + offsetY;
+            const prev = interior[interior.length - 1];
+            if (prev && prev.x === x && prev.y === y) continue;
+            interior.push({ x, y });
+          }
+        }
+        return { id: edge.id, waypoints: interior };
+      });
+    }
     return {
       sourceRevision: input.revision,
-      positions: input.nodes.map((node) => {
-        const result = graph.node(nodeKeys.get(node.id)!) as { x: number; y: number };
-        return {
-          id: node.id,
-          position: {
-            x: result.x - node.size.width / 2,
-            y: result.y - node.size.height / 2,
-          },
-        };
-      }),
+      positions,
+      ...(edgeWaypoints === undefined ? {} : { edgeWaypoints }),
     };
   },
 });

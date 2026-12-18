@@ -56,7 +56,15 @@ registerFullLayoutProviderContract({
   name: 'Dagre',
   engine: dagreLayoutEngine,
   config: {},
-  capabilities: { incremental: false, fixedNodes: false, selfLoops: true },
+  capabilities: {
+    incremental: false,
+    fixedNodes: false,
+    selfLoops: true,
+    nested: false,
+    subset: true,
+    ports: false,
+    edgeRouting: true,
+  },
 });
 
 test('Dagre preserves every edge constraint when opaque IDs contain graphlib delimiters', async () => {
@@ -259,3 +267,122 @@ test.each(['TB', 'BT', 'LR', 'RL'] as const)(
     }
   },
 );
+
+test('Dagre subset layout anchors to the original subset bounding box and emits shifted interior waypoints', async () => {
+  const a = nodeId('a');
+  const b = nodeId('b');
+  const c = nodeId('c');
+  const outside = nodeId('outside');
+  const ab = edgeId('ab');
+  const bc = edgeId('bc');
+  const ac = edgeId('ac');
+  const kernel = createCanvasKernel();
+  kernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 400, y: 300 }, size: { width: 100, height: 40 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 650, y: 250 }, size: { width: 100, height: 40 }, data: null });
+    tx.nodes.add({ id: c, type: 'task', position: { x: 500, y: 420 }, size: { width: 100, height: 40 }, data: null });
+    tx.nodes.add({
+      id: outside,
+      type: 'task',
+      position: { x: 50, y: 50 },
+      size: { width: 100, height: 40 },
+      data: null,
+    });
+    tx.edges.add({ id: ab, type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    tx.edges.add({ id: bc, type: 'flow', source: { nodeId: b }, target: { nodeId: c }, data: null });
+    tx.edges.add({ id: ac, type: 'flow', source: { nodeId: a }, target: { nodeId: c }, data: null });
+  });
+
+  const subsetInput = createLayoutInput(kernel.read(), {
+    mode: 'full',
+    fixedNodeIds: [],
+    nodeIds: [a, b, c],
+  });
+  const proposal = await dagreLayoutEngine.compute(
+    subsetInput,
+    { direction: 'LR', emitWaypoints: true },
+    { signal: new AbortController().signal },
+  );
+
+  expect(proposal.positions.map((p) => p.id)).toEqual([a, b, c]);
+  const minX = Math.min(...proposal.positions.map((p) => p.position.x));
+  const minY = Math.min(...proposal.positions.map((p) => p.position.y));
+  expect(minX).toBeCloseTo(400, 6);
+  expect(minY).toBeCloseTo(250, 6);
+  expect(proposal.edgeWaypoints).toBeDefined();
+  expect(proposal.edgeWaypoints!.map((e) => e.id)).toEqual([ab, ac, bc]);
+  const acWaypoints = proposal.edgeWaypoints!.find((e) => e.id === ac)!.waypoints;
+  expect(acWaypoints.length).toBeGreaterThan(0);
+  for (const pt of acWaypoints) {
+    expect(pt.x).toBeGreaterThanOrEqual(400);
+    expect(Number.isFinite(pt.y)).toBeTrue();
+  }
+
+  // Re-running with applied positions is idempotent (same bounding box anchor).
+  kernel.transact((tx) => {
+    for (const pos of proposal.positions) {
+      tx.nodes.replace(pos.id, { ...tx.query.getNode(pos.id)!, position: pos.position });
+    }
+  });
+  const repeat = await dagreLayoutEngine.compute(
+    createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [a, b, c] }),
+    { direction: 'LR', emitWaypoints: true },
+    { signal: new AbortController().signal },
+  );
+  expect(repeat.positions).toEqual(proposal.positions);
+  expect(repeat.edgeWaypoints).toEqual(proposal.edgeWaypoints);
+});
+
+test('Dagre rejects nested graphs, port-aware inputs, and non-boolean emitWaypoints', async () => {
+  const parent = nodeId('parent');
+  const child = nodeId('child');
+  const kernel = createCanvasKernel();
+  kernel.transact((tx) => {
+    tx.nodes.add({
+      id: parent,
+      type: 'group',
+      position: { x: 0, y: 0 },
+      size: { width: 200, height: 120 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: child,
+      type: 'task',
+      position: { x: 20, y: 20 },
+      size: { width: 80, height: 40 },
+      parentId: parent,
+      data: null,
+    });
+  });
+  const nestedInput = createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [] });
+  await expect(
+    dagreLayoutEngine.compute(nestedInput, {}, { signal: new AbortController().signal }),
+  ).rejects.toMatchObject({
+    code: 'UNSUPPORTED_FEATURE',
+    details: { feature: 'nested', providerId: 'dagre' },
+  });
+
+  const portInput = createLayoutInput(kernel.read(), {
+    mode: 'full',
+    fixedNodeIds: [],
+    nodeIds: [parent],
+    ports: { [parent]: [{ id: 'out', side: 'right' }] },
+  });
+  await expect(
+    dagreLayoutEngine.compute(portInput, {}, { signal: new AbortController().signal }),
+  ).rejects.toMatchObject({
+    code: 'UNSUPPORTED_FEATURE',
+    details: { feature: 'ports', providerId: 'dagre' },
+  });
+
+  const flatInput = createLayoutInput(createCanvasKernel().read(), { mode: 'full', fixedNodeIds: [] });
+  for (const invalidEmitWaypoints of ['yes', null, 1]) {
+    await expect(
+      dagreLayoutEngine.compute(
+        flatInput,
+        { emitWaypoints: invalidEmitWaypoints as never },
+        { signal: new AbortController().signal },
+      ),
+    ).rejects.toBeInstanceOf(TypeError);
+  }
+});

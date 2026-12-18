@@ -24,20 +24,20 @@ description: Provider-neutral Layout Input、Engine、Proposal、capability 与�
 
 ## 提供的能力
 
-- `LayoutInput`：revision、mode、完整 Node/Edge 投影和 Fixed Node 标记；
-- `LayoutEngine<Config>`：稳定 ID、不可变 capability 与可取消的异步 `compute()`；
-- `LayoutProposal`：source revision 与完整 Node positions；
+- `LayoutInput`：revision、mode、Node/Edge 投影、Fixed Node 标记以及可选 `parentId`、`ports`、边端口引用与 `isSubset` 标记；
+- `LayoutEngine<Config>`：稳定 ID、不可变静态 capability、可选算法级 `resolveCapabilities(config)` 与可取消的异步 `compute()`；
+- `LayoutProposal`：source revision、完整 Node `positions` 及可选容器自适应 `sizes` 与候选边 `edgeWaypoints`；
 - `defineLayoutEngine()`：规范化 capability、取消检查与 Proposal validation；
 - `createLayoutInput()`：从 committed Canvas View 创建 NodeBraid-owned immutable input；
 - `assertLayoutCapabilities()`：拒绝 Provider 未声明支持的请求；
 - `validateLayoutProposal()`：验证 revision、完整 Node coverage、有限坐标与 Fixed Node；
 - `LayoutError`：稳定 `layout + code` 错误身份。
 
-`createLayoutInput()` 接受普通 Edge 与单端、双端带 `portId` 的 Edge，统一保留每个 Edge ID 和两端 Node ID，不合并平行 Edge，也不改变原 Canvas View。Dagre 与 ELK 都使用这份 Node 拓扑投影；Port 定义与 Geometry 不进入算法。
+`createLayoutInput()` 默认接受普通 Edge 与单端、双端带 `portId` 的 Edge，在未提供 `ports`/`getNodePorts` 时保持扁平 Node 拓扑投影；提供 `nodeIds` 时支持子集局部投影；提供 `ports` 或 `getNodePorts` 时投影四向端口方位／顺序及边端口 ID，并由 `assertLayoutCapabilities()` 统一按 Engine 能力校验 `nested`、`subset` 与 `ports`。
 
 ## 依赖与组合
 
-该 package 依赖 `@nodebraid/kernel` 的 identity、geometry 与 Canvas View，以及 `@nodebraid/diagnostics` 的结构化错误契约。它不依赖 Plugin Host、Command Service、PortService、具体 Provider 或 `@nodebraid/core`；不读取 Port Snapshot/generation，也不验证 Port 存在性、role 或定义合法性。
+该 package 依赖 `@nodebraid/kernel` 的 identity、geometry 与 Canvas View，以及 `@nodebraid/diagnostics` 的结构化错误契约。它不依赖 Plugin Host、Command Service、PortService、具体 Provider 或 `@nodebraid/core`；不读取 Port Snapshot/generation，也不针对 Port Snapshot 验证边端 Port 存在性或 role（仅在调用方启用端口投影时校验传入 `LayoutInputPort` 的结构合法性）。
 
 Runtime 提交通常由 [`@nodebraid/plugin-layout`](/modules/plugin-layout) 完成；[`@nodebraid/layout-dagre`](/modules/layout-dagre) 和 [`@nodebraid/layout-elk`](/modules/layout-elk) 都实现这套 Engine seam。
 
@@ -62,24 +62,22 @@ import {
 
 共享结构错误只使用五个 code：
 
-| Code                  | 含义                                                         |
-| --------------------- | ------------------------------------------------------------ |
-| `INVALID_REQUEST`     | mode 或 Fixed Node 请求无效                                  |
-| `INVALID_INPUT`       | Canvas 投影缺少 Size，或包含不支持的 nesting                 |
-| `UNSUPPORTED_FEATURE` | Provider capability 不覆盖请求                               |
-| `INVALID_PROPOSAL`    | Proposal revision、Node coverage、坐标或 Fixed Node 结果无效 |
-| `STALE_PROPOSAL`      | Runtime 提交前发现 Kernel revision 已变化                    |
+| Code                  | 含义                                                                 |
+| --------------------- | -------------------------------------------------------------------- |
+| `INVALID_REQUEST`     | mode、Fixed Node、子集 `nodeIds` 或端口投影选项无效                  |
+| `INVALID_INPUT`       | Canvas 投影缺少 Size 或端口定义无效                                  |
+| `UNSUPPORTED_FEATURE` | Provider capability 不覆盖请求（含 `nested`、`subset`、`ports` 等）  |
+| `INVALID_PROPOSAL`    | Proposal revision、Node coverage、尺寸、折点、坐标或 Fixed Node 无效 |
+| `STALE_PROPOSAL`      | Runtime 提交前发现 Kernel revision 已变化                            |
 
 `STALE_PROPOSAL` 由 Runtime integration 使用，但错误身份归 Layout contract 所有。Provider-specific config error 与底层 failure 保留自己的值，不被强行包装成共享错误。
 
 ## 限制与非目标
 
 - Engine 不写 Kernel；
-- Proposal 不携带 Provider ID、mode、配置、Edge Routing 或任意 entity patch；
-- 首版只支持 whole-canvas input；
-- 不支持 nested Node 或缺少 Size 的 Node；
-- 不提供 Port 几何、方位、顺序或端口级连接约束；Port Geometry 归 Renderer 所有；
-- 不提供 Registry、默认 Provider、Worker、cache 或 persistence。
+- Proposal 不携带 Provider ID、mode、配置或任意 entity patch；
+- 缺少 Size 的 Node 仍被拒绝；
+- 不提供 Registry、默认 Provider、cache 或 persistence。
 
 ## 验证依据
 

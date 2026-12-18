@@ -4,9 +4,9 @@
 
 Runtime Command integration for NodeBraid Layout Engines.
 
-`createLayoutPlugin()` statically binds one Layout Engine to one typed Command. The Command reads the current Canvas View, checks capabilities and cancellation, computes and validates a Layout Proposal, rejects stale revisions, and applies every changed Node position in one synchronous Transaction. A successful layout therefore produces at most one Canvas Commit and one History Entry.
+`createLayoutPlugin()` statically binds one Layout Engine to one typed Command. The Command reads the current Canvas View, resolves capabilities (via `engine.resolveCapabilities` when present), checks cancellation and optional `concurrency` (`'first-commit-wins' | 'cancel-previous'`), computes and validates a Layout Proposal, rejects stale revisions, and applies changed Node positions, container `sizes`, and `edgeWaypoints` in one synchronous Transaction. A successful layout therefore produces at most one Canvas Commit and one History Entry.
 
-Port-qualified graphs use the same Node-topology path without a Port Plugin. Commits preserve all other Node fields, Edges, Endpoints, and `portId`, and leave Selection and Viewport unchanged. History provides one-step Undo/Redo for net changes; unchanged positions return `null` without advancing revision or history. Endpoint edits advance Document revision and invalidate an in-flight Proposal; Port Contribution generation is not a Layout dependency.
+Optional `nodeIds` supports subset layout without modifying unselected Nodes or external Edges. Optional `getNodePorts` / `getPortService` bridges enable `portAware: true` requests without requiring `@nodebraid/plugin-port` as a peer or Required Service. When `portAware` is omitted, Port-qualified graphs continue to use Node-topology layout. History provides one-step Undo/Redo for net changes; unchanged graphs return `null` without advancing revision or history. Endpoint edits advance Document revision and invalidate an in-flight Proposal; Port Contribution generation is not a Layout dependency.
 
 The package provides no LayoutService, dynamic Provider Registry, or default Provider. Applications choose and install concrete Provider packages explicitly.
 
