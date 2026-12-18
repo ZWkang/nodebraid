@@ -264,14 +264,24 @@ export function getNodesBounds(nodes: readonly Pick<CanvasNode, 'position' | 'si
   if (!Array.isArray(nodes)) {
     throw new TypeError('nodes must be an array.');
   }
-  if (nodes.length === 0) return null;
+  const length: unknown = nodes.length;
+  if (typeof length !== 'number') {
+    throw new TypeError('nodes length must be a number.');
+  }
+  if (!Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
+    throw new RangeError('nodes length must be a valid array length.');
+  }
+  if (length === 0) return null;
 
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
 
-  for (let index = 0; index < nodes.length; index += 1) {
+  for (let index = 0; index < length; index += 1) {
+    if (!Object.hasOwn(nodes, index)) {
+      throw new TypeError(`nodes[${index}] must be an own entry.`);
+    }
     const node = nodes[index];
     assertObject(node, `nodes[${index}]`);
     const { position, size } = node;
