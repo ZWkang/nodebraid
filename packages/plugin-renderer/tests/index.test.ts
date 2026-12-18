@@ -4,7 +4,7 @@ import type { DiagnosticFault } from '@nodebraid/diagnostics';
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import { nodeId, type CanvasView } from '@nodebraid/kernel';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
-import { portPlugin, portService } from '@nodebraid/plugin-port';
+import { createPortContributionPlugin, portPlugin, portService, type PortService } from '@nodebraid/plugin-port';
 import {
   RendererError,
   type CanvasRenderer,
@@ -1000,6 +1000,544 @@ describe('@nodebraid/plugin-renderer', () => {
       expect(recording.deliveries.at(-1)).toBe('session:2:88:1');
     } finally {
       await host.dispose();
+    }
+  });
+
+  test('suppresses inbound sync and event dispatch after context.signal aborts while allowing dependent teardown', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    let kernel: KernelService | undefined;
+    let session: SessionService | undefined;
+    let inputCalls = 0;
+    let dispositionCalls = 0;
+    let projectionCalls = 0;
+    let releaseDependent!: () => void;
+    let markCleanupStarted!: () => void;
+    const cleanupStarted = new Promise<void>((resolve) => {
+      markCleanupStarted = resolve;
+    });
+
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const kInst = host.install(kernelPlugin);
+    const pInst = host.install(portPlugin);
+    const pcInst = host.install(createPortContributionPlugin({ id: 'abort-window-ports', definePorts: () => [] }));
+    const sInst = host.install(sessionPlugin);
+    const rInst = host.install(createRendererPlugin(() => recording));
+    const depInst = host.install(
+      definePlugin({
+        name: 'abort-window-dependent',
+        requires: { kernel: kernelService, session: sessionService, renderer: rendererService },
+        setup(context) {
+          kernel = context.services.kernel;
+          session = context.services.session;
+          const binding = context.services.renderer.bindInteractionProjection();
+          const stopInput = context.services.renderer.subscribeInput(
+            () => {
+              inputCalls += 1;
+            },
+            () => {
+              dispositionCalls += 1;
+              return { defaultAction: 'prevent' };
+            },
+          );
+          const stopProjection = context.services.renderer.subscribeProjection(() => {
+            projectionCalls += 1;
+          });
+          context.own(async () => {
+            markCleanupStarted();
+            await new Promise<void>((resolve) => {
+              releaseDependent = resolve;
+            });
+            stopInput();
+            stopProjection();
+            context.services.renderer.releasePointer(7);
+            binding.dispose();
+          });
+        },
+      }),
+    );
+
+    await Promise.all([kInst, pInst, pcInst, sInst, rInst, depInst].map((inst) => inst.whenActive()));
+    try {
+      recording.deliveries.length = 0;
+      recording.controls.length = 0;
+      recording.interactions.length = 0;
+
+      const disposePromise = rInst.dispose();
+      await cleanupStarted;
+
+      // Renderer Activation signal is now aborted while dependent teardown is still awaiting completion.
+      await pcInst.dispose();
+      kernel!.transact((tx) => {
+        tx.nodes.add({ id: nodeId('after-abort'), type: 'task', position: { x: 1, y: 2 }, data: null });
+      });
+      session!.setViewport({ x: 42, y: 0, zoom: 1 });
+      const disposition = recording.emit(createPointerInput('pointer.move'));
+      recording.emitProjection();
+
+      expect(recording.deliveries).toEqual([]);
+      expect(inputCalls).toBe(0);
+      expect(dispositionCalls).toBe(0);
+      expect(disposition).toBeUndefined();
+      expect(projectionCalls).toBe(0);
+      expect(faults).toEqual([]);
+
+      // Dependent teardown continues to use rendererService cleanup hooks per ADR-0004.
+      releaseDependent();
+      await disposePromise;
+
+      expect(recording.controls).toEqual(['release:7']);
+      expect(recording.interactions).toEqual([null]);
+      expect(recording.disposeCalls).toBe(1);
+      expect(faults).toEqual([]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('stops draining queued updates and skips recovery reset when context.signal aborts mid-drain', async () => {
+    // 1. Non-throwing mid-drain abort clears remaining queued updates without delivering them.
+    {
+      const faults: DiagnosticFault[] = [];
+      let disposeRenderer: (() => Promise<void>) | undefined;
+      let disposePromise: Promise<void> | undefined;
+      let session: SessionService | undefined;
+      let kernel: KernelService | undefined;
+      let shouldAbortOnCommit = false;
+
+      class AbortingCommitRenderer extends RecordingRenderer {
+        override updateDocument(update: RendererDocumentUpdate): void {
+          super.updateDocument(update);
+          if (update.type === 'commit' && shouldAbortOnCommit) {
+            shouldAbortOnCommit = false;
+            // Enqueue a follow-up session update, then abort the renderer mid-drain.
+            session!.setViewport({ x: 99, y: 0, zoom: 1 });
+            disposePromise = disposeRenderer!();
+          }
+        }
+      }
+
+      const recording = new AbortingCommitRenderer();
+      const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+      const kInst = host.install(kernelPlugin);
+      const pInst = host.install(portPlugin);
+      const sInst = host.install(sessionPlugin);
+      const rInst = host.install(createRendererPlugin(() => recording));
+      const consumerInst = host.install(
+        definePlugin({
+          name: 'mid-drain-consumer',
+          requires: { kernel: kernelService, session: sessionService, renderer: rendererService },
+          setup(context) {
+            kernel = context.services.kernel;
+            session = context.services.session;
+          },
+        }),
+      );
+      disposeRenderer = () => rInst.dispose();
+      await Promise.all([kInst, pInst, sInst, rInst, consumerInst].map((inst) => inst.whenActive()));
+      try {
+        recording.deliveries.length = 0;
+        shouldAbortOnCommit = true;
+        kernel!.transact((tx) => {
+          tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null });
+        });
+        await disposePromise;
+        expect(recording.deliveries).toEqual(['document:commit:1']);
+        expect(faults).toEqual([]);
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 2. Throwing mid-drain after abort reports only the original fault and skips recovery reset / SYNC_FAILED.
+    {
+      const faults: DiagnosticFault[] = [];
+      const syncBoom = new Error('mid-drain failure after abort');
+      let disposeRenderer: (() => Promise<void>) | undefined;
+      let disposePromise: Promise<void> | undefined;
+      let kernel: KernelService | undefined;
+      let shouldAbortAndThrow = false;
+
+      class ThrowingAbortRenderer extends RecordingRenderer {
+        override updateDocument(update: RendererDocumentUpdate): void {
+          if (update.type === 'commit' && shouldAbortAndThrow) {
+            shouldAbortAndThrow = false;
+            disposePromise = disposeRenderer!();
+            throw syncBoom;
+          }
+          super.updateDocument(update);
+        }
+      }
+
+      const recording = new ThrowingAbortRenderer();
+      const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+      const kInst = host.install(kernelPlugin);
+      const pInst = host.install(portPlugin);
+      const sInst = host.install(sessionPlugin);
+      const rInst = host.install(createRendererPlugin(() => recording));
+      const consumerInst = host.install(
+        definePlugin({
+          name: 'mid-drain-throw-consumer',
+          requires: { kernel: kernelService, renderer: rendererService },
+          setup(context) {
+            kernel = context.services.kernel;
+          },
+        }),
+      );
+      disposeRenderer = () => rInst.dispose();
+      await Promise.all([kInst, pInst, sInst, rInst, consumerInst].map((inst) => inst.whenActive()));
+      try {
+        recording.deliveries.length = 0;
+        shouldAbortAndThrow = true;
+        kernel!.transact((tx) => {
+          tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null });
+        });
+        await disposePromise;
+        expect(recording.deliveries).toEqual([]);
+        expect(faults).toHaveLength(1);
+        expect(faults[0]?.error).toBe(syncBoom);
+      } finally {
+        await host.dispose();
+      }
+    }
+  });
+
+  test('stops multi-step delivery and avoids SYNC_FAILED latch when abort occurs inside ports.snapshot, bridgeSessionForView, reset, or recovery', async () => {
+    // 1. Abort inside ports.snapshot() during deliverCommit skips renderer.updateDocument.
+    {
+      const faults: DiagnosticFault[] = [];
+      const recording = new RecordingRenderer();
+      let disposeRenderer!: () => Promise<void>;
+      let disposePromise: Promise<void> | undefined;
+      let armPortAbort = false;
+      let kernel: KernelService | undefined;
+
+      const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+      const kInst = host.install(kernelPlugin);
+      const pInst = host.install(portPlugin);
+      const pcInst = host.install(
+        createPortContributionPlugin({
+          id: 'abort-in-commit-ports',
+          definePorts() {
+            if (armPortAbort) {
+              armPortAbort = false;
+              disposePromise = disposeRenderer();
+            }
+            return [];
+          },
+        }),
+      );
+      const sInst = host.install(sessionPlugin);
+      const rInst = host.install(createRendererPlugin(() => recording));
+      const cInst = host.install(
+        definePlugin({
+          name: 'commit-port-abort-consumer',
+          requires: { kernel: kernelService, renderer: rendererService },
+          setup(ctx) {
+            kernel = ctx.services.kernel;
+          },
+        }),
+      );
+      disposeRenderer = () => rInst.dispose();
+      await Promise.all([kInst, pInst, pcInst, sInst, rInst, cInst].map((i) => i.whenActive()));
+      try {
+        recording.deliveries.length = 0;
+        armPortAbort = true;
+        kernel!.transact((tx) => {
+          tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null });
+        });
+        expect(disposePromise).toBeDefined();
+        await disposePromise;
+        expect(recording.deliveries).toEqual([]);
+        expect(faults).toEqual([]);
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 2. Abort inside resetToCurrentState's renderer.updateDocument skips trailing deliverSession.
+    {
+      const faults: DiagnosticFault[] = [];
+      let disposeRenderer!: () => Promise<void>;
+      let disposePromise: Promise<void> | undefined;
+      let armResetAbort = false;
+      let ports: { invalidate(): void } | undefined;
+
+      class AbortOnResetRenderer extends RecordingRenderer {
+        override updateDocument(update: RendererDocumentUpdate): void {
+          super.updateDocument(update);
+          if (update.type === 'reset' && armResetAbort) {
+            armResetAbort = false;
+            disposePromise = disposeRenderer();
+          }
+        }
+      }
+
+      const recording = new AbortOnResetRenderer();
+      const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+      const kInst = host.install(kernelPlugin);
+      const pInst = host.install(portPlugin);
+      const sInst = host.install(sessionPlugin);
+      const rInst = host.install(createRendererPlugin(() => recording));
+      const cInst = host.install(
+        definePlugin({
+          name: 'reset-abort-consumer',
+          requires: { ports: portService, renderer: rendererService },
+          setup(ctx) {
+            ports = ctx.services.ports;
+          },
+        }),
+      );
+      disposeRenderer = () => rInst.dispose();
+      await Promise.all([kInst, pInst, sInst, rInst, cInst].map((i) => i.whenActive()));
+      try {
+        recording.deliveries.length = 0;
+        armResetAbort = true;
+        ports!.invalidate();
+        expect(disposePromise).toBeDefined();
+        await disposePromise;
+        expect(recording.deliveries).toEqual(['document:reset:0']);
+        expect(faults).toEqual([]);
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 3. Abort inside bridgeSessionForView's renderer.updateSession skips following deliverCommit.
+    {
+      const faults: DiagnosticFault[] = [];
+      let disposeRenderer!: () => Promise<void>;
+      let disposePromise: Promise<void> | undefined;
+      let armBridgeAbort = false;
+      let kernel: KernelService | undefined;
+      let session: SessionService | undefined;
+      const a = nodeId('a');
+      const b = nodeId('b');
+      const x = nodeId('x');
+
+      class AbortOnBridgeRenderer extends RecordingRenderer {
+        override updateSession(snapshot: SessionSnapshot): void {
+          super.updateSession(snapshot);
+          if (armBridgeAbort) {
+            armBridgeAbort = false;
+            disposePromise = disposeRenderer();
+          }
+        }
+      }
+
+      const recording = new AbortOnBridgeRenderer();
+      const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+      const kInst = host.install(kernelPlugin);
+      const pInst = host.install(portPlugin);
+      const sInst = host.install(sessionPlugin);
+      const rInst = host.install(createRendererPlugin(() => recording));
+      const cInst = host.install(
+        definePlugin({
+          name: 'bridge-abort-consumer',
+          requires: { kernel: kernelService, session: sessionService, renderer: rendererService },
+          setup(ctx) {
+            kernel = ctx.services.kernel;
+            session = ctx.services.session;
+          },
+        }),
+      );
+      disposeRenderer = () => rInst.dispose();
+      await Promise.all([kInst, pInst, sInst, rInst, cInst].map((i) => i.whenActive()));
+      try {
+        kernel!.transact((tx) => {
+          tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+        });
+        session!.setSelection({ nodeIds: [a], edgeIds: [] });
+        recording.deliveries.length = 0;
+
+        // Reentrant commit observer queues [session([b]), commit(rev 3)] so deliverNextUpdate enters bridgeSessionForView.
+        let triggered = false;
+        const stopObserver = kernel!.observeCommits((commit) => {
+          if (triggered || commit.changeSet.revision !== 2) return;
+          triggered = true;
+          kernel!.transact((tx) => {
+            tx.nodes.remove(a);
+            tx.nodes.add({ id: b, type: 'task', position: { x: 20, y: 0 }, data: null });
+          });
+          session!.setSelection({ nodeIds: [b], edgeIds: [] });
+        });
+        try {
+          armBridgeAbort = true;
+          kernel!.transact((tx) => {
+            tx.nodes.add({ id: x, type: 'task', position: { x: 10, y: 0 }, data: null });
+          });
+        } finally {
+          stopObserver();
+        }
+        expect(disposePromise).toBeDefined();
+        await disposePromise;
+        // Commit 2 delivered, then bridgeSessionForView delivered bridged empty selection and aborted before commit 3.
+        expect(recording.deliveries).toEqual(['document:commit:2', 'session:0:0:1']);
+        expect(faults).toEqual([]);
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 4. Abort + throw inside recovery resetToCurrentState(true) does not latch SYNC_FAILED or break dependent teardown.
+    {
+      const faults: DiagnosticFault[] = [];
+      const initialBoom = new Error('initial commit error');
+      const recoveryBoom = new Error('recovery aborted error');
+      let disposeRenderer!: () => Promise<void>;
+      let disposePromise: Promise<void> | undefined;
+      let failNextCommit = false;
+      let failAndAbortNextReset = false;
+      let kernel: KernelService | undefined;
+      let dependentTeardownError: unknown;
+
+      class RecoveryAbortRenderer extends RecordingRenderer {
+        override updateDocument(update: RendererDocumentUpdate): void {
+          if (update.type === 'commit' && failNextCommit) {
+            failNextCommit = false;
+            failAndAbortNextReset = true;
+            throw initialBoom;
+          }
+          if (update.type === 'reset' && failAndAbortNextReset) {
+            failAndAbortNextReset = false;
+            disposePromise = disposeRenderer();
+            throw recoveryBoom;
+          }
+          super.updateDocument(update);
+        }
+      }
+
+      const recording = new RecoveryAbortRenderer();
+      const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+      const kInst = host.install(kernelPlugin);
+      const pInst = host.install(portPlugin);
+      const sInst = host.install(sessionPlugin);
+      const rInst = host.install(createRendererPlugin(() => recording));
+      const depInst = host.install(
+        definePlugin({
+          name: 'recovery-abort-dependent',
+          requires: { kernel: kernelService, renderer: rendererService },
+          setup(ctx) {
+            kernel = ctx.services.kernel;
+            const binding = ctx.services.renderer.bindInteractionProjection();
+            ctx.own(() => {
+              try {
+                ctx.services.renderer.releasePointer(7);
+                binding.dispose();
+              } catch (error) {
+                dependentTeardownError = error;
+                throw error;
+              }
+            });
+          },
+        }),
+      );
+      disposeRenderer = () => rInst.dispose();
+      await Promise.all([kInst, pInst, sInst, rInst, depInst].map((i) => i.whenActive()));
+      try {
+        recording.controls.length = 0;
+        recording.interactions.length = 0;
+        failNextCommit = true;
+        kernel!.transact((tx) => {
+          tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null });
+        });
+        expect(disposePromise).toBeDefined();
+        await disposePromise;
+        expect(dependentTeardownError).toBeUndefined();
+        expect(faults).toHaveLength(1);
+        expect(faults[0]?.error).toBe(initialBoom);
+        expect(recording.controls).toEqual(['release:7']);
+        expect(recording.interactions).toEqual([null]);
+      } finally {
+        await host.dispose();
+      }
+    }
+  });
+
+  test('skips remaining setup subscriptions and initial resetToCurrentState when activation aborts during setup', async () => {
+    const faults: DiagnosticFault[] = [];
+    const recording = new RecordingRenderer();
+    let disposeRenderer: (() => Promise<void>) | undefined;
+    let disposePromise: Promise<void> | undefined;
+    let sessionSubscribeCalls = 0;
+    let portSubscribeCalls = 0;
+
+    const customHost = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const fakeKernelInst = customHost.install(
+      definePlugin({
+        name: 'setup-abort-fake-kernel',
+        provides: { kernel: kernelService },
+        setup() {
+          return {
+            kernel: Object.freeze({
+              read() {
+                throw new Error('resetToCurrentState should not read kernel after setup-time abort');
+              },
+              transact() {
+                return null;
+              },
+              observeCommits() {
+                if (!disposePromise) disposePromise = disposeRenderer!();
+                return () => undefined;
+              },
+            }) as unknown as KernelService,
+          };
+        },
+      }),
+    );
+    const fakePortInst = customHost.install(
+      definePlugin({
+        name: 'setup-abort-fake-ports',
+        provides: { ports: portService },
+        setup() {
+          return {
+            ports: Object.freeze({
+              snapshot() {
+                return Object.freeze({ documentRevision: 0, nodes: Object.freeze([]) });
+              },
+              subscribe() {
+                portSubscribeCalls += 1;
+                return () => undefined;
+              },
+            }) as unknown as PortService,
+          };
+        },
+      }),
+    );
+    const fakeSessionInst = customHost.install(
+      definePlugin({
+        name: 'setup-abort-fake-session',
+        provides: { session: sessionService },
+        setup() {
+          return {
+            session: Object.freeze({
+              getSnapshot() {
+                throw new Error('resetToCurrentState should not read session after setup-time abort');
+              },
+              subscribe() {
+                sessionSubscribeCalls += 1;
+                return () => undefined;
+              },
+            }) as unknown as SessionService,
+          };
+        },
+      }),
+    );
+    await Promise.all([fakeKernelInst, fakePortInst, fakeSessionInst].map((inst) => inst.whenActive()));
+    const rInst = customHost.install(createRendererPlugin(() => recording));
+    disposeRenderer = () => rInst.dispose();
+
+    try {
+      await expect(rInst.whenActive()).rejects.toThrow();
+      expect(disposePromise).toBeDefined();
+      await disposePromise;
+      expect(sessionSubscribeCalls).toBe(0);
+      expect(portSubscribeCalls).toBe(0);
+      expect(recording.deliveries).toEqual([]);
+      expect(recording.disposeCalls).toBe(1);
+      expect(faults).toEqual([]);
+    } finally {
+      await customHost.dispose();
     }
   });
 });
