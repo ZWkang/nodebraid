@@ -288,12 +288,15 @@ export function createLayoutPlugin<Config>(options: CreateLayoutPluginOptions<Co
       );
       context.own(() => {
         disposed = true;
+        const disposal = registration.dispose();
         if (inFlightController !== undefined) {
           const controller = inFlightController;
           inFlightController = undefined;
-          controller.abort(new DOMException('Layout plugin activation disposed.', 'AbortError'));
+          if (!controller.signal.aborted) {
+            controller.abort(new DOMException('Layout plugin activation disposed.', 'AbortError'));
+          }
         }
-        registration.dispose();
+        return disposal;
       });
     },
   });

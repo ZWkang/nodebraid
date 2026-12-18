@@ -989,3 +989,98 @@ test('plugin-layout defers getPortService and PortSnapshot until request and nod
     await host.dispose();
   }
 });
+
+for (const concurrency of ['first-commit-wins', 'cancel-previous'] as const) {
+  test(`plugin-layout disposal awaits in-flight async layout before releasing command (${concurrency})`, async () => {
+    const a = nodeId('a');
+    const command = defineCommand<LayoutCommandInput<Record<string, never>>, LayoutCommandResult>(
+      `layout.dispose-drain.${concurrency}`,
+    );
+    const computeStarted = Promise.withResolvers<void>();
+    const releaseCompute = Promise.withResolvers<void>();
+    let observedSignal: AbortSignal | undefined;
+    let firstComputeCalls = 0;
+    let reentrantExecute: Promise<unknown> | undefined;
+
+    const slowEngine = defineLayoutEngine<Record<string, never>>({
+      id: `slow-drain-${concurrency}`,
+      capabilities: { incremental: false, fixedNodes: false, selfLoops: true },
+      async compute(input, _config, context) {
+        firstComputeCalls += 1;
+        observedSignal = context.signal;
+        context.signal.addEventListener(
+          'abort',
+          () => {
+            reentrantExecute = commands
+              .execute(command, { mode: 'full', fixedNodeIds: [], config: {} })
+              .catch((error) => error);
+          },
+          { once: true },
+        );
+        computeStarted.resolve();
+        await releaseCompute.promise;
+        context.signal.throwIfAborted();
+        return {
+          sourceRevision: input.revision,
+          positions: input.nodes.map((node) => ({ id: node.id, position: node.position })),
+        };
+      },
+    });
+    const replacementEngine = defineLayoutEngine<Record<string, never>>({
+      id: `replacement-drain-${concurrency}`,
+      capabilities: { incremental: false, fixedNodes: false, selfLoops: true },
+      compute(input) {
+        return {
+          sourceRevision: input.revision,
+          positions: input.nodes.map((node) => ({ id: node.id, position: { x: 42, y: 24 } })),
+        };
+      },
+    });
+
+    const { host, kernel, commands, layoutInstallation } = await setupRuntime({
+      engine: slowEngine,
+      command,
+      concurrency,
+    });
+    try {
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: { width: 80, height: 40 }, data: null });
+      });
+
+      const execution = commands
+        .execute(command, { mode: 'full', fixedNodeIds: [], config: {} })
+        .catch((error) => error);
+      await computeStarted.promise;
+
+      let disposeSettled = false;
+      const disposal = layoutInstallation.dispose().then(() => {
+        disposeSettled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(observedSignal?.aborted).toBeTrue();
+      expect(disposeSettled).toBeFalse();
+      expect(reentrantExecute).toBeDefined();
+      expect(await reentrantExecute).toMatchObject({
+        domain: 'plugin.command',
+        code: 'COMMAND_NOT_FOUND',
+      });
+
+      releaseCompute.resolve();
+      await disposal;
+      expect(disposeSettled).toBeTrue();
+      expect(firstComputeCalls).toBe(1);
+
+      const replacement = host.install(createLayoutPlugin({ engine: replacementEngine, command, concurrency }));
+      await replacement.whenActive();
+      const executionResult = await execution;
+      expect((executionResult as Error).name).toBe('AbortError');
+
+      const commit = await commands.execute(command, { mode: 'full', fixedNodeIds: [], config: {} });
+      expect(commit).not.toBeNull();
+      expect(kernel.read().query.getNode(a)?.position).toEqual({ x: 42, y: 24 });
+    } finally {
+      releaseCompute.resolve();
+      await host.dispose();
+    }
+  });
+}
