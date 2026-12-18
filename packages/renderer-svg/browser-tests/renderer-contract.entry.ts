@@ -41,6 +41,14 @@ import {
   teardownTouchAndWheelScenario,
 } from './touch-and-wheel.entry';
 import {
+  setupAutoPanAxisLockBoxSelectionScenario,
+  readAutoPanAxisLockBoxSelectionScenario,
+  setAutoPanScenarioMode,
+  waitForAutoPanViewportX,
+  waitAnimationFrames,
+  teardownAutoPanAxisLockBoxSelectionScenario,
+} from './auto-pan-axis-lock-box-selection.entry';
+import {
   runInteractionGeometryValueCases,
   runInteractionGeometryArrayCases,
   runInteractionGeometryMetadataCases,
@@ -87,6 +95,12 @@ declare global {
   var __nodebraidTouchWheelSelectEdge: typeof selectTouchAndWheelEdge;
   var __nodebraidTouchWheelDisposeInteraction: typeof disposeTouchAndWheelInteraction;
   var __nodebraidTouchWheelTeardown: typeof teardownTouchAndWheelScenario;
+  var __nodebraidAutoPanSetup: typeof setupAutoPanAxisLockBoxSelectionScenario;
+  var __nodebraidAutoPanRead: typeof readAutoPanAxisLockBoxSelectionScenario;
+  var __nodebraidAutoPanSetMode: typeof setAutoPanScenarioMode;
+  var __nodebraidAutoPanWait: typeof waitForAutoPanViewportX;
+  var __nodebraidAutoPanWaitFrames: typeof waitAnimationFrames;
+  var __nodebraidAutoPanTeardown: typeof teardownAutoPanAxisLockBoxSelectionScenario;
 }
 globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
 globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardeningCases;
@@ -122,6 +136,12 @@ globalThis.__nodebraidTouchWheelRead = readTouchAndWheelScenario;
 globalThis.__nodebraidTouchWheelSelectEdge = selectTouchAndWheelEdge;
 globalThis.__nodebraidTouchWheelDisposeInteraction = disposeTouchAndWheelInteraction;
 globalThis.__nodebraidTouchWheelTeardown = teardownTouchAndWheelScenario;
+globalThis.__nodebraidAutoPanSetup = setupAutoPanAxisLockBoxSelectionScenario;
+globalThis.__nodebraidAutoPanRead = readAutoPanAxisLockBoxSelectionScenario;
+globalThis.__nodebraidAutoPanSetMode = setAutoPanScenarioMode;
+globalThis.__nodebraidAutoPanWait = waitForAutoPanViewportX;
+globalThis.__nodebraidAutoPanWaitFrames = waitAnimationFrames;
+globalThis.__nodebraidAutoPanTeardown = teardownAutoPanAxisLockBoxSelectionScenario;
 // Public-seam browser scenarios for the complete SVG Renderer contract.
 import { createCanvasKernel, edgeId, nodeId, type EdgeEndpoint } from '@nodebraid/kernel';
 import type { DiagnosticEvent, DiagnosticFault } from '@nodebraid/diagnostics';

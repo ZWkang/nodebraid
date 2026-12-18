@@ -34,7 +34,7 @@ NodeBraid 处于早期实现阶段，但已经形成一条可运行的 headless 
 ## 当前缺口
 
 ::: warning 尚无产品级编辑器外壳
-当前分支已经交付 Basic Canvas Composition、Duplicate/Delete Selection、显式 Clipboard Copy/Paste、Port Capability、Port-aware/Node-level Edge Connection 与 Edge Reconnection、网格吸附（`gridSnapService`）、可扩展 Interaction Tool Host（`interactionToolService`）、SVG 与 Canvas 2D 两个官方 Renderer Provider 闭环、React Adapter 与开发者参考 Examples Application，但仍没有 Vue 或其他 framework adapter，也没有产品级编辑器外壳。当前不包含自动/云端 Persistence、跨版本 Clipboard 格式、Edge/Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 与 `TransientPathOverlayProjection` 组合实现）、对象/辅助线对齐吸附、pinch/touch 工具，以及核心/渲染器内置的任意 HTML/React 组件节点与画布内文本编辑（Basic SVG 与 Canvas 2D 示例仅在应用层演示双击标题浮层）。
+当前分支已经交付 Basic Canvas Composition、Duplicate/Delete Selection、显式 Clipboard Copy/Paste、Port Capability、Port-aware/Node-level Edge Connection 与 Edge Reconnection、网格吸附（`gridSnapService`）、可扩展 Interaction Tool Host（`interactionToolService`）、SVG 与 Canvas 2D 两个官方 Renderer Provider 闭环、React Adapter 与开发者参考 Examples Application，但仍没有 Vue 或其他 framework adapter，也没有产品级编辑器外壳。当前不包含自动/云端 Persistence、跨版本 Clipboard 格式、Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 与 `TransientPathOverlayProjection` 组合实现）、对象/辅助线对齐吸附、pinch/touch 工具，以及核心/渲染器内置的任意 HTML/React 组件节点与画布内文本编辑（Basic SVG 与 Canvas 2D 示例仅在应用层演示双击标题浮层）。
 :::
 
 完整 Document 的版本化序列化、Example 手动文件导出/导入与示例级 `localStorage` 草稿已提供；当前没有框架内置自动/云端 Persistence、Collaboration 或远程同步能力。目标架构中出现某个名称，不代表它已经成为公共 package。

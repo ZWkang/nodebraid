@@ -43,6 +43,19 @@ export interface ConnectionConfig {
 
 export type InteractionWheelMode = 'zoom' | 'pan-and-pinch';
 
+export interface AutoPanConfig {
+  readonly enabled: boolean;
+  readonly edgeMargin?: number;
+  readonly maxSpeed?: number;
+}
+
+export type BoxSelectionMode = 'intersect' | 'contain' | 'directional';
+
+export interface BoxSelectionConfig {
+  readonly mode?: BoxSelectionMode;
+  readonly includeEdges?: boolean;
+}
+
 export interface InteractionConfig {
   readonly dragThreshold?: number;
   readonly wheelZoomSensitivity?: number;
@@ -54,6 +67,8 @@ export interface InteractionConfig {
   readonly connection?: ConnectionConfig;
   readonly gridSnap?: GridSnap;
   readonly mode?: InteractionMode;
+  readonly autoPan?: AutoPanConfig;
+  readonly boxSelection?: BoxSelectionConfig;
 }
 
 export interface EffectiveInteractionConfig {
@@ -67,6 +82,8 @@ export interface EffectiveInteractionConfig {
   readonly connection?: ConnectionConfig;
   readonly gridSnap: GridSnap;
   readonly mode: InteractionMode;
+  readonly autoPan: Required<AutoPanConfig>;
+  readonly boxSelection: Required<BoxSelectionConfig>;
 }
 
 export interface MoveNodeInput {

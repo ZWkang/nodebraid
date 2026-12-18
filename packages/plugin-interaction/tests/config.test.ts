@@ -65,6 +65,15 @@ test('Interaction accepts explicit wheelMode, touchGestures, and mode config', a
     { wheelMode: 'pan-and-pinch' as const, touchGestures: true },
     { mode: 'edit' as const },
     { mode: 'read-only' as const },
+    { autoPan: { enabled: false } },
+    { autoPan: { enabled: false, edgeMargin: 24, maxSpeed: 500 } },
+    { autoPan: { enabled: true } },
+    { autoPan: { enabled: true, edgeMargin: 48, maxSpeed: 800 } },
+    { boxSelection: {} },
+    { boxSelection: { mode: 'intersect' as const } },
+    { boxSelection: { mode: 'contain' as const } },
+    { boxSelection: { mode: 'directional' as const, includeEdges: true } },
+    { boxSelection: { includeEdges: false } },
   ]) {
     const host = createPluginHost();
     const installations = [
@@ -171,6 +180,50 @@ test('Interaction rejects malformed numeric config without coercion', async () =
     { mode: '' },
     { mode: null },
     { mode: true },
+    { autoPan: null },
+    { autoPan: [] },
+    { autoPan: {} },
+    { autoPan: { enabled: 'true' } },
+    { autoPan: { enabled: true, edgeMargin: 0 } },
+    { autoPan: { enabled: true, edgeMargin: -10 } },
+    { autoPan: { enabled: true, edgeMargin: Number.NaN } },
+    { autoPan: { enabled: true, edgeMargin: Number.POSITIVE_INFINITY } },
+    { autoPan: { enabled: true, edgeMargin: '36' } },
+    { autoPan: { enabled: false, edgeMargin: -1 } },
+    { autoPan: { enabled: true, maxSpeed: 0 } },
+    { autoPan: { enabled: true, maxSpeed: -100 } },
+    { autoPan: { enabled: true, maxSpeed: Number.NaN } },
+    { autoPan: { enabled: true, maxSpeed: Number.POSITIVE_INFINITY } },
+    { autoPan: { enabled: true, maxSpeed: '640' } },
+    { autoPan: { enabled: false, maxSpeed: 0 } },
+    { autoPan: { enabled: true, unexpected: true } },
+    { autoPan: { enabled: true, [Symbol('extra')]: true } },
+    {
+      autoPan: {
+        get enabled(): never {
+          throw new Error('Unknown autoPan fields must be rejected before reading enabled.');
+        },
+        unexpected: true,
+      },
+    },
+    { boxSelection: null },
+    { boxSelection: [] },
+    { boxSelection: { mode: 'overlap' } },
+    { boxSelection: { mode: null } },
+    { boxSelection: { mode: 1 } },
+    { boxSelection: { includeEdges: 'true' } },
+    { boxSelection: { includeEdges: null } },
+    { boxSelection: { includeEdges: 1 } },
+    { boxSelection: { mode: 'contain', unexpected: true } },
+    { boxSelection: { mode: 'contain', [Symbol('extra')]: true } },
+    {
+      boxSelection: {
+        get mode(): never {
+          throw new Error('Unknown boxSelection fields must be rejected before reading mode.');
+        },
+        unexpected: true,
+      },
+    },
   ];
   for (const config of invalidConfigs) {
     const interaction = host.install(interactionPlugin, config as never);

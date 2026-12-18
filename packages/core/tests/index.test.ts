@@ -87,6 +87,9 @@ import {
   worldToScreen,
   zoomViewportAtCenter,
   zoomViewportAtPoint,
+  type AutoPanConfig,
+  type BoxSelectionConfig,
+  type BoxSelectionMode,
   type ClipboardCutResult,
   type CommandService,
   type CreateHistoryShortcutPluginOptions,
@@ -619,5 +622,15 @@ describe('@nodebraid/core', () => {
       allowRepeat: false,
     };
     expect(binding.allowRepeat).toBe(false);
+  });
+
+  test('publishes AutoPanConfig, BoxSelectionMode, and BoxSelectionConfig without re-export collisions', () => {
+    const autoPan: AutoPanConfig = { enabled: true, edgeMargin: 40, maxSpeed: 640 };
+    const mode: BoxSelectionMode = 'directional';
+    const boxSelection: BoxSelectionConfig = { mode, includeEdges: true };
+    const config: InteractionConfig = { autoPan, boxSelection };
+    expect(config.autoPan?.edgeMargin).toBe(40);
+    expect(config.boxSelection?.mode).toBe('directional');
+    expect(config.boxSelection?.includeEdges).toBe(true);
   });
 });

@@ -413,8 +413,20 @@ _Avoid_: Session Mode, Document Lock, Canvas Readonly Flag
 `plugin-interaction` 提供的 Activation-scoped Runtime Service（`interactionModeService`），提供 `getSnapshot()`、`subscribe(listener)` 与 `set(next)`，用于读取与切换当前 Interaction Mode，不改变 `SessionSnapshot`；从 `'edit'` 切换为 `'read-only'` 时同步取消进行中的编辑手势与待放置态、清空投影并释放指针，同时保留进行中的平移与框选。
 _Avoid_: Global Readonly Store, Session Mode Service, Kernel Lock Service
 
+**Auto-Pan**:
+`plugin-interaction` 的可选配置能力（`InteractionConfig.autoPan`，默认禁用），在活跃 `node-drag`、`box-selection`、`connection` 与 `edge-reconnection` 手势期间，当指针进入 `renderer.getProjectionSnapshot().targetSize` 的边缘触发区时按接近边缘程度平滑驱动 `session.setViewport` 增量平移，并按更新后的视口同步刷新手势世界坐标与投影；在 `pointer.up`、`pointer.cancel`、`Escape`、`focus.lost`、切 `'read-only'`、切工具或释放时立即停止并清理调度帧。
+_Avoid_: Viewport Auto-Scroll, Native Edge Scroll, Renderer Pan Loop
+
+**Axis Lock**:
+活跃 `node-drag` 手势期间按住 `Shift`（实时响应 `pointer.move` 与拖拽中途 `ShiftLeft`/`ShiftRight` 按键变化）将节点拖拽位移约束到主轴（`|dx| >= |dy|` 锁 Y 轴位移为 `0`，否则锁 X 轴位移为 `0`）的交互语义；与 `gridSnap` 兼容，被锁定轴保持精确 `basePosition` 不漂移。
+_Avoid_: Snap Lock, Orthogonal Mode, Grid Constraint
+
+**Box Selection Mode**:
+`InteractionConfig.boxSelection` 配置的框选匹配模式（`'intersect' | 'contain' | 'directional'`，默认 `'intersect'`）与可选边框选开关（`includeEdges`，默认 `false`）；`'directional'` 按左向右拖拽为 `'contain'`、右向左拖拽为 `'intersect'` 切换，`includeEdges: true` 时基于当前 Kernel View 的节点中心与 `edge.waypoints` 折线同步匹配连线。
+_Avoid_: Marquee Filter, Renderer Region Query, Preselection Mode
+
 **Projection Baseline**:
-Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport，Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。
+Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Viewport Pan 与 Box Selection 使用起点 Viewport（启用 Auto-Pan 时 Box Selection 仅随自身自动平移同步推进视口基线，外部 Viewport 变化仍判定 stale），Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，四者都不把无关的全局 revision 当作有效性条件。
 _Avoid_: Source Revision, Renderer Baseline, Full Session Snapshot
 
 **Effective Renderer State**:

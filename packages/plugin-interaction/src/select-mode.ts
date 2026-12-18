@@ -23,6 +23,7 @@ import type { InteractionProjectionBinding, RendererService } from '@nodebraid/p
 import type { SessionService, Viewport } from '@nodebraid/plugin-session';
 import type { HitResult, InputDisposition, KeyboardInput, PointerType, RendererInput } from '@nodebraid/renderer-api';
 
+import { computeAutoPanVelocity, createAutoPanController } from './auto-pan';
 import { computeBoxSelection } from './box-selection';
 import { ConnectionRules } from './connection-rule';
 import type { EffectiveInteractionConfig, MoveNodeInput } from './contracts';
@@ -77,6 +78,8 @@ interface NodeDragGesture {
   readonly startScreenPoint: Point;
   currentScreenPoint: Point;
   readonly startWorldPoint: Point;
+  currentWorldPoint: Point;
+  shiftPressed: boolean;
   readonly anchorNodeId: NodeId;
   readonly anchorBasePosition: Point;
   readonly gridSnap: GridSnap;
@@ -121,7 +124,7 @@ interface BoxSelectionGesture {
   readonly startScreenPoint: Point;
   currentScreenPoint: Point;
   readonly startWorldPoint: Point;
-  readonly baseViewport: Viewport;
+  baseViewport: Viewport;
   readonly additive: boolean;
   active: boolean;
   rect?: WorldRect;
@@ -153,6 +156,8 @@ type ActiveGesture =
   | ConnectionGesture
   | EdgeReconnectionGesture
   | NodePlacementGesture;
+
+type AutoPanGesture = NodeDragGesture | BoxSelectionGesture | ConnectionGesture | EdgeReconnectionGesture;
 
 export interface SelectModeOptions {
   readonly renderer: RendererService;
@@ -213,6 +218,107 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
   let spacePressed = false;
   const rejectedPointerIds = new Set<number>();
   let pendingRefresh: ConnectionLikeGesture | undefined;
+  let autoPanPendingViewportUpdate = false;
+
+  const updateGestureAfterAutoPan = (gesture: AutoPanGesture, viewport: Viewport): void => {
+    const worldPoint: Point = {
+      x: normalizeZero((gesture.currentScreenPoint.x - viewport.x) / viewport.zoom),
+      y: normalizeZero((gesture.currentScreenPoint.y - viewport.y) / viewport.zoom),
+    };
+    if (gesture.type === 'node-drag') {
+      gesture.currentWorldPoint = worldPoint;
+      gesture.moves = computeNodeDragMoves(gesture, worldPoint);
+      reapplyGestureProjection(gesture);
+    } else if (gesture.type === 'box-selection') {
+      gesture.rect = createWorldRect(gesture.startWorldPoint, worldPoint);
+      reapplyGestureProjection(gesture);
+    } else if (gesture.type === 'connection') {
+      const hit = renderer.hitTest(gesture.currentScreenPoint);
+      if (isClosing() || activeGesture !== gesture) return;
+      updateConnectionGesture(gesture, worldPoint, hit);
+      if (rules) refreshActiveConnection(gesture);
+      else reapplyGestureProjection(gesture);
+    } else {
+      const hit = renderer.hitTest(gesture.currentScreenPoint);
+      if (isClosing() || activeGesture !== gesture) return;
+      updateReconnectionGesture(gesture, worldPoint, hit);
+      if (rules) refreshActiveConnection(gesture);
+      else reapplyGestureProjection(gesture);
+    }
+  };
+
+  const autoPan = createAutoPanController((dtMs: number): boolean => {
+    if (isClosing() || !isSelectModeActive() || !config.autoPan.enabled) return false;
+    const gesture = activeGesture;
+    if (!gesture || !isAutoPanGesture(gesture)) return false;
+    try {
+      const velocity = computeAutoPanVelocity(
+        gesture.currentScreenPoint,
+        renderer.getProjectionSnapshot().targetSize,
+        config.autoPan,
+      );
+      if (velocity.vx === 0 && velocity.vy === 0) return false;
+      if (dtMs > 0) {
+        const dtSeconds = dtMs / 1000;
+        const dx = velocity.vx * dtSeconds;
+        const dy = velocity.vy * dtSeconds;
+        const beforeViewport = session.getSnapshot().viewport;
+        const candidateViewport: Viewport = {
+          x: normalizeZero(beforeViewport.x + dx),
+          y: normalizeZero(beforeViewport.y + dy),
+          zoom: beforeViewport.zoom,
+        };
+        autoPanPendingViewportUpdate = true;
+        try {
+          session.setViewport(candidateViewport);
+        } finally {
+          autoPanPendingViewportUpdate = false;
+        }
+        if (isClosing() || !isSelectModeActive() || activeGesture !== gesture) return false;
+        const afterViewport = session.getSnapshot().viewport;
+        if (!viewportsEqual(beforeViewport, afterViewport)) {
+          updateGestureAfterAutoPan(gesture, afterViewport);
+          if (isClosing() || !isSelectModeActive() || activeGesture !== gesture) return false;
+        }
+      }
+      const nextVelocity = computeAutoPanVelocity(
+        gesture.currentScreenPoint,
+        renderer.getProjectionSnapshot().targetSize,
+        config.autoPan,
+      );
+      return nextVelocity.vx !== 0 || nextVelocity.vy !== 0;
+    } catch (error) {
+      if (!isClosing()) {
+        diagnostics.reportFault(error, {
+          name: interactionDiagnosticEvents.commandFault,
+          attributes: { gestureType: gesture.type },
+        });
+      }
+      return false;
+    }
+  });
+
+  const syncAutoPan = (): void => {
+    if (!config.autoPan.enabled || isClosing() || !isSelectModeActive()) {
+      autoPan.stop();
+      return;
+    }
+    const gesture = activeGesture;
+    if (!gesture || !isAutoPanGesture(gesture)) {
+      autoPan.stop();
+      return;
+    }
+    const velocity = computeAutoPanVelocity(
+      gesture.currentScreenPoint,
+      renderer.getProjectionSnapshot().targetSize,
+      config.autoPan,
+    );
+    if (velocity.vx !== 0 || velocity.vy !== 0) {
+      autoPan.start();
+    } else {
+      autoPan.stop();
+    }
+  };
 
   const reapplyGestureProjection = (gesture: ActiveGesture): void => {
     if (gesture.type === 'node-drag' && gesture.active && gesture.moves) {
@@ -289,6 +395,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         errors.push(error);
       }
     };
+    attempt(() => autoPan.stop());
     if (hasPreview(gesture)) attempt(() => projection.update(null));
     if (releasePointer) {
       for (const pointerId of gesturePointerIds(gesture)) {
@@ -572,6 +679,13 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         return;
       }
       const gesture = activeGesture;
+      if (autoPanPendingViewportUpdate) {
+        autoPanPendingViewportUpdate = false;
+        if (gesture.type === 'box-selection') {
+          gesture.baseViewport = session.getSnapshot().viewport;
+        }
+        return;
+      }
       if (
         gesture.type === 'viewport-pan' ||
         gesture.type === 'viewport-pinch' ||
@@ -630,6 +744,17 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         }
         const shortcutDisposition = handleShortcutInput(input);
         if (shortcutDisposition) return shortcutDisposition;
+        if (activeGesture?.type === 'node-drag' && isShiftKeyInput(input)) {
+          const nextShift = input.type === 'key.down' ? true : input.modifiers.shift;
+          if (activeGesture.shiftPressed !== nextShift) {
+            activeGesture.shiftPressed = nextShift;
+            if (activeGesture.active) {
+              activeGesture.moves = computeNodeDragMoves(activeGesture, activeGesture.currentWorldPoint);
+              reapplyGestureProjection(activeGesture);
+            }
+          }
+          return;
+        }
         if (isSelectAllKey(input)) {
           if (input.repeat || activeGesture) {
             diagnostics.emit({
@@ -687,6 +812,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       }
       if (input.type === 'focus.lost') {
         spacePressed = false;
+        autoPan.stop();
         return;
       }
       if (
@@ -792,6 +918,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
                 ],
                 active: false,
               };
+              autoPan.stop();
               return;
             }
           }
@@ -955,6 +1082,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
               type: 'connection',
               pointerId: input.pointerId,
               source: connectionHit,
+              currentScreenPoint: input.screenPoint,
               pointerWorldPoint: input.worldPoint,
               target: { type: 'none' },
             };
@@ -982,6 +1110,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
                   baseTarget: edge.target,
                   fixedAnchor,
                   originalMovingAnchor,
+                  currentScreenPoint: input.screenPoint,
                   pointerWorldPoint: input.worldPoint,
                   target: { type: 'none' },
                 };
@@ -1047,6 +1176,8 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
                 startScreenPoint: input.screenPoint,
                 currentScreenPoint: input.screenPoint,
                 startWorldPoint: input.worldPoint,
+                currentWorldPoint: input.worldPoint,
+                shiftPressed: input.modifiers.shift,
                 anchorNodeId: hit.nodeId,
                 anchorBasePosition,
                 gridSnap: getGridSnap(),
@@ -1084,10 +1215,19 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, false));
         } catch (error) {
           activeGesture = undefined;
+          const cleanupErrors: unknown[] = [];
+          try {
+            autoPan.stop();
+          } catch (cleanupError) {
+            cleanupErrors.push(cleanupError);
+          }
           try {
             renderer.releasePointer(input.pointerId);
           } catch (cleanupError) {
-            throw new AggregateError([error, cleanupError], 'Interaction Input handling and cleanup both failed.');
+            cleanupErrors.push(cleanupError);
+          }
+          if (cleanupErrors.length > 0) {
+            throw new AggregateError([error, ...cleanupErrors], 'Interaction Input handling and cleanup both failed.');
           }
           throw error;
         }
@@ -1144,6 +1284,8 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           }
         } else if (gesture.type === 'node-drag') {
           gesture.currentScreenPoint = input.screenPoint;
+          gesture.currentWorldPoint = input.worldPoint;
+          gesture.shiftPressed = input.modifiers.shift;
           if (
             !gesture.active &&
             isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
@@ -1159,35 +1301,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           }
           gesture.active = true;
           gesture.completeClick = undefined;
-          const worldDeltaX = input.worldPoint.x - gesture.startWorldPoint.x;
-          const worldDeltaY = input.worldPoint.y - gesture.startWorldPoint.y;
-          if (gesture.gridSnap.enabled) {
-            const snappedAnchorX = snapCoordinate(gesture.anchorBasePosition.x + worldDeltaX, gesture.gridSnap.step);
-            const snappedAnchorY = snapCoordinate(gesture.anchorBasePosition.y + worldDeltaY, gesture.gridSnap.step);
-            const snappedDeltaX = snappedAnchorX - gesture.anchorBasePosition.x;
-            const snappedDeltaY = snappedAnchorY - gesture.anchorBasePosition.y;
-            gesture.moves = gesture.nodes.map((node) => ({
-              nodeId: node.nodeId,
-              basePosition: node.basePosition,
-              position:
-                node.nodeId === gesture.anchorNodeId
-                  ? { x: snappedAnchorX, y: snappedAnchorY }
-                  : {
-                      x: normalizeZero(node.basePosition.x + snappedDeltaX),
-                      y: normalizeZero(node.basePosition.y + snappedDeltaY),
-                    },
-            }));
-          } else {
-            gesture.moves = gesture.nodes.map((node) => ({
-              nodeId: node.nodeId,
-              basePosition: node.basePosition,
-              position: {
-                x: node.basePosition.x + worldDeltaX,
-                y: node.basePosition.y + worldDeltaY,
-              },
-            }));
-          }
+          gesture.moves = computeNodeDragMoves(gesture, input.worldPoint);
           reapplyGestureProjection(gesture);
+          syncAutoPan();
         } else if (gesture.type === 'viewport-pan') {
           gesture.currentScreenPoint = input.screenPoint;
           const deltaX = input.screenPoint.x - gesture.startScreenPoint.x;
@@ -1206,17 +1322,21 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           };
           reapplyGestureProjection(gesture);
         } else if (gesture.type === 'connection') {
+          gesture.currentScreenPoint = input.screenPoint;
           const hit = renderer.hitTest(input.screenPoint);
           if (activeGesture !== gesture) return;
           updateConnectionGesture(gesture, input.worldPoint, hit);
           if (rules) refreshActiveConnection(gesture);
           else reapplyGestureProjection(gesture);
+          syncAutoPan();
         } else if (gesture.type === 'edge-reconnection') {
+          gesture.currentScreenPoint = input.screenPoint;
           const hit = renderer.hitTest(input.screenPoint);
           if (activeGesture !== gesture) return;
           updateReconnectionGesture(gesture, input.worldPoint, hit);
           if (rules) refreshActiveConnection(gesture);
           else reapplyGestureProjection(gesture);
+          syncAutoPan();
         } else if (gesture.type === 'box-selection') {
           gesture.currentScreenPoint = input.screenPoint;
           if (
@@ -1229,13 +1349,20 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           gesture.active = true;
           gesture.rect = rect;
           reapplyGestureProjection(gesture);
+          syncAutoPan();
         }
         return;
       }
       if (input.type === 'pointer.up' && gesture && gestureOwnsPointer(gesture, input.pointerId)) {
+        const stopAutoPanErrors: unknown[] = [];
+        try {
+          autoPan.stop();
+        } catch (error) {
+          stopAutoPanErrors.push(error);
+        }
         if (gesture.type === 'viewport-pinch') {
           activeGesture = undefined;
-          const terminalErrors: unknown[] = [];
+          const terminalErrors: unknown[] = [...stopAutoPanErrors];
           const attempt = (cleanup: () => void): void => {
             try {
               cleanup();
@@ -1260,6 +1387,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           activeGesture = undefined;
           try {
             renderer.releasePointer(gesture.pointerId);
+            if (stopAutoPanErrors.length > 0) {
+              throw stopAutoPanErrors[0];
+            }
             if (
               gesture.eligible &&
               input.button === 'primary' &&
@@ -1270,13 +1400,20 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
               commitPlacement(gesture.request, input.worldPoint);
             }
           } catch (error) {
-            failPlacement(gesture.request, error);
+            if (stopAutoPanErrors.length > 0 && error !== stopAutoPanErrors[0]) {
+              failPlacement(
+                gesture.request,
+                new AggregateError([...stopAutoPanErrors, error], 'Node placement terminal cleanup failed.'),
+              );
+            } else {
+              failPlacement(gesture.request, error);
+            }
           }
           return;
         }
         if (gesture.type === 'connection') {
           activeGesture = undefined;
-          const terminalErrors: unknown[] = [];
+          const terminalErrors: unknown[] = [...stopAutoPanErrors];
           try {
             updateConnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
             if (rules && !refreshConnection(gesture)) gesture.target = { type: 'none' };
@@ -1330,7 +1467,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         }
         if (gesture.type === 'edge-reconnection') {
           activeGesture = undefined;
-          const terminalErrors: unknown[] = [];
+          const terminalErrors: unknown[] = [...stopAutoPanErrors];
           try {
             updateReconnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
             if (rules && !refreshConnection(gesture)) gesture.target = { type: 'none' };
@@ -1398,7 +1535,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           return;
         }
         activeGesture = undefined;
-        const terminalErrors: unknown[] = [];
+        const terminalErrors: unknown[] = [...stopAutoPanErrors];
         const attemptCleanup = (cleanup: () => void): void => {
           try {
             cleanup();
@@ -1421,9 +1558,15 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         } else if (gesture.type === 'viewport-pan' && gesture.active) {
           if (gesture.viewport) session.setViewport(gesture.viewport);
         } else if (gesture.type === 'box-selection' && gesture.active) {
+          const snapshot = kernel.read().snapshot;
           const rect = createWorldRect(gesture.startWorldPoint, input.worldPoint);
           session.setSelection(
-            computeBoxSelection(session.getSnapshot().selection, kernel.read().snapshot.nodes, rect, gesture.additive),
+            computeBoxSelection(session.getSnapshot().selection, snapshot.nodes, rect, gesture.additive, {
+              edges: snapshot.edges,
+              config: config.boxSelection,
+              startWorldPoint: gesture.startWorldPoint,
+              endWorldPoint: input.worldPoint,
+            }),
           );
         } else if (gesture.type !== 'viewport-pan') {
           gesture.completeClick?.();
@@ -1446,6 +1589,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           errors.push(error);
         }
       };
+      attempt(() => autoPan.stop());
       if (placementRequest && placementRequest.phase !== 'committing') {
         const request = placementRequest;
         attempt(() => cancelPlacement(request, 'read-only'));
@@ -1468,11 +1612,26 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     cancelForToolSwitch(): void {
       spacePressed = false;
       rejectedPointerIds.clear();
+      const errors: unknown[] = [];
+      const attempt = (operation: () => void): void => {
+        try {
+          operation();
+        } catch (error) {
+          errors.push(error);
+        }
+      };
+      attempt(() => autoPan.stop());
       if (placementRequest && placementRequest.phase !== 'committing') {
-        cancelPlacement(placementRequest, 'cancelled');
+        const request = placementRequest;
+        attempt(() => cancelPlacement(request, 'cancelled'));
       }
       if (activeGesture) {
-        cancelGesture(activeGesture, 'cancelled', true);
+        const gesture = activeGesture;
+        attempt(() => cancelGesture(gesture, 'cancelled', true));
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) {
+        throw new AggregateError(errors, 'Tool switch cancellation failed.');
       }
     },
     dispose(cleanupErrors: unknown[]): void {
@@ -1493,6 +1652,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       activeGesture = undefined;
       spacePressed = false;
       rejectedPointerIds.clear();
+      attempt(() => autoPan.stop());
       if (gesture) {
         for (const pointerId of gesturePointerIds(gesture)) {
           attempt(() => renderer.releasePointer(pointerId));
@@ -1525,6 +1685,63 @@ function isSpacePanKeyDown(input: RendererInput): boolean {
   if (input.key === 'Delete' || input.key === 'Backspace') return false;
   const { alt, control, meta, shift } = input.modifiers;
   return !alt && !control && !meta && !shift;
+}
+
+function isShiftKeyInput(input: KeyboardInput): boolean {
+  return input.code === 'ShiftLeft' || input.code === 'ShiftRight' || input.key === 'Shift';
+}
+
+function isAutoPanGesture(gesture: ActiveGesture): gesture is AutoPanGesture {
+  return (
+    gesture.type === 'connection' ||
+    gesture.type === 'edge-reconnection' ||
+    ((gesture.type === 'node-drag' || gesture.type === 'box-selection') && gesture.active)
+  );
+}
+
+function computeNodeDragMoves(gesture: NodeDragGesture, worldPoint: Point): readonly MoveNodeInput[] {
+  const rawDeltaX = worldPoint.x - gesture.startWorldPoint.x;
+  const rawDeltaY = worldPoint.y - gesture.startWorldPoint.y;
+  let lockX = false;
+  let lockY = false;
+  if (gesture.shiftPressed) {
+    if (Math.abs(rawDeltaX) >= Math.abs(rawDeltaY)) {
+      lockY = true;
+    } else {
+      lockX = true;
+    }
+  }
+  const worldDeltaX = lockX ? 0 : rawDeltaX;
+  const worldDeltaY = lockY ? 0 : rawDeltaY;
+  if (gesture.gridSnap.enabled) {
+    const snappedAnchorX = lockX
+      ? gesture.anchorBasePosition.x
+      : snapCoordinate(gesture.anchorBasePosition.x + worldDeltaX, gesture.gridSnap.step);
+    const snappedAnchorY = lockY
+      ? gesture.anchorBasePosition.y
+      : snapCoordinate(gesture.anchorBasePosition.y + worldDeltaY, gesture.gridSnap.step);
+    const snappedDeltaX = lockX ? 0 : snappedAnchorX - gesture.anchorBasePosition.x;
+    const snappedDeltaY = lockY ? 0 : snappedAnchorY - gesture.anchorBasePosition.y;
+    return gesture.nodes.map((node) => ({
+      nodeId: node.nodeId,
+      basePosition: node.basePosition,
+      position:
+        node.nodeId === gesture.anchorNodeId
+          ? { x: snappedAnchorX, y: snappedAnchorY }
+          : {
+              x: lockX ? node.basePosition.x : normalizeZero(node.basePosition.x + snappedDeltaX),
+              y: lockY ? node.basePosition.y : normalizeZero(node.basePosition.y + snappedDeltaY),
+            },
+    }));
+  }
+  return gesture.nodes.map((node) => ({
+    nodeId: node.nodeId,
+    basePosition: node.basePosition,
+    position: {
+      x: lockX ? node.basePosition.x : normalizeZero(node.basePosition.x + worldDeltaX),
+      y: lockY ? node.basePosition.y : normalizeZero(node.basePosition.y + worldDeltaY),
+    },
+  }));
 }
 
 function gesturePointerIds(gesture: ActiveGesture): readonly number[] {

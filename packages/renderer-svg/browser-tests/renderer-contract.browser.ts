@@ -696,6 +696,311 @@ try {
     await evaluateBrowserScenario('globalThis.__nodebraidTouchWheelTeardown()');
   });
   console.info('SVG touch pinch-zoom, single touch/pen interaction, and wheelMode pan-and-pinch passed.');
+
+  await withRendererPageCdp(async (send) => {
+    interface AutoPanBrowserState {
+      readonly viewport: { x: number; y: number; zoom: number };
+      readonly selection: { nodeIds: string[]; edgeIds: string[] };
+      readonly mode: 'edit' | 'read-only';
+      readonly nodes: Record<string, { x: number; y: number }>;
+      readonly edges: { id: string; source: { nodeId: string }; target: { nodeId: string } }[];
+      readonly n1DomPosition: { x: number | null; y: number | null };
+      readonly marqueePresent: boolean;
+      readonly connectionPreviewTarget: string | null;
+      readonly connectionPreviewX2: number | null;
+      readonly capturedCount: number;
+      readonly diagnostics: { name: string; attributes?: Record<string, unknown> }[];
+    }
+    const readAutoPan = () => evaluateBrowserScenario<AutoPanBrowserState>('globalThis.__nodebraidAutoPanRead()');
+    const dragMouse = async (
+      start: { x: number; y: number },
+      end: { x: number; y: number },
+      modifiers = 0,
+      release = true,
+    ) => {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x, y: start.y, buttons: 0, modifiers });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: start.x,
+        y: start.y,
+        button: 'left',
+        buttons: 1,
+        clickCount: 1,
+        modifiers,
+      });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: end.x,
+        y: end.y,
+        button: 'left',
+        buttons: 1,
+        modifiers,
+      });
+      if (release) {
+        await send('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x: end.x,
+          y: end.y,
+          button: 'left',
+          buttons: 0,
+          clickCount: 1,
+          modifiers,
+        });
+      }
+    };
+
+    let scenarioError: unknown;
+    let teardownError: unknown;
+    try {
+      // 1. Auto-pan during node-drag: pans smoothly, preview matches commit coordinates, stops immediately on release.
+      const dragPts = await evaluateBrowserScenario<{
+        n1Center: { x: number; y: number };
+        n1SourceAnchor: { x: number; y: number };
+      }>('globalThis.__nodebraidAutoPanSetup({ autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 900 } })');
+      await dragMouse(dragPts.n1Center, { x: 590, y: 130 }, 0, false);
+      const pannedDrag = await evaluateBrowserScenario<boolean>('globalThis.__nodebraidAutoPanWait(-60, 3000)');
+      assert.equal(pannedDrag, true, 'Expected autoPan to pan viewport during node-drag.');
+      const previewBeforeRelease = await readAutoPan();
+      assert.ok(previewBeforeRelease.viewport.x <= -60);
+      assert.ok(
+        previewBeforeRelease.n1DomPosition.x !== null &&
+          Math.abs(previewBeforeRelease.n1DomPosition.x - (60 + (590 - previewBeforeRelease.viewport.x - 110))) < 1e-6,
+        `Expected live drag preview x to match panned world coordinate, got ${JSON.stringify(previewBeforeRelease.n1DomPosition)} at viewport ${JSON.stringify(previewBeforeRelease.viewport)}`,
+      );
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: 590,
+        y: 130,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+      const afterDragRelease = await readAutoPan();
+      const expectedCommittedX = 60 + (590 - afterDragRelease.viewport.x - 110);
+      assert.ok(
+        Math.abs(afterDragRelease.nodes.n1!.x - expectedCommittedX) < 1e-6,
+        `Expected committed n1.x (${afterDragRelease.nodes.n1!.x}) to match panned preview (${expectedCommittedX}).`,
+      );
+      assert.equal(afterDragRelease.nodes.n1!.y, 100);
+      assert.equal(afterDragRelease.capturedCount, 0);
+      await evaluateBrowserScenario('globalThis.__nodebraidAutoPanWaitFrames(5)');
+      const afterDragIdle = await readAutoPan();
+      assert.deepEqual(afterDragIdle.viewport, afterDragRelease.viewport);
+
+      // 2. Auto-pan during box-selection: expands across panned viewport without stale cancellation and selects offscreen nFar.
+      await evaluateBrowserScenario(
+        'globalThis.__nodebraidAutoPanSetup({ autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 1000 } })',
+      );
+      await dragMouse({ x: 500, y: 80 }, { x: 595, y: 190 }, 0, false);
+      const pannedBox = await evaluateBrowserScenario<boolean>('globalThis.__nodebraidAutoPanWait(-150, 3000)');
+      assert.equal(pannedBox, true, 'Expected autoPan to pan viewport during box-selection.');
+      const midBox = await readAutoPan();
+      assert.equal(midBox.marqueePresent, true);
+      assert.deepEqual(
+        midBox.diagnostics.filter((d) => d.name === 'nodebraid.plugin.interaction.gesture.cancelled'),
+        [],
+      );
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: 595,
+        y: 190,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+      const afterBox = await readAutoPan();
+      assert.deepEqual(afterBox.selection, { nodeIds: ['nFar'], edgeIds: [] });
+      assert.equal(afterBox.marqueePresent, false);
+      await evaluateBrowserScenario('globalThis.__nodebraidAutoPanWaitFrames(5)');
+      assert.deepEqual((await readAutoPan()).viewport, afterBox.viewport);
+
+      // 3. Auto-pan during connection pans viewport to reveal offscreen nFar, updates preview world point, and commits.
+      const connPts = await evaluateBrowserScenario<typeof dragPts>(
+        'globalThis.__nodebraidAutoPanSetup({ autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 600 } })',
+      );
+      await dragMouse(connPts.n1SourceAnchor, { x: 595, y: 130 }, 0, false);
+      const pannedConn = await evaluateBrowserScenario<boolean>('globalThis.__nodebraidAutoPanWait(-180, 3000)');
+      assert.equal(pannedConn, true, 'Expected autoPan during connection to pan viewport.');
+      const midConn = await readAutoPan();
+      assert.ok(
+        midConn.connectionPreviewX2 !== null &&
+          Math.abs(midConn.connectionPreviewX2 - (595 - midConn.viewport.x)) < 1e-6,
+        `Expected connection preview x2 (${midConn.connectionPreviewX2}) to track panned world point (${595 - midConn.viewport.x}).`,
+      );
+      // Move pointer out of edge margin to stop auto-pan before aiming at nFar's exact screen anchor.
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: 300,
+        y: 130,
+        button: 'left',
+        buttons: 1,
+      });
+      const settledConn = await readAutoPan();
+      const farTargetScreenX = 700 + settledConn.viewport.x;
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: farTargetScreenX,
+        y: 130,
+        button: 'left',
+        buttons: 1,
+      });
+      const aimedConn = await readAutoPan();
+      assert.equal(aimedConn.connectionPreviewTarget, 'valid');
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: farTargetScreenX,
+        y: 130,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+      const afterConn = await readAutoPan();
+      assert.equal(
+        afterConn.edges.some((edge) => edge.source.nodeId === 'n1' && edge.target.nodeId === 'nFar'),
+        true,
+      );
+      await evaluateBrowserScenario('globalThis.__nodebraidAutoPanWaitFrames(5)');
+      assert.deepEqual((await readAutoPan()).viewport, afterConn.viewport);
+
+      // Escape stops auto-pan immediately.
+      const escPts = await evaluateBrowserScenario<typeof dragPts>(
+        'globalThis.__nodebraidAutoPanSetup({ autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 900 } })',
+      );
+      await dragMouse(escPts.n1Center, { x: 595, y: 130 }, 0, false);
+      assert.equal(await evaluateBrowserScenario<boolean>('globalThis.__nodebraidAutoPanWait(-30, 3000)'), true);
+      await send('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown',
+        key: 'Escape',
+        code: 'Escape',
+        windowsVirtualKeyCode: 27,
+      });
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Escape',
+        code: 'Escape',
+        windowsVirtualKeyCode: 27,
+      });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: 595,
+        y: 130,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+      const afterEsc = await readAutoPan();
+      assert.equal(afterEsc.capturedCount, 0);
+      assert.deepEqual(afterEsc.nodes.n1, { x: 60, y: 100 });
+      await evaluateBrowserScenario('globalThis.__nodebraidAutoPanWaitFrames(5)');
+      assert.deepEqual((await readAutoPan()).viewport, afterEsc.viewport);
+
+      // Read-only mode switch stops auto-pan immediately.
+      const roPts = await evaluateBrowserScenario<typeof dragPts>(
+        'globalThis.__nodebraidAutoPanSetup({ autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 900 } })',
+      );
+      await dragMouse(roPts.n1Center, { x: 595, y: 130 }, 0, false);
+      assert.equal(await evaluateBrowserScenario<boolean>('globalThis.__nodebraidAutoPanWait(-30, 3000)'), true);
+      await evaluateBrowserScenario('globalThis.__nodebraidAutoPanSetMode("read-only")');
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: 595,
+        y: 130,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+      const afterRo = await readAutoPan();
+      assert.equal(afterRo.mode, 'read-only');
+      assert.equal(afterRo.capturedCount, 0);
+      assert.deepEqual(afterRo.nodes.n1, { x: 60, y: 100 });
+      await evaluateBrowserScenario('globalThis.__nodebraidAutoPanWaitFrames(5)');
+      assert.deepEqual((await readAutoPan()).viewport, afterRo.viewport);
+
+      // 4. Node drag Shift axis lock & mid-drag live toggle with off-grid gridSnap (zero drift on locked axis).
+      const lockPts = await evaluateBrowserScenario<typeof dragPts>(
+        'globalThis.__nodebraidAutoPanSetup({ gridSnap: { enabled: true, step: 16 }, offGridN1: true })',
+      );
+      // n1 starts at (63, 103), center at (113, 133). Drag (+80, +30) -> raw (143, 133) -> snapped free (144, 128).
+      await dragMouse(lockPts.n1Center, { x: 193, y: 163 }, 0, false);
+      assert.deepEqual((await readAutoPan()).n1DomPosition, { x: 144, y: 128 });
+      // Press ShiftLeft mid-drag without moving pointer -> locks Y to exact 103, X stays snapped 144!
+      await send('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown',
+        key: 'Shift',
+        code: 'ShiftLeft',
+        modifiers: 8,
+        windowsVirtualKeyCode: 16,
+      });
+      assert.deepEqual((await readAutoPan()).n1DomPosition, { x: 144, y: 103 });
+      // Release ShiftLeft mid-drag without moving pointer -> immediately restores free 2D (144, 128)!
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Shift',
+        code: 'ShiftLeft',
+        modifiers: 0,
+        windowsVirtualKeyCode: 16,
+      });
+      assert.deepEqual((await readAutoPan()).n1DomPosition, { x: 144, y: 128 });
+      // Press ShiftRight mid-drag -> re-locks Y to exact 103, then release mouse -> commits (144, 103).
+      await send('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown',
+        key: 'Shift',
+        code: 'ShiftRight',
+        modifiers: 8,
+        windowsVirtualKeyCode: 16,
+      });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: 193,
+        y: 163,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+        modifiers: 8,
+      });
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Shift',
+        code: 'ShiftRight',
+        modifiers: 0,
+        windowsVirtualKeyCode: 16,
+      });
+      assert.deepEqual((await readAutoPan()).nodes.n1, { x: 144, y: 103 });
+
+      // 5. Box selection modes (default ADR-0071 parity, contain, directional, and includeEdges + additive Shift).
+      await evaluateBrowserScenario('globalThis.__nodebraidAutoPanSetup({})');
+      await dragMouse({ x: 120, y: 80 }, { x: 260, y: 170 });
+      assert.deepEqual((await readAutoPan()).selection, { nodeIds: ['n1', 'n2'], edgeIds: [] });
+
+      await evaluateBrowserScenario('globalThis.__nodebraidAutoPanSetup({ boxSelection: { mode: "contain" } })');
+      await dragMouse({ x: 50, y: 90 }, { x: 260, y: 170 });
+      assert.deepEqual((await readAutoPan()).selection, { nodeIds: ['n1'], edgeIds: [] });
+
+      await evaluateBrowserScenario(
+        'globalThis.__nodebraidAutoPanSetup({ boxSelection: { mode: "directional", includeEdges: true } })',
+      );
+      // Left-to-right (contain): encloses n1 only (n2 partially overlapped, e12 extends to n2 center at x=290).
+      await dragMouse({ x: 50, y: 90 }, { x: 260, y: 170 });
+      assert.deepEqual((await readAutoPan()).selection, { nodeIds: ['n1'], edgeIds: [] });
+      // Right-to-left (intersect): crosses e23 waypoint (400, 200) only.
+      await dragMouse({ x: 420, y: 185 }, { x: 380, y: 215 });
+      assert.deepEqual((await readAutoPan()).selection, { nodeIds: [], edgeIds: ['e23'] });
+      // Additive Shift right-to-left (intersect): crosses e12 midpoint (200, 130) -> merges canonically ['e12', 'e23'].
+      await dragMouse({ x: 220, y: 120 }, { x: 180, y: 145 }, 8);
+      assert.deepEqual((await readAutoPan()).selection, { nodeIds: [], edgeIds: ['e12', 'e23'] });
+    } catch (error) {
+      scenarioError = error;
+    } finally {
+      try {
+        await evaluateBrowserScenario('globalThis.__nodebraidAutoPanTeardown()');
+      } catch (error) {
+        teardownError = error;
+      }
+    }
+    if (scenarioError !== undefined) throw scenarioError;
+    if (teardownError !== undefined) throw teardownError;
+  });
+  console.info('SVG auto-pan, Shift axis lock, and advanced box-selection modes passed.');
   const declaredGeometry = await evaluateBrowserScenario('globalThis.__nodebraidRendererSvgDeclaredGeometryTracer()');
   assert.deepEqual(declaredGeometry, { x: '80', y: '90', baselineUnchanged: true });
 

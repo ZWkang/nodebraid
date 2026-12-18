@@ -17,6 +17,9 @@ import {
   nodePlacementService,
   reconnectEdgeCommand,
   selectAllCommand,
+  type AutoPanConfig,
+  type BoxSelectionConfig,
+  type BoxSelectionMode,
   type CreateEdgeInput,
   type CreateEdgeResult,
   type DeleteSelectionInput,
@@ -148,12 +151,31 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
     });
     void reason;
   };
-  const verifyConfig = (wheelMode: InteractionWheelMode, mode: InteractionMode): InteractionConfig => ({
+  const verifyConfig = (
+    wheelMode: InteractionWheelMode,
+    mode: InteractionMode,
+    autoPan: AutoPanConfig,
+    boxSelectionMode: BoxSelectionMode,
+    boxSelection: BoxSelectionConfig,
+  ): InteractionConfig => ({
     wheelMode,
     touchGestures: true,
     mode,
+    autoPan,
+    boxSelection: { ...boxSelection, mode: boxSelectionMode },
   });
+  const verifyInvalidNewConfig = (): readonly InteractionConfig[] => [
+    {
+      // @ts-expect-error autoPan.enabled is required and must be boolean.
+      autoPan: { edgeMargin: 36 },
+    },
+    {
+      // @ts-expect-error boxSelection.mode must be a supported BoxSelectionMode.
+      boxSelection: { mode: 'overlap' },
+    },
+  ];
   void verifyConfig;
+  void verifyInvalidNewConfig;
   void placementToken;
   void verifyPlacement;
   void verifyResult;

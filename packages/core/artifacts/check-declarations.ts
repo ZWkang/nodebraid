@@ -80,6 +80,10 @@ assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-duplicate-sele
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-grouping';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-history';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-interaction';/);
+const pluginInteractionDeclaration = await readFile(join(pluginInteractionDist, 'index.d.ts'), 'utf8');
+assert.match(pluginInteractionDeclaration, /AutoPanConfig/);
+assert.match(pluginInteractionDeclaration, /BoxSelectionMode/);
+assert.match(pluginInteractionDeclaration, /BoxSelectionConfig/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-kernel';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-port';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-renderer';/);
