@@ -63,34 +63,50 @@ function describeErrorAtPath(error: unknown, path: string, ancestors: Map<object
   ancestors.set(error, path);
   try {
     if (error instanceof AggregateError) {
+      const name = error.name;
+      const message = error.message;
+      const stack = error.stack;
+      const errors = describeAggregateMembers(error.errors, `${path}.errors`, ancestors);
+      const cause = error.cause;
       return Object.freeze({
         kind: 'aggregate',
-        name: error.name,
-        message: error.message,
-        ...(typeof error.stack === 'string' ? { stack: error.stack } : {}),
-        errors: describeAggregateMembers(error.errors, `${path}.errors`, ancestors),
-        ...(error.cause === undefined ? {} : { cause: describeErrorAtPath(error.cause, `${path}.cause`, ancestors) }),
+        name,
+        message,
+        ...(typeof stack === 'string' ? { stack } : {}),
+        errors,
+        ...(cause === undefined ? {} : { cause: describeErrorAtPath(cause, `${path}.cause`, ancestors) }),
       });
     }
     if (error instanceof NodeBraidError) {
+      const name = error.name;
+      const message = error.message;
+      const stack = error.stack;
+      const domain = error.domain;
+      const code = error.code;
+      const details = error.details;
+      const cause = error.cause;
       return Object.freeze({
         kind: 'nodebraid',
-        name: error.name,
-        message: error.message,
-        ...(typeof error.stack === 'string' ? { stack: error.stack } : {}),
-        domain: error.domain,
-        code: error.code,
-        details: error.details,
-        ...(error.cause === undefined ? {} : { cause: describeErrorAtPath(error.cause, `${path}.cause`, ancestors) }),
+        name,
+        message,
+        ...(typeof stack === 'string' ? { stack } : {}),
+        domain,
+        code,
+        details,
+        ...(cause === undefined ? {} : { cause: describeErrorAtPath(cause, `${path}.cause`, ancestors) }),
       });
     }
     if (error instanceof Error) {
+      const name = error.name;
+      const message = error.message;
+      const stack = error.stack;
+      const cause = error.cause;
       return Object.freeze({
         kind: 'error',
-        name: error.name,
-        message: error.message,
-        ...(typeof error.stack === 'string' ? { stack: error.stack } : {}),
-        ...(error.cause === undefined ? {} : { cause: describeErrorAtPath(error.cause, `${path}.cause`, ancestors) }),
+        name,
+        message,
+        ...(typeof stack === 'string' ? { stack } : {}),
+        ...(cause === undefined ? {} : { cause: describeErrorAtPath(cause, `${path}.cause`, ancestors) }),
       });
     }
     return Object.freeze({ kind: 'unknown', type: typeof error });

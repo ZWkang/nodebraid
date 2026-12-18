@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   evaluateFeedback,
@@ -71,6 +72,57 @@ function evidenceMismatch(
     !receipt.body.includes(`pr-${pr}/${head}/review/report.md`)
   )
     return 'Report publication receipt does not show the full report on the current PR head.';
+}
+
+const PATCH_DIFF_MAX_BUFFER = 64 * 1024 * 1024;
+
+function patchDiffArgs(base: string, head = 'HEAD'): string[] {
+  return [
+    '-c',
+    'core.attributesFile=/dev/null',
+    '-c',
+    'core.looseCompression=0',
+    '-c',
+    'core.quotepath=true',
+    '-c',
+    'diff.algorithm=myers',
+    '-c',
+    'diff.indentHeuristic=true',
+    '-c',
+    'diff.interHunkContext=0',
+    '-c',
+    'diff.relative=false',
+    '-c',
+    'diff.suppressBlankEmpty=false',
+    'diff',
+    '--binary',
+    '--full-index',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    '--no-renames',
+    '--ignore-submodules=none',
+    '--submodule=short',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '-O/dev/null',
+    '-U3',
+    base,
+    head,
+    '--',
+  ];
+}
+
+export function patchDigest(base: string, head = 'HEAD', options?: { cwd?: string; env?: NodeJS.ProcessEnv }): string {
+  const env: NodeJS.ProcessEnv = { ...(options?.env ?? process.env), GIT_ATTR_NOSYSTEM: '1' };
+  delete env.GIT_DIFF_OPTS;
+  delete env.GIT_ATTR_SOURCE;
+  const bytes = execFileSync('git', patchDiffArgs(base, head), {
+    cwd: options?.cwd,
+    env,
+    maxBuffer: PATCH_DIFF_MAX_BUFFER,
+  });
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 export function artifactDigest(value: unknown): string {

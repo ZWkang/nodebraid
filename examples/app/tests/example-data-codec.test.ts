@@ -46,7 +46,15 @@ test('Clipboard accepts the same business data as the Document file', () => {
     version: 1,
     fragment: {
       type: 'nodebraid.canvas-fragment',
-      nodes: [{ id: 'business', type: 'step', position: { x: 1, y: 2 }, data: { label: 'A', tags: ['B'] } }],
+      nodes: [
+        {
+          id: 'business',
+          type: 'step',
+          position: { x: 1, y: 2 },
+          size: { width: 160, height: 88 },
+          data: { label: 'A', tags: ['B'] },
+        },
+      ],
       edges: [],
       selection: { nodeIds: ['business'], edgeIds: [] },
     },

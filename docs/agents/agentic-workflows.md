@@ -103,7 +103,7 @@ receipt 复制一个“预期 task”。`plan` 的 step 就是本地 ticket，�
 
 ### inspect、verify 与 publication
 
-`inspect` 输出当前完整 head、tree 和原始 `git diff --binary <base> HEAD` 的 SHA-256。
+`inspect` 输出当前完整 head、tree 和规范化 `git diff --binary --full-index ... <base> HEAD --`（清除 `GIT_DIFF_OPTS` / `GIT_ATTR_SOURCE`、设置 `GIT_ATTR_NOSYSTEM=1`，并隔离 `core.abbrev`、`core.attributesFile`、`core.looseCompression`、`core.quotepath`、`diff.*`、`color.*` 等环境差异）的 SHA-256。
 `reviews.json` 是 `{standards, spec}`，每轴包含 `head`、`tree`、`patch`、实际 `report`、
 `verdict: passed|changes-requested|needs-design` 和
 `risk: {level: low|medium|high, rationale, evidence, rollback}`（后三项为非空字符串）。

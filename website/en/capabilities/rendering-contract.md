@@ -8,7 +8,7 @@ description: Connect Document, Session, and Interaction through a backend-neutra
 The Rendering Contract capability family defines how NodeBraid Canvas semantics are handed to a rendering backend and how backend input is converted back into NodeBraid values. It deliberately does not select SVG, Canvas2D, Konva, Pixi, or any default implementation: the application owns the concrete Renderer Factory, while the Runtime adapter handles only state synchronization and lifecycle.
 
 ::: info SVG Renderer Provider delivered
-`@nodebraid/renderer-svg` is the first reference-quality official Provider. It projects generic rectangular Nodes, straight Edges, Selection, Viewport, and standardized input into an existing application-owned SVG Target. It is not the default Renderer and does not interpret product Node types or data.
+`@nodebraid/renderer-svg` is the first reference-quality official Provider. It projects generic rectangular Nodes (with optional custom SVG content), default straight or opt-in orthogonal/Bezier Edges, direction arrows, labels, Ports and Connection Anchors, Selection, Viewport, and standardized input into an existing application-owned SVG Target. It is not the default Renderer and does not interpret product Node types or data.
 :::
 
 ## Problems it solves
@@ -50,7 +50,7 @@ The Renderer has no write authority over the Document, Session, or Commands. It 
 
 ## Dependencies and composition
 
-`@nodebraid/renderer-api` depends only on NodeBraid's Kernel, Session, and Interaction Projection value contracts plus Diagnostics. It does not depend on the Plugin Host, a concrete backend, or a framework.
+`@nodebraid/renderer-api` depends only on NodeBraid's Kernel, Session, Port, and Interaction Projection value contracts plus Diagnostics. It does not depend on the Plugin Host, a concrete backend, or a framework.
 
 `@nodebraid/plugin-renderer` statically requires `KernelService`, `PortService`, and `SessionService`, delivering the target Document revision's Port Snapshot with each Document update. The application obtains a `RendererFactory<Config>` from a concrete Provider, calls `createRendererPlugin(factory)` to generate a normal Runtime Plugin, then installs it with Provider-specific config. NodeBraid provides neither a Factory Registry nor a default Provider.
 
@@ -61,7 +61,7 @@ The Renderer has no write authority over the Document, Session, or Commands. It 
 - [`@nodebraid/renderer-api`](/en/modules/renderer-api): the backend-neutral contract shared by Provider authors and the Runtime adapter;
 - [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer): connects an explicitly selected Factory to the Plugin Host;
 - [`@nodebraid/renderer-svg`](/en/modules/renderer-svg): the current official SVG Factory, Config, and Provider-specific errors;
-- `@nodebraid/core`: re-exports both packages without bringing in any concrete Provider.
+- `@nodebraid/core`: re-exports `@nodebraid/renderer-api` and `@nodebraid/plugin-renderer` without bringing in any concrete Provider.
 
 The NodeBraid packages have not been publicly released. Verify them from source until the initial npm release is available.
 
@@ -80,7 +80,7 @@ The NodeBraid packages have not been publicly released. Verify them from source 
 - No default Provider, dynamic Registry, or universal `HTMLElement` mount;
 - The Renderer does not modify the Document or Session and does not execute Commands directly;
 - The initial input contract includes Pointer, Wheel, Keyboard, and Focus, without native events or backend targets;
-- Hit Result identifies only Canvas, Node, Edge, or Port and does not expose scene objects, z-order, or arbitrary details;
+- Hit Result identifies only semantic Canvas, Node, Edge, Port, Connection Anchor, or Edge Endpoint targets and does not expose scene objects, z-order, or arbitrary details;
 - No business-specific Node visuals, animation, text editing, or complete canvas product; Interaction behavior belongs to the separate Runtime Plugin.
 
 ## Verification evidence

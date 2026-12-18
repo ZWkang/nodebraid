@@ -252,6 +252,52 @@ try {
       }),
       message: /Example data/,
     },
+    {
+      name: 'missing-size',
+      text: JSON.stringify({
+        ...fixture,
+        nodes: [{ id: 'unsized-node', type: 'step', position: { x: 0, y: 0 }, data: 'null' }],
+        edges: [],
+      }),
+      message: /explicit size/,
+    },
+    {
+      name: 'self-loop',
+      text: JSON.stringify({
+        ...fixture,
+        nodes: [node('loop-node', 0, 0, null)],
+        edges: [
+          {
+            id: 'loop-edge',
+            type: 'sequence',
+            source: { nodeId: 'loop-node', portId: 'output' },
+            target: { nodeId: 'loop-node', portId: 'input' },
+            data: 'null',
+          },
+        ],
+      }),
+      message: /itself/,
+    },
+    {
+      name: 'unsupported-note-port',
+      text: JSON.stringify({
+        ...fixture,
+        nodes: [
+          { id: 'note-node', type: 'note', position: { x: 0, y: 0 }, size: { width: 160, height: 88 }, data: 'null' },
+          node('step-node', 240, 0, null),
+        ],
+        edges: [
+          {
+            id: 'bad-port-edge',
+            type: 'flow',
+            source: { nodeId: 'note-node', portId: 'output' },
+            target: { nodeId: 'step-node', portId: 'input' },
+            data: 'null',
+          },
+        ],
+      }),
+      message: /unsupported source port/,
+    },
   ];
   for (const invalid of invalidFiles) {
     const path = resolve(evidence, `${invalid.name}.json`);

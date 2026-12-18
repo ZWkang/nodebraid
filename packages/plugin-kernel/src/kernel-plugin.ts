@@ -10,6 +10,11 @@ import type { CommitObserver, KernelService } from './contracts';
 import { kernelPluginDiagnosticEvents } from './diagnostic-events';
 import { KernelPluginError } from './kernel-plugin-error';
 
+interface ObserverSubscription {
+  readonly observer: CommitObserver;
+  active: boolean;
+}
+
 export const kernelService = defineService<KernelService>('kernel');
 
 export const kernelPlugin = definePlugin({
@@ -17,7 +22,7 @@ export const kernelPlugin = definePlugin({
   provides: { kernel: kernelService },
   setup(context) {
     const kernel = createCanvasKernel();
-    const observers = new Set<CommitObserver>();
+    const subscriptions = new Set<ObserverSubscription>();
     const commitQueue: CanvasCommit[] = [];
     let dispatching = false;
     let disposed = false;
@@ -34,10 +39,11 @@ export const kernelPlugin = definePlugin({
       dispatching = true;
       try {
         for (const queuedCommit of commitQueue) {
-          const currentObservers = Array.from(observers);
-          for (const observer of currentObservers) {
+          const currentSubscriptions = Array.from(subscriptions);
+          for (const subscription of currentSubscriptions) {
+            if (!subscription.active) continue;
             try {
-              observer(queuedCommit);
+              subscription.observer(queuedCommit);
             } catch (error) {
               context.diagnostics.reportFault(error, {
                 name: kernelPluginDiagnosticEvents.observerFault,
@@ -68,13 +74,21 @@ export const kernelPlugin = definePlugin({
       },
       observeCommits(observer: CommitObserver): () => void {
         assertActive();
-        observers.add(observer);
-        return () => observers.delete(observer);
+        const subscription: ObserverSubscription = { observer, active: true };
+        subscriptions.add(subscription);
+        return () => {
+          if (!subscription.active) return;
+          subscription.active = false;
+          subscriptions.delete(subscription);
+        };
       },
     });
     context.own(() => {
       disposed = true;
-      observers.clear();
+      for (const subscription of subscriptions) {
+        subscription.active = false;
+      }
+      subscriptions.clear();
       commitQueue.length = 0;
     });
     return { kernel: service };

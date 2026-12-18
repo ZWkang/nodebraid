@@ -1,4 +1,5 @@
 import { createCanvasKernel, edgeId, nodeId, type CanvasEdge, type CanvasNode } from '@nodebraid/kernel';
+import type { InteractionProjection } from '@nodebraid/interaction-api';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import { RendererError, type ScreenPoint } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
@@ -950,6 +951,366 @@ async function documentUpdateSinglePass(): Promise<void> {
   }
 }
 
+async function interactionProjectionSinglePass(): Promise<void> {
+  const target = createTarget();
+  const kernel = createKernelGraph();
+  const renderer = createSvgRenderer({ target });
+  try {
+    renderer.updateDocument({ type: 'reset', view: kernel.read() });
+    renderer.updateSession({ selection: { nodeIds: [], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+
+    let nodesReads = 0;
+    let nodeIdReads = 0;
+    let basePositionReads = 0;
+    let positionReads = 0;
+    let hookCalls = 0;
+    const candidate = {
+      get nodeId() {
+        nodeIdReads += 1;
+        return nodeIdReads === 1 ? nodeA : nodeB;
+      },
+      get basePosition() {
+        basePositionReads += 1;
+        return basePositionReads === 1 ? { x: 20, y: 30 } : (null as never);
+      },
+      get position() {
+        positionReads += 1;
+        return positionReads === 1 ? { x: 90, y: 110 } : (null as never);
+      },
+    };
+    const dragNodes = [candidate];
+    Object.defineProperty(dragNodes, 'map', {
+      value() {
+        hookCalls += 1;
+        return [];
+      },
+    });
+    Object.defineProperty(dragNodes, Symbol.iterator, {
+      value() {
+        hookCalls += 1;
+        return [][Symbol.iterator]();
+      },
+    });
+    renderer.updateInteraction({
+      type: 'node-drag',
+      get nodes() {
+        nodesReads += 1;
+        return nodesReads === 1 ? dragNodes : ([] as never);
+      },
+    } as unknown as InteractionProjection);
+    check(
+      nodesReads === 1 && nodeIdReads === 1 && basePositionReads === 1 && positionReads === 1 && hookCalls === 0,
+      `node-drag must read each field once without array hooks: nodes=${nodesReads}, nodeId=${nodeIdReads}, base=${basePositionReads}, pos=${positionReads}, hooks=${hookCalls}.`,
+    );
+    check(
+      target.querySelector('[data-nodebraid-node-id="capture-a"]')?.getAttribute('x') === '90',
+      'node-drag projection should apply single-pass captured coordinates.',
+    );
+
+    const beforeInvalidDragDom = target.innerHTML;
+    let dragValueOfCalls = 0;
+    const invalidDragLengths: readonly unknown[] = [
+      -1,
+      0.5,
+      Number.NaN,
+      '1',
+      Symbol('drag-length'),
+      1n,
+      0x1_0000_0000,
+      {
+        valueOf() {
+          dragValueOfCalls += 1;
+          return 1;
+        },
+      },
+    ];
+    for (const invalidLength of invalidDragLengths) {
+      const lengthProxy = new Proxy([{ nodeId: nodeA, basePosition: { x: 20, y: 30 }, position: { x: 50, y: 60 } }], {
+        get(backing, key, receiver) {
+          if (key === 'length') return invalidLength;
+          return Reflect.get(backing, key, receiver);
+        },
+      });
+      expectRendererError(
+        () => renderer.updateInteraction({ type: 'node-drag', nodes: lengthProxy as never }),
+        'INVALID_INTERACTION_PROJECTION',
+        { issue: 'INVALID_PROJECTION_STRUCTURE', field: 'nodes' },
+        `node-drag invalid length ${String(invalidLength)}`,
+      );
+    }
+    check(dragValueOfCalls === 0, `node-drag invalid length must not invoke valueOf, got ${dragValueOfCalls}.`);
+
+    const sparseDragNodes: unknown[] = [];
+    sparseDragNodes.length = 1;
+    Object.setPrototypeOf(sparseDragNodes, {
+      0: { nodeId: nodeA, basePosition: { x: 20, y: 30 }, position: { x: 50, y: 60 } },
+    });
+    expectRendererError(
+      () => renderer.updateInteraction({ type: 'node-drag', nodes: sparseDragNodes as never }),
+      'INVALID_INTERACTION_PROJECTION',
+      { issue: 'INVALID_PROJECTION_STRUCTURE', field: 'nodes[0]' },
+      'node-drag sparse hole',
+    );
+    check(target.innerHTML === beforeInvalidDragDom, 'Invalid node-drag projections must preserve previous DOM.');
+
+    let baseViewportReads = 0;
+    let viewportReads = 0;
+    renderer.updateInteraction({
+      type: 'viewport-pan',
+      get baseViewport() {
+        baseViewportReads += 1;
+        return baseViewportReads === 1 ? { x: 0, y: 0, zoom: 1 } : (null as never);
+      },
+      get viewport() {
+        viewportReads += 1;
+        return viewportReads === 1 ? { x: 15, y: 25, zoom: 1 } : (null as never);
+      },
+    } as unknown as InteractionProjection);
+    check(
+      baseViewportReads === 1 && viewportReads === 1,
+      `viewport-pan must read baseViewport and viewport once: base=${baseViewportReads}, viewport=${viewportReads}.`,
+    );
+
+    let rectReads = 0;
+    renderer.updateInteraction({
+      type: 'box-selection',
+      get rect() {
+        rectReads += 1;
+        return rectReads === 1 ? { x: 4, y: 6, width: 40, height: 30 } : (null as never);
+      },
+    } as unknown as InteractionProjection);
+    check(rectReads === 1, `box-selection must read rect once, got ${rectReads}.`);
+
+    const beforeInvalidOverlayDom = target.innerHTML;
+    let overlayValueOfCalls = 0;
+    const invalidOverlayLengths: readonly unknown[] = [
+      -1,
+      0.5,
+      Number.NaN,
+      '0',
+      Symbol('overlay-length'),
+      1n,
+      0x1_0000_0000,
+      {
+        valueOf() {
+          overlayValueOfCalls += 1;
+          return 0;
+        },
+      },
+    ];
+    for (const invalidLength of invalidOverlayLengths) {
+      const pathsProxy = new Proxy([{ kind: 'lasso', points: [] }], {
+        get(backing, key, receiver) {
+          if (key === 'length') return invalidLength;
+          return Reflect.get(backing, key, receiver);
+        },
+      });
+      expectRendererError(
+        () => renderer.updateInteraction({ type: 'transient-overlay', paths: pathsProxy as never }),
+        'INVALID_INTERACTION_PROJECTION',
+        { issue: 'INVALID_PROJECTION_STRUCTURE', field: 'paths' },
+        `transient-overlay paths invalid length ${String(invalidLength)}`,
+      );
+
+      const pointsProxy = new Proxy([{ x: 1, y: 2 }], {
+        get(backing, key, receiver) {
+          if (key === 'length') return invalidLength;
+          return Reflect.get(backing, key, receiver);
+        },
+      });
+      expectRendererError(
+        () =>
+          renderer.updateInteraction({
+            type: 'transient-overlay',
+            paths: [{ kind: 'lasso', points: pointsProxy as never }],
+          }),
+        'INVALID_INTERACTION_PROJECTION',
+        { issue: 'INVALID_PROJECTION_STRUCTURE', field: 'paths[0].points' },
+        `transient-overlay points invalid length ${String(invalidLength)}`,
+      );
+    }
+    check(
+      overlayValueOfCalls === 0,
+      `transient-overlay invalid length must not invoke valueOf, got ${overlayValueOfCalls}.`,
+    );
+
+    const sparsePaths: unknown[] = [];
+    sparsePaths.length = 1;
+    Object.setPrototypeOf(sparsePaths, { 0: { kind: 'lasso', points: [] } });
+    expectRendererError(
+      () => renderer.updateInteraction({ type: 'transient-overlay', paths: sparsePaths as never }),
+      'INVALID_INTERACTION_PROJECTION',
+      { issue: 'INVALID_PROJECTION_STRUCTURE', field: 'paths[0]' },
+      'transient-overlay sparse paths hole',
+    );
+
+    const sparsePoints: unknown[] = [];
+    sparsePoints.length = 1;
+    Object.setPrototypeOf(sparsePoints, { 0: { x: 10, y: 20 } });
+    expectRendererError(
+      () =>
+        renderer.updateInteraction({
+          type: 'transient-overlay',
+          paths: [{ kind: 'lasso', points: sparsePoints as never }],
+        }),
+      'INVALID_INTERACTION_PROJECTION',
+      { issue: 'INVALID_PROJECTION_STRUCTURE', field: 'paths[0].points[0]' },
+      'transient-overlay sparse points hole',
+    );
+    check(target.innerHTML === beforeInvalidOverlayDom, 'Invalid transient-overlay must preserve previous DOM.');
+  } finally {
+    await renderer.dispose();
+    target.remove();
+  }
+}
+
+async function pointerCaptureInvalidDetails(): Promise<void> {
+  const target = createTarget();
+  const kernel = createKernelGraph();
+  const renderer = createSvgRenderer({ target });
+  try {
+    renderer.updateDocument({ type: 'reset', view: kernel.read() });
+    renderer.updateSession({ selection: { nodeIds: [], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+
+    const cases: readonly [unknown, Record<string, unknown>, string][] = [
+      [999, { pointerId: 999 }, 'inactive finite integer'],
+      [-1, { pointerId: -1 }, 'negative finite integer'],
+      [1.5, { pointerId: 1.5 }, 'fractional finite number'],
+      [Number.NaN, { receivedNumber: 'nan' }, 'NaN'],
+      [Number.POSITIVE_INFINITY, { receivedNumber: 'positive-infinity' }, '+Infinity'],
+      [Number.NEGATIVE_INFINITY, { receivedNumber: 'negative-infinity' }, '-Infinity'],
+      [undefined, { receivedType: 'undefined' }, 'undefined'],
+      [null, { receivedType: 'null' }, 'null'],
+      ['1', { receivedType: 'string' }, 'string'],
+      [Symbol('pointer'), { receivedType: 'symbol' }, 'symbol'],
+      [1n, { receivedType: 'bigint' }, 'bigint'],
+      [{}, { receivedType: 'object' }, 'object'],
+      [() => undefined, { receivedType: 'function' }, 'function'],
+    ];
+    for (const [invalidPointerId, expectedDetails, label] of cases) {
+      expectRendererError(
+        () => renderer.capturePointer(invalidPointerId as never),
+        'INVALID_POINTER',
+        expectedDetails,
+        `capturePointer(${label})`,
+      );
+      expectRendererError(
+        () => renderer.releasePointer(invalidPointerId as never),
+        'INVALID_POINTER',
+        expectedDetails,
+        `releasePointer(${label})`,
+      );
+    }
+  } finally {
+    await renderer.dispose();
+    target.remove();
+  }
+}
+
+async function interactionEdgeGeometryOverflow(): Promise<void> {
+  const target = createTarget();
+  const kernel = createKernelGraph();
+  const renderer = createSvgRenderer({
+    target,
+    edges: {
+      resolve: () => ({ path: 'bezier' }),
+      previewPath: 'bezier',
+    },
+  });
+  try {
+    renderer.updateDocument({ type: 'reset', view: kernel.read() });
+    renderer.updateSession({ selection: { nodeIds: [], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+    renderer.updateInteraction({ type: 'box-selection', rect: { x: 5, y: 5, width: 25, height: 25 } });
+    const previousDom = target.innerHTML;
+
+    expectRendererError(
+      () =>
+        renderer.updateInteraction({
+          type: 'connection-preview',
+          source: { nodeId: nodeA, role: 'source' },
+          pointerWorldPoint: { x: -Number.MAX_VALUE, y: 0 },
+          target: { type: 'none' },
+        }),
+      'INVALID_INTERACTION_PROJECTION',
+      { issue: 'NON_FINITE_EDGE_GEOMETRY' },
+      'connection-preview non-finite edge geometry',
+    );
+    check(target.innerHTML === previousDom, 'connection-preview overflow must roll back DOM cleanly.');
+
+    expectRendererError(
+      () =>
+        renderer.updateInteraction({
+          type: 'edge-reconnection',
+          edgeId: edgeAB,
+          endpoint: 'target',
+          fixedAnchor: { nodeId: nodeA, role: 'source' },
+          pointerWorldPoint: { x: -Number.MAX_VALUE, y: 0 },
+          target: { type: 'none' },
+        }),
+      'INVALID_INTERACTION_PROJECTION',
+      { issue: 'NON_FINITE_EDGE_GEOMETRY' },
+      'edge-reconnection non-finite edge geometry',
+    );
+    check(target.innerHTML === previousDom, 'edge-reconnection overflow must roll back DOM cleanly.');
+
+    expectRendererError(
+      () =>
+        renderer.updateInteraction({
+          type: 'node-drag',
+          nodes: [{ nodeId: nodeB, basePosition: { x: 200, y: 30 }, position: { x: -Number.MAX_VALUE, y: 0 } }],
+        }),
+      'INVALID_INTERACTION_PROJECTION',
+      { issue: 'NON_FINITE_EDGE_GEOMETRY' },
+      'node-drag non-finite edge geometry',
+    );
+    check(target.innerHTML === previousDom, 'node-drag overflow must roll back DOM cleanly.');
+
+    renderer.updateInteraction({
+      type: 'connection-preview',
+      source: { nodeId: nodeA, role: 'source' },
+      pointerWorldPoint: { x: -Number.MAX_VALUE / 2, y: 50 },
+      target: { type: 'none' },
+    });
+    const beforeOverflowCommitDom = target.innerHTML;
+    const baselineNodes = kernel.read().snapshot.nodes;
+    const overflowCommit = kernel.transact((tx) => {
+      for (const node of baselineNodes) {
+        tx.nodes.replace(node.id, { ...node, position: { x: Number.MAX_VALUE, y: 30 } });
+      }
+    });
+    check(overflowCommit !== null, 'Expected overflow commit to produce a CanvasCommit.');
+    expectRendererError(
+      () => renderer.updateDocument({ type: 'commit', commit: overflowCommit }),
+      'INVALID_DOCUMENT_UPDATE',
+      { issue: 'NON_FINITE_EDGE_GEOMETRY' },
+      'commit with retained connection-preview non-finite edge geometry',
+    );
+    check(target.innerHTML === beforeOverflowCommitDom, 'commit preview overflow must roll back DOM cleanly.');
+
+    const overflowKernel = createCanvasKernel();
+    overflowKernel.transact((tx) => {
+      tx.nodes.add({ id: nodeA, type: 'step', position: { x: 20, y: 30 }, size: { width: 80, height: 40 }, data: {} });
+      tx.nodes.add({
+        id: nodeB,
+        type: 'step',
+        position: { x: -Number.MAX_VALUE, y: 0 },
+        size: { width: 80, height: 40 },
+        data: {},
+      });
+      tx.edges.add({ id: edgeAB, type: 'link', source: { nodeId: nodeA }, target: { nodeId: nodeB }, data: {} });
+    });
+    expectRendererError(
+      () => renderer.updateDocument({ type: 'reset', view: overflowKernel.read() }),
+      'INVALID_DOCUMENT_UPDATE',
+      { issue: 'NON_FINITE_EDGE_GEOMETRY' },
+      'reset non-finite edge geometry',
+    );
+  } finally {
+    await renderer.dispose();
+    target.remove();
+  }
+}
+
 export async function runBoundaryCaptureCases(): Promise<readonly string[]> {
   const results: string[] = [];
   for (const [name, run] of [
@@ -957,6 +1318,9 @@ export async function runBoundaryCaptureCases(): Promise<readonly string[]> {
     ['session-snapshot-single-pass', sessionSnapshotSinglePass],
     ['hit-test-screen-point-single-read', hitTestScreenPointSingleRead],
     ['document-update-single-pass', documentUpdateSinglePass],
+    ['interaction-projection-single-pass', interactionProjectionSinglePass],
+    ['pointer-capture-invalid-details', pointerCaptureInvalidDetails],
+    ['interaction-edge-geometry-overflow', interactionEdgeGeometryOverflow],
   ] as const) {
     await run();
     results.push(name);

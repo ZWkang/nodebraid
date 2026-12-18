@@ -216,6 +216,66 @@ test('serializes a standalone SVG with inline styles, light background, arrows, 
   expect(serializeExampleSvg(target, nodes)).toBe(exported);
 });
 
+test('rejects overflowing viewBox dimensions, formats huge finite coordinates without Infinity, and strips XML 1.0 control characters', () => {
+  const overflowNodes: readonly CanvasNode[] = [
+    { id: nodeId('a'), type: 'step', position: { x: -1e308, y: 0 }, size: { width: 10, height: 10 }, data: null },
+    { id: nodeId('b'), type: 'step', position: { x: 1e308, y: 0 }, size: { width: 10, height: 10 }, data: null },
+  ];
+  expect(computeSvgExportViewBox(overflowNodes)).toBeNull();
+  expect(
+    computeSvgExportViewBox([
+      { id: nodeId('ok'), type: 'step', position: { x: 0, y: 0 }, size: { width: 100, height: 60 }, data: null },
+      {
+        id: nodeId('bad'),
+        type: 'step',
+        position: { x: 1.7e308, y: 0 },
+        size: { width: 1e308, height: 60 },
+        data: null,
+      },
+    ]),
+  ).toBeNull();
+
+  installFakeXmlSerializer();
+  const { target, discoverNode } = createFakeSvgTarget();
+  const hugeNodes: readonly CanvasNode[] = [
+    {
+      id: nodeId('huge'),
+      type: 'step',
+      position: { x: 2e306, y: -2e306 },
+      size: { width: 160, height: 88 },
+      data: null,
+    },
+  ];
+  const hugeSvg = buildStandaloneSvg(target, hugeNodes);
+  expect(hugeSvg).not.toBeNull();
+  expect(hugeSvg!.getAttribute('viewBox')).not.toContain('Infinity');
+  expect(hugeSvg!.getAttribute('width')).not.toBe('Infinity');
+
+  const labelEl = discoverNode.querySelectorAll('text')[0];
+  expect(labelEl).toBeDefined();
+  labelEl!.textContent = 'Hello\u0000\u0007\u000B\u001F\t\n\r世界🚀\uD800End';
+  const sanitizedStandalone = buildStandaloneSvg(target, [
+    { id: nodeId('discover'), type: 'step', position: { x: 80, y: 100 }, size: { width: 160, height: 88 }, data: null },
+  ]);
+  expect(sanitizedStandalone).not.toBeNull();
+  const clonedLabel = Array.from(sanitizedStandalone!.querySelectorAll('text')).find((el) =>
+    el.textContent?.startsWith('Hello'),
+  );
+  expect(clonedLabel?.textContent).toBe('Hello\t\n\r世界🚀End');
+
+  const serialized = serializeExampleSvg(target, [
+    { id: nodeId('discover'), type: 'step', position: { x: 80, y: 100 }, size: { width: 160, height: 88 }, data: null },
+  ]);
+  expect(serialized).not.toBeNull();
+  expect(serialized!).toContain('Hello\t\n\r世界🚀End');
+  expect(
+    Array.from(serialized!).every((char) => {
+      const code = char.charCodeAt(0);
+      return code === 0x09 || code === 0x0a || code === 0x0d || code >= 0x20;
+    }),
+  ).toBe(true);
+});
+
 class FakeElement {
   readonly localName: string;
   readonly tagName: string;

@@ -25,3 +25,8 @@ export interface RuntimeMount<Target, Runtime extends DisposableRuntime> {
   readonly ref: RefCallback<Target>;
   readonly snapshot: RuntimeMountSnapshot<Target, Runtime>;
 }
+
+export interface SubscribableSnapshotService<Snapshot> {
+  getSnapshot(): Snapshot;
+  subscribe(listener: () => void): () => void;
+}

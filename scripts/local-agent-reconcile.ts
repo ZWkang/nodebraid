@@ -214,21 +214,35 @@ export function reconcileDelivery(input: ReconciliationInput) {
       canClose: task.issue.state === 'OPEN' && status === 'delivered' && !!input.closeAuthorization.trim(),
     };
   });
-  const completed = input.tasks
-    .filter(
-      (task) => task.issue.state === 'CLOSED' && tasks.find((result) => result.number === task.issue.number)!.delivered,
-    )
-    .map((task) => String(task.issue.number));
-  const available = input.tasks.length
-    ? planFrontier(
-        input.tasks.map((task) => ({
-          id: String(task.issue.number),
-          blockedBy: restPages(task.blockers).map(({ number }) => String(number)),
-          acceptance: task.acceptance.map((criterion) => criterion.id).join(', '),
-        })),
-        completed,
+  const steps = input.tasks.map((task) => ({
+    id: String(task.issue.number),
+    blockedBy: restPages(task.blockers).map(({ number }) => String(number)),
+    acceptance: task.acceptance.map((criterion) => criterion.id).join(', '),
+  }));
+  const completedCandidates = new Set(
+    input.tasks
+      .filter(
+        (task) =>
+          task.issue.state === 'CLOSED' && tasks.find((result) => result.number === task.issue.number)!.delivered,
       )
-    : [];
+      .map((task) => String(task.issue.number)),
+  );
+  const completed = new Set<string>();
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const step of steps) {
+      if (
+        completedCandidates.has(step.id) &&
+        !completed.has(step.id) &&
+        step.blockedBy.every((id) => completed.has(id))
+      ) {
+        completed.add(step.id);
+        progressed = true;
+      }
+    }
+  }
+  const available = steps.length ? planFrontier(steps, [...completed]) : [];
   for (const task of tasks) {
     if (task.status === 'pending') task.status = available.includes(String(task.number)) ? 'ready' : 'blocked';
     if (!available.includes(String(task.number))) task.canClose = false;

@@ -13,7 +13,7 @@ description: NodeBraid 当前已交付公共能力的统一 facade。
 
 ## 解决的问题
 
-应用不应为了创建一个 Canvas Runtime 而先记住整张 package 依赖图。`@nodebraid/core` 提供一个稳定入口，让应用可以在同一模块中取得 Basic Canvas Composition、Kernel、Session、Command、History、Interaction、Layout、Renderer contract、Diagnostics 与 Plugin Host API。
+应用不应为了创建一个 Canvas Runtime 而先记住整张 package 依赖图。`@nodebraid/core` 提供一个稳定入口，让应用可以在同一模块中取得 Basic Canvas Composition、Kernel、Document、Port、Session、Command、Node Editing、History、Interaction、Duplicate Selection、Clipboard、Layout、Renderer contract、Diagnostics 与 Plugin Host API。
 
 它是 facade，不是另一个 Runtime：重导出的值、类型、错误和生命周期实现仍由各自的窄 package 拥有。
 
@@ -33,12 +33,12 @@ description: NodeBraid 当前已交付公共能力的统一 facade。
 - `@nodebraid/kernel` 的纯图模型、Transaction、Canvas View、Canvas Query 与 Change Set；
 - `@nodebraid/document` 的完整图文本与应用 Data Codec；
 - `@nodebraid/canvas-fragment` 的纯内存 selected-Node 子图值；
-- `@nodebraid/session-api` 的不可变 Session 值；
+- `@nodebraid/session-api` 的不可变 Session 值与纯几何/Viewport 辅助函数；
 - `@nodebraid/renderer-api` 的后端中立 Renderer contract；
-- `@nodebraid/interaction-api` 的后端中立 Interaction Projection 值；
+- `@nodebraid/interaction-api` 的后端中立 Interaction Projection 与连接反馈值；
 - `@nodebraid/port-api` 的 Port 定义/Snapshot 值与 `@nodebraid/plugin-port` Runtime；
 - `@nodebraid/runtime-cordis` 的 NodeBraid-owned Plugin Host API；
-- Kernel、Port、Command、Node Editing、Session、Renderer、Interaction、Duplicate Selection、Clipboard 与 History Runtime Plugin；
+- Kernel、Port、Command、Node Editing（含 Node/Edge data 编辑）、Session、Renderer、Interaction（含改接、连接规则与反馈、单次放置、快捷键、网格吸附与可扩展 Tool Host）、Duplicate Selection、Clipboard 与 History（含栈上限、提交合并与 `historyGroupService`）Runtime Plugin；
 - `@nodebraid/preset-basic` 的后端中立 Basic Canvas Composition；
 - 通用 Layout API 与 Layout Runtime Plugin。
 
@@ -51,7 +51,7 @@ Application
     │
     ▼
 @nodebraid/core (facade)
-    ├── Diagnostics / Kernel / Session / Interaction / Renderer contracts
+    ├── Diagnostics / Kernel / Document / Fragment / Port / Session / Interaction / Renderer contracts
     ├── Plugin Host
     ├── official Runtime Plugins
     ├── Basic Canvas Composition
@@ -66,19 +66,23 @@ Application
 
 Package 只有一个公开子路径：`@nodebraid/core`。代表性的公共入口包括：
 
-| 能力        | 代表入口                                                                                                              |
-| ----------- | --------------------------------------------------------------------------------------------------------------------- |
-| Plugin Host | `createPluginHost`、`definePlugin`、`defineService`                                                                   |
-| Kernel      | `createCanvasKernel`、`kernelPlugin`、`kernelService`                                                                 |
-| Command     | `defineCommand`、`commandPlugin`、`commandService`                                                                    |
-| Session     | `sessionPlugin`、`sessionService`                                                                                     |
-| History     | `historyPlugin`、`historyService`、`undoCommand`、`redoCommand`、`establishHistoryBaselineCommand`                    |
-| Layout      | `createLayoutInput`、`defineLayoutEngine`、`createLayoutPlugin`、`LayoutError`                                        |
-| Renderer    | `createRendererPlugin`、`rendererService`、`RendererError`                                                            |
-| Interaction | `interactionPlugin`、`moveNodesCommand`、`createEdgeCommand`、`deleteSelectionCommand`、`interactionDiagnosticEvents` |
-| Clipboard   | `captureCanvasFragment`、`createClipboardPlugin`、`copySelectionToClipboardCommand`、`pasteClipboardCommand`          |
-| Composition | `createBasicCanvasPlugin`、`BasicCanvasPluginOptions`                                                                 |
-| Diagnostics | `NodeBraidError`、`diagnosticEvents`、`describeError`                                                                 |
+| 能力         | 代表入口                                                                                                                                                                                                                                                                                                                                           |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin Host  | `createPluginHost`、`definePlugin`、`defineService`                                                                                                                                                                                                                                                                                                |
+| Kernel       | `createCanvasKernel`、`kernelPlugin`、`kernelService`、`nodeId`、`edgeId`                                                                                                                                                                                                                                                                          |
+| Document     | `serializeCanvasDocument`、`deserializeCanvasDocument`、`CanvasDocumentError`                                                                                                                                                                                                                                                                      |
+| Port         | `portPlugin`、`portService`、`createPortContributionPlugin`、`getNodePortSnapshot`、`getPortDefinition`、`hasPortDefinitions`、`isConnectionTargetDefined`                                                                                                                                                                                         |
+| Command      | `defineCommand`、`commandPlugin`、`commandService`                                                                                                                                                                                                                                                                                                 |
+| Node Editing | `nodeEditingPlugin`、`createNodeCommand`、`updateNodeDataCommand`、`updateEdgeDataCommand`、`NodeEditingError`                                                                                                                                                                                                                                     |
+| Session      | `sessionPlugin`、`sessionService`、`worldToScreen`、`screenToWorld`、`getVisibleWorldRect`、`getNodesBounds`、`zoomViewportAtPoint`、`zoomViewportAtCenter`、`centerViewportOnPoint`、`fitViewportToRect`、`fitViewport`、`createWorldRect`                                                                                                        |
+| History      | `historyPlugin`、`historyService`、`historyGroupService`、`undoCommand`、`redoCommand`、`establishHistoryBaselineCommand`、`HistoryConfig`                                                                                                                                                                                                         |
+| Layout       | `createLayoutInput`、`defineLayoutEngine`、`createLayoutPlugin`、`LayoutError`                                                                                                                                                                                                                                                                     |
+| Renderer     | `createRendererPlugin`、`rendererService`、`RendererError`                                                                                                                                                                                                                                                                                         |
+| Interaction  | `interactionPlugin`、`moveNodesCommand`、`createEdgeCommand`、`reconnectEdgeCommand`、`deleteSelectionCommand`、`selectAllCommand`、`connectionFeedbackService`、`gridSnapService`、`nodePlacementService`、`interactionShortcutService`、`defineInteractionShortcut`、`interactionToolService`、`InteractionError`、`interactionDiagnosticEvents` |
+| Duplicate    | `createDuplicateSelectionPlugin`、`createDuplicateSelectionShortcutPlugin`、`duplicateSelectionCommand`、`DuplicateSelectionError`                                                                                                                                                                                                                 |
+| Clipboard    | `captureCanvasFragment`、`materializeCanvasFragment`、`createClipboardPlugin`、`createClipboardShortcutPlugin`、`copySelectionToClipboardCommand`、`pasteClipboardCommand`                                                                                                                                                                         |
+| Composition  | `createBasicCanvasPlugin`、`BasicCanvasPluginOptions`                                                                                                                                                                                                                                                                                              |
+| Diagnostics  | `NodeBraidError`、`diagnosticEvents`、`describeError`                                                                                                                                                                                                                                                                                              |
 
 完整导出等于 facade 源码中各 public package 的显式 `export *`；没有额外的隐藏子路径。
 

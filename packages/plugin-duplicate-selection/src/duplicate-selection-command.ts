@@ -100,13 +100,18 @@ function translateMaterialization(value: unknown): CanvasFragmentIdMaterializati
   const edges = value.edges;
   if (!Array.isArray(edges)) throwInvalidMaterialization('Duplicate ID Materialization is malformed.');
   return Object.freeze({
-    nodes: Object.freeze(
-      Array.from({ length: nodes.length }, (_, index) => translateMapping<NodeId>(nodes[index], 'Node')),
-    ),
-    edges: Object.freeze(
-      Array.from({ length: edges.length }, (_, index) => translateMapping<EdgeId>(edges[index], 'Edge')),
-    ),
+    nodes: Object.freeze(mapArrayValues(nodes, (item) => translateMapping<NodeId>(item, 'Node'))),
+    edges: Object.freeze(mapArrayValues(edges, (item) => translateMapping<EdgeId>(item, 'Edge'))),
   });
+}
+
+function mapArrayValues<Value>(values: readonly unknown[], project: (value: unknown) => Value): Value[] {
+  const length = +values.length;
+  const mapped: Value[] = [];
+  for (const index of Array.prototype.keys.call({ length })) {
+    mapped.push(project(values[index]));
+  }
+  return mapped;
 }
 
 function translateMapping<Id extends string>(

@@ -164,6 +164,24 @@ test('computeMinimapLayout handles an empty graph cleanly without NaN or Infinit
   expect(centerWorld.y).toBeCloseTo(160, 6);
 });
 
+test('computeMinimapLayout handles overflowing node spans without throwing RangeError', () => {
+  const nodes: readonly CanvasNode[] = [
+    { id: nodeId('neg'), type: 'step', position: { x: -1e308, y: 0 }, size: { width: 160, height: 88 }, data: null },
+    { id: nodeId('pos'), type: 'step', position: { x: 1e308, y: 0 }, size: { width: 160, height: 88 }, data: null },
+    { id: nodeId('origin'), type: 'step', position: { x: 80, y: 100 }, size: { width: 160, height: 88 }, data: null },
+  ];
+  const layout = computeMinimapLayout(nodes, { x: 0, y: 0, zoom: 1 }, { width: 960, height: 640 }, defaultMinimapSize, [
+    nodeId('origin'),
+  ]);
+  expect(layout.isEmpty).toBe(false);
+  expect(Number.isFinite(layout.worldBounds.width)).toBe(true);
+  expect(Number.isFinite(layout.worldBounds.height)).toBe(true);
+  expect(Number.isFinite(layout.viewportRect.x)).toBe(true);
+  expect(Number.isFinite(layout.viewportRect.width)).toBe(true);
+  expect(layout.nodes.every((rect) => Number.isFinite(rect.x) && Number.isFinite(rect.y))).toBe(true);
+  expect(layout.nodes.some((rect) => rect.id === nodeId('origin') && rect.selected)).toBe(true);
+});
+
 test('centerViewportOnWorldPoint centers the target on the requested world point while keeping zoom identical', () => {
   const next = centerViewportOnWorldPoint(
     { x: 2280, y: 1444 },

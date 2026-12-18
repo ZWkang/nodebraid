@@ -319,3 +319,69 @@ test('affected execution runs every selected layer once and stops on a real sele
     rmSync(f.root, { recursive: true });
   }
 });
+
+test('website script changes select root tests importing them and CONTEXT.md/CLAUDE.md trigger full checks', () => {
+  const f = fixture();
+  try {
+    f.write('website/scripts/helper.mts', 'export const ok = true;\n');
+    f.write('website/scripts/preview.ts', "export { ok } from './helper.mjs';\n");
+    f.write('tests/docs-preview.test.ts', "import '../website/scripts/preview';\n");
+    f.write('CONTEXT.md', '# Context\n');
+    f.write('CLAUDE.md', '# Claude\n');
+    f.write('NOTES.md', '# Notes\n');
+    f.git('add', '.');
+    f.git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      '-c',
+      'core.hooksPath=/dev/null',
+      'commit',
+      '-qm',
+      'website and governance docs',
+    );
+
+    f.write('website/scripts/preview.ts', "export { ok } from './helper.mjs';\nexport const v = 2;\n");
+    let plan = JSON.parse(f.invoke('--plan').stdout);
+    expect(plan.mode).toBe('affected');
+    expect(plan.docs).toBe(true);
+    expect(plan.tests).toEqual(['tests/docs-preview.test.ts']);
+
+    f.git('checkout', '--', 'website/scripts/preview.ts');
+    f.write('website/scripts/helper.mts', 'export const ok = false;\n');
+    plan = JSON.parse(f.invoke('--plan').stdout);
+    expect(plan.mode).toBe('affected');
+    expect(plan.docs).toBe(true);
+    expect(plan.tests).toEqual(['tests/docs-preview.test.ts']);
+
+    f.git('checkout', '--', 'website/scripts/helper.mts');
+    f.write('NOTES.md', '# Notes updated\n');
+    plan = JSON.parse(f.invoke('--plan').stdout);
+    expect(plan.mode).toBe('affected');
+    expect(plan.shared).toEqual([]);
+
+    f.git('checkout', '--', 'NOTES.md');
+    rmSync(join(f.root, 'CONTEXT.md'));
+    plan = JSON.parse(f.invoke('--plan').stdout);
+    expect(plan.mode).toBe('full');
+    expect(plan.shared).toEqual(['CONTEXT.md']);
+
+    f.git('checkout', '--', 'CONTEXT.md');
+    f.write('CLAUDE.md', '# Updated\n');
+    plan = JSON.parse(f.invoke('--plan').stdout);
+    expect(plan.mode).toBe('full');
+    expect(plan.shared).toEqual(['CLAUDE.md']);
+  } finally {
+    rmSync(f.root, { recursive: true });
+  }
+});
+
+test('examples workspace exposes test:self so check:affected executes examples/app unit tests', () => {
+  const manifest = JSON.parse(readFileSync(resolve('examples/app/package.json'), 'utf8')) as {
+    scripts: Record<string, string>;
+  };
+  expect(manifest.scripts['test:self']).toBe('bun test tests');
+  expect(manifest.scripts.check).toContain('test:self');
+  expect(manifest.scripts.test).toContain('test:self');
+});
