@@ -30,6 +30,13 @@ import { nodeEditingPlugin, updateEdgeDataCommand } from '@nodebraid/plugin-node
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
 import { sessionPlugin, sessionService, type SessionService } from '@nodebraid/plugin-session';
+import {
+  createValidationRulePlugin,
+  validationPlugin,
+  validationService,
+  type NodeValidationContext,
+  type ValidationService,
+} from '@nodebraid/plugin-validation';
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
 import type {
   CanvasRenderer,
@@ -701,6 +708,132 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
     'canvasEdgesEqual',
     (t) => {
       expect(canvasEdgesEqual(t(edge(), 'left'), t(edge(), 'right'))).toBe(true);
+    },
+  ],
+  [
+    'createValidationRulePlugin',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const installs = [
+          host.install(kernelPlugin),
+          host.install(portPlugin),
+          host.install(validationPlugin),
+          host.install(
+            createValidationRulePlugin(
+              t(
+                {
+                  id: 'scan.rule',
+                  scope: 'graph' as const,
+                  validate: () =>
+                    t(
+                      [
+                        t(
+                          {
+                            code: 'SCAN',
+                            severity: 'warning' as const,
+                            message: 'Scanned finding.',
+                            target: { kind: 'graph' as const },
+                          },
+                          'finding',
+                        ),
+                      ],
+                      'findings',
+                    ),
+                },
+                'rule',
+              ),
+            ),
+          ),
+        ];
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'validationService.register',
+    async (t) => {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let validation!: ValidationService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(validationPlugin),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, validation: validationService },
+            setup({ services }) {
+              kernel = services.kernel;
+              validation = services.validation;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+          tx.edges.add(edge());
+        });
+        const nodeReg = validation.register(
+          t(
+            {
+              id: 'scan.node',
+              scope: 'node' as const,
+              validate: ({ node: currentNode }: NodeValidationContext) =>
+                currentNode.id === a
+                  ? t(
+                      [
+                        t(
+                          {
+                            code: 'NODE_SCAN',
+                            severity: 'error' as const,
+                            message: 'Node finding.',
+                            target: { kind: 'node' as const, nodeId: a, portId: 'out' },
+                          },
+                          'nodeFinding',
+                        ),
+                      ],
+                      'nodeFindings',
+                    )
+                  : [],
+            },
+            'nodeRule',
+          ),
+        );
+        const edgeReg = validation.register(
+          t(
+            {
+              id: 'scan.edge',
+              scope: 'edge' as const,
+              validate: () =>
+                t(
+                  [
+                    t(
+                      {
+                        code: 'EDGE_SCAN',
+                        severity: 'info' as const,
+                        message: 'Edge finding.',
+                        target: { kind: 'edge' as const, edgeId: ab },
+                      },
+                      'edgeFinding',
+                    ),
+                  ],
+                  'edgeFindings',
+                ),
+            },
+            'edgeRule',
+          ),
+        );
+        nodeReg.dispose();
+        edgeReg.dispose();
+      } finally {
+        await host.dispose();
+      }
     },
   ],
   [

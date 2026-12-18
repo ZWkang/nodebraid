@@ -88,6 +88,8 @@ GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订�
 - `bun run --filter '@nodebraid/interaction-api' build:dependencies`：生成 Interaction Projection 值契约所需的 Kernel、Port 与 Session API workspace 声明。
 - `bun run --filter '@nodebraid/port-api' build:dependencies`：生成 Port 值契约所需的 Kernel workspace 声明。
 - `bun run --filter '@nodebraid/plugin-port' build:dependencies`：生成 Port Runtime Plugin 所需的 Port API 与 Runtime workspace 声明。
+- `bun run --filter '@nodebraid/validation-api' build:dependencies`：生成 Validation 值契约所需的 Kernel workspace 声明。
+- `bun run --filter '@nodebraid/plugin-validation' build:dependencies`：生成 Validation Runtime Plugin 所需的 Validation API、Port 与 Kernel Plugin workspace 声明。
 - `bun run --filter '@nodebraid/renderer-api' build:dependencies`：生成 Renderer 协议所需的 Diagnostics、Kernel、Port 与 Session API workspace 声明。
 - `bun run --filter '@nodebraid/plugin-renderer' build:dependencies`：生成 Renderer Runtime Plugin 所需的 Renderer API、Port、Kernel 与 Session Plugin workspace 声明。
 - `bun run --filter '@nodebraid/plugin-interaction' build:dependencies`：生成 Interaction Runtime Plugin 所需的 Command、Kernel、Port、Session 与 Renderer Plugin workspace 声明。
