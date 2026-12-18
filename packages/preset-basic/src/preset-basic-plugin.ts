@@ -70,6 +70,15 @@ function resolveBasicCanvasOptions(options: BasicCanvasPluginOptions | undefined
   };
 }
 
+const historyConfigFieldMap = {
+  maxEntries: true,
+  shouldCoalesce: true,
+  shouldRecord: true,
+  now: true,
+} as const satisfies Record<keyof HistoryConfig, true>;
+
+const historyConfigFields: ReadonlySet<PropertyKey> = new Set(Object.keys(historyConfigFieldMap));
+
 const sessionConfigFieldMap = {
   initialViewport: true,
   zoomLimits: true,
@@ -136,16 +145,18 @@ function snapshotHistoryConfig(config: HistoryConfig | undefined): HistoryConfig
   const input: unknown = config;
   if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return config;
   for (const key of Reflect.ownKeys(input)) {
-    if (key !== 'maxEntries' && key !== 'shouldCoalesce' && key !== 'now') {
+    if (!historyConfigFields.has(key)) {
       return Object.freeze({ [key]: undefined }) as unknown as HistoryConfig;
     }
   }
   const maxEntries: unknown = Reflect.get(input, 'maxEntries');
   const shouldCoalesce: unknown = Reflect.get(input, 'shouldCoalesce');
+  const shouldRecord: unknown = Reflect.get(input, 'shouldRecord');
   const now: unknown = Reflect.get(input, 'now');
   return Object.freeze({
     maxEntries: maxEntries as HistoryConfig['maxEntries'],
     shouldCoalesce: shouldCoalesce as HistoryConfig['shouldCoalesce'],
+    shouldRecord: shouldRecord as HistoryConfig['shouldRecord'],
     now: now as HistoryConfig['now'],
   });
 }

@@ -261,7 +261,13 @@ test('jumping through minimap projection updates only Session Viewport and prese
     const beforeView = services.kernel.read();
     const beforeHistory = services.history.getSnapshot();
     const beforeSelection = services.session.getSnapshot().selection;
-    expect(beforeHistory).toEqual({ canUndo: false, canRedo: false });
+    expect(beforeHistory).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
 
     const targetSize = { width: 880, height: 640 };
     const beforeLayout = computeMinimapLayout(
@@ -288,7 +294,13 @@ test('jumping through minimap projection updates only Session Viewport and prese
     expect(afterSession.viewport.zoom).toBe(1.25);
     expect(afterSession.selection).toEqual(beforeSelection);
     expect(services.kernel.read()).toBe(beforeView);
-    expect(services.history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(services.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
 
     const visibleAfter = computeVisibleWorldRect(afterSession.viewport, targetSize);
     expect(visibleAfter.x + visibleAfter.width / 2).toBeCloseTo(2280, 6);

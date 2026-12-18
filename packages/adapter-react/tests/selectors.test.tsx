@@ -350,7 +350,13 @@ test('useSessionSnapshot selector causes 0 re-renders during 60fps viewport pan/
 
 test('useKernelView and useHistorySnapshot selectors skip unrelated commits and re-render on selected slice changes', async () => {
   const kernel = createKernelTestService({ a: 'Alpha', b: 'Beta' });
-  let historySnapshot: HistorySnapshot = Object.freeze({ canUndo: false, canRedo: false });
+  let historySnapshot: HistorySnapshot = Object.freeze({
+    canUndo: false,
+    canRedo: false,
+    undoCount: 0,
+    redoCount: 0,
+    isDirty: false,
+  });
   const historyListeners = new Set<() => void>();
   const history: HistoryService = {
     getSnapshot: () => historySnapshot,
@@ -393,7 +399,13 @@ test('useKernelView and useHistorySnapshot selectors skip unrelated commits and 
     // Unrelated node commit and unrelated canRedo change cause 0 re-renders.
     await act(async () => {
       kernel.updateNode('b', 'Beta 2');
-      historySnapshot = Object.freeze({ canUndo: false, canRedo: true });
+      historySnapshot = Object.freeze({
+        canUndo: false,
+        canRedo: true,
+        undoCount: 0,
+        redoCount: 1,
+        isDirty: false,
+      });
       for (const listener of historyListeners) listener();
     });
     expect(nodeARenders).toBe(1);
@@ -402,7 +414,13 @@ test('useKernelView and useHistorySnapshot selectors skip unrelated commits and 
     // Targeted changes trigger re-renders.
     await act(async () => {
       kernel.updateNode('a', 'Alpha 2');
-      historySnapshot = Object.freeze({ canUndo: true, canRedo: true });
+      historySnapshot = Object.freeze({
+        canUndo: true,
+        canRedo: true,
+        undoCount: 1,
+        redoCount: 1,
+        isDirty: true,
+      });
       for (const listener of historyListeners) listener();
     });
     expect(nodeARenders).toBe(2);

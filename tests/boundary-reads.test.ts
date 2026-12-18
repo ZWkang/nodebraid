@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { acceptCanvasFragment, captureCanvasFragment, materializeCanvasFragment } from '@nodebraid/canvas-fragment';
 import { serializeCanvasDocument } from '@nodebraid/document';
 import { createWorldRect } from '@nodebraid/interaction-api';
-import { createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
+import { canvasEdgesEqual, canvasNodesEqual, createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
 import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@nodebraid/layout-api';
 import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
@@ -669,7 +669,10 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         const installations = [
           host.install(kernelPlugin),
           host.install(commandPlugin),
-          host.install(historyPlugin, t({ maxEntries: 10, shouldCoalesce: () => false, now: () => 0 }, 'config')),
+          host.install(
+            historyPlugin,
+            t({ maxEntries: 10, shouldCoalesce: () => false, shouldRecord: () => true, now: () => 0 }, 'config'),
+          ),
         ];
         await Promise.all(installations.map((installation) => installation.whenActive()));
       } finally {
@@ -684,12 +687,27 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       try {
         const plugin = createBasicCanvasPlugin(
           () => scanRenderer(),
-          t({ history: { maxEntries: 10, shouldCoalesce: () => false, now: () => 0 } }, 'options'),
+          t(
+            { history: { maxEntries: 10, shouldCoalesce: () => false, shouldRecord: () => true, now: () => 0 } },
+            'options',
+          ),
         );
         await host.install(plugin).whenActive();
       } finally {
         await host.dispose();
       }
+    },
+  ],
+  [
+    'canvasNodesEqual',
+    (t) => {
+      expect(canvasNodesEqual(t(node(a), 'left'), t(node(a), 'right'))).toBe(true);
+    },
+  ],
+  [
+    'canvasEdgesEqual',
+    (t) => {
+      expect(canvasEdgesEqual(t(edge(), 'left'), t(edge(), 'right'))).toBe(true);
     },
   ],
   [

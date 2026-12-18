@@ -158,7 +158,13 @@ test('autosaves committed edits and atomically restores full graph with a fresh 
       () => store.storage,
     );
     expect(failures.at(-1)).toBeUndefined();
-    expect(refreshed.history.getSnapshot()).toEqual({ canUndo: false, canRedo: false });
+    expect(refreshed.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: false,
+      undoCount: 0,
+      redoCount: 0,
+      isDirty: false,
+    });
     await expect(refreshed.commands.execute(undoCommand, undefined)).rejects.toMatchObject({ code: 'UNDO_EMPTY' });
 
     const discover = refreshed.kernel.read().query.getNode(nodeId('example-discover'))!;
@@ -176,13 +182,25 @@ test('autosaves committed edits and atomically restores full graph with a fresh 
     refreshed.kernel.transact((transaction) => {
       transaction.nodes.replace(discover.id, { ...discover, position: { x: 200, y: 240 } });
     });
-    expect(refreshed.history.getSnapshot()).toEqual({ canUndo: true, canRedo: false });
+    expect(refreshed.history.getSnapshot()).toEqual({
+      canUndo: true,
+      canRedo: false,
+      undoCount: 1,
+      redoCount: 0,
+      isDirty: true,
+    });
     expect(store.entries.get(exampleDraftStorageKey)).toBe(
       serializeCanvasDocument(refreshed.kernel.read().snapshot, exampleDataCodec),
     );
 
     await refreshed.commands.execute(undoCommand, undefined);
-    expect(refreshed.history.getSnapshot()).toEqual({ canUndo: false, canRedo: true });
+    expect(refreshed.history.getSnapshot()).toEqual({
+      canUndo: false,
+      canRedo: true,
+      undoCount: 0,
+      redoCount: 1,
+      isDirty: false,
+    });
     expect(serializeCanvasDocument(refreshed.kernel.read().snapshot, exampleDataCodec)).toBe(beforeNextEdit);
     expect(store.entries.get(exampleDraftStorageKey)).toBe(beforeNextEdit);
     draft.dispose();
@@ -324,7 +342,13 @@ test('corrupted draft preserves graph, History, and raw draft while pausing auto
       await runtime.commands.execute(undoCommand, undefined);
       const viewBeforeOpen = runtime.kernel.read();
       const historyBeforeOpen = runtime.history.getSnapshot();
-      expect(historyBeforeOpen).toEqual({ canUndo: true, canRedo: true });
+      expect(historyBeforeOpen).toEqual({
+        canUndo: true,
+        canRedo: true,
+        undoCount: 1,
+        redoCount: 1,
+        isDirty: true,
+      });
 
       const draft = await openExampleDraft(
         runtime,

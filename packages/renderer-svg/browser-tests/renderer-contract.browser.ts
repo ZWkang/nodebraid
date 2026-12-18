@@ -169,7 +169,7 @@ try {
         await assertBrowserScenario('globalThis.__nodebraidSelectAllRead()', {
           selection: { nodeIds: ['select-all-a', 'select-all-b'], edgeIds: [] },
           revision: 1,
-          history: { canUndo: true, canRedo: false },
+          history: { canUndo: true, canRedo: false, undoCount: 1, redoCount: 0, isDirty: true },
           domSelectedText: '',
           lastKeyDown: { code: 'KeyA', ctrlKey, metaKey, defaultPrevented: true },
           customShortcutRuns: 0,
@@ -183,7 +183,7 @@ try {
       await assertBrowserScenario('globalThis.__nodebraidSelectAllRead()', {
         selection: { nodeIds: [], edgeIds: [] },
         revision: 1,
-        history: { canUndo: true, canRedo: false },
+        history: { canUndo: true, canRedo: false, undoCount: 1, redoCount: 0, isDirty: true },
         domSelectedText: '',
         lastKeyDown: { code: 'KeyA', ctrlKey: true, metaKey: false, defaultPrevented: true },
         customShortcutRuns: 1,
