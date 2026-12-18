@@ -257,6 +257,64 @@ test('throws structured HistoryError CONTRACT_VIOLATION when Kernel violates com
   }
 });
 
+test.each(['shouldCoalesce', 'now', 'shouldRecord'] as const)(
+  'historyGroup.seal() inside %s after a reentrant commit anchors to the newer revision without splitting earlier commits',
+  async (hook) => {
+    let kernelRef!: KernelService;
+    let groupRef!: HistoryGroupService;
+    const node: CanvasNode = { id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null };
+    let nowCalls = 0;
+    let recordCalls = 0;
+    let reentered = false;
+    const triggerReentrantSeal = () => {
+      reentered = true;
+      kernelRef.transact((tx) => tx.nodes.replace(node.id, { ...node, position: { x: 30, y: 0 } }));
+      groupRef.seal();
+      kernelRef.transact((tx) => tx.nodes.replace(node.id, { ...node, position: { x: 40, y: 0 } }));
+    };
+
+    const { commands, history, historyGroup, host, kernel } = await activateHistory({
+      shouldRecord() {
+        recordCalls += 1;
+        if (hook === 'shouldRecord' && recordCalls === 2 && !reentered) {
+          triggerReentrantSeal();
+        }
+        return true;
+      },
+      now() {
+        nowCalls += 1;
+        if (hook === 'now' && nowCalls === 2 && !reentered) {
+          triggerReentrantSeal();
+        }
+        return 100;
+      },
+      shouldCoalesce() {
+        if (hook === 'shouldCoalesce' && !reentered) {
+          triggerReentrantSeal();
+        }
+        return true;
+      },
+    });
+    kernelRef = kernel;
+    groupRef = historyGroup;
+
+    try {
+      await commands.execute(establishHistoryBaselineCommand, (tx) => tx.nodes.add(node));
+      kernel.transact((tx) => tx.nodes.replace(node.id, { ...node, position: { x: 10, y: 0 } }));
+      kernel.transact((tx) => tx.nodes.replace(node.id, { ...node, position: { x: 20, y: 0 } }));
+
+      // Revs 2, 3, 4 coalesce into [0 -> 30] (sealed at rev 4); rev 5 stays separate [30 -> 40].
+      await commands.execute(undoCommand, undefined);
+      expect(kernel.read().query.getNode(node.id)?.position).toEqual({ x: 30, y: 0 });
+      await commands.execute(undoCommand, undefined);
+      expect(kernel.read().query.getNode(node.id)?.position).toEqual({ x: 0, y: 0 });
+      expect(history.getSnapshot().canUndo).toBeFalse();
+    } finally {
+      await host.dispose();
+    }
+  },
+);
+
 async function activateHistory(config?: HistoryConfig, faultReporter?: (fault: DiagnosticFault) => void) {
   let commands!: CommandService;
   let history!: HistoryService;
