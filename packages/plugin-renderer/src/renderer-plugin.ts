@@ -5,6 +5,9 @@ import { portService } from '@nodebraid/plugin-port';
 import { sessionService, type SessionSnapshot } from '@nodebraid/plugin-session';
 import {
   RendererError,
+  type DecorationLayerInput,
+  type DecorationLayerSnapshot,
+  type DecorationSnapshot,
   type OverlayAnchorTarget,
   type RendererCursor,
   type RendererFactory,
@@ -14,7 +17,13 @@ import {
 } from '@nodebraid/renderer-api';
 import { definePlugin, defineService } from '@nodebraid/runtime-cordis';
 
-import type { InteractionProjectionBinding, RendererService } from './contracts';
+import type { DecorationLayerBinding, InteractionProjectionBinding, RendererService } from './contracts';
+import {
+  acceptDecorationLayerId,
+  acceptDecorationLayerInput,
+  decorationLayerSnapshotsEqual,
+  EMPTY_DECORATION_SNAPSHOT,
+} from './decorations';
 import { rendererDiagnosticEvents } from './diagnostic-events';
 import { RendererPluginError } from './renderer-plugin-error';
 
@@ -23,7 +32,20 @@ export const rendererService = defineService<RendererService>('renderer');
 type PendingRendererUpdate =
   | { readonly type: 'commit'; readonly commit: CanvasCommit }
   | { readonly type: 'session'; readonly snapshot: SessionSnapshot }
-  | { readonly type: 'ports' };
+  | { readonly type: 'ports' }
+  | { readonly type: 'decorations' };
+
+interface DecorationLayerEntry {
+  readonly layerId: string;
+  snapshot: DecorationLayerSnapshot | null;
+  disposed: boolean;
+}
+
+interface DecorationSubscriptionEntry {
+  readonly listener: () => void;
+  active: boolean;
+  notifiedRevision: number;
+}
 
 export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
   if (typeof factory !== 'function') throw new TypeError('Renderer Factory must be a function.');
@@ -50,6 +72,14 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       const pendingUpdates: PendingRendererUpdate[] = [];
       const inputSubscriptions = new Set<() => void>();
       const projectionSubscriptions = new Set<() => void>();
+      const decorationLayers = new Map<string, DecorationLayerEntry>();
+      const decorationSubscriptions = new Set<DecorationSubscriptionEntry>();
+      let nextDecorationLayerSeq = 1;
+      let decorationSnapshot: DecorationSnapshot = EMPTY_DECORATION_SNAPSHOT;
+      let deliveredDecorationLayerCount = 0;
+      let shouldNotifyDecorations = false;
+      let notifyingDecorations = false;
+      let pendingDecorationNotification = false;
       let interactionBindingActive = false;
       let stopKernel = (): void => undefined;
       let stopSession = (): void => undefined;
@@ -113,6 +143,13 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
           );
         });
 
+      const deliverDecorationSnapshotToRenderer = (): void => {
+        const snapshot = decorationSnapshot;
+        renderer.updateDecorations?.(snapshot);
+        deliveredDecorationLayerCount = snapshot.layers.length;
+        shouldNotifyDecorations = true;
+      };
+
       const resetToCurrentState = (subsumesQueuedCommits = false): void => {
         const view = kernel.read();
         if (isClosing()) return;
@@ -126,8 +163,51 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         renderer.updateDocument({ type: 'reset', view, ports: portSnapshot });
         if (isClosing()) return;
         deliverSession(snapshot);
+        if (isClosing()) return;
+        if (decorationSnapshot.revision > 0) {
+          deliverDecorationSnapshotToRenderer();
+          if (isClosing()) return;
+        }
         deliveredView = view;
         resetThroughRevision = subsumesQueuedCommits ? view.snapshot.revision : undefined;
+      };
+
+      const rebuildDecorationSnapshot = (): void => {
+        const activeLayers: DecorationLayerSnapshot[] = [];
+        for (const entry of decorationLayers.values()) {
+          if (entry.snapshot !== null) activeLayers.push(entry.snapshot);
+        }
+        decorationSnapshot = Object.freeze({
+          revision: decorationSnapshot.revision + 1,
+          layers: Object.freeze(activeLayers),
+        });
+      };
+
+      const notifyDecorationListeners = (): void => {
+        if (isClosing() || syncFailure) return;
+        pendingDecorationNotification = true;
+        if (notifyingDecorations) return;
+        notifyingDecorations = true;
+        try {
+          while (pendingDecorationNotification && !isClosing() && !syncFailure) {
+            pendingDecorationNotification = false;
+            for (const registration of Array.from(decorationSubscriptions)) {
+              if (!registration.active || isClosing() || syncFailure) continue;
+              if (registration.notifiedRevision >= decorationSnapshot.revision) continue;
+              registration.notifiedRevision = decorationSnapshot.revision;
+              try {
+                registration.listener();
+              } catch (error) {
+                context.diagnostics.reportFault(error, {
+                  name: rendererDiagnosticEvents.decorationListenerFault,
+                });
+              }
+            }
+          }
+        } finally {
+          pendingDecorationNotification = false;
+          notifyingDecorations = false;
+        }
       };
 
       const isCommitSubsumed = (commit: CanvasCommit): boolean =>
@@ -185,6 +265,12 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         const currentSession = deliveredSession;
         const first = pendingUpdates[0];
         if (!first || !currentView || !currentSession) return false;
+
+        if (first.type === 'decorations') {
+          pendingUpdates.shift();
+          deliverDecorationSnapshotToRenderer();
+          return true;
+        }
 
         if (first.type === 'ports') {
           const snapshot = session.getSnapshot();
@@ -264,6 +350,35 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         return false;
       };
 
+      const recoverFromSyncError = (error: unknown): void => {
+        pendingUpdates.length = 0;
+        reportSyncFault(error);
+        if (isClosing()) return;
+        try {
+          resetToCurrentState(true);
+        } catch (recoveryError) {
+          if (isClosing()) return;
+          syncFailure = new RendererPluginError(
+            'SYNC_FAILED',
+            'Renderer synchronization and its single full recovery both failed.',
+            {},
+            {
+              cause: new AggregateError([error, recoveryError], 'Renderer synchronization and recovery both failed.'),
+            },
+          );
+          reportSyncFault(syncFailure);
+        }
+      };
+
+      const flushDecorationNotifications = (): void => {
+        if (!shouldNotifyDecorations || isClosing() || syncFailure) {
+          shouldNotifyDecorations = false;
+          return;
+        }
+        shouldNotifyDecorations = false;
+        notifyDecorationListeners();
+      };
+
       const drainUpdates = (): void => {
         if (draining || isClosing() || syncFailure) return;
         draining = true;
@@ -272,26 +387,33 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
             // Keep draining until the first pending cross-channel dependency is unresolved.
           }
         } catch (error) {
-          pendingUpdates.length = 0;
-          reportSyncFault(error);
-          if (isClosing()) return;
-          try {
-            resetToCurrentState(true);
-          } catch (recoveryError) {
-            if (isClosing()) return;
-            syncFailure = new RendererPluginError(
-              'SYNC_FAILED',
-              'Renderer synchronization and its single full recovery both failed.',
-              {},
-              {
-                cause: new AggregateError([error, recoveryError], 'Renderer synchronization and recovery both failed.'),
-              },
-            );
-            reportSyncFault(syncFailure);
-          }
+          shouldNotifyDecorations = false;
+          recoverFromSyncError(error);
         } finally {
           draining = false;
         }
+        flushDecorationNotifications();
+      };
+
+      const deliverDecorations = (): void => {
+        if (isClosing() || syncFailure) return;
+        if (draining) {
+          if (!pendingUpdates.some((update) => update.type === 'decorations')) {
+            pendingUpdates.push({ type: 'decorations' });
+          }
+          return;
+        }
+        draining = true;
+        try {
+          deliverDecorationSnapshotToRenderer();
+        } catch (error) {
+          shouldNotifyDecorations = false;
+          recoverFromSyncError(error);
+        } finally {
+          draining = false;
+        }
+        if (pendingUpdates.length > 0) drainUpdates();
+        flushDecorationNotifications();
       };
 
       const enqueueUpdate = (update: PendingRendererUpdate): void => {
@@ -307,7 +429,31 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         disposed = true;
         interactionBindingActive = false;
         pendingUpdates.length = 0;
+        shouldNotifyDecorations = false;
+        pendingDecorationNotification = false;
+        for (const registration of decorationSubscriptions) {
+          registration.active = false;
+        }
+        decorationSubscriptions.clear();
+        for (const entry of decorationLayers.values()) {
+          entry.disposed = true;
+        }
+        decorationLayers.clear();
         const cleanupErrors: unknown[] = [];
+        if ((decorationSnapshot.layers.length > 0 || deliveredDecorationLayerCount > 0) && !syncFailure) {
+          if (decorationSnapshot.layers.length > 0) {
+            decorationSnapshot = Object.freeze({
+              revision: decorationSnapshot.revision + 1,
+              layers: Object.freeze([]),
+            });
+          }
+          try {
+            renderer.updateDecorations?.(decorationSnapshot);
+            deliveredDecorationLayerCount = 0;
+          } catch (error) {
+            cleanupErrors.push(error);
+          }
+        }
         for (const stop of [stopPorts, stopSession, stopKernel, ...inputSubscriptions, ...projectionSubscriptions]) {
           try {
             stop();
@@ -373,6 +519,88 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
               interactionBindingActive = false;
             },
           });
+        },
+        registerDecorationLayer(requestedLayerId?: string): DecorationLayerBinding {
+          assertOperational();
+          const acceptedLayerId = acceptDecorationLayerId(requestedLayerId);
+          assertOperational();
+          let layerId: string;
+          if (acceptedLayerId !== undefined) {
+            if (decorationLayers.has(acceptedLayerId)) {
+              throw new RendererPluginError('INVALID_DECORATION', 'Decoration layer ID is already registered.', {
+                layerId: acceptedLayerId,
+              });
+            }
+            layerId = acceptedLayerId;
+          } else {
+            do {
+              layerId = `decoration-layer-${nextDecorationLayerSeq}`;
+              nextDecorationLayerSeq += 1;
+            } while (decorationLayers.has(layerId));
+          }
+          const entry: DecorationLayerEntry = {
+            layerId,
+            snapshot: null,
+            disposed: false,
+          };
+          decorationLayers.set(layerId, entry);
+          return Object.freeze({
+            layerId,
+            update(input: DecorationLayerInput | null): void {
+              assertOperational();
+              if (entry.disposed) {
+                throw new RendererPluginError('SERVICE_DISPOSED', 'Decoration layer binding has been disposed.', {
+                  layerId,
+                });
+              }
+              const nextLayer = acceptDecorationLayerInput(layerId, input);
+              assertOperational();
+              if (entry.disposed) {
+                throw new RendererPluginError('SERVICE_DISPOSED', 'Decoration layer binding has been disposed.', {
+                  layerId,
+                });
+              }
+              if (decorationLayerSnapshotsEqual(entry.snapshot, nextLayer)) return;
+              entry.snapshot = nextLayer;
+              rebuildDecorationSnapshot();
+              deliverDecorations();
+            },
+            dispose(): void {
+              if (entry.disposed) return;
+              entry.disposed = true;
+              const hadActiveDecorations = entry.snapshot !== null;
+              entry.snapshot = null;
+              if (decorationLayers.get(layerId) === entry) {
+                decorationLayers.delete(layerId);
+              }
+              if (!hadActiveDecorations || isClosing() || syncFailure) return;
+              rebuildDecorationSnapshot();
+              deliverDecorations();
+            },
+          });
+        },
+        getDecorationSnapshot(): DecorationSnapshot {
+          assertOperational();
+          return decorationSnapshot;
+        },
+        subscribeDecorations(listener: () => void): () => void {
+          assertOperational();
+          if (typeof listener !== 'function') {
+            throw new RendererPluginError('INVALID_DECORATION', 'Decoration listener must be a function.', {
+              receivedType: describeReceivedType(listener),
+            });
+          }
+          const registration: DecorationSubscriptionEntry = {
+            listener,
+            active: true,
+            notifiedRevision: decorationSnapshot.revision,
+          };
+          decorationSubscriptions.add(registration);
+          return (): void => {
+            if (!registration.active) return;
+            registration.active = false;
+            decorationSubscriptions.delete(registration);
+          };
         },
         getProjectionSnapshot() {
           assertOperational();

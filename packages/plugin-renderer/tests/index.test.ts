@@ -2,12 +2,13 @@ import { describe, expect, test } from 'bun:test';
 
 import type { DiagnosticFault } from '@nodebraid/diagnostics';
 import type { InteractionProjection } from '@nodebraid/interaction-api';
-import { nodeId, type CanvasView } from '@nodebraid/kernel';
+import { edgeId, nodeId, type CanvasView } from '@nodebraid/kernel';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { createPortContributionPlugin, portPlugin, portService, type PortService } from '@nodebraid/plugin-port';
 import {
   RendererError,
   type CanvasRenderer,
+  type DecorationSnapshot,
   type HitResult,
   type OverlayAnchorTarget,
   type OverlayGeometry,
@@ -33,6 +34,7 @@ import {
 describe('@nodebraid/plugin-renderer', () => {
   test('publishes the stable Renderer diagnostic event catalog', () => {
     expect(rendererDiagnosticEvents).toEqual({
+      decorationListenerFault: 'nodebraid.plugin.renderer.decoration-listener.fault',
       inputListenerFault: 'nodebraid.plugin.renderer.input-listener.fault',
       projectionListenerFault: 'nodebraid.plugin.renderer.projection-listener.fault',
       syncFault: 'nodebraid.plugin.renderer.sync.fault',
@@ -52,11 +54,14 @@ describe('@nodebraid/plugin-renderer', () => {
       'bindInteractionProjection',
       'capturePointer',
       'focus',
+      'getDecorationSnapshot',
       'getProjectionSnapshot',
       'hitTest',
+      'registerDecorationLayer',
       'releasePointer',
       'resolveOverlayGeometry',
       'setCursor',
+      'subscribeDecorations',
       'subscribeInput',
       'subscribeProjection',
     ]);
@@ -1540,6 +1545,368 @@ describe('@nodebraid/plugin-renderer', () => {
       await customHost.dispose();
     }
   });
+
+  test('supports multi-contributor Decoration layers without mutating Document, Session, or exclusive InteractionProjection', async () => {
+    const recording = new DecorationRecordingRenderer();
+    const runtime = await activateRenderer(createRendererPlugin(() => recording));
+    const n1 = nodeId('n1');
+    const n2 = nodeId('n2');
+    const e1 = edgeId('e1');
+
+    try {
+      const initial = runtime.renderer.getDecorationSnapshot();
+      expect(initial).toEqual({ revision: 0, layers: [] });
+      expect(Object.isFrozen(initial)).toBeTrue();
+      expect(recording.decorations).toEqual([]);
+
+      const interactionBinding = runtime.renderer.bindInteractionProjection();
+      const validationLayer = runtime.renderer.registerDecorationLayer('validation');
+      const executionLayer = runtime.renderer.registerDecorationLayer('execution');
+      const autoLayer = runtime.renderer.registerDecorationLayer();
+
+      expect(validationLayer.layerId).toBe('validation');
+      expect(executionLayer.layerId).toBe('execution');
+      expect(autoLayer.layerId).toBe('decoration-layer-1');
+      // Registering empty layers does not churn revision or renderer deliveries.
+      expect(runtime.renderer.getDecorationSnapshot()).toBe(initial);
+
+      const revisions: number[] = [];
+      const stop = runtime.renderer.subscribeDecorations(() => {
+        revisions.push(runtime.renderer.getDecorationSnapshot().revision);
+      });
+
+      // Update second layer before first; snapshot order stays deterministic by registration order.
+      executionLayer.update({
+        nodes: [{ nodeId: n2, status: 'running', className: 'is-running', highlightColor: '#22c55e', badge: 'Run' }],
+        edges: [{ edgeId: e1, status: 'active', animated: true }],
+      });
+      validationLayer.update({
+        nodes: [
+          { nodeId: n2, status: 'warning', badge: '!' },
+          { nodeId: n1, status: 'error', highlightColor: '#ef4444' },
+        ],
+        world: [{ id: 'cursor-1', position: { x: 40, y: 50 }, kind: 'cursor', label: 'Alice', color: '#3b82f6' }],
+      });
+
+      const snapshot = runtime.renderer.getDecorationSnapshot();
+      expect(snapshot.revision).toBe(2);
+      expect(snapshot.layers.map((layer) => layer.layerId)).toEqual(['validation', 'execution']);
+      // Nodes within a layer are canonically sorted by nodeId.
+      expect(snapshot.layers[0]?.nodes.map((node) => node.nodeId)).toEqual([n1, n2]);
+      expect(Object.isFrozen(snapshot.layers)).toBeTrue();
+      expect(Object.isFrozen(snapshot.layers[0])).toBeTrue();
+      expect(Object.isFrozen(snapshot.layers[0]?.world[0]?.position)).toBeTrue();
+      expect(revisions).toEqual([1, 2]);
+      expect(recording.decorations.map((entry) => entry.revision)).toEqual([1, 2]);
+      // Document & Session stay completely untouched.
+      expect(runtime.kernel.read().snapshot.revision).toBe(0);
+      expect(runtime.session.getSnapshot()).toEqual({
+        selection: { nodeIds: [], edgeIds: [] },
+        viewport: { x: 0, y: 0, zoom: 1 },
+      });
+
+      // Identical update preserves referential stability with zero redundant deliveries.
+      executionLayer.update({
+        nodes: [{ nodeId: n2, status: 'running', className: 'is-running', highlightColor: '#22c55e', badge: 'Run' }],
+        edges: [{ edgeId: e1, status: 'active', animated: true }],
+      });
+      expect(runtime.renderer.getDecorationSnapshot()).toBe(snapshot);
+      expect(revisions).toEqual([1, 2]);
+
+      // Clearing one layer via null leaves the other contributor intact.
+      validationLayer.update(null);
+      expect(runtime.renderer.getDecorationSnapshot().revision).toBe(3);
+      expect(runtime.renderer.getDecorationSnapshot().layers.map((layer) => layer.layerId)).toEqual(['execution']);
+      // Repeated null is a no-op.
+      validationLayer.update(null);
+      expect(runtime.renderer.getDecorationSnapshot().revision).toBe(3);
+
+      // Disposing an active layer cleans up its contribution and stays idempotent.
+      executionLayer.dispose();
+      executionLayer.dispose();
+      expect(runtime.renderer.getDecorationSnapshot().revision).toBe(4);
+      expect(runtime.renderer.getDecorationSnapshot().layers).toEqual([]);
+      expect(() => executionLayer.update(null)).toThrow(
+        expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+      );
+
+      // Disposed explicit layerId can be cleanly re-registered.
+      const reRegistered = runtime.renderer.registerDecorationLayer('execution');
+      reRegistered.update({ world: [{ id: 'b1', position: { x: 0, y: 0 }, kind: 'badge', label: 'Ready' }] });
+      expect(runtime.renderer.getDecorationSnapshot().layers.map((layer) => layer.layerId)).toEqual(['execution']);
+
+      stop();
+      interactionBinding.dispose();
+    } finally {
+      await runtime.host.dispose();
+    }
+
+    // Activation disposal automatically clears active decorations on the renderer and rejects subsequent calls.
+    expect(recording.decorations.at(-1)?.layers).toEqual([]);
+    expect(() => runtime.renderer.getDecorationSnapshot()).toThrow(
+      expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+    );
+    expect(() => runtime.renderer.registerDecorationLayer('late')).toThrow(
+      expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+    );
+    expect(() => runtime.renderer.subscribeDecorations(() => undefined)).toThrow(
+      expect.objectContaining({ domain: 'plugin.renderer', code: 'SERVICE_DISPOSED' }),
+    );
+  });
+
+  test('validates Decoration layer IDs, inputs, and listeners synchronously with INVALID_DECORATION', async () => {
+    const recording = new DecorationRecordingRenderer();
+    const runtime = await activateRenderer(createRendererPlugin(() => recording));
+    const n1 = nodeId('n1');
+    const e1 = edgeId('e1');
+
+    try {
+      expect(() => runtime.renderer.registerDecorationLayer('')).toThrow(
+        expect.objectContaining({ domain: 'plugin.renderer', code: 'INVALID_DECORATION' }),
+      );
+      expect(() => runtime.renderer.registerDecorationLayer('   ')).toThrow(
+        expect.objectContaining({ domain: 'plugin.renderer', code: 'INVALID_DECORATION' }),
+      );
+      expect(() => runtime.renderer.registerDecorationLayer(42 as never)).toThrow(
+        expect.objectContaining({ domain: 'plugin.renderer', code: 'INVALID_DECORATION' }),
+      );
+      expect(() => runtime.renderer.subscribeDecorations(null as never)).toThrow(
+        expect.objectContaining({ domain: 'plugin.renderer', code: 'INVALID_DECORATION' }),
+      );
+
+      const layer = runtime.renderer.registerDecorationLayer('exec');
+      expect(() => runtime.renderer.registerDecorationLayer('exec')).toThrow(
+        expect.objectContaining({ domain: 'plugin.renderer', code: 'INVALID_DECORATION' }),
+      );
+
+      const invalidInputs: unknown[] = [
+        undefined,
+        'bad',
+        [],
+        { extra: true },
+        { nodes: 'not-array' },
+        { nodes: [null] },
+        { nodes: [{ nodeId: '' }] },
+        { nodes: [{ nodeId: n1, unknownKey: 1 }] },
+        { nodes: [{ nodeId: n1, status: '  ' }] },
+        { nodes: [{ nodeId: n1, className: '' }] },
+        { nodes: [{ nodeId: n1, highlightColor: '' }] },
+        { nodes: [{ nodeId: n1, badge: ' ' }] },
+        {
+          nodes: [
+            { nodeId: n1, status: 'a' },
+            { nodeId: n1, status: 'b' },
+          ],
+        },
+        { edges: [{ edgeId: '' }] },
+        { edges: [{ edgeId: e1, animated: 'yes' }] },
+        { edges: [{ edgeId: e1 }, { edgeId: e1 }] },
+        { world: [{ id: '', position: { x: 0, y: 0 }, kind: 'cursor' }] },
+        { world: [{ id: 'w1', position: { x: Number.NaN, y: 0 }, kind: 'cursor' }] },
+        { world: [{ id: 'w1', position: { x: 0, y: Number.POSITIVE_INFINITY }, kind: 'cursor' }] },
+        { world: [{ id: 'w1', position: { x: 0, y: 0, z: 1 }, kind: 'cursor' }] },
+        { world: [{ id: 'w1', position: { x: 0, y: 0 }, kind: 'tooltip' }] },
+        { world: [{ id: 'w1', position: { x: 0, y: 0 }, kind: 'badge', label: 123 }] },
+        { world: [{ id: 'w1', position: { x: 0, y: 0 }, kind: 'badge', color: '' }] },
+        {
+          world: [
+            { id: 'w1', position: { x: 0, y: 0 }, kind: 'cursor' },
+            { id: 'w1', position: { x: 1, y: 1 }, kind: 'badge' },
+          ],
+        },
+      ];
+      // Sparse array and non-plain object checks
+      const sparseNodes: unknown[] = [];
+      sparseNodes[1] = { nodeId: n1, status: 'ok' };
+      invalidInputs.push(
+        { nodes: sparseNodes },
+        new Date(),
+        new Map(),
+        new Set(),
+        Object.create({ nodes: [{ nodeId: n1, status: 'inherited' }] }),
+      );
+
+      for (const bad of invalidInputs) {
+        expect(() => layer.update(bad as never)).toThrow(
+          expect.objectContaining({ domain: 'plugin.renderer', code: 'INVALID_DECORATION' }),
+        );
+      }
+
+      // Null-prototype plain objects are accepted.
+      const nullProtoInput = Object.assign(Object.create(null), {
+        nodes: [Object.assign(Object.create(null), { nodeId: n1, status: 'null-proto' })],
+      });
+      layer.update(nullProtoInput);
+      expect(runtime.renderer.getDecorationSnapshot().layers[0]?.nodes[0]?.status).toBe('null-proto');
+
+      // Single-pass getter check: each property read only once.
+      let statusReads = 0;
+      layer.update({
+        nodes: [
+          {
+            nodeId: n1,
+            get status() {
+              statusReads += 1;
+              return 'ok';
+            },
+          },
+        ],
+      });
+      expect(statusReads).toBe(1);
+      expect(runtime.renderer.getDecorationSnapshot().revision).toBe(2);
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
+
+  test('isolates decoration listener faults, supports renderers omitting updateDecorations, and handles renderer delivery faults', async () => {
+    const faults: DiagnosticFault[] = [];
+    // Renderer without updateDecorations remains 100% compatible.
+    const legacy = new RecordingRenderer();
+    const legacyRuntime = await activateRenderer(
+      createRendererPlugin(() => legacy),
+      undefined,
+      faults,
+    );
+    try {
+      const layer = legacyRuntime.renderer.registerDecorationLayer('legacy');
+      const seen: number[] = [];
+      const boom = new Error('decoration listener boom');
+      legacyRuntime.renderer.subscribeDecorations(() => {
+        throw boom;
+      });
+      legacyRuntime.renderer.subscribeDecorations(() => {
+        seen.push(legacyRuntime.renderer.getDecorationSnapshot().revision);
+      });
+      layer.update({ nodes: [{ nodeId: nodeId('n1'), status: 'ok' }] });
+      expect(seen).toEqual([1]);
+      expect(faults).toHaveLength(1);
+      expect(faults[0]?.event.name).toBe(rendererDiagnosticEvents.decorationListenerFault);
+      expect(faults[0]?.error).toBe(boom);
+    } finally {
+      await legacyRuntime.host.dispose();
+    }
+
+    // Renderer whose updateDecorations fails once recovers cleanly via full reset + decoration redelivery.
+    const recoveryFaults: DiagnosticFault[] = [];
+    const recoverable = new DecorationRecordingRenderer();
+    const runtime = await activateRenderer(
+      createRendererPlugin(() => recoverable),
+      undefined,
+      recoveryFaults,
+    );
+    try {
+      const layer = runtime.renderer.registerDecorationLayer('exec');
+      const deliveryError = new Error('transient decoration delivery failure');
+      recoverable.rejectNextDecorationWith = deliveryError;
+      layer.update({ nodes: [{ nodeId: nodeId('n1'), status: 'running' }] });
+      expect(recoveryFaults.map((f) => f.error)).toEqual([deliveryError]);
+      expect(recoverable.decorations.at(-1)?.revision).toBe(1);
+      expect(recoverable.deliveries.at(-2)).toBe('document:reset:0');
+
+      // Double failure (delivery + recovery) enters terminal SYNC_FAILED.
+      const fatalDelivery = new Error('fatal decoration delivery failure');
+      const fatalRecovery = new Error('fatal recovery failure');
+      recoverable.rejectNextDecorationWith = fatalDelivery;
+      recoverable.rejectNextResetWith = fatalRecovery;
+      layer.update({ nodes: [{ nodeId: nodeId('n1'), status: 'failed' }] });
+      expect(recoveryFaults.at(-1)?.error).toMatchObject({ domain: 'plugin.renderer', code: 'SYNC_FAILED' });
+      expect(() => layer.update(null)).toThrow(
+        expect.objectContaining({ domain: 'plugin.renderer', code: 'SYNC_FAILED' }),
+      );
+      expect(() => layer.dispose()).not.toThrow();
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
+
+  test('delivers final empty decoration snapshot when dependent teardown disposes its layer during host disposal', async () => {
+    const recording = new DecorationRecordingRenderer();
+    const host = createPluginHost();
+    const kInst = host.install(kernelPlugin);
+    const pInst = host.install(portPlugin);
+    const sInst = host.install(sessionPlugin);
+    const rInst = host.install(createRendererPlugin(() => recording));
+    const depInst = host.install(
+      definePlugin({
+        name: 'decoration-dependent-teardown',
+        requires: { renderer: rendererService },
+        setup(context) {
+          const layer = context.services.renderer.registerDecorationLayer('dependent-layer');
+          layer.update({ nodes: [{ nodeId: nodeId('n1'), status: 'running' }] });
+          context.own(() => {
+            layer.dispose();
+          });
+        },
+      }),
+    );
+    await Promise.all([kInst, pInst, sInst, rInst, depInst].map((inst) => inst.whenActive()));
+    expect(recording.decorations.at(-1)?.layers).toHaveLength(1);
+    await host.dispose();
+    expect(recording.decorations.at(-1)?.layers).toEqual([]);
+    expect(recording.disposeCalls).toBe(1);
+  });
+
+  test('defers reentrant decoration subscriber notifications until queued delivery completes and skips on SYNC_FAILED', async () => {
+    const events: string[] = [];
+    class ReentrantProjectionRenderer extends DecorationRecordingRenderer {
+      override updateDocument(update: RendererDocumentUpdate): void {
+        super.updateDocument(update);
+        if (update.type === 'commit') {
+          events.push(`commit:${update.commit.after.snapshot.revision}`);
+          this.emitProjection();
+        }
+      }
+
+      override updateDecorations(snapshot: DecorationSnapshot): void {
+        events.push(`deliver-decoration:${snapshot.revision}`);
+        super.updateDecorations(snapshot);
+      }
+    }
+
+    const faults: DiagnosticFault[] = [];
+    const renderer = new ReentrantProjectionRenderer();
+    const runtime = await activateRenderer(
+      createRendererPlugin(() => renderer),
+      undefined,
+      faults,
+    );
+    try {
+      const layer = runtime.renderer.registerDecorationLayer('reentrant');
+      let triggerReentrant = false;
+      let reentrantStep = 0;
+      runtime.renderer.subscribeProjection(() => {
+        if (!triggerReentrant) return;
+        triggerReentrant = false;
+        reentrantStep += 1;
+        events.push('projection-callback');
+        layer.update({ nodes: [{ nodeId: nodeId('n1'), status: `reentrant-${reentrantStep}` }] });
+      });
+      runtime.renderer.subscribeDecorations(() => {
+        events.push(`subscriber:${runtime.renderer.getDecorationSnapshot().revision}`);
+      });
+
+      // 1. Reentrant update during commit drain notifies subscribers ONLY AFTER renderer.updateDecorations runs.
+      triggerReentrant = true;
+      runtime.kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+      expect(events).toEqual(['commit:1', 'projection-callback', 'deliver-decoration:1', 'subscriber:1']);
+
+      // 2. If queued reentrant delivery fails and recovery fails (SYNC_FAILED), subscribers are NOT notified.
+      events.length = 0;
+      triggerReentrant = true;
+      renderer.rejectNextDecorationWith = new Error('deferred decoration boom');
+      renderer.rejectNextResetWith = new Error('recovery reset boom');
+      runtime.kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n2'), type: 'task', position: { x: 100, y: 0 }, data: null });
+      });
+      expect(events).toEqual(['commit:2', 'projection-callback', 'deliver-decoration:2']);
+      expect(faults.at(-1)?.error).toMatchObject({ domain: 'plugin.renderer', code: 'SYNC_FAILED' });
+    } finally {
+      await runtime.host.dispose();
+    }
+  });
 });
 
 interface ActivatedRenderer {
@@ -1750,6 +2117,20 @@ class CursorRecordingRenderer extends RecordingRenderer {
 
   setCursor(cursor: RendererCursor): void {
     this.cursors.push(cursor);
+  }
+}
+
+class DecorationRecordingRenderer extends RecordingRenderer {
+  readonly decorations: DecorationSnapshot[] = [];
+  rejectNextDecorationWith: unknown;
+
+  updateDecorations(snapshot: DecorationSnapshot): void {
+    if (this.rejectNextDecorationWith !== undefined) {
+      const error = this.rejectNextDecorationWith;
+      this.rejectNextDecorationWith = undefined;
+      throw error;
+    }
+    this.decorations.push(snapshot);
   }
 }
 

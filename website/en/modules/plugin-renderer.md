@@ -28,7 +28,7 @@ The current official concrete Providers are [`@nodebraid/renderer-svg`](/en/modu
 
 - `createRendererPlugin(factory)`: binds an explicitly selected Factory as a Runtime Plugin;
 - `rendererService`: the strongly typed Required Service token for Interaction Plugins;
-- `RendererService`: exposes one exclusive Interaction Projection Binding, read-only `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`, plus Input, Hit Testing, Pointer Capture, and Focus;
+- `RendererService`: exposes one exclusive Interaction Projection Binding, multi-contributor runtime decoration channels `registerDecorationLayer(layerId?)` / `getDecorationSnapshot()` / `subscribeDecorations(listener)`, read-only `getProjectionSnapshot()` / `subscribeProjection()` / `resolveOverlayGeometry()`, plus Input, Hit Testing, Pointer Capture, Focus, and `setCursor`;
 - Delivery of the current Session Snapshot after the initial Document reset;
 - Serial, resolvable coordination of Kernel Commits and Session updates;
 - One current-state reset-plus-Session recovery after any internal synchronization failure; terminal `SYNC_FAILED` if recovery also fails;
@@ -75,13 +75,21 @@ import {
   rendererDiagnosticEvents,
   rendererService,
   RendererPluginError,
+  type DecorationLayerBinding,
+  type DecorationLayerInput,
+  type DecorationLayerSnapshot,
+  type DecorationSnapshot,
+  type EdgeDecoration,
   type InteractionProjectionBinding,
+  type NodeDecoration,
   type OverlayAnchorTarget,
   type OverlayGeometry,
   type RendererPluginErrorCode,
   type RendererProjectionSnapshot,
   type RendererService,
   type ScreenRect,
+  type WorldDecoration,
+  type WorldDecorationKind,
 } from '@nodebraid/plugin-renderer';
 ```
 
@@ -98,7 +106,7 @@ Subsequent updates pass through one coordinated drain:
 - Any synchronization fault is reported through `nodebraid.plugin.renderer.sync.fault`, followed by exactly one current Kernel View reset plus Session recovery;
 - If recovery also fails, both original errors are preserved in terminal `SYNC_FAILED`. Input forwarding stops and Hit/Focus/Capture/Projection updates reject explicitly without a retry loop.
 
-`RendererService.subscribeInput()` isolates Consumer listener errors and reports them through `nodebraid.plugin.renderer.input-listener.fault`, and `RendererService.subscribeProjection()` similarly isolates listener errors via `nodebraid.plugin.renderer.projection-listener.fault`; one listener failure does not block later listeners. The Service does not expose `updateDocument`, `updateSession`, or `dispose`; only the Binding has transient `updateInteraction` authority.
+`RendererService.subscribeInput()` isolates Consumer listener errors and reports them through `nodebraid.plugin.renderer.input-listener.fault`, and `RendererService.subscribeProjection()` and `RendererService.subscribeDecorations()` similarly isolate listener errors via `nodebraid.plugin.renderer.projection-listener.fault` and `nodebraid.plugin.renderer.decoration-listener.fault`; one listener failure does not block later listeners. Multiple contributors can register independent `DecorationLayerBinding` handles (`update(input | null)` / `dispose()`) via `registerDecorationLayer(layerId?)`; invalid input or duplicate `layerId` fails synchronously with `RendererPluginError('INVALID_DECORATION', ...)` without touching Document, History, Session, or `InteractionProjection`; calls on a disposed binding fail with `SERVICE_DISPOSED`, and Activation disposal clears all active decoration layers automatically. The Service does not expose `updateDocument`, `updateSession`, or `dispose`; only the sole Interaction Binding has transient `updateInteraction` authority.
 
 When Activation ends, the Runtime first marks the Service as disposed, clears pending updates, and stops Session, Kernel, Input, and Projection subscriptions, then awaits Renderer `dispose()` asynchronously. Calls through the old Service fail with `RendererPluginError` code `SERVICE_DISPOSED`; a second concurrent Interaction Projection binding fails with `INTERACTION_ALREADY_BOUND`, and updates through a disposed Binding fail with `INTERACTION_BINDING_DISPOSED`. Original Factory and disposal errors preserve their identity and participate in the Plugin Host's explicit cleanup-failure aggregation.
 

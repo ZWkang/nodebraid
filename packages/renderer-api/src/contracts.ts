@@ -137,6 +137,51 @@ export type HitResult =
       readonly worldPoint: Point;
     };
 
+export interface NodeDecoration {
+  readonly nodeId: NodeId;
+  readonly status?: string;
+  readonly className?: string;
+  readonly highlightColor?: string;
+  readonly badge?: string;
+}
+
+export interface EdgeDecoration {
+  readonly edgeId: EdgeId;
+  readonly status?: string;
+  readonly className?: string;
+  readonly highlightColor?: string;
+  readonly animated?: boolean;
+}
+
+export type WorldDecorationKind = 'cursor' | 'badge';
+
+export interface WorldDecoration {
+  readonly id: string;
+  readonly position: Point;
+  readonly kind: WorldDecorationKind;
+  readonly label?: string;
+  readonly color?: string;
+}
+
+export interface DecorationLayerInput {
+  readonly nodes?: readonly NodeDecoration[];
+  readonly edges?: readonly EdgeDecoration[];
+  readonly world?: readonly WorldDecoration[];
+}
+
+export interface DecorationLayerSnapshot {
+  readonly layerId: string;
+  readonly nodes: readonly NodeDecoration[];
+  readonly edges: readonly EdgeDecoration[];
+  readonly world: readonly WorldDecoration[];
+}
+
+/** Immutable runtime visual decoration projection decoupled from Document, History, Session, and InteractionProjection. */
+export interface DecorationSnapshot {
+  readonly revision: number;
+  readonly layers: readonly DecorationLayerSnapshot[];
+}
+
 export type RendererDocumentUpdate =
   | { readonly type: 'reset'; readonly view: CanvasView; readonly ports?: PortSnapshot }
   | { readonly type: 'commit'; readonly commit: CanvasCommit; readonly ports?: PortSnapshot };
@@ -147,6 +192,7 @@ export interface CanvasRenderer {
   updateDocument(update: RendererDocumentUpdate): void;
   updateSession(snapshot: SessionSnapshot): void;
   updateInteraction(projection: InteractionProjection | null): void;
+  updateDecorations?(snapshot: DecorationSnapshot): void;
   getProjectionSnapshot(): RendererProjectionSnapshot;
   subscribeProjection(listener: () => void): () => void;
   resolveOverlayGeometry(target: OverlayAnchorTarget): OverlayGeometry | null;

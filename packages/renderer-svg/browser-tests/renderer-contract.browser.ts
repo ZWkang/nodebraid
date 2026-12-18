@@ -58,6 +58,14 @@ const server = Bun.serve({
 
 try {
   await runAgentBrowser(['open', server.url.href]);
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgDecorationsBackgroundEdgeStyleCases()', [
+    'high-frequency-decorations-zero-rebuild-zero-history',
+    'multi-contributor-coexistence-hit-test-and-cleanup',
+    'decorations-culling-nested-reset-and-rollback',
+    'background-grid-dots-lines-pan-zoom-and-hit-test',
+    'extended-edge-styling-arrows-labels-and-rollback',
+  ]);
+  console.info('SVG runtime decorations, background grid, and extended edge styling cases passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgOverlayProjectionCases()', [
     'projection-snapshot-and-stability',
     'live-interaction-tracking',

@@ -4,9 +4,12 @@ import {
   formatEdgeRouteArrowSvgPath,
   formatEdgeRouteSvgPath,
   routeEdge,
+  type EdgeRouteArrow,
   type EdgeRouteBounds,
   type EdgeRouteObstacle,
+  type EdgeRoutePoint,
   type EdgeRouteResult,
+  type EdgeRouteSegment,
 } from '@nodebraid/edge-routing';
 import type {
   CanvasEdge,
@@ -22,7 +25,7 @@ import type { PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { WorldBounds } from '@nodebraid/spatial-index';
 
-import type { SvgEdgeConfig, SvgEdgePath, SvgEdgePresentation } from './contracts';
+import type { SvgEdgeArrow, SvgEdgeConfig, SvgEdgeLabelStyle, SvgEdgePath, SvgEdgePresentation } from './contracts';
 import type { ReadonlyEntityLookup } from './renderer-state';
 import { resolveEdgeEndpointGeometry, type PortsByNode, type ResolvedEndpointGeometry } from './port-geometry';
 import { SvgRendererError } from './svg-renderer-error';
@@ -39,12 +42,23 @@ export interface EdgeLaneInfo {
 }
 
 const SUPPORTED_EDGE_PATHS = new Set<SvgEdgePath>(['straight', 'orthogonal', 'bezier', 'orthogonal-avoid']);
+const SUPPORTED_EDGE_ARROWS = new Set<SvgEdgeArrow>(['none', 'end', 'start', 'both']);
+const EDGE_PRESENTATION_KEYS = new Set<PropertyKey>(['path', 'label', 'dashed', 'animated', 'arrow', 'labelStyle']);
+const EDGE_LABEL_STYLE_KEYS = new Set<PropertyKey>(['pill', 'maxLines', 'className']);
+const DEFAULT_START_ARROW_LENGTH = 10;
+const DEFAULT_START_ARROW_HALF_WIDTH = 5;
 
 export interface EdgeGeometry {
   readonly path: SvgEdgePath;
   readonly route: EdgeRouteResult;
   readonly pathData: string;
   readonly arrowData: string;
+  readonly startArrow?: EdgeRouteArrow;
+  readonly startArrowData?: string;
+  readonly arrow?: SvgEdgeArrow;
+  readonly dashed?: boolean | string;
+  readonly animated?: boolean;
+  readonly labelStyle?: SvgEdgeLabelStyle;
   readonly sourceHandle: Point;
   readonly targetHandle: Point;
   readonly label?: string;
@@ -131,23 +145,70 @@ function resolveSingleEdgePresentation(
   assertActive?.();
   const label: unknown = Reflect.get(value, 'label');
   assertActive?.();
+  const dashed: unknown = Reflect.get(value, 'dashed');
+  assertActive?.();
+  const animated: unknown = Reflect.get(value, 'animated');
+  assertActive?.();
+  const arrow: unknown = Reflect.get(value, 'arrow');
+  assertActive?.();
+  const rawLabelStyle: unknown = Reflect.get(value, 'labelStyle');
+  assertActive?.();
   const keys = Reflect.ownKeys(value);
   assertActive?.();
   if (
     typeof path !== 'string' ||
     !SUPPORTED_EDGE_PATHS.has(path as SvgEdgePath) ||
     (label !== undefined && typeof label !== 'string') ||
-    keys.some((key) => key !== 'path' && key !== 'label')
+    (dashed !== undefined &&
+      typeof dashed !== 'boolean' &&
+      (typeof dashed !== 'string' || dashed.trim().length === 0)) ||
+    (animated !== undefined && typeof animated !== 'boolean') ||
+    (arrow !== undefined && (typeof arrow !== 'string' || !SUPPORTED_EDGE_ARROWS.has(arrow as SvgEdgeArrow))) ||
+    keys.some((key) => !EDGE_PRESENTATION_KEYS.has(key))
   ) {
     invalidPresentation(edge.id);
   }
-  return Object.freeze({ path: path as SvgEdgePath, ...(label === undefined ? {} : { label }) });
+  let labelStyle: SvgEdgeLabelStyle | undefined;
+  if (rawLabelStyle !== undefined) {
+    if (typeof rawLabelStyle !== 'object' || rawLabelStyle === null || Array.isArray(rawLabelStyle)) {
+      invalidPresentation(edge.id);
+    }
+    const pill: unknown = Reflect.get(rawLabelStyle, 'pill');
+    assertActive?.();
+    const maxLines: unknown = Reflect.get(rawLabelStyle, 'maxLines');
+    assertActive?.();
+    const className: unknown = Reflect.get(rawLabelStyle, 'className');
+    assertActive?.();
+    const styleKeys = Reflect.ownKeys(rawLabelStyle);
+    assertActive?.();
+    if (
+      (pill !== undefined && typeof pill !== 'boolean') ||
+      (maxLines !== undefined && (typeof maxLines !== 'number' || !Number.isSafeInteger(maxLines) || maxLines < 1)) ||
+      (className !== undefined && (typeof className !== 'string' || className.trim().length === 0)) ||
+      styleKeys.some((key) => !EDGE_LABEL_STYLE_KEYS.has(key))
+    ) {
+      invalidPresentation(edge.id);
+    }
+    labelStyle = Object.freeze({
+      ...(pill === undefined ? {} : { pill }),
+      ...(maxLines === undefined ? {} : { maxLines }),
+      ...(className === undefined ? {} : { className }),
+    });
+  }
+  return Object.freeze({
+    path: path as SvgEdgePath,
+    ...(label === undefined ? {} : { label }),
+    ...(dashed === undefined ? {} : { dashed }),
+    ...(animated === undefined ? {} : { animated }),
+    ...(arrow === undefined ? {} : { arrow: arrow as SvgEdgeArrow }),
+    ...(labelStyle === undefined ? {} : { labelStyle }),
+  });
 }
 
 function invalidPresentation(edgeId: EdgeId): never {
   throw new SvgRendererError(
     'INVALID_EDGE_PRESENTATION',
-    'Edge presentation must contain a supported path and optional plain-text label.',
+    'Edge presentation must contain a supported path and valid optional label, arrow, dashed, animated, or labelStyle.',
     { edgeId },
   );
 }
@@ -345,6 +406,8 @@ export function createEdgeGeometry(
   presentation: Readonly<SvgEdgePresentation>,
   options: CreateEdgeGeometryOptions = {},
 ): EdgeGeometry {
+  const arrowMode = presentation.arrow ?? 'end';
+  const suppressEndArrow = arrowMode === 'none' || arrowMode === 'start';
   let route: EdgeRouteResult;
   try {
     route = routeEdge({
@@ -362,6 +425,7 @@ export function createEdgeGeometry(
           ? { index: options.laneIndex ?? 0, count: options.laneCount }
           : undefined,
       isSelfLoop: options.isSelfLoop ?? false,
+      ...(suppressEndArrow ? { arrowLength: 0, arrowHalfWidth: 0 } : {}),
     });
   } catch (error) {
     if (error instanceof EdgeRoutingError) {
@@ -372,17 +436,120 @@ export function createEdgeGeometry(
     throw error;
   }
 
+  let startArrow: EdgeRouteArrow | undefined;
+  let startArrowData: string | undefined;
+  let bounds = route.bounds;
+  if (arrowMode === 'start' || arrowMode === 'both') {
+    const computedStartArrow = computeStartArrow(
+      route.segments,
+      sourceEndpoint.point,
+      sideNormal(sourceEndpoint.side),
+      DEFAULT_START_ARROW_LENGTH,
+      DEFAULT_START_ARROW_HALF_WIDTH,
+    );
+    if (!computedStartArrow) {
+      throw new RendererError(options.errorCode ?? 'INVALID_DOCUMENT_UPDATE', 'SVG Edge Geometry must be finite.', {
+        issue: 'NON_FINITE_EDGE_GEOMETRY',
+      });
+    }
+    startArrow = computedStartArrow;
+    startArrowData = formatEdgeRouteArrowSvgPath(computedStartArrow);
+    bounds = includeArrowInBounds(bounds, computedStartArrow);
+  }
+
   return {
     path: presentation.path,
     route,
     pathData: formatEdgeRouteSvgPath(route.segments),
     arrowData: formatEdgeRouteArrowSvgPath(route.arrow),
+    ...(startArrow === undefined ? {} : { startArrow }),
+    ...(startArrowData === undefined ? {} : { startArrowData }),
+    ...(presentation.arrow === undefined ? {} : { arrow: presentation.arrow }),
+    ...(presentation.dashed === undefined ? {} : { dashed: presentation.dashed }),
+    ...(presentation.animated === undefined ? {} : { animated: presentation.animated }),
+    ...(presentation.labelStyle === undefined ? {} : { labelStyle: presentation.labelStyle }),
     sourceHandle: route.sourceHandle,
     targetHandle: route.targetHandle,
     ...(presentation.label === undefined ? {} : { label: presentation.label }),
     labelPoint: route.labelPoint,
-    bounds: route.bounds,
+    bounds,
   };
+}
+
+/** @internal Computes an arrow polygon whose tip sits at `source` pointing backwards along the first segment. */
+export function computeStartArrow(
+  segments: readonly EdgeRouteSegment[],
+  source: EdgeRoutePoint,
+  sourceNormal: EdgeRoutePoint,
+  arrowLength: number,
+  arrowHalfWidth: number,
+): EdgeRouteArrow | null {
+  let ux = -sourceNormal.x;
+  let uy = -sourceNormal.y;
+
+  const tryDirection = (dx: number, dy: number): boolean => {
+    const length = Math.hypot(dx, dy);
+    if (!Number.isFinite(length) || length === 0) return false;
+    ux = dx / length;
+    uy = dy / length;
+    return true;
+  };
+
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!;
+    if (segment.kind === 'line') {
+      if (tryDirection(segment.start.x - segment.end.x, segment.start.y - segment.end.y)) break;
+    } else {
+      if (
+        tryDirection(segment.start.x - segment.control1.x, segment.start.y - segment.control1.y) ||
+        tryDirection(segment.start.x - segment.control2.x, segment.start.y - segment.control2.y) ||
+        tryDirection(segment.start.x - segment.end.x, segment.start.y - segment.end.y)
+      ) {
+        break;
+      }
+    }
+  }
+
+  const normalLen = Math.hypot(ux, uy);
+  if (!Number.isFinite(normalLen) || normalLen === 0) {
+    ux = -1;
+    uy = 0;
+  }
+
+  const baseX = source.x - ux * arrowLength;
+  const baseY = source.y - uy * arrowLength;
+  const leftX = baseX + uy * arrowHalfWidth;
+  const leftY = baseY - ux * arrowHalfWidth;
+  const rightX = baseX - uy * arrowHalfWidth;
+  const rightY = baseY + ux * arrowHalfWidth;
+  if (
+    !Number.isFinite(source.x) ||
+    !Number.isFinite(source.y) ||
+    !Number.isFinite(leftX) ||
+    !Number.isFinite(leftY) ||
+    !Number.isFinite(rightX) ||
+    !Number.isFinite(rightY)
+  ) {
+    return null;
+  }
+  return Object.freeze({
+    tip: Object.freeze({ x: source.x === 0 ? 0 : source.x, y: source.y === 0 ? 0 : source.y }),
+    left: Object.freeze({ x: leftX === 0 ? 0 : leftX, y: leftY === 0 ? 0 : leftY }),
+    right: Object.freeze({ x: rightX === 0 ? 0 : rightX, y: rightY === 0 ? 0 : rightY }),
+  });
+}
+
+function includeArrowInBounds(bounds: EdgeRouteBounds, arrow: EdgeRouteArrow): EdgeRouteBounds {
+  const minX = Math.min(bounds.x, arrow.tip.x, arrow.left.x, arrow.right.x);
+  const minY = Math.min(bounds.y, arrow.tip.y, arrow.left.y, arrow.right.y);
+  const maxX = Math.max(bounds.x + bounds.width, arrow.tip.x, arrow.left.x, arrow.right.x);
+  const maxY = Math.max(bounds.y + bounds.height, arrow.tip.y, arrow.left.y, arrow.right.y);
+  return Object.freeze({
+    x: minX,
+    y: minY,
+    width: Math.max(0, maxX - minX),
+    height: Math.max(0, maxY - minY),
+  });
 }
 
 export function isDefaultRoutedEdge(edge: CanvasEdge): boolean {
@@ -443,5 +610,7 @@ export function resolveEdgeEndpointHandles(
 }
 
 export function distanceToEdge(point: Point, geometry: EdgeGeometry): number {
-  return distanceToEdgeRoute(point, geometry.route);
+  const routeDistance = distanceToEdgeRoute(point, geometry.route);
+  if (geometry.startArrow === undefined) return routeDistance;
+  return Math.min(routeDistance, distanceToEdgeRoute(point, { segments: [], arrow: geometry.startArrow }));
 }

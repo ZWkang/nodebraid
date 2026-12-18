@@ -445,6 +445,18 @@ _Avoid_: DOM Element Target, Scene Node Handle, Overlay Anchor Element
 Renderer 按当前 Effective Renderer State 为一个 Overlay Anchor Target 计算出的不可变定位结果，包含世界坐标与 Target-local 逻辑屏幕坐标下的边界矩形、锚点位置以及与当前可见视口相交的 `visible` 标志。
 _Avoid_: Bounding Client Rect, DOM Layout Box, Renderer Widget Bounds
 
+**Decoration**:
+与 Document、History、Session 及独占 Interaction Projection 完全解耦的非持久化运行态视觉修饰语义（实体级状态／受管类名／高亮色／徽标／边动画，以及非交互世界坐标光标或徽标），不进入序列化或撤销栈，也不触发自定义 Node 内容子树重建或参与命中测试。
+_Avoid_: Node Data State, Interaction Projection, Persistent Style
+
+**Decoration Layer Binding**:
+由领域或运行态贡献者通过 `RendererService.registerDecorationLayer()` 在一次 Activation 内获取的具名写句柄，用于按层增量发布或清空该贡献者的 `DecorationLayerInput`，并可独立释放或在 Activation 结束时自动清理。
+_Avoid_: Global Decoration Store, Exclusive Projection Binding, Theme Registry
+
+**Decoration Snapshot**:
+由 `RendererService` 按注册顺序聚合所有活跃非空装饰层产出的不可变只读投影，携带单调递增 `revision` 与规范排序实体条目的 `layers`，通过可选 `CanvasRenderer.updateDecorations?` 交付后端，并支持只读读取与订阅。
+_Avoid_: Document Snapshot, Session Snapshot, Renderer Scene
+
 **Renderer Sync Failure**:
 Renderer Runtime 在一次状态同步失败及其唯一完整恢复也失败后进入的终态；该 Activation 不再发布 Input 或接受交互控制。
 _Avoid_: Temporary Renderer Error, Retry State, Interaction Cancellation

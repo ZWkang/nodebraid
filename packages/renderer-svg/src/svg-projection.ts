@@ -82,7 +82,7 @@ export function renderReset(
   const edges: SVGElement[] = [];
   for (const edge of snapshot.edges) {
     const element = edgeGeometries
-      ? createRoutedEdgeElement(document, edge.id, requireMapValue(edgeGeometries, edge.id))
+      ? createRoutedEdgeElement(document, edge.id, edge.type, requireMapValue(edgeGeometries, edge.id))
       : createEdgeElement(document, edge, nodesById, ports, portsByNode);
     edgeElements.set(edge.id, element);
     edges.push(element);
@@ -247,7 +247,12 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
         addedEdges.set(
           change.id,
           dirtyEdgeGeometries
-            ? createRoutedEdgeElement(document, change.id, requireMapValue(dirtyEdgeGeometries, change.id))
+            ? createRoutedEdgeElement(
+                document,
+                change.id,
+                effective.type,
+                requireMapValue(dirtyEdgeGeometries, change.id),
+              )
             : createEdgeElement(document, effective, effectiveAfterNode, ports, portsByNode),
         );
       } else if (change.before !== null && change.after === null) {
@@ -259,7 +264,11 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
     }
   }
 
-  const dirtyRoutedEdges: Array<{ readonly edgeId: EdgeId; readonly geometry: EdgeGeometry }> = [];
+  const dirtyRoutedEdges: Array<{
+    readonly edgeId: EdgeId;
+    readonly edgeType: string;
+    readonly geometry: EdgeGeometry;
+  }> = [];
   const dirtyStraightEdges: Array<{ readonly edgeId: EdgeId; readonly prepared: PreparedStraightEdge }> = [];
   for (const edgeId of dirtyEdgeIds) {
     if (removedEdgeIds.has(edgeId) || addedEdges.has(edgeId)) continue;
@@ -268,7 +277,7 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
     const existing = lookupLiveEntityElement(projectionIndex.edgeElements, edgesLayer, edgeId);
     if (!existing) throwBaselineEntityConflict('edge', edgeId, 'present', 'missing');
     if (dirtyEdgeGeometries) {
-      dirtyRoutedEdges.push({ edgeId, geometry: requireMapValue(dirtyEdgeGeometries, edgeId) });
+      dirtyRoutedEdges.push({ edgeId, edgeType: edge.type, geometry: requireMapValue(dirtyEdgeGeometries, edgeId) });
     } else {
       dirtyStraightEdges.push({
         edgeId,
@@ -333,12 +342,12 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
     for (const id of removedEdgeIds) {
       projectionIndex.edgeElements.get(id)!.remove();
     }
-    for (const { edgeId, geometry } of dirtyRoutedEdges) {
+    for (const { edgeId, edgeType, geometry } of dirtyRoutedEdges) {
       const existing = projectionIndex.edgeElements.get(edgeId)!;
       if (existing.localName === 'g') {
-        updateRoutedEdgeElement(existing, geometry, document, journal);
+        updateRoutedEdgeElement(existing, geometry, document, journal, edgeType);
       } else {
-        const replacement = createRoutedEdgeElement(document, edgeId, geometry);
+        const replacement = createRoutedEdgeElement(document, edgeId, edgeType, geometry);
         const nextElement = replaceEdgeElement(replacement, existing, edgesLayer, journal);
         replacedEdges.set(edgeId, nextElement);
       }
@@ -1185,12 +1194,14 @@ export type PreparedStraightEdge =
   | {
       readonly kind: 'path';
       readonly id: EdgeId;
+      readonly edgeType: string;
       readonly strategy: string;
       readonly d: string;
     }
   | {
       readonly kind: 'line';
       readonly id: EdgeId;
+      readonly edgeType: string;
       readonly x1: string;
       readonly y1: string;
       readonly x2: string;
@@ -1210,6 +1221,7 @@ export function prepareStraightEdge(
     return {
       kind: 'path',
       id: edge.id,
+      edgeType: edge.type,
       strategy: route.strategy,
       d: formatEdgeRouteSvgPath(route.segments),
     };
@@ -1219,6 +1231,7 @@ export function prepareStraightEdge(
   return {
     kind: 'line',
     id: edge.id,
+    edgeType: edge.type,
     x1: String(source.x),
     y1: String(source.y),
     x2: String(target.x),
@@ -1234,6 +1247,7 @@ function createPreparedStraightEdgeElement(
     const element = createSvgElement(document, 'path');
     element.setAttribute('class', 'nodebraid-renderer-svg__edge');
     element.setAttribute('data-nodebraid-edge-id', prepared.id);
+    element.setAttribute('data-nodebraid-edge-type', prepared.edgeType);
     element.setAttribute('data-nodebraid-edge-path', prepared.strategy);
     element.setAttribute('d', prepared.d);
     element.setAttribute('fill', 'none');
@@ -1242,6 +1256,7 @@ function createPreparedStraightEdgeElement(
   const element = createSvgElement(document, 'line');
   element.setAttribute('class', 'nodebraid-renderer-svg__edge');
   element.setAttribute('data-nodebraid-edge-id', prepared.id);
+  element.setAttribute('data-nodebraid-edge-type', prepared.edgeType);
   element.setAttribute('x1', prepared.x1);
   element.setAttribute('y1', prepared.y1);
   element.setAttribute('x2', prepared.x2);
@@ -1276,6 +1291,7 @@ export function applyPreparedStraightEdge(
     if (target.localName !== 'path') {
       return replaceEdgeElement(createPreparedStraightEdgeElement(document, prepared), target, edgesLayer, journal);
     }
+    setElementAttribute(target, 'data-nodebraid-edge-type', prepared.edgeType, journal);
     setElementAttribute(target, 'd', prepared.d, journal);
     setElementAttribute(target, 'data-nodebraid-edge-path', prepared.strategy, journal);
     return target;
@@ -1283,6 +1299,7 @@ export function applyPreparedStraightEdge(
   if (target.localName !== 'line') {
     return replaceEdgeElement(createPreparedStraightEdgeElement(document, prepared), target, edgesLayer, journal);
   }
+  setElementAttribute(target, 'data-nodebraid-edge-type', prepared.edgeType, journal);
   setElementAttribute(target, 'x1', prepared.x1, journal);
   setElementAttribute(target, 'y1', prepared.y1, journal);
   setElementAttribute(target, 'x2', prepared.x2, journal);
@@ -1334,6 +1351,7 @@ export function updateNodeElement(
   journal?: DomMutationJournal,
 ): void {
   validateNodeGeometry(node);
+  setElementAttribute(element, 'data-nodebraid-node-type', node.type, journal);
   updateNodePosition(element, node.position, journal);
   if (element.localName === 'rect') {
     setElementAttribute(element, 'width', String(node.size!.width), journal);
@@ -1558,6 +1576,34 @@ export class DomMutationJournal {
     element.textContent = value;
   }
 
+  setStyleProperty(element: SVGElement, property: string, value: string | null): void {
+    const previousStyle = element.getAttribute('style');
+    const previousValue = element.style.getPropertyValue(property);
+    if ((value === null && previousValue === '') || (value !== null && previousValue === value)) return;
+    this.#undos.push(() => {
+      if (previousStyle === null) {
+        element.style.removeProperty(property);
+        if (element.style.length === 0) {
+          // Flush Blink's lazy inline style attribute sync before removing the empty attribute.
+          element.getAttribute('style');
+          element.removeAttribute('style');
+        }
+      } else {
+        element.setAttribute('style', previousStyle);
+      }
+    });
+    if (value === null) {
+      element.style.removeProperty(property);
+      if (element.style.length === 0) {
+        // Flush Blink's lazy inline style attribute sync before removing the empty attribute.
+        element.getAttribute('style');
+        element.removeAttribute('style');
+      }
+    } else {
+      element.style.setProperty(property, value);
+    }
+  }
+
   replaceChildren(element: SVGElement, children: readonly Node[]): void {
     const previous = [...element.childNodes];
     this.#undos.push(() => element.replaceChildren(...previous));
@@ -1602,7 +1648,8 @@ export function setElementAttribute(
   else element.setAttribute(name, value);
 }
 
-function removeElementAttribute(element: SVGElement, name: string, journal?: DomMutationJournal): void {
+/** @internal */
+export function removeElementAttribute(element: SVGElement, name: string, journal?: DomMutationJournal): void {
   if (journal) journal.removeAttribute(element, name);
   else element.removeAttribute(name);
 }

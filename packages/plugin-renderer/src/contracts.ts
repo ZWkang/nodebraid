@@ -1,5 +1,7 @@
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import type {
+  DecorationLayerInput,
+  DecorationSnapshot,
   HitResult,
   OverlayAnchorTarget,
   OverlayGeometry,
@@ -11,10 +13,17 @@ import type {
 } from '@nodebraid/renderer-api';
 
 export type {
+  DecorationLayerInput,
+  DecorationLayerSnapshot,
+  DecorationSnapshot,
+  EdgeDecoration,
+  NodeDecoration,
   OverlayAnchorTarget,
   OverlayGeometry,
   RendererProjectionSnapshot,
   ScreenRect,
+  WorldDecoration,
+  WorldDecorationKind,
 } from '@nodebraid/renderer-api';
 
 export interface InteractionProjectionBinding {
@@ -22,9 +31,18 @@ export interface InteractionProjectionBinding {
   dispose(): void;
 }
 
+export interface DecorationLayerBinding {
+  readonly layerId: string;
+  update(input: DecorationLayerInput | null): void;
+  dispose(): void;
+}
+
 export interface RendererService {
   /** Interaction-facing seam; Document projection and Renderer disposal stay private to the Runtime Plugin. */
   bindInteractionProjection(): InteractionProjectionBinding;
+  registerDecorationLayer(layerId?: string): DecorationLayerBinding;
+  getDecorationSnapshot(): DecorationSnapshot;
+  subscribeDecorations(listener: () => void): () => void;
   getProjectionSnapshot(): RendererProjectionSnapshot;
   subscribeProjection(listener: () => void): () => void;
   resolveOverlayGeometry(target: OverlayAnchorTarget): OverlayGeometry | null;

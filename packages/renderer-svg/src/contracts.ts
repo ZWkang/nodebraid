@@ -18,6 +18,16 @@ export interface SvgViewportCullingConfig {
   readonly overscan?: number;
 }
 
+export type SvgBackgroundVariant = 'dots' | 'lines';
+
+export interface SvgBackgroundConfig {
+  readonly variant: SvgBackgroundVariant;
+  readonly gap?: number;
+  readonly size?: number;
+  readonly color?: string;
+  readonly minScreenGap?: number;
+}
+
 export interface SvgRendererConfig {
   readonly target: SVGSVGElement;
   readonly edgeHitTolerance?: number;
@@ -26,13 +36,26 @@ export interface SvgRendererConfig {
   readonly createNodeContent?: SvgNodeContentFactory;
   readonly edges?: SvgEdgeConfig;
   readonly viewportCulling?: SvgViewportCullingConfig;
+  readonly background?: SvgBackgroundConfig;
 }
 
 export type SvgEdgePath = EdgeRoutingStrategy;
 
+export type SvgEdgeArrow = 'none' | 'end' | 'start' | 'both';
+
+export interface SvgEdgeLabelStyle {
+  readonly pill?: boolean;
+  readonly maxLines?: number;
+  readonly className?: string;
+}
+
 export interface SvgEdgePresentation {
   readonly path: SvgEdgePath;
   readonly label?: string;
+  readonly dashed?: boolean | string;
+  readonly animated?: boolean;
+  readonly arrow?: SvgEdgeArrow;
+  readonly labelStyle?: SvgEdgeLabelStyle;
 }
 
 export interface SvgEdgeConfig {

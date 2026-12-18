@@ -7,10 +7,15 @@ import type { ScreenPoint as SessionScreenPoint, SessionSnapshot } from '@nodebr
 import type {
   CanvasRenderer,
   ContextMenuInput,
+  DecorationLayerInput,
+  DecorationLayerSnapshot,
+  DecorationSnapshot,
   DoubleClickInput,
+  EdgeDecoration,
   HitResult,
   InputDisposition,
   KeyboardInput,
+  NodeDecoration,
   OverlayAnchorTarget,
   OverlayGeometry,
   PointerLeaveInput,
@@ -21,6 +26,8 @@ import type {
   RendererProjectionSnapshot,
   ScreenPoint,
   ScreenRect,
+  WorldDecoration,
+  WorldDecorationKind,
 } from '../src';
 
 test('keeps Renderer construction and updates strongly typed', () => {
@@ -62,6 +69,38 @@ test('keeps Renderer construction and updates strongly typed', () => {
       void endpoint;
     }
     renderer.setCursor?.(cursor);
+    const nodeDec: NodeDecoration = {
+      nodeId: targetNodeId,
+      status: 'running',
+      className: 'active',
+      highlightColor: '#22c55e',
+      badge: '1',
+    };
+    const edgeDec: EdgeDecoration = {
+      edgeId: targetEdgeId,
+      status: 'flowing',
+      className: 'flowing',
+      highlightColor: '#3b82f6',
+      animated: true,
+    };
+    const kind: WorldDecorationKind = 'cursor';
+    const worldDec: WorldDecoration = {
+      id: 'c1',
+      position: { x: 10, y: 20 },
+      kind,
+      label: 'Remote',
+      color: '#f97316',
+    };
+    const layerInput: DecorationLayerInput = { nodes: [nodeDec], edges: [edgeDec], world: [worldDec] };
+    const layerSnapshot: DecorationLayerSnapshot = {
+      layerId: 'exec',
+      nodes: [nodeDec],
+      edges: [edgeDec],
+      world: [worldDec],
+    };
+    const decorationSnapshot: DecorationSnapshot = { revision: 1, layers: [layerSnapshot] };
+    renderer.updateDecorations?.(decorationSnapshot);
+    void layerInput;
     const minimalRenderer: CanvasRenderer = {
       updateDocument() {},
       updateSession() {},
@@ -77,6 +116,11 @@ test('keeps Renderer construction and updates strongly typed', () => {
       dispose: async () => {},
     };
     void minimalRenderer;
+    // @ts-expect-error DecorationSnapshot is readonly.
+    decorationSnapshot.revision = 2;
+    // @ts-expect-error WorldDecorationKind is restricted to 'cursor' | 'badge'.
+    const invalidWorldKind: WorldDecorationKind = 'tooltip';
+    void invalidWorldKind;
     if (input.type === 'pointer.leave') {
       const leave: PointerLeaveInput = input;
       void leave.pointerId;

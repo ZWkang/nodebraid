@@ -32,7 +32,9 @@ description: 将 NodeBraid Canvas 语义投影到现有 SVG Target 的参考级 
 - Node Drag、Viewport Pan、Box Selection marquee、Connection/Edge Reconnection Preview 与 `TransientPathOverlayProjection`，以及 Port、node-level source/target Anchor 与 selected-Edge endpoint Hit Result；
 - source/target Port 的规范边界 Geometry、稳定 DOM seam 与 port-qualified Edge 端点；
 - 从 CSS screen pixel 到 SVG user space 的坐标转换、语义 Hit Test，以及基于 Effective Renderer State 的 `getProjectionSnapshot()`、`subscribeProjection()` 与 `resolveOverlayGeometry()`（支持 `node`、`edge-label`、`port` 及 `ResizeObserver` 尺寸变化通知）；
-- 稳定 class、`data-nodebraid-*` 属性、canonical layer order 与 keyed DOM identity；
+- 稳定 class、`data-nodebraid-*` 属性（含 `data-nodebraid-node-type` / `data-nodebraid-edge-type`）、canonical layer order 与 keyed DOM identity；
+- 非持久化运行态装饰层消费（`updateDecorations(snapshot)`）：原位更新实体装饰属性／受管类名／CSS 变量，零 `createNodeContent` 子树重建，并在非交互 `.nodebraid-renderer-svg__decorations` 层渲染节点徽标与世界坐标装饰；
+- 可选世界对齐背景网格／点阵层（`SvgRendererConfig.background`）与扩展边样式（`dashed`、`animated`、`arrow`、`labelStyle` 多行与胶囊标签）；
 - 原子 Document/Session 更新、连续 revision 校验、失败回滚与 reset 恢复；
 - Provider-specific 的 `SvgRendererError`，以及完整 Renderer contract 的结构化错误。
 
@@ -50,16 +52,20 @@ Provider 只管理自己在 Target 下创建的 projection subtree。调用方�
 import {
   createSvgRenderer,
   SvgRendererError,
+  type SvgBackgroundConfig,
+  type SvgBackgroundVariant,
   type SvgDomEventPolicy,
-  type SvgInputPolicies,
-  type SvgRendererConfig,
-  type SvgViewportCullingConfig,
-  type SvgNodeContentContext,
-  type SvgNodeContentFactory,
+  type SvgEdgeArrow,
+  type SvgEdgeConfig,
+  type SvgEdgeLabelStyle,
   type SvgEdgePath,
   type SvgEdgePresentation,
-  type SvgEdgeConfig,
+  type SvgInputPolicies,
+  type SvgNodeContentContext,
+  type SvgNodeContentFactory,
+  type SvgRendererConfig,
   type SvgRendererErrorCode,
+  type SvgViewportCullingConfig,
 } from '@nodebraid/renderer-svg';
 
 const target = document.querySelector<SVGSVGElement>('#canvas');
@@ -81,7 +87,7 @@ try {
 }
 ```
 
-Factory config 是不可变的 Provider-specific 值：`target` 必填；`edgeHitTolerance` 与 `connectionAnchorHitTolerance` 是非负 CSS pixel；`input` 分别控制 Pointer、Wheel、Keyboard 与 Context Menu policy；可选 `viewportCulling` 控制是否开启视口裁剪与 CSS pixel 外扩余量（默认 `120`）。
+Factory config 是不可变的 Provider-specific 值：`target` 必填；`edgeHitTolerance` 与 `connectionAnchorHitTolerance` 是非负 CSS pixel；`input` 分别控制 Pointer、Wheel、Keyboard 与 Context Menu policy；可选 `viewportCulling` 控制是否开启视口裁剪与 CSS pixel 外扩余量（默认 `120`）；可选 `background` 控制是否挂载世界坐标对齐的点阵或线条网格背景层。
 
 ## DOM 与样式 seam
 
@@ -122,20 +128,20 @@ Provider 写入 geometry、稳定 class 与 `data-nodebraid-*` 属性，但不�
 }
 ```
 
-这些属性是 CSS、测试与轻量 DOM integration 的稳定 seam，不是业务组件 API。所有已挂载 Node 均输出 `data-nodebraid-depth`，含 `parentId` 时同步输出 `data-nodebraid-parent-id`。无 `parentId` 的扁平图保持原有三层结构（`edges -> nodes -> interaction`）与规范 ID 升序 100% 不变；当图存在嵌套层级时，容器节点挂载于 `edgesLayer` 下方的 `.nodebraid-renderer-svg__containers` 层，叶节点挂载于 `edgesLayer` 上方的 `.nodebraid-renderer-svg__nodes` 层，层内按 `(ancestryDepth asc, canonical id asc)` 排列，并与深度感知的语义 Hit Test（Port/Anchor/手柄 → 叶节点 → Edge → 容器节点 → Canvas）严格一致。Node 与 Edge 的语义命中由 Provider 的 Geometry 模型决定，而不是依赖浏览器 paint target。
+这些属性是 CSS、测试与轻量 DOM integration 的稳定 seam，不是业务组件 API。所有已挂载 Node 与 Edge 稳定输出 `data-nodebraid-node-type` 与 `data-nodebraid-edge-type` 属性，Node 同步输出 `data-nodebraid-depth` 及可选 `data-nodebraid-parent-id`。无 `parentId` 的扁平图在未启用背景网格与无浮层装饰项时保持原有三层结构（`edges -> nodes -> interaction`）与规范 ID 升序 100% 不变；当图存在嵌套层级时，容器节点挂载于 `edgesLayer` 下方的 `.nodebraid-renderer-svg__containers` 层，叶节点挂载于 `edgesLayer` 上方的 `.nodebraid-renderer-svg__nodes` 层，层内按 `(ancestryDepth asc, canonical id asc)` 排列，并与深度感知的语义 Hit Test（Port/Anchor/手柄 → 叶节点 → Edge → 容器节点 → Canvas）严格一致。Node 与 Edge 的语义命中由 Provider 的 Geometry 模型决定，而不是依赖浏览器 paint target。
 
 ## 生命周期与错误语义
 
 一个可用 Target 同时只允许一份 SVG Renderer Instance。Factory 会同步校验 config、Target 类型、连接状态、尺寸、坐标变换与占用状态；Target 从创建开始到异步 cleanup 完成前都保持 reservation，避免两个实例交错拥有同一 projection。
 
-| Code                        | 适用失败                                                                |
-| --------------------------- | ----------------------------------------------------------------------- |
-| `INVALID_CONFIG`            | 未知 config key、无效 tolerance、input policy 或 `viewportCulling` 配置 |
-| `INVALID_NODE_CONTENT`      | 非法、已挂载或重复拥有的 SVG 内容                                       |
-| `INVALID_EDGE_PRESENTATION` | 应用返回非法路径或非文本标签                                            |
-| `INVALID_TARGET`            | `target` 不是有效 `SVGSVGElement`                                       |
-| `TARGET_OCCUPIED`           | Target 已被另一份活跃或仍在 cleanup 的 Instance 占用                    |
-| `TARGET_UNAVAILABLE`        | Target 未连接、无可用尺寸或 screen-to-SVG 变换不可逆                    |
+| Code                        | 适用失败                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------- |
+| `INVALID_CONFIG`            | 未知 config key、无效 tolerance、input policy、`viewportCulling` 或 `background` 配置 |
+| `INVALID_NODE_CONTENT`      | 非法、已挂载或重复拥有的 SVG 内容                                                     |
+| `INVALID_EDGE_PRESENTATION` | 应用返回非法路径、箭头、虚线、动画、非文本标签或非法 `labelStyle`                     |
+| `INVALID_TARGET`            | `target` 不是有效 `SVGSVGElement`                                                     |
+| `TARGET_OCCUPIED`           | Target 已被另一份活跃或仍在 cleanup 的 Instance 占用                                  |
+| `TARGET_UNAVAILABLE`        | Target 未连接、无可用尺寸或 screen-to-SVG 变换不可逆                                  |
 
 Document revision、Session、Input subscriber、Pointer 与 disposed-state 失败继续使用 `@nodebraid/renderer-api` 的 `RendererError`。Provider 不吞掉异常；结构验证发生在投影变更之前，无法安全回滚时会显式要求下一次 `reset` 重建 Baseline。
 
@@ -175,7 +181,7 @@ Document 更新时捕获并验证应用结果；Session、Viewport、拖动与�
 
 新模式基于 [`@nodebraid/edge-routing`](/modules/edge-routing) 支持 `'straight' | 'orthogonal' | 'bezier' | 'orthogonal-avoid'` 四种路由策略、Edge `waypoints` 折点约束与自环路径。普通 Endpoint 使用 source 右边界、target 左边界；带 Port 的端点依据解析后的 `side`（`top` / `right` / `bottom` / `left`，缺省为 `target -> left`、`source -> right`）与 `offset`（`[0, 1]` 或同侧按快照顺序均匀分布）计算世界坐标，SVG 端口元素同步输出 `data-nodebraid-port-side`（以及设置 `label` 时的 `data-nodebraid-port-label`），路由路径、平行分道、新建与改接预览及方向箭头统一遵循四向出射／入射法向量。同一无向端点对（包含 Port ID 与自环）的平行边按 Edge ID 确定性分道，增删同组 Edge 可使路径重新排布。
 
-每条 Edge 使用一个稳定的 `g[data-nodebraid-edge-id]`，其内为 `path[data-nodebraid-edge-path]`、`path[data-nodebraid-edge-arrow]` 与可选 `text[data-nodebraid-edge-label]`。路径属性值为 `straight`、`orthogonal`、`bezier` 或 `orthogonal-avoid`；连续提交和路径切换保持外层 identity。已选中 Edge 在交互层沿路径两端向内偏移投影 `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` 改接手柄，精确 Port/Anchor 中心仍优先于手柄。新建与改接预览均使用 `g[data-nodebraid-connection-preview]`（内含路径与箭头，不含标签），改接期间原边带有 `data-nodebraid-reconnecting="true"`。
+每条 Edge 使用一个稳定的 `g[data-nodebraid-edge-id]`（含 `data-nodebraid-edge-type`），其内为 `path[data-nodebraid-edge-path]`、按 `arrow`（`'none' | 'end' | 'start' | 'both'`，默认 `'end'`）生成的 `path[data-nodebraid-edge-arrow]` 与可选 `text[data-nodebraid-edge-label]`（及启用 `labelStyle.pill` 时的胶囊背景 `rect.nodebraid-renderer-svg__edge-label-pill`）。`dashed?: boolean | string` 映射为 `stroke-dasharray` 与 `data-nodebraid-edge-dashed`；`animated?: boolean` 输出 `data-nodebraid-edge-animated="true"`；多行标签按换行符拆分为 `<tspan>`，支持 `labelStyle.maxLines`（截断时输出 `data-nodebraid-edge-label-truncated="true"`）与 `labelStyle.className`。路径属性值为 `straight`、`orthogonal`、`bezier` 或 `orthogonal-avoid`；连续提交和路径切换保持外层 identity。已选中 Edge 在交互层沿路径两端向内偏移投影 `circle.nodebraid-renderer-svg__edge-endpoint[data-nodebraid-edge-endpoint-edge-id][data-nodebraid-edge-endpoint="source|target"]` 改接手柄，精确 Port/Anchor 中心仍优先于手柄。新建与改接预览均使用 `g[data-nodebraid-connection-preview]`（内含路径与箭头，不含标签），改接期间原边带有 `data-nodebraid-reconnecting="true"`。
 
 命中选择容差内最近的路径/箭头，等距时保持逆 ID 优先；Port、Anchor 与 Node 优先级不变。标签是显示内容，不新增文字命中区域。绘制、箭头、标签位置与命中共享已接受的几何，容差仍是 CSS pixels。
 
@@ -211,3 +217,8 @@ const renderer = createSvgRenderer({
 - 离屏 Node 的 `createNodeContent` 延迟到进入裁剪区域时惰性构造，离开后卸载释放；缺失 Node `size`、不可解析 Port、`edges.resolve` 失败或非有限几何仍于 Document / Interaction 预检阶段确定性失败；
 - 平移/缩放、实时 `viewport-pan` / `node-drag` 预览、Commit 与 `ResizeObserver` 尺寸变化中的可见挂载与卸载均通过内部 DOM 变更日志原子应用与回滚；
 - `hitTest()`、`getProjectionSnapshot()`（`visibleWorldRect` 不含 `overscan`）与 `resolveOverlayGeometry()` 继续基于完整已接受图与空间索引工作，语义与未裁剪模式一致。
+
+## 运行态装饰层与可选背景网格
+
+- **运行态装饰层（`updateDecorations`）**：接收与 `Document`、`History`、`Session` 及 `InteractionProjection` 完全解耦的不可变 `DecorationSnapshot`。对已挂载 Node 与 Edge 元素仅原位更新 `data-nodebraid-decoration-*` 属性、受管类名与 `--nodebraid-decoration-highlight-color` CSS 变量，**绝不销毁或重建 `createNodeContent` 子树**，也不触发 Document Commit；节点徽标与世界坐标项（`cursor` / `badge`）挂载于独立非交互图层 `.nodebraid-renderer-svg__decorations`（`pointer-events="none"`，无活动浮层项时自动卸载，绝不参与 `hitTest`），完整支持 `viewportCulling`、嵌套容器、`node-drag` 徽标跟随、`reset` 与原子回滚。
+- **可选背景网格（`SvgRendererConfig.background`）**：默认关闭；传入 `SvgBackgroundConfig`（`variant: 'dots' | 'lines'`，可选正有限数 `gap`、`size`、`minScreenGap` 与非空 `color`）后，在投影根最底层挂载非交互 `.nodebraid-renderer-svg__background`（`pointer-events="none"`），使用按实例隔离 ID 的世界坐标 `<pattern>` 随平移、缩放、实时 `viewport-pan` 与 `ResizeObserver` 原子对齐，缩放过密低于 `minScreenGap` 时按 2 的整数次幂自适应步长，且绝不参与 `hitTest`。

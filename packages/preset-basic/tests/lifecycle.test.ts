@@ -247,6 +247,15 @@ function createOccupiedRendererService(): RendererService {
     bindInteractionProjection() {
       return Object.freeze({ update() {}, dispose() {} });
     },
+    registerDecorationLayer(layerId = 'stub') {
+      return Object.freeze({ layerId, update() {}, dispose() {} });
+    },
+    getDecorationSnapshot() {
+      return Object.freeze({ revision: 0, layers: Object.freeze([]) });
+    },
+    subscribeDecorations() {
+      return () => undefined;
+    },
     getProjectionSnapshot() {
       return snapshot;
     },

@@ -1,17 +1,32 @@
 import type {
+  SvgBackgroundVariant,
   SvgDomEventPolicy,
-  SvgInputPolicies,
-  SvgRendererConfig,
-  SvgNodeContentFactory,
   SvgEdgeConfig,
+  SvgInputPolicies,
+  SvgNodeContentFactory,
+  SvgRendererConfig,
 } from './contracts';
 import { SvgRendererError } from './svg-renderer-error';
 
 const DEFAULT_VIEWPORT_CULLING_OVERSCAN = 120;
+const DEFAULT_BACKGROUND_GAP = 20;
+const DEFAULT_BACKGROUND_DOT_SIZE = 1.5;
+const DEFAULT_BACKGROUND_LINE_SIZE = 1;
+const DEFAULT_BACKGROUND_COLOR = '#cbd5e1';
+const DEFAULT_BACKGROUND_MIN_SCREEN_GAP = 8;
 
 /** @internal */
 export type NormalizedViewportCullingConfig =
   Readonly<{ readonly enabled: false }> | Readonly<{ readonly enabled: true; readonly overscan: number }>;
+
+/** @internal */
+export interface NormalizedBackgroundConfig {
+  readonly variant: SvgBackgroundVariant;
+  readonly gap: number;
+  readonly size: number;
+  readonly color: string;
+  readonly minScreenGap: number;
+}
 
 /** @internal */
 export interface NormalizedInputPolicies {
@@ -28,6 +43,7 @@ interface ValidatedSvgConfig {
   readonly createNodeContent: SvgNodeContentFactory | undefined;
   readonly edges: SvgEdgeConfig | undefined;
   readonly viewportCulling: NormalizedViewportCullingConfig;
+  readonly background: NormalizedBackgroundConfig | undefined;
 }
 
 /** @internal */
@@ -45,6 +61,7 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
       'createNodeContent',
       'edges',
       'viewportCulling',
+      'background',
     ],
     '',
   );
@@ -102,6 +119,7 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
     edges = Object.freeze({ resolve: resolve as SvgEdgeConfig['resolve'], previewPath });
   }
   const viewportCulling = normalizeViewportCulling(config.viewportCulling);
+  const background = normalizeBackgroundConfig(config.background);
   return {
     target: target as SVGSVGElement,
     edgeHitTolerance: edgeHitTolerance ?? 4,
@@ -109,7 +127,57 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
     createNodeContent,
     edges,
     viewportCulling,
+    background,
   };
+}
+
+/** @internal */
+export function normalizeBackgroundConfig(value: unknown): NormalizedBackgroundConfig | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || Array.isArray(value)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'background must be an object.', { field: 'background' });
+  }
+  assertKnownConfigKeys(value, ['variant', 'gap', 'size', 'color', 'minScreenGap'], 'background');
+  const variant = value.variant;
+  if (variant !== 'dots' && variant !== 'lines') {
+    throw new SvgRendererError('INVALID_CONFIG', 'background.variant must be "dots" or "lines".', {
+      field: 'background.variant',
+    });
+  }
+  const gap = value.gap;
+  if (gap !== undefined && (typeof gap !== 'number' || !Number.isFinite(gap) || gap <= 0)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'background.gap must be a finite positive number.', {
+      field: 'background.gap',
+    });
+  }
+  const size = value.size;
+  if (size !== undefined && (typeof size !== 'number' || !Number.isFinite(size) || size <= 0)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'background.size must be a finite positive number.', {
+      field: 'background.size',
+    });
+  }
+  const color = value.color;
+  if (color !== undefined && (typeof color !== 'string' || color.trim().length === 0)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'background.color must be a non-empty string.', {
+      field: 'background.color',
+    });
+  }
+  const minScreenGap = value.minScreenGap;
+  if (
+    minScreenGap !== undefined &&
+    (typeof minScreenGap !== 'number' || !Number.isFinite(minScreenGap) || minScreenGap <= 0)
+  ) {
+    throw new SvgRendererError('INVALID_CONFIG', 'background.minScreenGap must be a finite positive number.', {
+      field: 'background.minScreenGap',
+    });
+  }
+  return Object.freeze({
+    variant,
+    gap: gap ?? DEFAULT_BACKGROUND_GAP,
+    size: size ?? (variant === 'dots' ? DEFAULT_BACKGROUND_DOT_SIZE : DEFAULT_BACKGROUND_LINE_SIZE),
+    color: color ?? DEFAULT_BACKGROUND_COLOR,
+    minScreenGap: minScreenGap ?? DEFAULT_BACKGROUND_MIN_SCREEN_GAP,
+  });
 }
 
 function normalizeViewportCulling(value: unknown): NormalizedViewportCullingConfig {

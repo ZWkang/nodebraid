@@ -6,8 +6,13 @@ import { edgeId, nodeId } from '@nodebraid/kernel';
 import {
   RendererError,
   type ContextMenuInput,
+  type DecorationLayerInput,
+  type DecorationLayerSnapshot,
+  type DecorationSnapshot,
   type DoubleClickInput,
+  type EdgeDecoration,
   type KeyboardInput,
+  type NodeDecoration,
   type OverlayAnchorTarget,
   type OverlayGeometry,
   type PointerLeaveInput,
@@ -15,6 +20,7 @@ import {
   type RendererInput,
   type RendererProjectionSnapshot,
   type ScreenRect,
+  type WorldDecoration,
 } from '../src';
 
 test('publishes backend-neutral Renderer Input values', () => {
@@ -129,6 +135,7 @@ test('identifies Renderer contract failures structurally', () => {
   });
   const subscriberError = new RendererError('INVALID_PROJECTION_SUBSCRIBER', 'Projection listener must be a function.');
   const targetError = new RendererError('INVALID_OVERLAY_TARGET', 'Overlay Anchor Target is invalid.');
+  const decorationError = new RendererError('INVALID_DECORATION_SNAPSHOT', 'Decoration Snapshot is invalid.');
 
   expect(error).toBeInstanceOf(NodeBraidError);
   expect(error).toMatchObject({
@@ -144,4 +151,47 @@ test('identifies Renderer contract failures structurally', () => {
   });
   expect(subscriberError.code).toBe('INVALID_PROJECTION_SUBSCRIBER');
   expect(targetError.code).toBe('INVALID_OVERLAY_TARGET');
+  expect(decorationError.code).toBe('INVALID_DECORATION_SNAPSHOT');
+});
+
+test('publishes backend-neutral runtime Decoration value contracts', () => {
+  const nodeDecoration: NodeDecoration = {
+    nodeId: nodeId('n1'),
+    status: 'running',
+    className: 'exec-active',
+    highlightColor: '#22c55e',
+    badge: '2',
+  };
+  const edgeDecoration: EdgeDecoration = {
+    edgeId: edgeId('e1'),
+    status: 'active',
+    className: 'edge-flow',
+    highlightColor: '#3b82f6',
+    animated: true,
+  };
+  const worldDecorations: readonly WorldDecoration[] = [
+    { id: 'cursor-alice', position: { x: 120, y: 80 }, kind: 'cursor', label: 'Alice', color: '#f97316' },
+    { id: 'badge-warn', position: { x: 240, y: 160 }, kind: 'badge', label: 'Warning', color: '#eab308' },
+  ];
+  const input: DecorationLayerInput = {
+    nodes: [nodeDecoration],
+    edges: [edgeDecoration],
+    world: worldDecorations,
+  };
+  const layer: DecorationLayerSnapshot = {
+    layerId: 'execution',
+    nodes: input.nodes ?? [],
+    edges: input.edges ?? [],
+    world: input.world ?? [],
+  };
+  const snapshot: DecorationSnapshot = {
+    revision: 1,
+    layers: [layer],
+  };
+
+  expect(snapshot.revision).toBe(1);
+  expect(snapshot.layers[0]?.layerId).toBe('execution');
+  expect(snapshot.layers[0]?.nodes[0]?.badge).toBe('2');
+  expect(snapshot.layers[0]?.edges[0]?.animated).toBe(true);
+  expect(snapshot.layers[0]?.world.map((entry) => entry.kind)).toEqual(['cursor', 'badge']);
 });
