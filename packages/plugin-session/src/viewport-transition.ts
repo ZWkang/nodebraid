@@ -169,13 +169,30 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     if (!active) return;
     try {
       cleanup();
-    } finally {
-      rejectCompletion(error);
+    } catch (cleanupError) {
+      rejectCompletion(new AggregateError([error, cleanupError], 'Viewport transition failed and cleanup threw.'));
+      return;
     }
+    rejectCompletion(error);
+  };
+
+  const cancelForDispose = (): void => {
+    if (!active) return;
+    try {
+      cleanup();
+    } catch (cleanupError) {
+      rejectCompletion(cleanupError);
+      return;
+    }
+    resolveCompletion(false);
   };
 
   const runFrame = (): void => {
-    if (!active || isDisposed()) return;
+    if (!active) return;
+    if (isDisposed()) {
+      cancelForDispose();
+      return;
+    }
     let currentTime: number;
     try {
       currentTime = readClock(options.now);
@@ -183,11 +200,24 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
       fail(error);
       return;
     }
-    if (!active || isDisposed()) return;
+    if (!active) return;
+    if (isDisposed()) {
+      cancelForDispose();
+      return;
+    }
     const rawProgress = Math.min(1, Math.max(0, (currentTime - startTime) / options.durationMs));
     if (rawProgress >= 1) {
       try {
         cleanup();
+      } catch (error) {
+        rejectCompletion(error);
+        return;
+      }
+      if (isDisposed()) {
+        resolveCompletion(false);
+        return;
+      }
+      try {
         publishViewport(target);
       } finally {
         resolveCompletion(true);
@@ -202,15 +232,19 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
       fail(error);
       return;
     }
-    if (!active || isDisposed()) return;
+    if (!active) return;
+    if (isDisposed()) {
+      cancelForDispose();
+      return;
+    }
     if (typeof eased !== 'number' || !Number.isFinite(eased)) {
       fail(new SessionError('INVALID_TRANSITION', 'Viewport transition easing must return a finite number.'));
       return;
     }
 
-    const x = startViewport.x + (target.x - startViewport.x) * eased;
-    const y = startViewport.y + (target.y - startViewport.y) * eased;
-    const zoom = startViewport.zoom + (target.zoom - startViewport.zoom) * eased;
+    const x = interpolateNumber(startViewport.x, target.x, eased);
+    const y = interpolateNumber(startViewport.y, target.y, eased);
+    const zoom = interpolateNumber(startViewport.zoom, target.zoom, eased);
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(zoom) || zoom <= 0) {
       fail(new SessionError('INVALID_TRANSITION', 'Viewport transition interpolation produced an invalid Viewport.'));
       return;
@@ -218,7 +252,11 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     const normalized: Viewport = Object.freeze({ x: normalizeZero(x), y: normalizeZero(y), zoom });
     const nextViewport = constraints ? clampViewport(normalized, constraints) : normalized;
     publishViewport(nextViewport);
-    if (!active || isDisposed()) return;
+    if (!active) return;
+    if (isDisposed()) {
+      cancelForDispose();
+      return;
+    }
     scheduleNextFrame();
   };
 
@@ -249,7 +287,11 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
   const transition: ActiveViewportTransition = {
     completion,
     start(initialStart: Viewport): void {
-      if (!active || isDisposed()) return;
+      if (!active) return;
+      if (isDisposed()) {
+        cancelForDispose();
+        return;
+      }
       startViewport = initialStart;
       if (options.signal?.aborted) {
         transition.cancel();
@@ -258,9 +300,11 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
       if (viewportsEqual(startViewport, target)) {
         try {
           cleanup();
-        } finally {
-          resolveCompletion(true);
+        } catch (error) {
+          rejectCompletion(error);
+          return;
         }
+        resolveCompletion(true);
         return;
       }
       try {
@@ -277,7 +321,11 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
         fail(error);
         return;
       }
-      if (!active || isDisposed()) return;
+      if (!active) return;
+      if (isDisposed()) {
+        cancelForDispose();
+        return;
+      }
       scheduleNextFrame();
     },
     cancel(): void {
@@ -291,4 +339,10 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
   };
 
   return transition;
+}
+
+function interpolateNumber(start: number, target: number, eased: number): number {
+  const direct = start + (target - start) * eased;
+  if (Number.isFinite(direct)) return direct;
+  return start * (1 - eased) + target * eased;
 }
