@@ -4,6 +4,7 @@ import { nodeId, type CanvasNode } from '@nodebraid/kernel';
 
 import {
   centerViewportOnPoint,
+  clampViewport,
   createWorldRect,
   fitViewport,
   fitViewportToRect,
@@ -16,6 +17,8 @@ import {
   type FitViewportOptions,
   type ScreenPoint,
   type Viewport,
+  type ViewportConstraints,
+  type ViewportTranslateExtent,
   type WorldRect,
   type ZoomLimits,
 } from '../src';
@@ -331,5 +334,78 @@ describe('fit viewport helpers', () => {
     expect(() =>
       fitViewportToRect({ x: 0, y: 0, width: 10, height: 10 }, { width: 100, height: 100 }, [] as never),
     ).toThrow(TypeError);
+  });
+
+  test('clampViewport clamps zoom and logical translation offsets, normalizes -0, and freezes output', () => {
+    const extent: ViewportTranslateExtent = { minX: -100, minY: -50, maxX: 100, maxY: 50 };
+    const constraints: ViewportConstraints = {
+      zoomLimits: { minZoom: 0.5, maxZoom: 2 },
+      translateExtent: extent,
+    };
+
+    const clampedHigh = clampViewport({ x: 250, y: -120, zoom: 5 }, constraints);
+    expect(clampedHigh).toEqual({ x: 100, y: -50, zoom: 2 });
+    expect(Object.isFrozen(clampedHigh)).toBe(true);
+
+    const clampedLow = clampViewport({ x: -200, y: 90, zoom: 0.1 }, constraints);
+    expect(clampedLow).toEqual({ x: -100, y: 50, zoom: 0.5 });
+
+    const inside = clampViewport({ x: -0, y: -0, zoom: 1.5 }, constraints);
+    expect(inside).toEqual({ x: 0, y: 0, zoom: 1.5 });
+    expect(Object.is(inside.x, 0)).toBe(true);
+    expect(Object.is(inside.y, 0)).toBe(true);
+
+    const clampedZeroBound = clampViewport(
+      { x: -10, y: 10, zoom: 1 },
+      { translateExtent: { minX: -0, minY: -0, maxX: -0, maxY: -0 } },
+    );
+    expect(clampedZeroBound).toEqual({ x: 0, y: 0, zoom: 1 });
+    expect(Object.is(clampedZeroBound.x, 0)).toBe(true);
+    expect(Object.is(clampedZeroBound.y, 0)).toBe(true);
+
+    expect(clampViewport({ x: 15, y: -25, zoom: 3 })).toEqual({ x: 15, y: -25, zoom: 3 });
+    expect(clampViewport({ x: 15, y: -25, zoom: 3 }, {})).toEqual({ x: 15, y: -25, zoom: 3 });
+    expect(clampViewport({ x: 15, y: -25, zoom: 0.2 }, { zoomLimits: { minZoom: 0.5 } })).toEqual({
+      x: 15,
+      y: -25,
+      zoom: 0.5,
+    });
+    expect(clampViewport({ x: 15, y: -25, zoom: 3 }, { zoomLimits: { maxZoom: 2 } })).toEqual({
+      x: 15,
+      y: -25,
+      zoom: 2,
+    });
+  });
+
+  test('clampViewport rejects invalid viewport and constraint inputs with TypeError or RangeError', () => {
+    const valid: Viewport = { x: 0, y: 0, zoom: 1 };
+    expect(() => clampViewport(null as never)).toThrow(TypeError);
+    expect(() => clampViewport([] as never)).toThrow(TypeError);
+    expect(() => clampViewport(valid, null as never)).toThrow(TypeError);
+    expect(() => clampViewport(valid, [] as never)).toThrow(TypeError);
+    expect(() => clampViewport(valid, { zoomLimits: null as never })).toThrow(TypeError);
+    expect(() => clampViewport(valid, { zoomLimits: [] as never })).toThrow(TypeError);
+    expect(() => clampViewport(valid, { translateExtent: null as never })).toThrow(TypeError);
+    expect(() => clampViewport(valid, { translateExtent: [] as never })).toThrow(TypeError);
+
+    expect(() => clampViewport({ x: Number.NaN, y: 0, zoom: 1 })).toThrow(RangeError);
+    expect(() => clampViewport({ x: 0, y: Number.POSITIVE_INFINITY, zoom: 1 })).toThrow(RangeError);
+    expect(() => clampViewport({ x: 0, y: 0, zoom: 0 })).toThrow(RangeError);
+    expect(() => clampViewport({ x: 0, y: 0, zoom: -1 })).toThrow(RangeError);
+    expect(() => clampViewport(valid, { zoomLimits: { minZoom: 0 } })).toThrow(RangeError);
+    expect(() => clampViewport(valid, { zoomLimits: { maxZoom: -2 } })).toThrow(RangeError);
+    expect(() => clampViewport(valid, { zoomLimits: { minZoom: 3, maxZoom: 1 } })).toThrow(RangeError);
+    expect(() => clampViewport(valid, { translateExtent: { minX: Number.NaN, minY: 0, maxX: 10, maxY: 10 } })).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      clampViewport(valid, { translateExtent: { minX: 0, minY: 0, maxX: Number.POSITIVE_INFINITY, maxY: 10 } }),
+    ).toThrow(RangeError);
+    expect(() => clampViewport(valid, { translateExtent: { minX: 20, minY: 0, maxX: 10, maxY: 10 } })).toThrow(
+      RangeError,
+    );
+    expect(() => clampViewport(valid, { translateExtent: { minX: 0, minY: 20, maxX: 10, maxY: 10 } })).toThrow(
+      RangeError,
+    );
   });
 });

@@ -133,6 +133,7 @@ assert.equal(typeof corePackage.getNodesBounds, 'function');
 assert.equal(typeof corePackage.zoomViewportAtPoint, 'function');
 assert.equal(typeof corePackage.zoomViewportAtCenter, 'function');
 assert.equal(typeof corePackage.centerViewportOnPoint, 'function');
+assert.equal(typeof corePackage.clampViewport, 'function');
 assert.equal(typeof corePackage.fitViewportToRect, 'function');
 assert.equal(typeof corePackage.fitViewport, 'function');
 assert.equal(typeof corePackage.RendererError, 'function');
