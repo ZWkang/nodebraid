@@ -33,8 +33,8 @@ Interaction Runtime (select / Tool Host)
 ## Behavioral boundaries
 
 - Pointer move updates only the Projection; it does not continuously write Kernel or Session.
-- A primary-pointer drag from empty Canvas space creates a World Rect Box Selection. Pointerup evaluates current Node geometry and updates Session without a Transaction or History entry.
-- Node Drag executes `interaction.nodes.move` once on pointerup. One Transaction naturally creates at most one History Entry; when `gridSnapService` is enabled, the dragged anchor snaps to grid steps while preserving relative offsets across multi-Node selections.
+- A primary-pointer drag from empty Canvas space creates a World Rect Box Selection. Pointerup evaluates current Node geometry (plus optional `boxSelection` `'intersect' | 'contain' | 'directional'` modes and `includeEdges` polyline matching) and updates Session without a Transaction or History entry; optional `autoPan` smoothly pans via `session.setViewport` near target edges during `node-drag`, `box-selection`, `connection`, and `edge-reconnection` while keeping previews and commits aligned.
+- Node Drag executes `interaction.nodes.move` once on pointerup. One Transaction naturally creates at most one History Entry; when `gridSnapService` is enabled, the dragged anchor snaps to grid steps while preserving relative offsets across multi-Node selections, and holding `Shift` mid-drag locks movement to the dominant axis with zero snapping drift on the locked axis.
 - Mouse Connection uses Renderer-owned Port hits or Node-level Anchors, an application Edge materializer, and one `interaction.edge.create` Transaction. Selected Edges expose endpoint handles for Edge Reconnection, committing atomically through `interaction.edge.reconnect` while preserving Edge ID, type, opaque data, and the untouched endpoint.
 - Optional synchronous `connectionRule` validates new and reconnected Edges during preview and commit, while `connectionFeedbackService` exposes reactive idle/preview/rejected snapshots.
 - `nodePlacementService` routes one-shot blank-Canvas click placement through the gesture machine, creating and selecting the new Node atomically via `createNodeCommand`.
@@ -48,7 +48,7 @@ Interaction Runtime (select / Tool Host)
 
 ## Non-goals
 
-The first Clipboard version excludes Serialized Document, Persistence, cross-version text promises, HTML/image formats, rich text, and a generic JSON codec. Core Interaction excludes self-loops, Edge/Port box selection, a built-in lasso tool (custom tools can be composed via `interactionToolService`), object/alignment-guide snapping, pinch/touch tools, HTML overlays, built-in text editing, collaboration presence, and product UI.
+The first Clipboard version excludes Serialized Document, Persistence, cross-version text promises, HTML/image formats, rich text, and a generic JSON codec. Core Interaction excludes self-loops, Port box selection, a built-in lasso tool (custom tools can be composed via `interactionToolService`), object/alignment-guide snapping, pinch/touch tools, HTML overlays, built-in text editing, collaboration presence, and product UI.
 
 ## Verification
 

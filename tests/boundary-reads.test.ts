@@ -1046,6 +1046,19 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       }),
   ],
   [
+    'interactionPlugin autoPan and boxSelection config',
+    (t) =>
+      activateInteraction(
+        t(
+          {
+            autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 720 },
+            boxSelection: { mode: 'directional' as const, includeEdges: true },
+          },
+          'config',
+        ),
+      ),
+  ],
+  [
     'interactionShortcutService.register allowInReadOnly and allowRepeat',
     (t) =>
       activateInteraction(undefined, ({ shortcuts }) => {
@@ -1167,6 +1180,29 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         const plugin = createBasicCanvasPlugin(
           () => scanRenderer(),
           t({ interaction: { mode: 'read-only' as const } }, 'options'),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin autoPan and boxSelection config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t(
+            {
+              interaction: {
+                autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 720 },
+                boxSelection: { mode: 'directional' as const, includeEdges: true },
+              },
+            },
+            'options',
+          ),
         );
         await host.install(plugin).whenActive();
       } finally {

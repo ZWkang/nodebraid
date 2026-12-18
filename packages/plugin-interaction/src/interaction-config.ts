@@ -1,4 +1,4 @@
-import type { EffectiveInteractionConfig, InteractionConfig } from './contracts';
+import type { AutoPanConfig, BoxSelectionConfig, EffectiveInteractionConfig, InteractionConfig } from './contracts';
 import { captureGridSnap, disabledGridSnap } from './grid-snap';
 import { InteractionError } from './interaction-error';
 import { captureInteractionMode, defaultInteractionMode } from './interaction-mode';
@@ -14,7 +14,20 @@ const configFields = new Set([
   'connectionRule',
   'gridSnap',
   'mode',
+  'autoPan',
+  'boxSelection',
 ]);
+
+const defaultAutoPan: Required<AutoPanConfig> = Object.freeze({
+  enabled: false,
+  edgeMargin: 36,
+  maxSpeed: 640,
+});
+
+const defaultBoxSelection: Required<BoxSelectionConfig> = Object.freeze({
+  mode: 'intersect',
+  includeEdges: false,
+});
 
 export function isValidInteractionConfigObject(config: unknown): config is InteractionConfig {
   if (!isRecord(config)) return false;
@@ -52,6 +65,8 @@ export function resolveInteractionConfig(
   const wheelZoomSensitivityInput = config?.wheelZoomSensitivity;
   const minZoomInput = config?.minZoom;
   const maxZoomInput = config?.maxZoom;
+  const autoPanInput = config?.autoPan;
+  const boxSelectionInput = config?.boxSelection;
   const resolved = {
     dragThreshold: dragThresholdInput === undefined ? 4 : dragThresholdInput,
     wheelZoomSensitivity: wheelZoomSensitivityInput === undefined ? 0.002 : wheelZoomSensitivityInput,
@@ -63,6 +78,8 @@ export function resolveInteractionConfig(
     connection: config?.connection,
     gridSnap: disabledGridSnap,
     mode: modeInput === undefined ? defaultInteractionMode : modeInput,
+    autoPan: defaultAutoPan,
+    boxSelection: defaultBoxSelection,
   };
   if (!Number.isFinite(resolved.dragThreshold) || resolved.dragThreshold < 0) {
     throw new InteractionError('INVALID_CONFIG', 'Interaction dragThreshold must be a finite non-negative number.');
@@ -106,7 +123,67 @@ export function resolveInteractionConfig(
     resolved.gridSnap = captureGridSnap(gridSnapInput, 'INVALID_CONFIG');
   }
   resolved.mode = captureInteractionMode(resolved.mode, 'INVALID_CONFIG');
+  if (autoPanInput !== undefined) {
+    resolved.autoPan = captureAutoPanConfig(autoPanInput);
+  }
+  if (boxSelectionInput !== undefined) {
+    resolved.boxSelection = captureBoxSelectionConfig(boxSelectionInput);
+  }
   return Object.freeze(resolved);
+}
+
+function captureAutoPanConfig(value: unknown): Required<AutoPanConfig> {
+  if (!isRecord(value)) {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction autoPan config must be an object.');
+  }
+  for (const field of Reflect.ownKeys(value)) {
+    if (field !== 'enabled' && field !== 'edgeMargin' && field !== 'maxSpeed') {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction autoPan config contains an unknown field.');
+    }
+  }
+  const enabled: unknown = Reflect.get(value, 'enabled');
+  if (typeof enabled !== 'boolean') {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction autoPan enabled must be a boolean.');
+  }
+  const edgeMargin: unknown = Reflect.get(value, 'edgeMargin');
+  if (edgeMargin !== undefined && (typeof edgeMargin !== 'number' || !Number.isFinite(edgeMargin) || edgeMargin <= 0)) {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction autoPan edgeMargin must be a finite positive number.');
+  }
+  const maxSpeed: unknown = Reflect.get(value, 'maxSpeed');
+  if (maxSpeed !== undefined && (typeof maxSpeed !== 'number' || !Number.isFinite(maxSpeed) || maxSpeed <= 0)) {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction autoPan maxSpeed must be a finite positive number.');
+  }
+  return Object.freeze({
+    enabled,
+    edgeMargin: edgeMargin ?? defaultAutoPan.edgeMargin,
+    maxSpeed: maxSpeed ?? defaultAutoPan.maxSpeed,
+  });
+}
+
+function captureBoxSelectionConfig(value: unknown): Required<BoxSelectionConfig> {
+  if (!isRecord(value)) {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction boxSelection config must be an object.');
+  }
+  for (const field of Reflect.ownKeys(value)) {
+    if (field !== 'mode' && field !== 'includeEdges') {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction boxSelection config contains an unknown field.');
+    }
+  }
+  const mode: unknown = Reflect.get(value, 'mode');
+  if (mode !== undefined && mode !== 'intersect' && mode !== 'contain' && mode !== 'directional') {
+    throw new InteractionError(
+      'INVALID_CONFIG',
+      "Interaction boxSelection mode must be 'intersect', 'contain', or 'directional'.",
+    );
+  }
+  const includeEdges: unknown = Reflect.get(value, 'includeEdges');
+  if (includeEdges !== undefined && typeof includeEdges !== 'boolean') {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction boxSelection includeEdges must be a boolean.');
+  }
+  return Object.freeze({
+    mode: mode ?? defaultBoxSelection.mode,
+    includeEdges: includeEdges ?? defaultBoxSelection.includeEdges,
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

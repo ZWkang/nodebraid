@@ -3,13 +3,17 @@ import {
   gridSnapService,
   InteractionError,
   interactionModeService,
+  type AutoPanConfig,
+  type BoxSelectionConfig,
   type GridSnap,
   type GridSnapService,
   type InteractionConfig,
   type InteractionMode,
   type InteractionModeService,
 } from '@nodebraid/plugin-interaction';
-import type { SessionSnapshot } from '@nodebraid/plugin-session';
+import { edgeId, nodeId } from '@nodebraid/kernel';
+import { kernelService, type KernelService } from '@nodebraid/plugin-kernel';
+import { sessionService, type SessionService, type SessionSnapshot } from '@nodebraid/plugin-session';
 import type { RendererInput, RendererInputListener } from '@nodebraid/renderer-api';
 import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 import { createBasicCanvasPlugin } from '../src';
@@ -457,6 +461,126 @@ test.each([...propertyKinds])(
   },
 );
 
+test.each([...propertyKinds])(
+  'Composition captures %s autoPan and boxSelection once across mutation and forwards them to Interaction',
+  async (kind) => {
+    let currentAutoPan: AutoPanConfig = { enabled: true, edgeMargin: 48, maxSpeed: 800 };
+    let currentBoxSelection: BoxSelectionConfig = { mode: 'directional', includeEdges: true };
+    const reads = { autoPan: 0, boxSelection: 0 };
+    const properties: PropertyDescriptorMap = {
+      autoPan: {
+        enumerable: kind === 'enumerable',
+        get() {
+          reads.autoPan += 1;
+          return currentAutoPan;
+        },
+      },
+      boxSelection: {
+        enumerable: kind === 'enumerable',
+        get() {
+          reads.boxSelection += 1;
+          return currentBoxSelection;
+        },
+      },
+    };
+    const interactionInput: InteractionConfig =
+      kind === 'inherited'
+        ? Object.create(Object.defineProperties({}, properties))
+        : Object.defineProperties({}, properties);
+
+    let renderer: PolicyRenderer;
+    const plugin = createBasicCanvasPlugin(() => (renderer = new PolicyRenderer()), { interaction: interactionInput });
+    expect(reads).toEqual({ autoPan: 1, boxSelection: 1 });
+    currentAutoPan = { enabled: false, edgeMargin: -1 } as never;
+    currentBoxSelection = { mode: 'invalid' as never };
+
+    for (let generation = 0; generation < 2; generation += 1) {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let session!: SessionService;
+      const composition = host.install(plugin);
+      const consumer = host.install(
+        definePlugin({
+          requires: { kernel: kernelService, session: sessionService },
+          setup(context) {
+            kernel = context.services.kernel;
+            session = context.services.session;
+          },
+        }),
+      );
+      try {
+        await Promise.all([composition.whenActive(), consumer.whenActive()]);
+        const n1 = nodeId('n1');
+        const n2 = nodeId('n2');
+        const e1 = edgeId('e1');
+        kernel.transact((tx) => {
+          tx.nodes.add({
+            id: n1,
+            type: 'task',
+            position: { x: 10, y: 10 },
+            size: { width: 80, height: 40 },
+            data: null,
+          });
+          tx.nodes.add({
+            id: n2,
+            type: 'task',
+            position: { x: 200, y: 10 },
+            size: { width: 80, height: 40 },
+            data: null,
+          });
+          tx.edges.add({ id: e1, type: 'flow', source: { nodeId: n1 }, target: { nodeId: n2 }, data: null });
+        });
+        // Right-to-left drag crossing edge e1 only -> directional intersect + includeEdges selects e1!
+        renderer!.boxSelect({ x: 160, y: 0 }, { x: 120, y: 60 });
+        expect(session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [e1] });
+        // Left-to-right drag partially overlapping n1 -> directional contain selects nothing!
+        renderer!.boxSelect({ x: 0, y: 0 }, { x: 50, y: 60 });
+        expect(session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+      } finally {
+        await host.dispose();
+      }
+    }
+    expect(reads).toEqual({ autoPan: 1, boxSelection: 1 });
+  },
+);
+
+test('Composition preserves invalid and unknown autoPan and boxSelection fields for Interaction validation', async () => {
+  const invalidConfigs: readonly InteractionConfig[] = [
+    { autoPan: { enabled: true, edgeMargin: -5 } },
+    { autoPan: { enabled: true, maxSpeed: 0 } },
+    {
+      autoPan: {
+        get enabled(): never {
+          throw new Error('Unknown autoPan fields must be rejected before reading enabled.');
+        },
+        unexpected: true,
+      } as never,
+    },
+    { boxSelection: { mode: 'invalid' as never } },
+    { boxSelection: { includeEdges: 'yes' as never } },
+    {
+      boxSelection: {
+        get mode(): never {
+          throw new Error('Unknown boxSelection fields must be rejected before reading mode.');
+        },
+        unexpected: true,
+      } as never,
+    },
+  ];
+  for (const interaction of invalidConfigs) {
+    const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction });
+    const host = createPluginHost();
+    const composition = host.install(plugin);
+    try {
+      const error = await composition.whenActive().catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(InteractionError);
+      expect(error).toMatchObject({ domain: 'interaction', code: 'INVALID_CONFIG' });
+    } finally {
+      await host.dispose();
+    }
+  }
+});
+
 class PolicyRenderer extends TestCanvasRenderer {
   snapshot?: SessionSnapshot;
   #listener?: RendererInputListener;
@@ -521,6 +645,34 @@ class PolicyRenderer extends TestCanvasRenderer {
     emitTouch('pointer.down', 2, 200, 100);
     emitTouch('pointer.move', 2, 300, 100);
     emitTouch('pointer.up', 1, 100, 100);
+  }
+  override hitTest(point: { readonly x: number; readonly y: number }) {
+    return {
+      type: 'canvas' as const,
+      worldPoint: {
+        x: (point.x - (this.snapshot?.viewport.x ?? 0)) / (this.snapshot?.viewport.zoom ?? 1),
+        y: (point.y - (this.snapshot?.viewport.y ?? 0)) / (this.snapshot?.viewport.zoom ?? 1),
+      },
+    };
+  }
+  boxSelect(start: { x: number; y: number }, end: { x: number; y: number }): void {
+    const viewport = this.snapshot!.viewport;
+    for (const [type, point] of [
+      ['pointer.down', start],
+      ['pointer.move', end],
+      ['pointer.up', end],
+    ] as const) {
+      this.#send({
+        type,
+        pointerId: 1,
+        pointerType: 'mouse',
+        button: type === 'pointer.move' ? null : 'primary',
+        pressedButtons: type === 'pointer.up' ? [] : ['primary'],
+        screenPoint: point,
+        worldPoint: { x: (point.x - viewport.x) / viewport.zoom, y: (point.y - viewport.y) / viewport.zoom },
+        modifiers,
+      });
+    }
   }
   #send(input: RendererInput): void {
     if (!this.#listener) throw new Error('Interaction must subscribe before the policy input probe.');
