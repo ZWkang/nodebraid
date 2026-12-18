@@ -96,7 +96,7 @@ Renderer Installation 在 Kernel、Port 或 Session Service 缺失时保持 pend
 
 `RendererService.subscribeInput()` 隔离 Consumer listener error，并通过 `nodebraid.plugin.renderer.input-listener.fault` 报告；一个 listener 失败不会阻断后续 listener。Service 不公开 `updateDocument`、`updateSession` 或 `dispose`，只有 Binding 拥有瞬态 `updateInteraction` 权限。
 
-Activation 结束时，Runtime 先标记 Service disposed、清空待交付更新，停止 Session、Kernel 与 Input subscriptions，再异步等待 Renderer `dispose()`。旧 Service 调用以 `RendererPluginError` 的 `SERVICE_DISPOSED` 失败。Factory 与 dispose 原始错误保留身份，并参与 Plugin Host 的显式 cleanup failure 聚合。
+Activation 结束时，Runtime 先标记 Service disposed、清空待交付更新，停止 Session、Kernel 与 Input subscriptions，再异步等待 Renderer `dispose()`。旧 Service 调用以 `RendererPluginError` 的 `SERVICE_DISPOSED` 失败；已有活跃 Binding 时再次绑定 Interaction Projection 以 `INTERACTION_ALREADY_BOUND` 失败，已释放 Binding 上的更新以 `INTERACTION_BINDING_DISPOSED` 失败。Factory 与 dispose 原始错误保留身份，并参与 Plugin Host 的显式 cleanup failure 聚合。
 
 ## 限制与非目标
 
@@ -105,8 +105,8 @@ Activation 结束时，Runtime 先标记 Service disposed、清空待交付更�
 - 不允许 Consumer 更新 Document/Session Renderer 状态或释放实例；只有唯一 Interaction Binding 可更新瞬态 Projection；
 - 不解释输入、不修改 Selection、不执行 Command；这些属于 Interaction；
 - 不提供 framework component、mount lifecycle、动画或业务视觉；
-- 不对非失步的 Provider fault 静默重试或切换后端。
+- 不在单次权威状态 reset+Session recovery 失败后循环重试，也不静默切换渲染后端。
 
 ## 验证依据
 
-package tests 使用 contract-compliant recording Renderer 和真实 Plugin Host、Kernel Plugin、Session Plugin，验证每次 Activation 只创建一份实例、初始 reset/session 顺序、删除与重入时的 Session resolvability、输入/Hit Test/Pointer/Focus 委托、listener fault 隔离、失步 reset、queued Commit 吸收、窄 Service surface、Host dispose 与旧 Service 失效。类型测试证明 Runtime Consumer 无法获得 CanvasRenderer 的 update 或 dispose authority。
+package tests 使用 contract-compliant recording Renderer 和真实 Plugin Host、Kernel Plugin、Port Plugin、Session Plugin，验证每次 Activation 只创建一份实例、初始 reset/session 顺序、删除与重入时的 Session resolvability、输入/Hit Test/Pointer/Focus 委托、listener fault 隔离、失步 reset、queued Commit 吸收、窄 Service surface、Host dispose 与旧 Service 失效。类型测试证明 Runtime Consumer 无法获得 CanvasRenderer 的 update 或 dispose authority。

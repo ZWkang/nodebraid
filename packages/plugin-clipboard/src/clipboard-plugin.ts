@@ -1,3 +1,4 @@
+import type { CanvasFragment } from '@nodebraid/canvas-fragment';
 import { commandService } from '@nodebraid/plugin-command';
 import { kernelService } from '@nodebraid/plugin-kernel';
 import { sessionService } from '@nodebraid/plugin-session';
@@ -70,7 +71,7 @@ function acceptOptions(options: CreateClipboardPluginOptions): Readonly<Required
     throw new ClipboardError('INVALID_CONFIG', 'Clipboard materializeIds must be a function.');
   }
   const offset = options.offset ?? { x: 24, y: 24 };
-  if (typeof offset !== 'object' || offset === null) {
+  if (typeof offset !== 'object' || Array.isArray(offset)) {
     throw new ClipboardError('INVALID_CONFIG', 'Clipboard offset must be a finite Point.');
   }
   const x = offset.x;
@@ -83,12 +84,12 @@ function acceptOptions(options: CreateClipboardPluginOptions): Readonly<Required
   }
   return Object.freeze({
     transport: Object.freeze({
-      readText: readText.bind(transport),
-      writeText: writeText.bind(transport),
+      readText: (signal: AbortSignal) => Reflect.apply(readText, transport, [signal]),
+      writeText: (text: string, signal: AbortSignal) => Reflect.apply(writeText, transport, [text, signal]),
     }),
     codec: Object.freeze({
-      encode: encode.bind(codec),
-      decode: decode.bind(codec),
+      encode: (fragment: CanvasFragment) => Reflect.apply(encode, codec, [fragment]),
+      decode: (text: string) => Reflect.apply(decode, codec, [text]),
     }),
     materializeIds,
     offset: Object.freeze({ x, y }),

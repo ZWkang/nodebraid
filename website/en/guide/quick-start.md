@@ -50,7 +50,7 @@ This example is deliberately headless: it verifies Document and Runtime composit
 
 ## 4. Next layer: Basic Canvas Composition with real SVG
 
-For the complete basic Kernel, Command, Session, Renderer, Interaction, and History composition, select the SVG Provider explicitly and install [`@nodebraid/preset-basic`](/en/modules/preset-basic). The Runtime creator below is shared by the private [Interactive Example](/en/guide/interactive-example) and the real-Chromium acceptance path:
+For the complete basic Kernel, Port, Command, Node Editing, Session, Renderer, Interaction, and History composition, select the SVG Provider explicitly and install [`@nodebraid/preset-basic`](/en/modules/preset-basic). The Runtime creator below is shared by the private [Interactive Example](/en/guide/interactive-example) and the real-Chromium acceptance path:
 
 <<< ../../../examples/app/src/example-runtime/create-example-runtime.ts{ts}
 

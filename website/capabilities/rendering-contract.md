@@ -8,7 +8,7 @@ description: 用 backend-neutral Renderer 协议连接 Document、Session 与 In
 Rendering Contract 能力族定义“怎样把 NodeBraid Canvas 语义交给渲染后端”，以及“怎样把后端输入还原为 NodeBraid 值”。它刻意不选择 SVG、Canvas2D、Konva、Pixi 或任何默认实现：应用持有 concrete Renderer Factory，Runtime adapter 只负责状态同步和生命周期。
 
 ::: info SVG Renderer Provider 已交付
-`@nodebraid/renderer-svg` 是当前首个参考级官方 Provider：它把通用矩形 Node、直线 Edge、Selection、Viewport 与标准化输入投影到调用方已有的 SVG Target。它不是默认 Renderer，也不解释产品 Node type 或 data。
+`@nodebraid/renderer-svg` 是当前首个参考级官方 Provider：它把通用矩形 Node（及可选自定义 SVG 内容）、默认直线或显式正交/贝塞尔 Edge、方向箭头、标签、Port 与 Connection Anchor、Selection、Viewport 与标准化输入投影到调用方已有的 SVG Target。它不是默认 Renderer，也不解释产品 Node type 或 data。
 :::
 
 ## 解决的问题
@@ -50,7 +50,7 @@ Renderer 没有 Document、Session 或 Command 写权。它只投影状态并报
 
 ## 依赖与组合
 
-`@nodebraid/renderer-api` 只依赖 NodeBraid 的 Kernel、Session、Interaction Projection value contract 与 Diagnostics，不依赖 Plugin Host、具体后端或框架。
+`@nodebraid/renderer-api` 只依赖 NodeBraid 的 Kernel、Session、Port、Interaction Projection value contract 与 Diagnostics，不依赖 Plugin Host、具体后端或框架。
 
 `@nodebraid/plugin-renderer` 静态要求 `KernelService`、`PortService` 与 `SessionService`，并把目标 Document revision 的 Port Snapshot 与每次 Document update 一起交付 Provider。应用从 concrete Provider 获得 `RendererFactory<Config>`，调用 `createRendererPlugin(factory)` 生成一个普通 Runtime Plugin，再用 Provider-specific config 安装。NodeBraid 不提供 Factory Registry 或默认 Provider。
 
@@ -61,7 +61,7 @@ Renderer 没有 Document、Session 或 Command 写权。它只投影状态并报
 - [`@nodebraid/renderer-api`](/modules/renderer-api)：Provider 作者与 Runtime adapter 共享的 backend-neutral contract；
 - [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)：把已选择的 Factory 接入 Plugin Host；
 - [`@nodebraid/renderer-svg`](/modules/renderer-svg)：当前官方 SVG Factory、Config 与 Provider-specific error；
-- `@nodebraid/core`：重导出两者，但不会带入任何 concrete Provider。
+- `@nodebraid/core`：重导出 `@nodebraid/renderer-api` 与 `@nodebraid/plugin-renderer`，不会带入任何 concrete Provider。
 
 当前 package 尚未公开发布；请从源码验证，首次 npm 发布前不要使用尚未生效的 package 名安装。
 
@@ -80,7 +80,7 @@ Renderer 没有 Document、Session 或 Command 写权。它只投影状态并报
 - 不提供默认 Provider、动态 Registry 或 universal `HTMLElement` mount；
 - Renderer 不修改 Document、Session，也不直接执行 Command；
 - 首版输入包含 Pointer、Wheel、Keyboard 与 Focus，不包含原生事件或 backend target；
-- Hit Result 只描述 Canvas、Node、Edge 或 Port，不暴露 scene object、z-order 或任意 detail；
+- Hit Result 只描述 Canvas、Node、Edge、Port、Connection Anchor 或 Edge Endpoint 语义目标，不暴露 scene object、z-order 或任意 detail；
 - 不定义 Node 业务视觉、动画、文本编辑或完整画布产品；Interaction 行为由独立 Runtime Plugin 拥有。
 
 ## 验证依据

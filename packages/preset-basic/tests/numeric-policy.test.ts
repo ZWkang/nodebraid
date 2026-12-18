@@ -266,25 +266,65 @@ test('Composition preserves unknown enumerable Interaction fields without invoki
   }
 });
 
-test('Composition keeps valid Interaction fields alongside non-enumerable or symbol metadata keys', async () => {
-  const cases: InteractionConfig[] = [
-    Object.defineProperty({ dragThreshold: 12 }, 'hiddenMetadata', { value: true, enumerable: false }),
-    Object.defineProperty({ dragThreshold: 12 }, Symbol('metadata'), { value: true, enumerable: true }),
-    Object.defineProperty({ dragThreshold: 12 }, Symbol('hiddenMetadata'), { value: true, enumerable: false }),
+test('Composition preserves non-enumerable string and symbol unknown Interaction keys without invoking getters', async () => {
+  const cases: { readonly interaction: InteractionConfig; readonly message: string }[] = [
+    {
+      interaction: Object.defineProperty({ dragThreshold: 12 }, 'hiddenUnknown', {
+        value: true,
+        enumerable: false,
+      }) as InteractionConfig,
+      message: 'Unknown Interaction config field: hiddenUnknown.',
+    },
+    {
+      interaction: Object.defineProperty({ dragThreshold: 12 }, Symbol('unknown'), {
+        value: true,
+        enumerable: true,
+      }) as InteractionConfig,
+      message: 'Interaction config contains an unknown field.',
+    },
+    {
+      interaction: Object.defineProperty({ dragThreshold: 12 }, Symbol('hiddenUnknown'), {
+        value: true,
+        enumerable: false,
+      }) as InteractionConfig,
+      message: 'Interaction config contains an unknown field.',
+    },
+    {
+      interaction: Object.defineProperty(
+        {
+          get dragThreshold(): never {
+            throw new Error('Unknown non-enumerable field must be rejected before reading dragThreshold.');
+          },
+        },
+        'hiddenUnknown',
+        { value: true, enumerable: false },
+      ) as InteractionConfig,
+      message: 'Unknown Interaction config field: hiddenUnknown.',
+    },
+    {
+      interaction: {
+        [Symbol('unknown')]: true,
+        get dragThreshold(): never {
+          throw new Error('Unknown symbol field must be rejected before reading dragThreshold.');
+        },
+      } as InteractionConfig,
+      message: 'Interaction config contains an unknown field.',
+    },
   ];
 
-  for (const interaction of cases) {
-    let renderer: PolicyRenderer;
-    const plugin = createBasicCanvasPlugin(() => (renderer = new PolicyRenderer()), { interaction });
+  for (const { interaction, message } of cases) {
+    const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction });
     const host = createPluginHost();
     const composition = host.install(plugin);
     try {
-      await composition.whenActive();
-      const beforePan = renderer!.snapshot;
-      renderer!.pan(6);
-      expect(renderer!.snapshot).toBe(beforePan);
-      renderer!.pan(20);
-      expect(renderer!.snapshot!.viewport).toEqual({ x: 20, y: 0, zoom: 1 });
+      const error = await composition.whenActive().catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(InteractionError);
+      expect(error).toMatchObject({
+        domain: 'interaction',
+        code: 'INVALID_CONFIG',
+        message,
+      });
+      expect(composition.getSnapshot()).toEqual({ status: 'failed', error });
     } finally {
       await host.dispose();
     }

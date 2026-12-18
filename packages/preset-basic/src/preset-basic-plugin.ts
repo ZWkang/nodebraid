@@ -96,12 +96,12 @@ const interactionConfigFieldMap = {
   gridSnap: true,
 } as const satisfies Record<keyof InteractionConfig, true>;
 
-const interactionConfigFields = new Set<string>(Object.keys(interactionConfigFieldMap));
+const interactionConfigFields = new Set<PropertyKey>(Object.keys(interactionConfigFieldMap));
 
 function snapshotInteractionConfig(config: InteractionConfig | undefined): InteractionConfig | undefined {
   const input: unknown = config;
   if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return config;
-  for (const key of Object.keys(input)) {
+  for (const key of Reflect.ownKeys(input)) {
     if (!interactionConfigFields.has(key)) {
       return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig;
     }

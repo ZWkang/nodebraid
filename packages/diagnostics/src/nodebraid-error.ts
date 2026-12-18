@@ -21,8 +21,10 @@ export abstract class NodeBraidError<
     message: string,
     options: NodeBraidErrorOptions<Details> = {},
   ) {
-    super(message, options.cause === undefined ? undefined : { cause: options.cause });
-    this.cause = options.cause;
-    this.details = options.details ? copyAndFreezeDiagnosticDetails(options.details) : (emptyDetails as Details);
+    const cause = options.cause;
+    super(message, cause === undefined ? undefined : { cause });
+    this.cause = cause;
+    const details = options.details;
+    this.details = details === undefined ? (emptyDetails as Details) : copyAndFreezeDiagnosticDetails(details);
   }
 }

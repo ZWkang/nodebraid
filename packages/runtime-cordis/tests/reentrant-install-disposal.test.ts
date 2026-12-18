@@ -377,3 +377,216 @@ test('keeps context.own() callable for rollback when dispose() aborts an in-prog
     await host.dispose();
   }
 });
+
+test('rejects context.install() when dispose() aborts an in-progress setup() while keeping context.own() callable', async () => {
+  const childToken = defineService<string>('reentrant.aborted-setup.dispose.child');
+  let releaseSetup!: () => void;
+  let childSetupCalls = 0;
+  let installError: unknown;
+  let rollbackDisposed = false;
+  const host = createPluginHost();
+
+  const child = definePlugin({
+    name: 'child-on-aborted-setup',
+    provides: { svc: childToken },
+    setup() {
+      childSetupCalls += 1;
+      return { svc: 'leaked' };
+    },
+  });
+  const parent = definePlugin({
+    name: 'parent-aborted-setup',
+    async setup(context) {
+      await new Promise<void>((resolve) => {
+        releaseSetup = resolve;
+      });
+      try {
+        context.install(child);
+      } catch (error) {
+        installError = error;
+      }
+      context.own(() => {
+        rollbackDisposed = true;
+      });
+    },
+  });
+
+  try {
+    const installation = host.install(parent);
+    await Promise.resolve();
+    const disposal = installation.dispose();
+    releaseSetup();
+    await disposal;
+
+    expect(installError).toMatchObject({ domain: 'runtime.plugin-host', code: 'INSTALLATION_DISPOSED' });
+    expect(childSetupCalls).toBe(0);
+    expect(rollbackDisposed).toBe(true);
+
+    const replacement = host.install(
+      definePlugin({
+        name: 'replacement-after-aborted-setup',
+        provides: { svc: childToken },
+        setup() {
+          return { svc: 'ok' };
+        },
+      }),
+    );
+    await replacement.whenActive();
+    expect(replacement.getSnapshot()).toEqual({ status: 'active' });
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('rejects context.install() when dependency loss aborts an in-progress setup()', async () => {
+  const depToken = defineService<string>('reentrant.aborted-setup.dep');
+  const childToken = defineService<string>('reentrant.aborted-setup.dep.child');
+  let releaseSetup!: () => void;
+  let childSetupCalls = 0;
+  let installError: unknown;
+  const host = createPluginHost();
+
+  const depProvider = host.install(
+    definePlugin({
+      name: 'dep-provider-in-setup',
+      provides: { dep: depToken },
+      setup() {
+        return { dep: 'live' };
+      },
+    }),
+  );
+  const child = definePlugin({
+    name: 'child-on-dep-loss-in-setup',
+    provides: { svc: childToken },
+    setup() {
+      childSetupCalls += 1;
+      return { svc: 'leaked' };
+    },
+  });
+  const parent = host.install(
+    definePlugin({
+      name: 'parent-dep-loss-in-setup',
+      requires: { dep: depToken },
+      async setup(context) {
+        await new Promise<void>((resolve) => {
+          releaseSetup = resolve;
+        });
+        try {
+          context.install(child);
+        } catch (error) {
+          installError = error;
+        }
+      },
+    }),
+  );
+
+  try {
+    await depProvider.whenActive();
+    await Promise.resolve();
+    const depDisposal = depProvider.dispose();
+    releaseSetup();
+    await depDisposal;
+
+    expect(installError).toMatchObject({ domain: 'runtime.plugin-host', code: 'INSTALLATION_DISPOSED' });
+    expect(childSetupCalls).toBe(0);
+    expect(parent.getSnapshot()).toEqual({ status: 'pending', missing: [depToken] });
+  } finally {
+    await host.dispose();
+  }
+});
+
+for (const trigger of ['captureConfig', 'sink', 'faultReporter'] as const) {
+  test(`rejects Child installation when ${trigger} disposes an in-setup parent`, async () => {
+    const childToken = defineService<string>(`reentrant.in-setup.${trigger}`);
+    let parentInstallation!: PluginInstallation;
+    let parentDisposal: Promise<void> | undefined;
+    let installError: unknown;
+    let childSetupCalls = 0;
+    let triggered = false;
+
+    const host = createPluginHost({
+      diagnostics:
+        trigger === 'captureConfig'
+          ? undefined
+          : {
+              sink(event) {
+                if (
+                  !triggered &&
+                  event.name === 'nodebraid.runtime.installation.status.changed' &&
+                  event.scope.pluginName === 'in-setup-child'
+                ) {
+                  triggered = true;
+                  if (trigger === 'sink') {
+                    parentDisposal = parentInstallation.dispose();
+                  } else {
+                    throw new Error('trigger faultReporter');
+                  }
+                }
+              },
+              faultReporter:
+                trigger === 'faultReporter'
+                  ? () => {
+                      if (!parentDisposal) {
+                        parentDisposal = parentInstallation.dispose();
+                      }
+                    }
+                  : undefined,
+            },
+    });
+
+    const child = definePlugin({
+      name: 'in-setup-child',
+      provides: { svc: childToken },
+      captureConfig:
+        trigger === 'captureConfig'
+          ? (config: unknown) => {
+              parentDisposal = parentInstallation.dispose();
+              return config;
+            }
+          : undefined,
+      setup() {
+        childSetupCalls += 1;
+        return { svc: 'leaked' };
+      },
+    });
+
+    parentInstallation = host.install(
+      definePlugin({
+        name: 'in-setup-parent',
+        async setup(context) {
+          try {
+            context.install(child);
+          } catch (error) {
+            installError = error;
+          }
+          await Promise.resolve();
+        },
+      }),
+    );
+
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(parentDisposal).toBeDefined();
+      await parentDisposal;
+
+      expect(installError).toMatchObject({ domain: 'runtime.plugin-host', code: 'INSTALLATION_DISPOSED' });
+      expect(childSetupCalls).toBe(0);
+      expect(parentInstallation.getSnapshot()).toEqual({ status: 'disposed' });
+
+      const replacement = host.install(
+        definePlugin({
+          name: `replacement-in-setup-${trigger}`,
+          provides: { svc: childToken },
+          setup() {
+            return { svc: 'ok' };
+          },
+        }),
+      );
+      await replacement.whenActive();
+      expect(replacement.getSnapshot()).toEqual({ status: 'active' });
+    } finally {
+      await host.dispose();
+    }
+  });
+}

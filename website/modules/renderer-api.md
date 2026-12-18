@@ -32,7 +32,7 @@ description: NodeBraid-owned、backend-neutral 的 Renderer Provider contract。
 - `RendererInput`：Pointer、Wheel、Keyboard 与 Focus discriminated union；
 - `InputDisposition`：独立控制 listener 可在行为入队前同步请求阻止当前输入的后端默认动作，而不接触 native Event；
 - `ScreenPoint`（从 `@nodebraid/session-api` 原位重导出）、`InputModifiers`、`PointerButton` 与 `PointerType`；
-- `HitResult`：Canvas、Node、Edge、Port 或 node-level Connection Anchor 语义目标与 World Point；
+- `HitResult`：Canvas、Node、Edge、Port、node-level Connection Anchor 或 Edge Endpoint 语义目标与 World Point；
 - `RendererError`：Provider contract failure 的稳定错误身份。
 
 Document update 调用返回时，Renderer 的逻辑状态必须已经接受更新，使后续 Hit Test 能观察新状态；实际像素绘制仍可由 Provider 批处理。
