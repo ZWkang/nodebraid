@@ -11,11 +11,14 @@ import {
   HistoryError,
   historyGroupService,
   historyPlugin,
+  historySavepointService,
   historyService,
   undoCommand,
   type HistoryConfig,
   type HistoryGroupService,
+  type HistorySavepointService,
   type HistoryService,
+  type HistorySnapshot,
 } from '../src';
 
 test('historyGroup.seal() called inside config.now() seals the top entry and skips shouldCoalesce', async () => {
@@ -315,10 +318,274 @@ test.each(['shouldCoalesce', 'now', 'shouldRecord'] as const)(
   },
 );
 
+test('history.subscribe gives each registration independent identity and idempotent unsubscribe', async () => {
+  const { history, host, kernel } = await activateHistory();
+  try {
+    let calls = 0;
+    const listener = () => {
+      calls += 1;
+    };
+    const u1 = history.subscribe(listener);
+    const u2 = history.subscribe(listener);
+
+    // Unsubscribing the first registration leaves the second active.
+    u1();
+    kernel.transact((tx) => tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null }));
+    expect(calls).toBe(1);
+
+    // Repeated calls to an already-unsubscribed handle must not cancel a newer registration of the same function.
+    const u3 = history.subscribe(listener);
+    u2();
+    u1();
+    kernel.transact((tx) => tx.nodes.add({ id: nodeId('n2'), type: 'task', position: { x: 10, y: 0 }, data: null }));
+    expect(calls).toBe(2);
+
+    u3();
+    kernel.transact((tx) => tx.nodes.add({ id: nodeId('n3'), type: 'task', position: { x: 20, y: 0 }, data: null }));
+    expect(calls).toBe(2);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('publishSnapshot preserves current-round recipient snapshot while omitting unsubscribed listeners from subsequent BFS rounds', async () => {
+  const { history, historySavepoint, host, kernel } = await activateHistory();
+  try {
+    const sub2Snapshots: HistorySnapshot[] = [];
+    let unsub2!: () => void;
+    let saved = false;
+    history.subscribe(() => {
+      if (!saved) {
+        saved = true;
+        unsub2();
+        historySavepoint.markSaved();
+      }
+    });
+    unsub2 = history.subscribe(() => {
+      sub2Snapshots.push(history.getSnapshot());
+    });
+
+    kernel.transact((tx) => tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null }));
+    // Current round still delivers once to the snapshotted recipient; next BFS round and future commits omit it.
+    expect(sub2Snapshots).toHaveLength(1);
+    expect(sub2Snapshots[0]?.isDirty).toBe(false);
+
+    kernel.transact((tx) => tx.nodes.add({ id: nodeId('n2'), type: 'task', position: { x: 10, y: 0 }, data: null }));
+    expect(sub2Snapshots).toHaveLength(1);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('publishSnapshot drains reentrant markSaved breadth-first without duplicate identical-snapshot delivery', async () => {
+  const { history, historySavepoint, host, kernel } = await activateHistory();
+  try {
+    const events: string[] = [];
+    const sub1Snapshots: HistorySnapshot[] = [];
+    const sub2Snapshots: HistorySnapshot[] = [];
+    let addedAfterSaveCalls = 0;
+    let saved = false;
+
+    history.subscribe(() => {
+      const current = history.getSnapshot();
+      sub1Snapshots.push(current);
+      events.push(`sub1:${current.undoCount}:${current.isDirty}`);
+      if (!saved && current.isDirty) {
+        saved = true;
+        historySavepoint.markSaved();
+        history.subscribe(() => {
+          addedAfterSaveCalls += 1;
+        });
+      }
+    });
+    history.subscribe(() => {
+      const current = history.getSnapshot();
+      sub2Snapshots.push(current);
+      events.push(`sub2:${current.undoCount}:${current.isDirty}`);
+    });
+
+    kernel.transact((tx) => tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null }));
+
+    // sub1 sees dirty -> marks saved -> sub2 sees latest clean snapshot once -> next BFS round notifies sub1 of clean snapshot.
+    expect(events).toEqual(['sub1:1:true', 'sub2:1:false', 'sub1:1:false']);
+    expect(sub1Snapshots).toHaveLength(2);
+    expect(sub1Snapshots[0]).not.toBe(sub1Snapshots[1]);
+    expect(sub2Snapshots).toHaveLength(1);
+    expect(sub2Snapshots[0]).toBe(sub1Snapshots[1]);
+    // Listener registered after markSaved already starts at that snapshot and is not spuriously notified.
+    expect(addedAfterSaveCalls).toBe(0);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('setup attaches context.signal abort before kernel.read and short-circuits registrations after disposal', async () => {
+  // 1. Disposal triggered during initial kernel.read() skips observeCommits and all three command registrations.
+  {
+    const faults: DiagnosticFault[] = [];
+    let observeCalls = 0;
+    let registerCalls = 0;
+    let disposeHistory!: () => Promise<void>;
+    let disposePromise: Promise<void> | undefined;
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const fakeKernel = host.install(
+      definePlugin({
+        name: 'setup-abort-kernel-read',
+        provides: { kernel: kernelService },
+        setup() {
+          return {
+            kernel: Object.freeze({
+              read() {
+                if (!disposePromise) disposePromise = disposeHistory();
+                return { snapshot: { revision: 0, nodes: [], edges: [] } };
+              },
+              observeCommits() {
+                observeCalls += 1;
+                return () => undefined;
+              },
+              transact() {
+                return null;
+              },
+            }) as unknown as KernelService,
+          };
+        },
+      }),
+    );
+    const fakeCommands = host.install(
+      definePlugin({
+        name: 'setup-abort-commands-read',
+        provides: { commands: commandService },
+        setup() {
+          return {
+            commands: Object.freeze({
+              register() {
+                registerCalls += 1;
+                return { dispose: async () => undefined };
+              },
+            }) as unknown as CommandService,
+          };
+        },
+      }),
+    );
+    await Promise.all([fakeKernel.whenActive(), fakeCommands.whenActive()]);
+    const historyInst = host.install(historyPlugin);
+    disposeHistory = () => historyInst.dispose();
+    try {
+      await expect(historyInst.whenActive()).rejects.toThrow();
+      expect(disposePromise).toBeDefined();
+      await disposePromise;
+      expect(observeCalls).toBe(0);
+      expect(registerCalls).toBe(0);
+      expect(faults).toEqual([]);
+    } finally {
+      await host.dispose();
+    }
+  }
+
+  // 2. Disposal triggered during observeCommits skips all command registrations.
+  {
+    const faults: DiagnosticFault[] = [];
+    let registerCalls = 0;
+    let disposeHistory!: () => Promise<void>;
+    let disposePromise: Promise<void> | undefined;
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const fakeKernel = host.install(
+      definePlugin({
+        name: 'setup-abort-kernel-observe',
+        provides: { kernel: kernelService },
+        setup() {
+          return {
+            kernel: Object.freeze({
+              read() {
+                return { snapshot: { revision: 0, nodes: [], edges: [] } };
+              },
+              observeCommits() {
+                if (!disposePromise) disposePromise = disposeHistory();
+                return () => undefined;
+              },
+              transact() {
+                return null;
+              },
+            }) as unknown as KernelService,
+          };
+        },
+      }),
+    );
+    const fakeCommands = host.install(
+      definePlugin({
+        name: 'setup-abort-commands-observe',
+        provides: { commands: commandService },
+        setup() {
+          return {
+            commands: Object.freeze({
+              register() {
+                registerCalls += 1;
+                return { dispose: async () => undefined };
+              },
+            }) as unknown as CommandService,
+          };
+        },
+      }),
+    );
+    await Promise.all([fakeKernel.whenActive(), fakeCommands.whenActive()]);
+    const historyInst = host.install(historyPlugin);
+    disposeHistory = () => historyInst.dispose();
+    try {
+      await expect(historyInst.whenActive()).rejects.toThrow();
+      expect(disposePromise).toBeDefined();
+      await disposePromise;
+      expect(registerCalls).toBe(0);
+      expect(faults).toEqual([]);
+    } finally {
+      await host.dispose();
+    }
+  }
+
+  // 3. Disposal triggered during the first commands.register skips remaining command registrations.
+  {
+    const faults: DiagnosticFault[] = [];
+    let registerCalls = 0;
+    let disposeHistory!: () => Promise<void>;
+    let disposePromise: Promise<void> | undefined;
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    const kernelInst = host.install(kernelPlugin);
+    const fakeCommands = host.install(
+      definePlugin({
+        name: 'setup-abort-commands-first-register',
+        provides: { commands: commandService },
+        setup() {
+          return {
+            commands: Object.freeze({
+              register() {
+                registerCalls += 1;
+                if (!disposePromise) disposePromise = disposeHistory();
+                return { dispose: async () => undefined };
+              },
+            }) as unknown as CommandService,
+          };
+        },
+      }),
+    );
+    await Promise.all([kernelInst.whenActive(), fakeCommands.whenActive()]);
+    const historyInst = host.install(historyPlugin);
+    disposeHistory = () => historyInst.dispose();
+    try {
+      await expect(historyInst.whenActive()).rejects.toThrow();
+      expect(disposePromise).toBeDefined();
+      await disposePromise;
+      expect(registerCalls).toBe(1);
+      expect(faults).toEqual([]);
+    } finally {
+      await host.dispose();
+    }
+  }
+});
+
 async function activateHistory(config?: HistoryConfig, faultReporter?: (fault: DiagnosticFault) => void) {
   let commands!: CommandService;
   let history!: HistoryService;
   let historyGroup!: HistoryGroupService;
+  let historySavepoint!: HistorySavepointService;
   let kernel!: KernelService;
   const host = createPluginHost(faultReporter ? { diagnostics: { faultReporter } } : undefined);
   const kernelInst = host.install(kernelPlugin);
@@ -330,12 +597,14 @@ async function activateHistory(config?: HistoryConfig, faultReporter?: (fault: D
         commands: commandService,
         history: historyService,
         historyGroup: historyGroupService,
+        historySavepoint: historySavepointService,
         kernel: kernelService,
       },
       setup(context) {
         commands = context.services.commands;
         history = context.services.history;
         historyGroup = context.services.historyGroup;
+        historySavepoint = context.services.historySavepoint;
         kernel = context.services.kernel;
       },
     }),
@@ -345,6 +614,7 @@ async function activateHistory(config?: HistoryConfig, faultReporter?: (fault: D
     commands,
     history,
     historyGroup,
+    historySavepoint,
     host,
     kernel,
     installations: { kernel: kernelInst, command: commandInst, history: historyInst },
