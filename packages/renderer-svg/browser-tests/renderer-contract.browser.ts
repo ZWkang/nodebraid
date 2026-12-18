@@ -63,9 +63,12 @@ try {
     'session-snapshot-single-pass',
     'hit-test-screen-point-single-read',
     'document-update-single-pass',
+    'interaction-projection-single-pass',
+    'pointer-capture-invalid-details',
+    'interaction-edge-geometry-overflow',
   ]);
   console.info(
-    'SVG boundary capture: PortSnapshot, SessionSnapshot, ScreenPoint and DocumentUpdate single-pass passed.',
+    'SVG boundary capture: PortSnapshot, SessionSnapshot, ScreenPoint, DocumentUpdate, InteractionProjection, pointer details and geometry overflow passed.',
   );
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgEdgePresentationCases()', [
     'orthogonal-display-and-hit',
