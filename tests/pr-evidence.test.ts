@@ -341,12 +341,25 @@ test('preserving a previous report requires its original artifact bytes to match
   }
 });
 
-test('publish-pr-evidence prepare rejects non-canonical or non-positive PR numbers and aligns prefix with block URLs', () => {
+test('publish-pr-evidence rejects non-canonical, non-positive, or unsafe PR numbers in prepare and direct publish modes', () => {
   const { directory } = fixture();
   const script = resolve('scripts/publish-pr-evidence.ts');
-  for (const badPr of ['0', '-5', '', '042', ' 42 ', '42.5', 'abc']) {
+  for (const badPr of ['0', '-5', '', '042', ' 42 ', '42.5', 'abc', '9007199254740992']) {
     const rejected = Bun.spawnSync([process.execPath, script, 'prepare', directory, 'ZWkang/nodebraid', badPr, head]);
     expect(rejected.exitCode).not.toBe(0);
+    expect(rejected.stderr.toString()).toContain('PR number must be a canonical positive integer');
+  }
+  for (const badPr of ['', '0', '-5', '042', '9007199254740992']) {
+    const rejectedDirect = Bun.spawnSync([process.execPath, script, directory, badPr, head], {
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: 'ZWkang/nodebraid',
+        GITHUB_TOKEN: 'test-token',
+        GITHUB_EVENT_PATH: join(directory, 'missing-event.json'),
+      },
+    });
+    expect(rejectedDirect.exitCode).not.toBe(0);
+    expect(rejectedDirect.stderr.toString()).toContain('PR number must be a canonical positive integer');
   }
   const ok = Bun.spawnSync([process.execPath, script, 'prepare', directory, 'ZWkang/nodebraid', '42', head]);
   expect(ok.exitCode).toBe(0);

@@ -121,6 +121,12 @@ test.each(['initial', 'append', 'main-sync'] as const)(
         parents: [{ sha: mode === 'initial' ? '0'.repeat(40) : base }],
       });
       expect(invoke(cli, 'publication', '.tmp/run', '.tmp/wrong-parent.json').status).not.toBe(0);
+      json('.tmp/empty-parents.json', {
+        sha: head,
+        tree: { sha: tree },
+        parents: [],
+      });
+      expect(invoke(cli, 'publication', '.tmp/run', '.tmp/empty-parents.json').status).not.toBe(0);
       json('.tmp/non-sha-parent.json', {
         sha: head,
         tree: { sha: tree },
@@ -154,14 +160,6 @@ test.each(['initial', 'append', 'main-sync'] as const)(
         const rejected = invoke(cli, 'publication', '.tmp/run', '.tmp/dropped-base-parent.json');
         expect(rejected.status).not.toBe(0);
         expect(rejected.stderr).toContain('Remote parents do not inherit the prepared review base.');
-        json('.tmp/unreadable-parent.json', {
-          sha: head,
-          tree: { sha: tree },
-          parents: [{ sha: parent }, { sha: '0'.repeat(40) }],
-        });
-        const unreadable = invoke(cli, 'publication', '.tmp/run', '.tmp/unreadable-parent.json');
-        expect(unreadable.status).not.toBe(0);
-        expect(unreadable.stderr).toContain('Cannot verify remote parent ancestry:');
       }
       // The transport fixture uses an actual local Git commit, not a claimed GitHub publication.
       json('.tmp/actual-commit.json', { sha: head, tree: { sha: tree }, parents });

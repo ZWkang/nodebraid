@@ -422,7 +422,25 @@ test('reconcile handles a closed delivered task with an open blocker without cra
     expect(report.tasks.find((t: { number: number }) => t.number === 42).status).toBe('delivered');
     expect(report.tasks.find((t: { number: number }) => t.number === 43).status).toBe('blocked');
 
+    // Once the upstream blocker is closed and delivered, transitive closure unlocks downstream even in reverse order.
+    openBlocker.issue.state = 'CLOSED';
+    openBlocker.pullRequests = [49];
+    openBlocker.delivery = 49;
+    openBlocker.acceptance = [
+      { id: 'blocker', evidence: 'https://github.com/ZWkang/nodebraid/pull/49#issuecomment-2' },
+    ];
+    f.input.tasks = [downstream, deliveredTask, openBlocker];
+    const unlockedResult = f.invoke();
+    expect(unlockedResult.status).toBe(0);
+    const unlockedReport = JSON.parse(unlockedResult.stdout);
+    expect(unlockedReport.frontier).toEqual([43]);
+    expect(unlockedReport.tasks.find((t: { number: number }) => t.number === 43).status).toBe('ready');
+
     // Cycles involving closed tasks are still rejected.
+    openBlocker.issue.state = 'OPEN';
+    openBlocker.pullRequests = [];
+    openBlocker.delivery = null;
+    openBlocker.acceptance = [{ id: 'blocker', evidence: null }];
     openBlocker.blockers = [[{ number: 42 }]];
     expect(f.invoke().stderr).toContain('cycle');
   } finally {
