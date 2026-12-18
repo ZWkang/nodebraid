@@ -458,4 +458,39 @@ describe('@nodebraid/plugin-node-editing', () => {
       await host.dispose();
     }
   });
+
+  test('rolls back createNodeCommand when an input.node getter aborts execution.signal', async () => {
+    const { host, kernel, commands, history } = await setup();
+    try {
+      const beforeView = kernel.read();
+      const beforeHistory = history.getSnapshot();
+      const controller = new AbortController();
+      const abortReason = new Error('abort during input.node read');
+      const abortedId = nodeId('aborted-create');
+
+      await expect(
+        commands.execute(
+          createNodeCommand,
+          {
+            node: {
+              id: abortedId,
+              type: 'card',
+              position: { x: 10, y: 20 },
+              get data() {
+                controller.abort(abortReason);
+                return { label: 'should-not-commit' };
+              },
+            },
+          },
+          { signal: controller.signal },
+        ),
+      ).rejects.toBe(abortReason);
+
+      expect(kernel.read()).toBe(beforeView);
+      expect(kernel.read().query.getNode(abortedId)).toBeUndefined();
+      expect(history.getSnapshot()).toBe(beforeHistory);
+    } finally {
+      await host.dispose();
+    }
+  });
 });
