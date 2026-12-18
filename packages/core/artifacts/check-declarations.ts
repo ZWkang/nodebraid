@@ -18,6 +18,7 @@ const layoutApiDist = fileURLToPath(new URL('../../layout-api/dist/', import.met
 const pluginCommandDist = fileURLToPath(new URL('../../plugin-command/dist/', import.meta.url));
 const pluginClipboardDist = fileURLToPath(new URL('../../plugin-clipboard/dist/', import.meta.url));
 const pluginDuplicateSelectionDist = fileURLToPath(new URL('../../plugin-duplicate-selection/dist/', import.meta.url));
+const pluginGroupingDist = fileURLToPath(new URL('../../plugin-grouping/dist/', import.meta.url));
 const pluginHistoryDist = fileURLToPath(new URL('../../plugin-history/dist/', import.meta.url));
 const pluginInteractionDist = fileURLToPath(new URL('../../plugin-interaction/dist/', import.meta.url));
 const pluginKernelDist = fileURLToPath(new URL('../../plugin-kernel/dist/', import.meta.url));
@@ -43,6 +44,7 @@ const declarationFiles = await Promise.all([
   collectDeclarations(pluginCommandDist),
   collectDeclarations(pluginClipboardDist),
   collectDeclarations(pluginDuplicateSelectionDist),
+  collectDeclarations(pluginGroupingDist),
   collectDeclarations(pluginHistoryDist),
   collectDeclarations(pluginInteractionDist),
   collectDeclarations(pluginKernelDist),
@@ -66,6 +68,7 @@ assert.match(coreDeclaration, /export \* from '@nodebraid\/layout-api';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-command';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-clipboard';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-duplicate-selection';/);
+assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-grouping';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-history';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-interaction';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-kernel';/);
@@ -102,6 +105,12 @@ assert.ok(corePackage.nodeEditingPlugin);
 assert.equal(corePackage.createNodeCommand.id, 'node.create');
 assert.equal(corePackage.updateNodeDataCommand.id, 'node.data.update');
 assert.equal(corePackage.updateEdgeDataCommand.id, 'edge.data.update');
+assert.ok(corePackage.groupingPlugin);
+assert.equal(typeof corePackage.computeGroupBounds, 'function');
+assert.equal(corePackage.groupNodesCommand.id, 'grouping.group');
+assert.equal(corePackage.ungroupNodeCommand.id, 'grouping.ungroup');
+assert.equal(corePackage.reparentNodesCommand.id, 'grouping.reparent');
+assert.equal(typeof corePackage.GroupingError, 'function');
 assert.ok(corePackage.kernelPlugin);
 assert.ok(corePackage.kernelService);
 assert.ok(corePackage.portPlugin);
@@ -126,6 +135,7 @@ assert.equal(typeof corePackage.getNodesBounds, 'function');
 assert.equal(typeof corePackage.zoomViewportAtPoint, 'function');
 assert.equal(typeof corePackage.zoomViewportAtCenter, 'function');
 assert.equal(typeof corePackage.centerViewportOnPoint, 'function');
+assert.equal(typeof corePackage.clampViewport, 'function');
 assert.equal(typeof corePackage.fitViewportToRect, 'function');
 assert.equal(typeof corePackage.fitViewport, 'function');
 assert.equal(typeof corePackage.RendererError, 'function');

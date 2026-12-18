@@ -7,6 +7,13 @@ import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@
 import { createClipboardPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
+import {
+  computeGroupBounds,
+  groupingPlugin,
+  groupNodesCommand,
+  reparentNodesCommand,
+  ungroupNodeCommand,
+} from '@nodebraid/plugin-grouping';
 import { historyPlugin } from '@nodebraid/plugin-history';
 import {
   defineInteractionShortcut,
@@ -22,7 +29,7 @@ import { createLayoutPlugin, type LayoutCommandInput, type LayoutCommandResult }
 import { nodeEditingPlugin, updateEdgeDataCommand } from '@nodebraid/plugin-node-editing';
 import { portPlugin } from '@nodebraid/plugin-port';
 import { createRendererPlugin } from '@nodebraid/plugin-renderer';
-import { sessionPlugin } from '@nodebraid/plugin-session';
+import { sessionPlugin, sessionService, type SessionService } from '@nodebraid/plugin-session';
 import { createBasicCanvasPlugin } from '@nodebraid/preset-basic';
 import type {
   CanvasRenderer,
@@ -33,6 +40,7 @@ import type {
 import { createPluginHost, definePlugin, type Plugin } from '@nodebraid/runtime-cordis';
 import {
   centerViewportOnPoint,
+  clampViewport,
   fitViewport,
   fitViewportToRect,
   getNodesBounds,
@@ -79,7 +87,12 @@ const engine = () => ({
 
 async function activate(plugin: Plugin) {
   const host = createPluginHost();
-  const installations = [kernelPlugin, commandPlugin, sessionPlugin, plugin].map((entry) => host.install(entry));
+  const installations = [
+    host.install(kernelPlugin),
+    host.install(commandPlugin),
+    host.install(sessionPlugin),
+    host.install(plugin),
+  ];
   await Promise.all(installations.map((installation) => installation.whenActive()));
   await Promise.all(installations.map((installation) => installation.dispose()));
 }
@@ -156,6 +169,32 @@ async function activateInteraction(
   }
 }
 
+async function activateGrouping(use: (kernel: KernelService, commands: CommandService) => Promise<void>) {
+  const host = createPluginHost();
+  let kernel!: KernelService;
+  let commands!: CommandService;
+  const installs = [
+    host.install(kernelPlugin),
+    host.install(commandPlugin),
+    host.install(groupingPlugin),
+    host.install(
+      definePlugin({
+        requires: { kernel: kernelService, commands: commandService },
+        setup({ services }) {
+          kernel = services.kernel;
+          commands = services.commands;
+        },
+      }),
+    ),
+  ];
+  try {
+    await Promise.all(installs.map((installation) => installation.whenActive()));
+    await use(kernel, commands);
+  } finally {
+    await host.dispose();
+  }
+}
+
 // Each boundary receives tracked caller input; the tracker reports any own property path read twice.
 const boundaries: [string, (track: <T extends object>(value: T, root: string) => T) => unknown][] = [
   ['createWorldRect', (t) => createWorldRect(t({ x: 1, y: 2 }, 'start'), t({ x: 5, y: 9 }, 'end'))],
@@ -199,6 +238,20 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         t({ x: 10, y: 20, zoom: 1.5 }, 'viewport'),
         t({ x: 50, y: 80 }, 'point'),
         t({ width: 400, height: 300 }, 'targetSize'),
+      ),
+  ],
+  [
+    'clampViewport',
+    (t) =>
+      clampViewport(
+        t({ x: 200, y: -150, zoom: 3 }, 'viewport'),
+        t(
+          {
+            zoomLimits: { minZoom: 0.5, maxZoom: 2 },
+            translateExtent: { minX: -100, minY: -100, maxX: 100, maxY: 100 },
+          },
+          'constraints',
+        ),
       ),
   ],
   [
@@ -649,6 +702,209 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
     (t) => {
       expect(canvasEdgesEqual(t(edge(), 'left'), t(edge(), 'right'))).toBe(true);
     },
+  ],
+  [
+    'sessionPlugin config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const installations = [
+          host.install(kernelPlugin),
+          host.install(
+            sessionPlugin,
+            t(
+              {
+                initialViewport: { x: 10, y: 20, zoom: 1.5 },
+                zoomLimits: { minZoom: 0.5, maxZoom: 2 },
+                translateExtent: { minX: -100, minY: -100, maxX: 100, maxY: 100 },
+              },
+              'config',
+            ),
+          ),
+        ];
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'SessionService incremental selection mutators and transitionViewport',
+    async (t) => {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let session!: SessionService;
+      const installations = [
+        host.install(kernelPlugin),
+        host.install(sessionPlugin),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, session: sessionService },
+            setup(context) {
+              kernel = context.services.kernel;
+              session = context.services.session;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+          tx.edges.add(edge());
+        });
+        session.addToSelection(t({ nodeIds: [a], edgeIds: [ab] }, 'addSelection'));
+        session.toggleSelection(t({ nodeIds: [a, b], edgeIds: [ab] }, 'toggleSelection'));
+        session.removeFromSelection(t({ nodeIds: [b], edgeIds: [] }, 'removeSelection'));
+
+        let nowMs = 0;
+        let scheduled: (() => void) | undefined;
+        const transitionOptions = {
+          durationMs: 100,
+          easing: (progress: number) => progress,
+          now: () => nowMs,
+          scheduleFrame: (callback: () => void) => {
+            scheduled = callback;
+            return () => {
+              scheduled = undefined;
+            };
+          },
+        };
+        Object.defineProperty(transitionOptions, 'signal', {
+          value: new AbortController().signal,
+          enumerable: true,
+          writable: false,
+          configurable: false,
+        });
+        const pending = session.transitionViewport(
+          t({ x: 20, y: 40, zoom: 2 }, 'target'),
+          t(transitionOptions, 'options'),
+        );
+        nowMs = 100;
+        scheduled?.();
+        await pending;
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin session config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t(
+            {
+              session: {
+                initialViewport: { x: 10, y: 20, zoom: 1.5 },
+                zoomLimits: { minZoom: 0.5, maxZoom: 2 },
+                translateExtent: { minX: -100, minY: -100, maxX: 100, maxY: 100 },
+              },
+            },
+            'options',
+          ),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'computeGroupBounds',
+    (t) =>
+      computeGroupBounds(t([node(a), node(b)], 'nodes'), t({ top: 32, right: 16, bottom: 16, left: 16 }, 'padding')),
+  ],
+  [
+    'groupNodesCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add(node(b));
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          groupNodesCommand,
+          t(
+            {
+              groupNode: {
+                id: nodeId('group'),
+                type: 'group',
+                position: { x: 0, y: 0 },
+                size: { width: 200, height: 120 },
+                data: { label: 'g' },
+              },
+              nodeIds: [a, b],
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'group',
+          ),
+        );
+      }),
+  ],
+  [
+    'ungroupNodeCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        const groupId = nodeId('group');
+        kernel.transact((tx) => {
+          tx.nodes.add({ ...node(groupId), type: 'group' });
+          tx.nodes.add({ ...node(a), parentId: groupId });
+          tx.nodes.add(node(b));
+          tx.edges.add({ id: ab, type: 'flow', source: { nodeId: groupId }, target: { nodeId: b }, data: null });
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          ungroupNodeCommand,
+          t(
+            {
+              groupNodeId: groupId,
+              removeIncidentEdges: true,
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'ungroup',
+          ),
+        );
+      }),
+  ],
+  [
+    'reparentNodesCommand',
+    (t) =>
+      activateGrouping(async (kernel, commands) => {
+        const groupId = nodeId('group');
+        kernel.transact((tx) => {
+          tx.nodes.add({ ...node(groupId), type: 'group' });
+          tx.nodes.add(node(a));
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(
+          reparentNodesCommand,
+          t(
+            {
+              nodeIds: [a],
+              parentId: groupId,
+              evidence: {
+                revision: snapshot.revision,
+                nodes: [...snapshot.nodes],
+                edges: [...snapshot.edges],
+              },
+            },
+            'reparent',
+          ),
+        );
+      }),
   ],
 ];
 

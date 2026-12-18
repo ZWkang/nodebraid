@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  GroupingError,
   NodeBraidError,
   NodeEditingError,
   KernelError,
   RendererError,
   centerViewportOnPoint,
+  clampViewport,
   commandPlugin,
   commandService,
+  computeGroupBounds,
   copySelectionToClipboardCommand,
   createClipboardPlugin,
   createClipboardShortcutPlugin,
@@ -30,6 +33,8 @@ import {
   fitViewportToRect,
   getNodesBounds,
   getVisibleWorldRect,
+  groupingPlugin,
+  groupNodesCommand,
   historyPlugin,
   historyService,
   interactionDiagnosticEvents,
@@ -43,6 +48,7 @@ import {
   portPlugin,
   portService,
   pasteClipboardCommand,
+  reparentNodesCommand,
   screenToWorld,
   selectAllCommand,
   sessionPlugin,
@@ -54,6 +60,7 @@ import {
   type CommandService,
   redoCommand,
   undoCommand,
+  ungroupNodeCommand,
   updateEdgeDataCommand,
   updateNodeDataCommand,
   type FitViewportOptions,
@@ -65,11 +72,15 @@ import {
   type InteractionToolRegistration,
   type InteractionToolSnapshot,
   type ScreenPoint,
+  type SessionConfig,
   type SessionService,
   type TransientPathOverlayProjection,
   type PortDefinition,
   type UpdateEdgeDataInput,
   type UpdateEdgeDataResult,
+  type ViewportConstraints,
+  type ViewportTransitionOptions,
+  type ViewportTranslateExtent,
   type WorldRect,
   type ZoomLimits,
 } from '../src';
@@ -93,6 +104,22 @@ describe('@nodebraid/core', () => {
     expect(duplicateSelectionCommand.id).toBe('selection.duplicate');
     expect(typeof createDuplicateSelectionPlugin).toBe('function');
     expect(typeof createDuplicateSelectionShortcutPlugin).toBe('function');
+  });
+
+  test('publishes Node Grouping through the public facade', () => {
+    const error = new GroupingError('CYCLE_DETECTED', 'Parent cycle detected.', { nodeId: 'a' });
+    expect(error).toBeInstanceOf(NodeBraidError);
+    expect(describeError(error)).toMatchObject({
+      kind: 'nodebraid',
+      domain: 'plugin.grouping',
+      code: 'CYCLE_DETECTED',
+      details: { nodeId: 'a' },
+    });
+    expect(groupingPlugin).toBeDefined();
+    expect(typeof computeGroupBounds).toBe('function');
+    expect(groupNodesCommand.id).toBe('grouping.group');
+    expect(ungroupNodeCommand.id).toBe('grouping.ungroup');
+    expect(reparentNodesCommand.id).toBe('grouping.reparent');
   });
 
   test('publishes the shared Diagnostics seam', () => {
@@ -362,7 +389,15 @@ describe('@nodebraid/core', () => {
     const rect: WorldRect = createWorldRect({ x: 0, y: 0 }, { x: 100, y: 50 });
     const screen: ScreenPoint = worldToScreen({ x: 10, y: 20 }, { x: 5, y: -5, zoom: 2 });
     const limits: ZoomLimits = { minZoom: 0.25, maxZoom: 4 };
+    const translateExtent: ViewportTranslateExtent = { minX: -200, minY: -200, maxX: 200, maxY: 200 };
+    const constraints: ViewportConstraints = { zoomLimits: limits, translateExtent };
+    const sessionConfig: SessionConfig = { initialViewport: { x: 0, y: 0, zoom: 1 }, ...constraints };
+    const transitionOptions: ViewportTransitionOptions = { durationMs: 0 };
+    void sessionConfig;
+    void transitionOptions;
     const options: FitViewportOptions = { ...limits, padding: 10 };
+
+    expect(clampViewport({ x: 400, y: -400, zoom: 8 }, constraints)).toEqual({ x: 200, y: -200, zoom: 4 });
 
     expect(screenToWorld(screen, { x: 5, y: -5, zoom: 2 })).toEqual({ x: 10, y: 20 });
     expect(getVisibleWorldRect({ x: 0, y: 0, zoom: 2 }, { width: 200, height: 100 })).toEqual({

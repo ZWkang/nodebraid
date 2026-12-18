@@ -707,6 +707,33 @@ test('Duplicate Selection wraps post-Commit Session loss with the committed revi
           });
           for (const listener of listeners) listener();
         },
+        addToSelection(selection: SelectionInput) {
+          this.setSelection({
+            nodeIds: [...sessionSnapshot.selection.nodeIds, ...selection.nodeIds],
+            edgeIds: [...sessionSnapshot.selection.edgeIds, ...selection.edgeIds],
+          });
+        },
+        removeFromSelection(selection: SelectionInput) {
+          const removeNodes = new Set(selection.nodeIds);
+          const removeEdges = new Set(selection.edgeIds);
+          this.setSelection({
+            nodeIds: sessionSnapshot.selection.nodeIds.filter((id) => !removeNodes.has(id)),
+            edgeIds: sessionSnapshot.selection.edgeIds.filter((id) => !removeEdges.has(id)),
+          });
+        },
+        toggleSelection(selection: SelectionInput) {
+          const nodes = new Set(sessionSnapshot.selection.nodeIds);
+          for (const id of selection.nodeIds) {
+            if (nodes.has(id)) nodes.delete(id);
+            else nodes.add(id);
+          }
+          const edges = new Set(sessionSnapshot.selection.edgeIds);
+          for (const id of selection.edgeIds) {
+            if (edges.has(id)) edges.delete(id);
+            else edges.add(id);
+          }
+          this.setSelection({ nodeIds: [...nodes], edgeIds: [...edges] });
+        },
         clearSelection() {
           this.setSelection({ nodeIds: [], edgeIds: [] });
         },
@@ -716,6 +743,10 @@ test('Duplicate Selection wraps post-Commit Session loss with the committed revi
             viewport: Object.freeze({ ...viewport }),
           });
           for (const listener of listeners) listener();
+        },
+        async transitionViewport(viewport: Viewport) {
+          this.setViewport(viewport);
+          return true;
         },
         subscribe(listener: () => void) {
           listeners.add(listener);

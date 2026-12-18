@@ -61,8 +61,14 @@ function createServerServices() {
     getSnapshot: () => sessionSnapshot,
     subscribe: () => () => {},
     setSelection() {},
+    addToSelection() {},
+    removeFromSelection() {},
+    toggleSelection() {},
     clearSelection() {},
     setViewport() {},
+    async transitionViewport() {
+      return true;
+    },
   };
   const historySnapshot: HistorySnapshot = Object.freeze({
     canUndo: true,

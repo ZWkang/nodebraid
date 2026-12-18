@@ -12,6 +12,7 @@ export type {
   DeleteSelectionResult,
   EffectiveInteractionConfig,
   InteractionConfig,
+  InteractionWheelMode,
   MoveNodeInput,
   MoveNodesInput,
   MoveNodesResult,

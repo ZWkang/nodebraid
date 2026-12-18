@@ -38,7 +38,7 @@ description: NodeBraid 当前已交付公共能力的统一 facade。
 - `@nodebraid/interaction-api` 的后端中立 Interaction Projection 与连接反馈值；
 - `@nodebraid/port-api` 的 Port 定义/Snapshot 值与 `@nodebraid/plugin-port` Runtime；
 - `@nodebraid/runtime-cordis` 的 NodeBraid-owned Plugin Host API；
-- Kernel、Port、Command、Node Editing（含 Node/Edge data 编辑）、Session、Renderer、Interaction（含改接、连接规则与反馈、单次放置、快捷键、网格吸附与可扩展 Tool Host）、Duplicate Selection、Clipboard 与 History（含栈上限、提交合并与 `historyGroupService`）Runtime Plugin；
+- Kernel、Port、Command、Node Editing（含 Node/Edge data 编辑）、Node Grouping、Session、Renderer、Interaction（含改接、连接规则与反馈、单次放置、快捷键、网格吸附与可扩展 Tool Host）、Duplicate Selection、Clipboard 与 History（含栈上限、提交合并与 `historyGroupService`）Runtime Plugin；
 - `@nodebraid/preset-basic` 的后端中立 Basic Canvas Composition；
 - 通用 Layout API 与 Layout Runtime Plugin。
 

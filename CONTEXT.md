@@ -417,6 +417,22 @@ _Avoid_: Node Patch, Field Merge, Global Revision Lock
 仅在目标仍与编辑起点的精确 Edge 值相同时，原子替换其不透明 data 并保留其余字段的强类型 Command；`Object.is` 净零返回 `null`，不改变 Selection。
 _Avoid_: Edge Patch, Field Merge, Global Revision Lock
 
+**Group Bounds**:
+根据带尺寸成员 Node 与可选内边距计算出的不可变世界坐标 `{ position, size }` 几何结果，供应用构造分组容器 Node。
+_Avoid_: Container Node, Group Layout, World Rect
+
+**Group Nodes Command**:
+仅在目标成员、跨层依赖祖先与可选容器父级与 `evidence` 精确同源、容器 ID 未使用且不成环时，在一个同步 Transaction 中新增容器并仅将成员集合顶层根节点的 `parentId` 设为该容器的强类型 Command；保留成员内部既有子分组，不改变 Selection。
+_Avoid_: Flatten Group, Selection Group Wrapper, Global Revision Lock
+
+**Ungroup Node Command**:
+仅在容器、直接子节点闭包与关联边闭包与 `evidence` 精确同源时，将直接子节点提升到容器的 `parentId`（或根级）并保持绝对世界坐标不变，按 `removeIncidentEdges` 处理容器关联边并在同一 Transaction 中移除容器的强类型 Command。
+_Avoid_: Cascade Delete Group, Relative Rebase, Flatten Subtree
+
+**Reparent Nodes Command**:
+仅在目标 Node 与可选目标父节点与 `evidence` 精确同源且实时父子关系无环时，原子更新目标 Node 的 `parentId` 并保持绝对世界坐标不变的强类型 Command；净无变化返回 `null`。
+_Avoid_: Move Node, Relative Reparent, Tree Patch
+
 **Node Placement**:
 一次由应用开始、在有效画布落点创建并选中 Node，或显式取消、失败结束的交互请求。
 _Avoid_: Tool Registry, Node Draft, Drop Import
