@@ -16,6 +16,14 @@ const configFields = new Set([
   'mode',
 ]);
 
+export function isValidInteractionConfigObject(config: unknown): config is InteractionConfig {
+  if (!isRecord(config)) return false;
+  for (const field of Reflect.ownKeys(config)) {
+    if (typeof field !== 'string' || !configFields.has(field)) return false;
+  }
+  return true;
+}
+
 export function resolveInteractionConfig(
   config: InteractionConfig | undefined,
   connectionRule?: InteractionConfig['connectionRule'],
@@ -40,11 +48,15 @@ export function resolveInteractionConfig(
   const wheelModeInput = config?.wheelMode;
   const touchGesturesInput = config?.touchGestures;
   const modeInput = config?.mode;
+  const dragThresholdInput = config?.dragThreshold;
+  const wheelZoomSensitivityInput = config?.wheelZoomSensitivity;
+  const minZoomInput = config?.minZoom;
+  const maxZoomInput = config?.maxZoom;
   const resolved = {
-    dragThreshold: config?.dragThreshold ?? 4,
-    wheelZoomSensitivity: config?.wheelZoomSensitivity ?? 0.002,
-    minZoom: config?.minZoom ?? 0.1,
-    maxZoom: config?.maxZoom ?? 8,
+    dragThreshold: dragThresholdInput === undefined ? 4 : dragThresholdInput,
+    wheelZoomSensitivity: wheelZoomSensitivityInput === undefined ? 0.002 : wheelZoomSensitivityInput,
+    minZoom: minZoomInput === undefined ? 0.1 : minZoomInput,
+    maxZoom: maxZoomInput === undefined ? 8 : maxZoomInput,
     wheelMode: wheelModeInput === undefined ? 'zoom' : wheelModeInput,
     touchGestures: touchGesturesInput === undefined ? false : touchGesturesInput,
     connectionRule,

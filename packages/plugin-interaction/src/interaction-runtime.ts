@@ -91,6 +91,7 @@ export function activateInteractionRuntime(
   const shortcutRuntime = createShortcutRuntime({
     commands,
     diagnostics: context.diagnostics,
+    signal: context.signal,
     getActiveGestureType: () =>
       toolHost.isCustomToolActive() ? toolHost.getActiveGestureType() : selectMode.getActiveGestureType(),
     getMode: mode.current,
@@ -112,6 +113,7 @@ export function activateInteractionRuntime(
     getMode: mode.current,
     handleShortcutInput: shortcutRuntime.handleInput,
     isClosing: () => closing,
+    isSelectModeActive: () => !closing && !toolHost.isCustomToolActive(),
     beforePlacementBegin: () => {
       if (toolHost.hasActiveGesture()) {
         throw new InteractionError(
