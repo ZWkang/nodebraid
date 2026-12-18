@@ -154,10 +154,22 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     },
     isConnectionTargetDefined(node: CanvasNode, target: ConnectionTargetReference): boolean {
       assertActive();
+      if (
+        typeof node !== 'object' ||
+        node === null ||
+        Array.isArray(node) ||
+        typeof target !== 'object' ||
+        target === null ||
+        Array.isArray(target)
+      ) {
+        return false;
+      }
       const targetNodeId = target.nodeId;
       const actualNodeId = node.id;
       assertActive();
-      if (actualNodeId !== targetNodeId) return false;
+      if (typeof targetNodeId !== 'string' || targetNodeId.length === 0 || actualNodeId !== targetNodeId) {
+        return false;
+      }
       const portId = target.portId;
       const role = target.role;
       assertActive();
@@ -233,8 +245,19 @@ function resolveNodePorts(node: CanvasNode, contributions: readonly PortContribu
         contributionId: contribution.id,
       });
     }
-    for (const value of received) {
-      const definition = acceptPortDefinition(value, contribution.id);
+    const length = received.length;
+    if (typeof length !== 'number' || !Number.isInteger(length) || length < 0 || length > 0xffff_ffff) {
+      throw new PortError('INVALID_PORT_DEFINITION', 'Port Contribution must return a valid array.', {
+        contributionId: contribution.id,
+      });
+    }
+    for (let index = 0; index < length; index += 1) {
+      if (!Object.hasOwn(received, index)) {
+        throw new PortError('INVALID_PORT_DEFINITION', 'Port Definition is malformed.', {
+          contributionId: contribution.id,
+        });
+      }
+      const definition = acceptPortDefinition(received[index], contribution.id);
       if (definitions.has(definition.id)) {
         throw new PortError('PORT_ALREADY_DEFINED', 'Port ID is already defined for this Node.', {
           contributionId: contribution.id,
