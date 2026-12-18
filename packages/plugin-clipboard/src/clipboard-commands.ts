@@ -245,7 +245,7 @@ export function createPasteClipboardHandler(
       if (error instanceof CanvasFragmentError && error.code === 'INVALID_MATERIALIZATION') {
         throw new ClipboardError(
           'INVALID_MATERIALIZATION',
-          'Clipboard ID materialization is invalid.',
+          error.message,
           {},
           {
             cause: error,
