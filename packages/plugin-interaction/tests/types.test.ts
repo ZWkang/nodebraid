@@ -106,7 +106,23 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
     'INTERACTION_MODE_DISPOSED',
     'READ_ONLY',
   ];
-  const verifyShortcutBinding = (binding: InteractionShortcutBinding): boolean | undefined => binding.allowInReadOnly;
+  const verifyShortcutBinding = (binding: InteractionShortcutBinding): readonly (boolean | undefined)[] => [
+    binding.allowInReadOnly,
+    binding.allowRepeat,
+  ];
+  const verifyInvalidRepeat = (command: Command<void, void>) => {
+    const invalid: InteractionShortcutBinding<void> = {
+      shortcut: {
+        code: 'ArrowRight',
+        modifierAlternatives: [{ alt: false, control: false, meta: false, shift: false }],
+      },
+      command,
+      // @ts-expect-error allowRepeat must be boolean | undefined.
+      allowRepeat: 'yes',
+    };
+    return invalid;
+  };
+  void verifyInvalidRepeat;
   void modeToken;
   void verifyModeService;
   void modeErrorCodes;

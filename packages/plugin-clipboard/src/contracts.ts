@@ -33,7 +33,9 @@ export interface CreateClipboardPluginOptions {
 export interface CreateClipboardShortcutPluginOptions {
   readonly copyShortcut?: InteractionKeyboardShortcut;
   readonly pasteShortcut?: InteractionKeyboardShortcut;
+  readonly cutShortcut?: InteractionKeyboardShortcut;
 }
 
 export type ClipboardCopyResult = CanvasFragment | null;
+export type ClipboardCutResult = CanvasCommit | null;
 export type ClipboardPasteResult = CanvasCommit;

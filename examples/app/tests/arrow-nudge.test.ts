@@ -268,12 +268,11 @@ test('a single keypress creates one History Entry so one Undo restores all selec
   }
 });
 
-test('ignores repeated keydown events and active gestures without creating Commits or History entries', async () => {
+test('executes repeated keydown events via allowRepeat while still rejecting active gestures', async () => {
   const runtime = await setupNudgeRuntime();
   try {
     runtime.session.setSelection({ nodeIds: [runtime.nodeA], edgeIds: [] });
-    const beforeView = runtime.kernel.read();
-    const beforeHistory = runtime.history.getSnapshot();
+    const initialUndoCount = runtime.history.getSnapshot().undoCount;
 
     expect(runtime.renderer.emit(keyInput('key.down', 'ArrowRight', { repeat: true }))).toEqual({
       defaultAction: 'prevent',
@@ -283,21 +282,29 @@ test('ignores repeated keydown events and active gestures without creating Commi
     ).toEqual({
       defaultAction: 'prevent',
     });
+    await nextTask();
 
+    expect(runtime.kernel.read().query.getNode(runtime.nodeA)?.position).toEqual({ x: 88, y: 116 });
+    expect(runtime.history.getSnapshot()).toMatchObject({ canUndo: true, undoCount: initialUndoCount + 2 });
+
+    const beforeActiveGestureView = runtime.kernel.read();
+    const beforeActiveGestureHistory = runtime.history.getSnapshot();
     runtime.renderer.emit(pointerInput('pointer.down'));
     expect(runtime.renderer.emit(keyInput('key.down', 'ArrowLeft'))).toEqual({ defaultAction: 'prevent' });
+    expect(runtime.renderer.emit(keyInput('key.down', 'ArrowLeft', { repeat: true }))).toEqual({
+      defaultAction: 'prevent',
+    });
     runtime.renderer.emit(pointerInput('pointer.cancel'));
     await nextTask();
 
-    expect(runtime.kernel.read()).toBe(beforeView);
-    expect(runtime.history.getSnapshot()).toBe(beforeHistory);
+    expect(runtime.kernel.read()).toBe(beforeActiveGestureView);
+    expect(runtime.history.getSnapshot()).toBe(beforeActiveGestureHistory);
     expect(
       runtime.events
         .filter((event) => event.name === 'nodebraid.plugin.interaction.input.rejected')
         .map((event) => event.attributes),
     ).toEqual([
-      { inputType: 'key.down', reason: 'repeat' },
-      { inputType: 'key.down', reason: 'repeat' },
+      { inputType: 'key.down', gestureType: 'box-selection', reason: 'active-gesture' },
       { inputType: 'key.down', gestureType: 'box-selection', reason: 'active-gesture' },
     ]);
     expect(runtime.faults).toEqual([]);

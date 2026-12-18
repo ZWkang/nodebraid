@@ -3,7 +3,12 @@ import { expect, test } from 'bun:test';
 import type { CanvasRenderer } from '@nodebraid/renderer-api';
 import { createPluginHost, type Plugin } from '@nodebraid/runtime-cordis';
 
-import { createBasicCanvasPlugin, type BasicCanvasPluginOptions } from '../src';
+import {
+  createBasicCanvasPlugin,
+  createHistoryShortcutPlugin,
+  type BasicCanvasPluginOptions,
+  type CreateHistoryShortcutPluginOptions,
+} from '../src';
 
 test('Basic Canvas Composition preserves required Renderer config and provides no Service', () => {
   interface RequiredRendererConfig {
@@ -11,6 +16,11 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
   }
 
   const renderer = {} as CanvasRenderer;
+  const historyShortcutOptions: CreateHistoryShortcutPluginOptions = {
+    secondaryRedoShortcut: null,
+  };
+  const standaloneHistoryShortcuts: Plugin = createHistoryShortcutPlugin(historyShortcutOptions);
+  void standaloneHistoryShortcuts;
   const options: BasicCanvasPluginOptions = {
     interaction: {
       mode: 'read-only',
@@ -25,6 +35,7 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
       zoomLimits: { minZoom: 0.25, maxZoom: 4 },
       translateExtent: { minX: -1000, minY: -1000, maxX: 1000, maxY: 1000 },
     },
+    historyShortcuts: true,
   };
   const plugin = createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, options);
   const host = createPluginHost();
@@ -48,6 +59,10 @@ test('Basic Canvas Composition preserves required Renderer config and provides n
     createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
       // @ts-expect-error Invalid interaction mode option type is rejected.
       interaction: { mode: 'readonly' },
+    });
+    createBasicCanvasPlugin((_config: Readonly<RequiredRendererConfig>) => renderer, {
+      // @ts-expect-error Invalid historyShortcuts option type is rejected.
+      historyShortcuts: 'yes',
     });
   };
   void verifyInvalidInstallations;

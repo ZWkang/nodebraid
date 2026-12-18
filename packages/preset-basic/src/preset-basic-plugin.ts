@@ -15,10 +15,13 @@ import {
 import type { RendererFactory } from '@nodebraid/renderer-api';
 import { definePlugin } from '@nodebraid/runtime-cordis';
 
+import { createHistoryShortcutPlugin, type CreateHistoryShortcutPluginOptions } from './history-shortcut-plugin';
+
 export interface BasicCanvasPluginOptions {
   readonly interaction?: InteractionConfig;
   readonly history?: HistoryConfig;
   readonly session?: SessionConfig;
+  readonly historyShortcuts?: boolean | CreateHistoryShortcutPluginOptions;
 }
 
 export function createBasicCanvasPlugin<RendererConfig>(
@@ -30,6 +33,7 @@ export function createBasicCanvasPlugin<RendererConfig>(
     interaction: interactionConfig,
     history: historyConfig,
     session: sessionConfig,
+    historyShortcutPlugin,
   } = resolveBasicCanvasOptions(options);
   return definePlugin<RendererConfig>({
     name: '@nodebraid/preset-basic',
@@ -43,6 +47,7 @@ export function createBasicCanvasPlugin<RendererConfig>(
         context.install(rendererPlugin, config),
         context.install(interactionPlugin, interactionConfig),
         context.install(historyPlugin, historyConfig),
+        ...(historyShortcutPlugin ? [context.install(historyShortcutPlugin)] : []),
       ];
       await Promise.all(installations.map((installation) => installation.whenActive()));
     },
@@ -53,13 +58,16 @@ function resolveBasicCanvasOptions(options: BasicCanvasPluginOptions | undefined
   readonly interaction: InteractionConfig | undefined;
   readonly history: HistoryConfig | undefined;
   readonly session: SessionConfig | undefined;
+  readonly historyShortcutPlugin: ReturnType<typeof createHistoryShortcutPlugin> | undefined;
 } {
-  if (options === undefined) return { interaction: undefined, history: undefined, session: undefined };
+  if (options === undefined) {
+    return { interaction: undefined, history: undefined, session: undefined, historyShortcutPlugin: undefined };
+  }
   if (options === null || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('Basic Canvas Plugin options must be an object.');
   }
   for (const key of Reflect.ownKeys(options)) {
-    if (key !== 'interaction' && key !== 'history' && key !== 'session') {
+    if (key !== 'interaction' && key !== 'history' && key !== 'session' && key !== 'historyShortcuts') {
       throw new TypeError('Basic Canvas Plugin options contain an unknown field.');
     }
   }
@@ -67,7 +75,20 @@ function resolveBasicCanvasOptions(options: BasicCanvasPluginOptions | undefined
     interaction: snapshotInteractionConfig(options.interaction),
     history: snapshotHistoryConfig(options.history),
     session: snapshotSessionConfig(options.session),
+    historyShortcutPlugin: resolveHistoryShortcutPlugin(options.historyShortcuts),
   };
+}
+
+function resolveHistoryShortcutPlugin(
+  option: BasicCanvasPluginOptions['historyShortcuts'],
+): ReturnType<typeof createHistoryShortcutPlugin> | undefined {
+  const input: unknown = option;
+  if (input === undefined || input === false) return undefined;
+  if (input === true) return createHistoryShortcutPlugin();
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('Basic Canvas Plugin historyShortcuts option must be a boolean or an options object.');
+  }
+  return createHistoryShortcutPlugin(input as CreateHistoryShortcutPluginOptions);
 }
 
 const historyConfigFieldMap = {

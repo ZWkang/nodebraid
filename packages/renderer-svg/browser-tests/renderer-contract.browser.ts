@@ -245,6 +245,187 @@ try {
   console.info('SVG Ctrl/Cmd+A select-all: built-in selection, preventDefault, and custom shortcut override passed.');
 
   await withRendererPageCdp(async (send) => {
+    const setup = (await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsSetup()')) as Readonly<{
+      canvasX: number;
+      canvasY: number;
+      scrollable: boolean;
+    }>;
+    assert.equal(setup.scrollable, true, 'Expected scrollable page container for Space scroll-prevention check.');
+    try {
+      const dispatchKey = async (
+        key: string,
+        code: string,
+        windowsVirtualKeyCode: number,
+        options: Readonly<{ modifiers?: number; autoRepeat?: boolean; holdOnly?: boolean; upOnly?: boolean }> = {},
+      ) => {
+        const modifiers = options.modifiers ?? 0;
+        if (!options.upOnly) {
+          await send('Input.dispatchKeyEvent', {
+            type: 'keyDown',
+            key,
+            code,
+            modifiers,
+            windowsVirtualKeyCode,
+            autoRepeat: options.autoRepeat ?? false,
+          });
+        }
+        if (!options.holdOnly) {
+          await send('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key,
+            code,
+            modifiers,
+            windowsVirtualKeyCode,
+          });
+        }
+      };
+
+      // 1. Space temporary hand-pan prevents page scrolling in a scrollable container and pans on drag.
+      await dispatchKey(' ', 'Space', 32, { holdOnly: true });
+      await dispatchKey(' ', 'Space', 32, { autoRepeat: true, holdOnly: true });
+      const afterSpaceHold = (await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsRead()')) as Readonly<{
+        scrollY: number;
+        lastKeyDown: Readonly<{ code: string; repeat: boolean; defaultPrevented: boolean }> | null;
+      }>;
+      assert.equal(afterSpaceHold.scrollY, 0, 'Holding Space on focused canvas must not scroll the page.');
+      assert.deepEqual(afterSpaceHold.lastKeyDown, {
+        key: ' ',
+        code: 'Space',
+        repeat: true,
+        defaultPrevented: true,
+      });
+
+      // Space + primary pointer drag pans the viewport.
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: setup.canvasX + 50,
+        y: setup.canvasY + 50,
+        buttons: 0,
+      });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: setup.canvasX + 50,
+        y: setup.canvasY + 50,
+        button: 'left',
+        buttons: 1,
+        clickCount: 1,
+      });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: setup.canvasX + 90,
+        y: setup.canvasY + 75,
+        button: 'left',
+        buttons: 1,
+      });
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: setup.canvasX + 90,
+        y: setup.canvasY + 75,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+      await dispatchKey(' ', 'Space', 32, { upOnly: true });
+      const afterSpacePan = (await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsRead()')) as Readonly<{
+        viewport: Readonly<{ x: number; y: number; zoom: number }>;
+        scrollY: number;
+      }>;
+      assert.deepEqual(afterSpacePan.viewport, { x: 40, y: 25, zoom: 1 });
+      assert.equal(afterSpacePan.scrollY, 0);
+
+      // Modified Shift+Space is not prevented by Space pan.
+      await dispatchKey(' ', 'Space', 32, { modifiers: 8 });
+      const afterShiftSpace = (await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsRead()')) as Readonly<{
+        lastKeyDown: Readonly<{ code: string; defaultPrevented: boolean }> | null;
+      }>;
+      assert.equal(afterShiftSpace.lastKeyDown?.defaultPrevented, false);
+      await evaluateBrowserScenario('window.scrollTo(0, 0)');
+
+      // 2. Backspace / Delete modifier guards, repeat guard, read-only guard, and native <input> safety.
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsSelectNode("kb-a")');
+      for (const modifiers of [1, 2, 4, 8]) {
+        await dispatchKey('Backspace', 'Backspace', 8, { modifiers });
+        await dispatchKey('Delete', 'Delete', 46, { modifiers });
+      }
+      await dispatchKey('Backspace', 'Backspace', 8, { autoRepeat: true });
+      await dispatchKey('Delete', 'Delete', 46, { autoRepeat: true });
+
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsSetMode("read-only")');
+      await dispatchKey('Backspace', 'Backspace', 8);
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsSetMode("edit")');
+
+      // Native <input> Backspace edits input without deleting selected canvas node.
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsFocusInput()');
+      await dispatchKey('Backspace', 'Backspace', 8);
+      const afterNativeInput = (await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsRead()')) as Readonly<{
+        nodeIds: readonly string[];
+        edgeIds: readonly string[];
+        nativeInputValue: string;
+        revision: number;
+      }>;
+      assert.equal(afterNativeInput.nativeInputValue, 'ab');
+      assert.deepEqual(afterNativeInput.nodeIds, ['kb-a', 'kb-b', 'kb-c']);
+      assert.deepEqual(afterNativeInput.edgeIds, ['kb-edge-ab']);
+      assert.equal(afterNativeInput.revision, 1);
+
+      // Re-focus canvas: unmodified Backspace deletes kb-a and its incident edge.
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsFocusCanvas()');
+      await dispatchKey('Backspace', 'Backspace', 8);
+      const afterBackspaceDelete = (await evaluateBrowserScenario(
+        'globalThis.__nodebraidKbShortcutsRead()',
+      )) as Readonly<{
+        nodeIds: readonly string[];
+        edgeIds: readonly string[];
+        selection: Readonly<{ nodeIds: readonly string[]; edgeIds: readonly string[] }>;
+      }>;
+      assert.deepEqual(afterBackspaceDelete.nodeIds, ['kb-b', 'kb-c']);
+      assert.deepEqual(afterBackspaceDelete.edgeIds, []);
+      assert.deepEqual(afterBackspaceDelete.selection, { nodeIds: [], edgeIds: [] });
+
+      // Unmodified Delete removes kb-b.
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsSelectNode("kb-b")');
+      await dispatchKey('Delete', 'Delete', 46);
+      const afterDeleteKey = (await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsRead()')) as Readonly<{
+        nodeIds: readonly string[];
+      }>;
+      assert.deepEqual(afterDeleteKey.nodeIds, ['kb-c']);
+
+      // Custom shortcut override on Backspace intercepts deletion of kb-c.
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsRegisterCustomBackspace()');
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsSelectNode("kb-c")');
+      await dispatchKey('Backspace', 'Backspace', 8);
+      const afterCustomOverride = (await evaluateBrowserScenario(
+        'globalThis.__nodebraidKbShortcutsRead()',
+      )) as Readonly<{
+        nodeIds: readonly string[];
+        customBackspaceRuns: number;
+        lastKeyDown: Readonly<{ code: string; defaultPrevented: boolean }> | null;
+      }>;
+      assert.deepEqual(afterCustomOverride.nodeIds, ['kb-c']);
+      assert.equal(afterCustomOverride.customBackspaceRuns, 1);
+      assert.equal(afterCustomOverride.lastKeyDown?.defaultPrevented, true);
+
+      // 3. allowRepeat: true vs default allowRepeat: false with real CDP autoRepeat events.
+      await dispatchKey('ArrowRight', 'ArrowRight', 39);
+      await dispatchKey('ArrowRight', 'ArrowRight', 39, { autoRepeat: true });
+      await dispatchKey('ArrowRight', 'ArrowRight', 39, { autoRepeat: true });
+      await dispatchKey('r', 'KeyR', 82);
+      await dispatchKey('r', 'KeyR', 82, { autoRepeat: true });
+      const afterRepeat = (await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsRead()')) as Readonly<{
+        repeatRuns: number;
+        nonRepeatRuns: number;
+      }>;
+      assert.equal(afterRepeat.repeatRuns, 3);
+      assert.equal(afterRepeat.nonRepeatRuns, 1);
+    } finally {
+      await evaluateBrowserScenario('globalThis.__nodebraidKbShortcutsCleanup()');
+    }
+  });
+  console.info(
+    'SVG keyboard shortcuts: Space scroll prevention, Backspace/Delete + modifiers + native input + override, and allowRepeat passed.',
+  );
+
+  await withRendererPageCdp(async (send) => {
     type TouchWheelState = {
       viewport: { x: number; y: number; zoom: number };
       selection: { nodeIds: string[]; edgeIds: string[] };

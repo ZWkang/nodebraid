@@ -10,6 +10,7 @@ const forbiddenPlatformType = /\b(?:Navigator|ClipboardEvent|HTMLElement|SVGElem
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const indexDeclaration = await readFile(join(dist, 'index.d.ts'), 'utf8');
 assert.match(indexDeclaration, /copySelectionToClipboardCommand/);
+assert.match(indexDeclaration, /cutSelectionCommand/);
 assert.match(indexDeclaration, /pasteClipboardCommand/);
 assert.match(indexDeclaration, /createClipboardPlugin/);
 assert.match(indexDeclaration, /createClipboardShortcutPlugin/);
@@ -24,5 +25,6 @@ assert.deepEqual(Object.keys(packageExports).sort(), [
   'copySelectionToClipboardCommand',
   'createClipboardPlugin',
   'createClipboardShortcutPlugin',
+  'cutSelectionCommand',
   'pasteClipboardCommand',
 ]);

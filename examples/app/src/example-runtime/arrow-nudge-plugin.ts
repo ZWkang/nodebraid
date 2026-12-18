@@ -67,7 +67,11 @@ export const arrowNudgePlugin = definePlugin({
       context.own(() => registration.dispose());
     }
     for (const binding of arrowNudgeBindings) {
-      const registration = shortcuts.register({ shortcut: binding.shortcut, command: binding.command });
+      const registration = shortcuts.register({
+        shortcut: binding.shortcut,
+        command: binding.command,
+        allowRepeat: true,
+      });
       context.own(() => registration.dispose());
     }
   },

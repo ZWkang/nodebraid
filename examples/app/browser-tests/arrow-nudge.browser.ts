@@ -82,17 +82,16 @@ try {
   assert.deepEqual(await position('example-compose'), { x: 368, y: 260 });
   assert.deepEqual(await position('example-ship'), { x: 660, y: 120 });
 
-  // Repeated keydown events must be ignored while still preventing default scroll.
+  // Repeated keydown events execute via allowRepeat: true while still preventing default scroll.
   await installArrowObservation('ArrowRight');
   await dispatchArrow('ArrowRight', { repeat: true });
-  await waitForIdleFrame();
+  await waitForMetrics({ revision: '3', history: 'Undo / —' });
   assert.deepEqual(await evaluate('globalThis.__nodebraidArrowKeyObservation'), {
     trusted: true,
     defaultPrevented: true,
   });
-  await waitForMetrics({ revision: '2' });
-  assert.deepEqual(await position('example-discover'), { x: 88, y: 100 });
-  assert.deepEqual(await position('example-compose'), { x: 368, y: 260 });
+  assert.deepEqual(await position('example-discover'), { x: 96, y: 100 });
+  assert.deepEqual(await position('example-compose'), { x: 376, y: 260 });
 
   // Zoom out and pan differently: Shift+ArrowDown still moves by exact world delta +16.
   await wheelAtCanvas(520, 320, 220);
@@ -102,30 +101,35 @@ try {
 
   await installArrowObservation('ArrowDown');
   await dispatchArrow('ArrowDown', { shift: true });
-  await waitForMetrics({ revision: '3', history: 'Undo / —' });
+  await waitForMetrics({ revision: '4', history: 'Undo / —' });
   assert.deepEqual(await evaluate('globalThis.__nodebraidArrowKeyObservation'), {
     trusted: true,
     defaultPrevented: true,
   });
-  assert.deepEqual(await position('example-discover'), { x: 88, y: 116 });
-  assert.deepEqual(await position('example-compose'), { x: 368, y: 276 });
+  assert.deepEqual(await position('example-discover'), { x: 96, y: 116 });
+  assert.deepEqual(await position('example-compose'), { x: 376, y: 276 });
   assert.deepEqual(await position('example-ship'), { x: 660, y: 120 });
   await browser(['screenshot', resolve(evidence, 'nudged-multi.png')]);
 
-  // One Undo reverses the entire multi-node nudge transaction; Redo reapplies it.
+  // One Undo reverses each multi-node nudge transaction; Redo reapplies it.
   await browser(['scrollintoview', '[aria-label="Undo"]']);
   await browser(['click', '[aria-label="Undo"]']);
-  await waitForMetrics({ revision: '4' });
+  await waitForMetrics({ revision: '5' });
+  assert.deepEqual(await position('example-discover'), { x: 96, y: 100 });
+  assert.deepEqual(await position('example-compose'), { x: 376, y: 260 });
+
+  await browser(['click', '[aria-label="Undo"]']);
+  await waitForMetrics({ revision: '6' });
   assert.deepEqual(await position('example-discover'), { x: 88, y: 100 });
   assert.deepEqual(await position('example-compose'), { x: 368, y: 260 });
 
   await browser(['click', '[aria-label="Undo"]']);
-  await waitForMetrics({ revision: '5' });
+  await waitForMetrics({ revision: '7' });
   assert.deepEqual(await position('example-discover'), { x: 80, y: 100 });
   assert.deepEqual(await position('example-compose'), { x: 360, y: 260 });
 
   await browser(['click', '[aria-label="Redo"]']);
-  await waitForMetrics({ revision: '6' });
+  await waitForMetrics({ revision: '8' });
   assert.deepEqual(await position('example-discover'), { x: 88, y: 100 });
   assert.deepEqual(await position('example-compose'), { x: 368, y: 260 });
 
@@ -133,7 +137,7 @@ try {
   await browser(['click', '[aria-label="Reset view"]']);
   await scrollCanvas();
   await clickPoint(await center(nodeSelector('example-discover')));
-  await waitForMetrics({ selection: 'example-discover', revision: '6' });
+  await waitForMetrics({ selection: 'example-discover', revision: '8' });
   await wait(
     `document.querySelector('[data-example-editor-node]')?.getAttribute('data-example-editor-node') === 'example-discover'`,
   );
@@ -153,7 +157,7 @@ try {
   );
   await waitForIdleFrame();
   assert.deepEqual(await position('example-discover'), { x: 88, y: 100 });
-  await waitForMetrics({ revision: '6' });
+  await waitForMetrics({ revision: '8' });
   await browser(['click', '[aria-label="Cancel changes"]']);
 
   // Inline title editor input also keeps native cursor movement and returns focus to canvas on Escape.
@@ -168,12 +172,12 @@ try {
   assert.equal(await evaluate(`document.activeElement?.selectionStart`), 2);
   await waitForIdleFrame();
   assert.deepEqual(await position('example-discover'), { x: 88, y: 100 });
-  await waitForMetrics({ revision: '6' });
+  await waitForMetrics({ revision: '8' });
 
   await browser(['press', 'Escape']);
   assert.equal(await isCanvasFocused(), true, 'Expected Escape from inline editor to restore canvas focus.');
   await dispatchArrow('ArrowUp');
-  await waitForMetrics({ revision: '7' });
+  await waitForMetrics({ revision: '9' });
   assert.deepEqual(await position('example-discover'), { x: 88, y: 92 });
   await browser(['screenshot', resolve(evidence, 'after.png')]);
 

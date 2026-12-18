@@ -18,7 +18,8 @@ Applications no longer repeat the installation, waiting, and disposal code for e
 ## Public entry points
 
 - `createBasicCanvasPlugin(rendererFactory, options?)` returns an ordinary Plugin while preserving the exact Renderer Factory config type.
-- `BasicCanvasPluginOptions` contains an optional readonly `interaction` policy and an optional readonly `history` (`HistoryConfig`) configuration.
+- `BasicCanvasPluginOptions` contains optional readonly `interaction`, `history` (`HistoryConfig`), `session` (`SessionConfig`), and `historyShortcuts` (`boolean | CreateHistoryShortcutPluginOptions`, default `false`) configuration.
+- `createHistoryShortcutPlugin(options?)` provides a standalone ADR-0074 composable History Shortcut Plugin binding `Mod+Z` (`undoCommand`), `Mod+Shift+Z`, and optional `Mod+Y` (`redoCommand`, disabled with `secondaryRedoShortcut: null`), obeying `'read-only'` write gating while keeping `@nodebraid/plugin-history` strictly headless. Pressing these shortcuts on an empty undo or redo stack rejects with `HistoryError('UNDO_EMPTY' | 'REDO_EMPTY')` and reports `interactionDiagnosticEvents.commandFault` to the Host `faultReporter`; filter those error codes in `faultReporter` when empty-stack keypresses should be silent no-ops.
 
 The package has no default export, Runtime Service, Host factory, Renderer Registry, or internal Child Installation access point.
 
