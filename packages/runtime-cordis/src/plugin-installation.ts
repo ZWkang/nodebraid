@@ -56,6 +56,12 @@ export class CordisPluginInstallation implements PluginInstallation {
     this.#fiber = fiber;
   }
 
+  syncPendingMissing(): void {
+    if (this.#disposeRequested || this.#failed) return;
+    if (this.#currentActivation !== undefined || this.#snapshot.status !== 'pending') return;
+    this.#setPendingSnapshotIfChanged(this.getMissing());
+  }
+
   getSnapshot(): InstallationSnapshot {
     return this.#snapshot;
   }
@@ -94,12 +100,14 @@ export class CordisPluginInstallation implements PluginInstallation {
   }
 
   async activate(context: RuntimeContext): Promise<OwnedResourceDisposer> {
+    if (this.#disposeRequested) return async () => {};
     if (this.#failed) throw this.#terminalError;
+    const initialMissing = this.getMissing();
+    if (initialMissing.length > 0) {
+      this.#setPendingSnapshotIfChanged(initialMissing);
+      return async () => {};
+    }
     const activationDiagnostics = this.diagnostics.createActivation();
-    activationDiagnostics.emit({
-      name: runtimeDiagnosticEvents.activationStarted,
-      level: 'debug',
-    });
     const activation = new PluginActivation(
       this.definition,
       this.config,
@@ -119,6 +127,57 @@ export class CordisPluginInstallation implements PluginInstallation {
       }
     });
 
+    const abortBeforePublish = async (withdrawals: OwnedResourceDisposer[] = []): Promise<OwnedResourceDisposer> => {
+      const withdrawalErrors: unknown[] = [];
+      if (withdrawals.length > 0) {
+        // Initiate withdrawals synchronously in reverse order so just-published
+        // services cannot activate downstream consumers on the microtask queue.
+        const pendingWithdrawals = withdrawals.reverse().map((withdraw) => {
+          try {
+            return Promise.resolve(withdraw()).catch((error: unknown) => {
+              collectCleanupError(withdrawalErrors, error);
+            });
+          } catch (error) {
+            collectCleanupError(withdrawalErrors, error);
+            return Promise.resolve();
+          }
+        });
+        await Promise.all(pendingWithdrawals);
+      }
+      try {
+        await activation.dispose(this.#disposeRequested ? 'installation-disposed' : 'dependency-lost');
+      } catch (cleanupError) {
+        if (!this.#disposeRequested) {
+          collectCleanupError(withdrawalErrors, cleanupError);
+        }
+        // Terminal dispose() reads the Activation's cached cleanup rejection.
+      }
+      if (withdrawalErrors.length > 0) {
+        if (!this.#disposeRequested) {
+          const combined =
+            withdrawalErrors.length === 1 && withdrawalErrors[0] instanceof AggregateError
+              ? withdrawalErrors[0]
+              : new AggregateError(withdrawalErrors, 'Plugin resource cleanup failed.');
+          this.#failDependencyCleanup(activation, disappearingServiceName, combined);
+          return async () => {};
+        }
+        this.#cleanupErrors.push(...withdrawalErrors);
+      }
+      if (!this.#disposeRequested) {
+        if (this.#currentActivation === activation) this.#currentActivation = undefined;
+        this.#setPendingSnapshotIfChanged(this.getMissing());
+      }
+      return async () => {};
+    };
+
+    activationDiagnostics.emit({
+      name: runtimeDiagnosticEvents.activationStarted,
+      level: 'debug',
+    });
+    if (activation.controller.signal.aborted || this.#disposeRequested || this.getMissing().length > 0) {
+      return abortBeforePublish();
+    }
+
     let providedServices: BoundServices<ServiceBindings>;
     try {
       providedServices = await activation.run(context);
@@ -130,19 +189,7 @@ export class CordisPluginInstallation implements PluginInstallation {
         (this.#disposeRequested || this.getMissing().length > 0) &&
         isCancellationError(error, activation.controller.signal)
       ) {
-        try {
-          await activation.dispose(this.#disposeRequested ? 'installation-disposed' : 'dependency-lost');
-        } catch (cleanupError) {
-          if (!this.#disposeRequested) {
-            this.#failDependencyCleanup(activation, disappearingServiceName, cleanupError);
-            return async () => {};
-          }
-          // Terminal dispose() reads the Activation's cached cleanup rejection.
-        }
-        if (!this.#disposeRequested) {
-          this.#setSnapshot(createPendingSnapshot(this.getMissing()));
-        }
-        return async () => {};
+        return abortBeforePublish();
       }
       try {
         await activation.dispose('setup-failed');
@@ -155,22 +202,16 @@ export class CordisPluginInstallation implements PluginInstallation {
     }
 
     if (activation.controller.signal.aborted || this.#disposeRequested) {
-      try {
-        await activation.dispose(this.#disposeRequested ? 'installation-disposed' : 'dependency-lost');
-      } catch (cleanupError) {
-        if (!this.#disposeRequested) {
-          this.#failDependencyCleanup(activation, disappearingServiceName, cleanupError);
-          return async () => {};
-        }
-        // Terminal dispose() reads the Activation's cached cleanup rejection.
-      }
-      if (!this.#disposeRequested) {
-        this.#setSnapshot(createPendingSnapshot(this.getMissing()));
-      }
-      return async () => {};
+      return abortBeforePublish();
     }
 
-    const withdrawals = activation.publishProvidedServices(providedServices);
+    const withdrawals = activation.publishProvidedServices(
+      providedServices,
+      () => this.#disposeRequested || activation.controller.signal.aborted,
+    );
+    if (this.#disposeRequested || activation.controller.signal.aborted) {
+      return abortBeforePublish(withdrawals);
+    }
     void Promise.resolve()
       .then(() => Promise.resolve(this.#fiber!))
       .then(() => {
@@ -180,8 +221,9 @@ export class CordisPluginInstallation implements PluginInstallation {
           !this.#disposeRequested &&
           !this.#failed
         ) {
-          this.#setSnapshot(Object.freeze({ status: 'active' }));
-          this.#resolveWaiters();
+          this.#setSnapshot(Object.freeze({ status: 'active' }), undefined, () => {
+            this.#resolveWaiters();
+          });
         }
       })
       .catch((error: unknown) => {
@@ -199,7 +241,7 @@ export class CordisPluginInstallation implements PluginInstallation {
         if (dependencyDriven && !this.#failed) {
           // Stop advertising stale Service references before asynchronous
           // cleanup begins; cleanup may later move this pending state to failed.
-          this.#setSnapshot(createPendingSnapshot(this.getMissing()));
+          this.#setPendingSnapshotIfChanged(this.getMissing());
         }
         const errors: unknown[] = [];
         for (const withdraw of withdrawals.reverse()) {
@@ -220,8 +262,8 @@ export class CordisPluginInstallation implements PluginInstallation {
           this.#currentActivation = undefined;
           this.#currentDeactivation = undefined;
         }
-        if (!this.#disposeRequested && !this.#failed && !dependencyDriven) {
-          this.#setSnapshot(createPendingSnapshot(this.getMissing()));
+        if (!this.#disposeRequested && !this.#failed && errors.length === 0) {
+          this.#setPendingSnapshotIfChanged(this.getMissing());
         }
         if (errors.length) {
           const error = new AggregateError(errors, 'Plugin resource cleanup failed.');
@@ -307,12 +349,26 @@ export class CordisPluginInstallation implements PluginInstallation {
     return this.#disposal;
   }
 
-  #setSnapshot(snapshot: InstallationSnapshot, failurePhase?: FailurePhase): void {
+  #setPendingSnapshotIfChanged(missing: readonly ServiceTokenBase[]): void {
+    if (
+      this.#snapshot.status === 'pending' &&
+      this.#snapshot.missing.length === missing.length &&
+      this.#snapshot.missing.every((token, index) => token === missing[index])
+    ) {
+      return;
+    }
+    this.#setSnapshot(createPendingSnapshot(missing));
+  }
+
+  #setSnapshot(snapshot: InstallationSnapshot, failurePhase?: FailurePhase, beforeNotify?: () => void): void {
     if (this.#snapshot === snapshot) return;
     const previousStatus = this.#snapshot.status;
     this.#snapshot = snapshot;
+    beforeNotify?.();
     this.#emitStatusChanged(previousStatus, snapshot, failurePhase);
-    for (const listener of this.#listeners) {
+    const listeners = Array.from(this.#listeners);
+    for (const listener of listeners) {
+      if (!this.#listeners.has(listener)) continue;
       try {
         listener();
       } catch (error) {
@@ -379,8 +435,9 @@ export class CordisPluginInstallation implements PluginInstallation {
   #fail(error: unknown, phase: FailurePhase): void {
     this.#failed = true;
     this.#terminalError = error;
-    this.#setSnapshot(Object.freeze({ status: 'failed', error }), phase);
-    this.#rejectWaiters(error);
+    this.#setSnapshot(Object.freeze({ status: 'failed', error }), phase, () => {
+      this.#rejectWaiters(error);
+    });
   }
 
   #disposedError(): PluginHostError {
@@ -398,7 +455,8 @@ function createPendingSnapshot(missing: readonly ServiceTokenBase[]): PendingIns
 }
 
 function getAbortReason(signal: AbortSignal): unknown {
-  if (signal.reason !== undefined) return signal.reason;
+  const reason = signal.reason;
+  if (reason !== undefined) return reason;
   const error = new Error('The operation was aborted.');
   error.name = 'AbortError';
   return error;
