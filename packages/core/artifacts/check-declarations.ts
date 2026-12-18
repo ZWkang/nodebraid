@@ -95,6 +95,7 @@ assert.match(coreDeclaration, /export \* from '@nodebraid\/spatial-index';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/validation-api';/);
 assert.doesNotMatch(coreDeclaration, /@nodebraid\/layout-(?:dagre|elk)/);
 assert.doesNotMatch(coreDeclaration, /@nodebraid\/renderer-svg/);
+assert.doesNotMatch(coreDeclaration, /@nodebraid\/renderer-canvas2d/);
 for (const declaration of declarationFiles.flat()) {
   assert.doesNotMatch(declaration.contents, forbiddenCordisImport, declaration.path);
   assert.doesNotMatch(declaration.contents, forbiddenCordisType, declaration.path);

@@ -85,9 +85,47 @@ a {
 }
 
 .site-header nav a,
-.primary-link {
+.primary-link,
+.secondary-link {
   color: var(--nodebraid-brand-strong);
   font-weight: 650;
+}
+
+.landing-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+}
+
+.example-introduction-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.backend-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.backend-switcher a {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--foreground);
+  text-decoration: none;
+}
+
+.backend-switcher a[aria-current='page'] {
+  border-color: var(--nodebraid-brand);
+  color: var(--nodebraid-brand-strong);
+  background: color-mix(in srgb, var(--nodebraid-brand) 10%, transparent);
 }
 
 .site-navigation-actions,
@@ -593,7 +631,8 @@ h1 {
   }
 
   .site-header nav a,
-  .primary-link {
+  .primary-link,
+  .secondary-link {
     color: #9cb3ff;
   }
 

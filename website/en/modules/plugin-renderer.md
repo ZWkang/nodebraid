@@ -22,7 +22,7 @@ Document/Session projection methods and disposal authority remain private. Inter
 - An Interaction Plugin needs Input subscriptions, Hit Testing, Pointer Capture, Focus, or transient Projection delivery;
 - You need the Renderer, subscriptions, and Target resources to be cleaned up with the Canvas Runtime Activation.
 
-The current official concrete Provider is [`@nodebraid/renderer-svg`](/en/modules/renderer-svg). This module still handles Runtime integration only and does not draw a visible canvas by itself.
+The current official concrete Providers are [`@nodebraid/renderer-svg`](/en/modules/renderer-svg) and [`@nodebraid/renderer-canvas2d`](/en/modules/renderer-canvas2d). This module still handles Runtime integration only and does not draw a visible canvas by itself.
 
 ## What it provides
 
@@ -65,7 +65,7 @@ try {
 }
 ```
 
-The current application can pass `createSvgRenderer` from `@nodebraid/renderer-svg` as `providerFactory`. Other backends remain explicit application choices.
+An application can pass `createSvgRenderer` from `@nodebraid/renderer-svg` or `createCanvas2dRenderer` from `@nodebraid/renderer-canvas2d` as `providerFactory`. Other backends remain explicit application choices.
 
 ## Public entry points
 
@@ -104,7 +104,7 @@ When Activation ends, the Runtime first marks the Service as disposed, clears pe
 
 ## Limitations and non-goals
 
-- This package does not implement a concrete Provider; the official SVG implementation lives in the separate `@nodebraid/renderer-svg` package;
+- This package does not implement a concrete Provider; the official SVG and Canvas 2D implementations live in the separate `@nodebraid/renderer-svg` and `@nodebraid/renderer-canvas2d` packages;
 - Does not choose a default Provider or provide a dynamic Factory Registry;
 - Does not let Consumers update Document/Session Renderer state or dispose the instance; only the single Interaction Binding can update transient Projection;
 - Does not interpret input, modify Selection, or execute Commands; those responsibilities belong to Interaction;

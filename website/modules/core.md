@@ -44,7 +44,7 @@ description: NodeBraid 当前已交付公共能力的统一 facade。
 - `@nodebraid/preset-basic` 的后端中立 Basic Canvas Composition；
 - 通用 Layout API 与 Layout Runtime Plugin。
 
-具体 Layout Provider 保持独立：`dagreLayoutEngine` 和 `elkLayoutEngine` 不在 facade 中。`@nodebraid/renderer-svg` 已作为具体 Renderer Provider 交付，但同样不由 core 选择或重导出。
+具体 Layout Provider 保持独立：`dagreLayoutEngine` 和 `elkLayoutEngine` 不在 facade 中。`@nodebraid/renderer-svg` 与 `@nodebraid/renderer-canvas2d` 已作为具体 Renderer Provider 交付，但同样不由 core 选择或重导出。
 
 ## 依赖与组合
 
@@ -106,7 +106,7 @@ Facade 测试会同时从 `@nodebraid/core` 验证这些对象的类型与行为
 - 不自动安装 Kernel、Command、Session、History、Interaction、Layout 或 Renderer Plugin。
 - 不隐式安装 Basic Canvas Composition，也不选择默认 Renderer。
 - 不重导出 Dagre、ELK 等具体 Layout Provider。
-- 不选择或重导出 `@nodebraid/renderer-svg` 等 concrete Renderer Provider。
+- 不选择或重导出 `@nodebraid/renderer-svg`、`@nodebraid/renderer-canvas2d` 等 concrete Renderer Provider。
 - 不提供框架 Adapter、UI 组件、自动/云端持久化或协作能力。
 - 不把 Cordis 类型暴露给应用。
 - 当前不能作为 NodeBraid package 从 npm 安装。

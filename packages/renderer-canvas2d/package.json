@@ -1,0 +1,76 @@
+{
+  "name": "@nodebraid/renderer-canvas2d",
+  "type": "module",
+  "version": "0.0.1",
+  "description": "Zero-dependency HTML5 Canvas 2D Renderer Provider for NodeBraid.",
+  "publishConfig": {
+    "access": "public"
+  },
+  "author": {
+    "name": "zwkang",
+    "email": "kang95630@gmail.com"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZWkang/nodebraid.git",
+    "directory": "packages/renderer-canvas2d"
+  },
+  "bugs": {
+    "url": "https://github.com/ZWkang/nodebraid/issues"
+  },
+  "homepage": "https://github.com/ZWkang/nodebraid/tree/main/packages/renderer-canvas2d#readme",
+  "keywords": [
+    "nodebraid",
+    "canvas",
+    "renderer",
+    "canvas2d"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "tsgo -p tsconfig.build.json --watch",
+    "build": "bun run ../../scripts/build-workspaces.ts @nodebraid/renderer-canvas2d",
+    "build:self": "tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts",
+    "build:dependencies": "bun run ../../scripts/build-workspaces.ts --dependencies @nodebraid/renderer-canvas2d",
+    "build:test-dependencies": "bun run ../../scripts/build-workspaces.ts --test-dependencies @nodebraid/renderer-canvas2d",
+    "prepack": "bun run build",
+    "test": "bun run build:test-dependencies && bun run test:self",
+    "test:self": "bun test ./tests",
+    "test:artifacts": "bun run ./artifacts/check-declarations.ts",
+    "test:browser": "bun run build:test-dependencies && bun run build:self && bun run test:browser:self",
+    "test:browser:self": "bun run ./browser-tests/renderer-contract.browser.ts && bun run ./browser-tests/cross-backend-contract.browser.ts",
+    "typecheck": "bun run build:test-dependencies && bun run typecheck:self",
+    "typecheck:self": "tsgo --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@nodebraid/diagnostics": "workspace:*",
+    "@nodebraid/edge-routing": "workspace:*",
+    "@nodebraid/interaction-api": "workspace:*",
+    "@nodebraid/kernel": "workspace:*",
+    "@nodebraid/port-api": "workspace:*",
+    "@nodebraid/renderer-api": "workspace:*",
+    "@nodebraid/session-api": "workspace:*",
+    "@nodebraid/spatial-index": "workspace:*"
+  },
+  "devDependencies": {
+    "@nodebraid/core": "workspace:*",
+    "@nodebraid/layout-dagre": "workspace:*",
+    "@nodebraid/plugin-history": "workspace:*",
+    "@nodebraid/plugin-interaction": "workspace:*",
+    "@nodebraid/plugin-renderer": "workspace:*",
+    "@nodebraid/renderer-svg": "workspace:*"
+  }
+}

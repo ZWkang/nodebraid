@@ -327,6 +327,14 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
           en: 'The reference-quality official SVG Renderer Provider.',
         },
       },
+      {
+        name: '@nodebraid/renderer-canvas2d',
+        slug: 'renderer-canvas2d',
+        summary: {
+          zh: '零第三方依赖的官方原生 HTML5 Canvas 2D Renderer Provider。',
+          en: 'The zero-dependency official native HTML5 Canvas 2D Renderer Provider.',
+        },
+      },
     ],
   },
 ]);

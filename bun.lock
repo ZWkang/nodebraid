@@ -28,6 +28,7 @@
         "@nodebraid/adapter-react": "workspace:*",
         "@nodebraid/core": "workspace:*",
         "@nodebraid/layout-dagre": "workspace:*",
+        "@nodebraid/renderer-canvas2d": "workspace:*",
         "@nodebraid/renderer-svg": "workspace:*",
         "@tanstack/react-router": "^1.170.32",
         "class-variance-authority": "^0.7.1",
@@ -371,6 +372,28 @@
         "@nodebraid/session-api": "workspace:*",
       },
     },
+    "packages/renderer-canvas2d": {
+      "name": "@nodebraid/renderer-canvas2d",
+      "version": "0.0.1",
+      "dependencies": {
+        "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/edge-routing": "workspace:*",
+        "@nodebraid/interaction-api": "workspace:*",
+        "@nodebraid/kernel": "workspace:*",
+        "@nodebraid/port-api": "workspace:*",
+        "@nodebraid/renderer-api": "workspace:*",
+        "@nodebraid/session-api": "workspace:*",
+        "@nodebraid/spatial-index": "workspace:*",
+      },
+      "devDependencies": {
+        "@nodebraid/core": "workspace:*",
+        "@nodebraid/layout-dagre": "workspace:*",
+        "@nodebraid/plugin-history": "workspace:*",
+        "@nodebraid/plugin-interaction": "workspace:*",
+        "@nodebraid/plugin-renderer": "workspace:*",
+        "@nodebraid/renderer-svg": "workspace:*",
+      },
+    },
     "packages/renderer-svg": {
       "name": "@nodebraid/renderer-svg",
       "version": "0.0.1",
@@ -702,6 +725,8 @@
     "@nodebraid/preset-basic": ["@nodebraid/preset-basic@workspace:packages/preset-basic"],
 
     "@nodebraid/renderer-api": ["@nodebraid/renderer-api@workspace:packages/renderer-api"],
+
+    "@nodebraid/renderer-canvas2d": ["@nodebraid/renderer-canvas2d@workspace:packages/renderer-canvas2d"],
 
     "@nodebraid/renderer-svg": ["@nodebraid/renderer-svg@workspace:packages/renderer-svg"],
 

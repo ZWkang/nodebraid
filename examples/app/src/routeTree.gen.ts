@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BasicSvgRouteImport } from './routes/basic-svg'
+import { Route as Canvas2dRouteImport } from './routes/canvas2d'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +23,40 @@ const BasicSvgRoute = BasicSvgRouteImport.update({
   path: '/basic-svg',
   getParentRoute: () => rootRouteImport,
 } as any)
+const Canvas2dRoute = Canvas2dRouteImport.update({
+  id: '/canvas2d',
+  path: '/canvas2d',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/basic-svg': typeof BasicSvgRoute
+  '/canvas2d': typeof Canvas2dRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/basic-svg': typeof BasicSvgRoute
+  '/canvas2d': typeof Canvas2dRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/basic-svg': typeof BasicSvgRoute
+  '/canvas2d': typeof Canvas2dRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/basic-svg'
+  fullPaths: '/' | '/basic-svg' | '/canvas2d'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/basic-svg'
-  id: '__root__' | '/' | '/basic-svg'
+  to: '/' | '/basic-svg' | '/canvas2d'
+  id: '__root__' | '/' | '/basic-svg' | '/canvas2d'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BasicSvgRoute: typeof BasicSvgRoute
+  Canvas2dRoute: typeof Canvas2dRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +75,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BasicSvgRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/canvas2d': {
+      id: '/canvas2d'
+      path: '/canvas2d'
+      fullPath: '/canvas2d'
+      preLoaderRoute: typeof Canvas2dRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BasicSvgRoute: BasicSvgRoute,
+  Canvas2dRoute: Canvas2dRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

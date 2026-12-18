@@ -244,6 +244,10 @@ _Avoid_: Default Renderer, Renderer Plugin, Backend Registry Entry
 NodeBraid 用 SVG 投影通用 Canvas 语义的参考级官方 Renderer Provider；它不解释产品 Node type 或 data，也不是默认 Renderer。
 _Avoid_: Default Renderer, Product Node Renderer, SVG Node System
 
+**Canvas 2D Renderer Provider**:
+NodeBraid 用原生 HTML5 Canvas 2D 位图表面投影通用 Canvas 语义的零第三方依赖官方 Renderer Provider（`@nodebraid/renderer-canvas2d`）；它在应用容器内管理自有 `<canvas>` 的 HiDPI 物理缓冲区、可选 `requestAnimationFrame` 帧合批与非致命上下文丢失恢复，不解释产品 Node type 或 data，也不是默认 Renderer。
+_Avoid_: Default Renderer, Konva Renderer, WebGL Renderer, Canvas Element Target
+
 **Renderer Factory**:
 Renderer Provider 用类型化配置和可选后端目标创建一份新 Renderer 的入口。
 _Avoid_: Renderer Registry, Global Renderer, Universal Mount
