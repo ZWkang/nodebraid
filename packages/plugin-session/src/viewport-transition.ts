@@ -413,6 +413,11 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
           cancelAndSettle();
           return;
         }
+        if (!active) return;
+        if (isDisposed()) {
+          cancelAndSettle();
+          return;
+        }
         startTime = readClock(options.now);
       } catch (error) {
         fail(error);

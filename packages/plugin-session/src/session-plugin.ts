@@ -205,25 +205,28 @@ export const sessionPlugin = definePlugin({
       },
       setViewport(viewport: Viewport): void {
         const nextViewport = resolveViewportInput(viewport);
-        viewportMutationSeq += 1;
+        const mutationSeq = ++viewportMutationSeq;
         try {
           cancelActiveTransition();
         } catch (error) {
-          if (!isClosed()) publishViewport(nextViewport);
+          if (!isClosed() && viewportMutationSeq === mutationSeq) publishViewport(nextViewport);
           throw error;
         }
         assertActive();
+        if (viewportMutationSeq !== mutationSeq) return;
         publishViewport(nextViewport);
       },
       async transitionViewport(target: Viewport, options?: ViewportTransitionOptions): Promise<boolean> {
         const nextTarget = resolveViewportInput(target);
         const resolvedOptions = captureTransitionOptions(options);
         assertActive();
-        viewportMutationSeq += 1;
+        const mutationSeq = ++viewportMutationSeq;
         cancelActiveTransition();
         assertActive();
+        if (viewportMutationSeq !== mutationSeq) return false;
         if (resolvedOptions.signal?.target.aborted) return false;
         assertActive();
+        if (viewportMutationSeq !== mutationSeq) return false;
         if (resolvedOptions.durationMs === 0) {
           if (!transitioning) {
             publishViewport(nextTarget);
