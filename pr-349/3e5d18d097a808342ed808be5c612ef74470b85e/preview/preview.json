@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "60be0f4ba7f94f53b3049e54017538b0798351f3",
+    "head": "3e5d18d097a808342ed808be5c612ef74470b85e",
+    "tree": "0617554fdc36bf1ddbe079480f1066b2afab4797",
+    "patch": "1a784c0c7a6abd06cf3bac4634b3d1b50b4b617f074566ed3b86d237709f2734"
+  },
+  "status": "passed",
+  "limitations": [],
+  "scenes": [
+    {
+      "id": "port-connection",
+      "title": "Connect source and target Ports",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Check the initial orthogonal Edge, direction arrow and application label",
+        "Drag Compose output Port onto Ship input Port to create a Bezier Edge",
+        "Repeat the same connection and select each separate parallel path with native input",
+        "Reject a third connection and restore capacity with Undo"
+      ],
+      "artifacts": [
+        "port-connection/before.png",
+        "port-connection/before.snapshot.json",
+        "port-connection/connecting.png",
+        "port-connection/connecting.snapshot.json",
+        "port-connection/parallel-connecting.png",
+        "port-connection/parallel-connecting.snapshot.json",
+        "port-connection/selected-example-edge-1.png",
+        "port-connection/selected-example-edge-1.snapshot.json",
+        "port-connection/selected-example-edge-2.png",
+        "port-connection/selected-example-edge-2.snapshot.json",
+        "port-connection/full-input.png",
+        "port-connection/full-input.snapshot.json",
+        "port-connection/connection-rejected.png",
+        "port-connection/connection-rejected.snapshot.json",
+        "port-connection/capacity-restored.png",
+        "port-connection/capacity-restored.snapshot.json",
+        "port-connection/after.png",
+        "port-connection/after.snapshot.json",
+        "port-connection/review.mp4",
+        "port-connection/actions.log"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "build.log",
+      "kind": "log",
+      "sha256": "368a064ed4d5cd4f2a01e5db462db0dfe4bff61244e86c912e1101ed9de51e19"
+    },
+    {
+      "path": "port-connection/before.png",
+      "kind": "screenshot",
+      "sha256": "2f32b3360add3d4f47c1f65f7be3a9d2f28c6404a2e0c907a4b0e3e9c59821f1"
+    },
+    {
+      "path": "port-connection/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "c5946a2c401f88021223a8c7858e408f2fcad74bcb29234b1a0f0e82a26b9cae"
+    },
+    {
+      "path": "port-connection/connecting.png",
+      "kind": "screenshot",
+      "sha256": "836976b52daf56188cb2edc4305181db066f9809b9fcdee0aae19c0f88e46fe8"
+    },
+    {
+      "path": "port-connection/connecting.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "d6e9e1da48907722bd4d03aa11aa870d135c416f786ffa51546d51ec4e13de4d"
+    },
+    {
+      "path": "port-connection/parallel-connecting.png",
+      "kind": "screenshot",
+      "sha256": "c3dc96299c318961812c68f765b6ba01ebdfa3591ca112c006a77f41171f0710"
+    },
+    {
+      "path": "port-connection/parallel-connecting.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "e8b4ee7bb04a73042b6eaca525041c13612144f4f7646b0ccfd8dac21c3d7ee7"
+    },
+    {
+      "path": "port-connection/selected-example-edge-1.png",
+      "kind": "screenshot",
+      "sha256": "5e4bb7abd71d44a70333dc54f07d51d525156d6201f434bbc395f4aab113ede2"
+    },
+    {
+      "path": "port-connection/selected-example-edge-1.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "d1511b254cd5669eae4a23f93edd4d69b9ef5bd839e04db9e0d4ae57c1dc0807"
+    },
+    {
+      "path": "port-connection/selected-example-edge-2.png",
+      "kind": "screenshot",
+      "sha256": "115dca54af9c52eae4942d689b803fcdb835e1296fc8bf7cc458cf672da44dbc"
+    },
+    {
+      "path": "port-connection/selected-example-edge-2.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "5033794e8f5816befe2642f1b8e951b9285a71490adf607a3995a2d9cd5f75cf"
+    },
+    {
+      "path": "port-connection/full-input.png",
+      "kind": "screenshot",
+      "sha256": "432a506f1734ce279bf192e6751ccee9796dd687987e0ee71a1f6353854c3098"
+    },
+    {
+      "path": "port-connection/full-input.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "2fc94ac59eb92b359e55c6f1450d0e93107d65e2feab79787019d94cb2a8444a"
+    },
+    {
+      "path": "port-connection/connection-rejected.png",
+      "kind": "screenshot",
+      "sha256": "68062eb7cfb007de361aa152c37ed73fd2147e22ebe05b0072d55beb5aa94902"
+    },
+    {
+      "path": "port-connection/connection-rejected.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "2fc94ac59eb92b359e55c6f1450d0e93107d65e2feab79787019d94cb2a8444a"
+    },
+    {
+      "path": "port-connection/capacity-restored.png",
+      "kind": "screenshot",
+      "sha256": "51f326a7f9b9bddd975e1d4742586d83ea6b7ba5b19b3bad5b8d8c3e1986c384"
+    },
+    {
+      "path": "port-connection/capacity-restored.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "527386c3dc093a271614b8ba32166c54bb7527dd705517401442abe68b523d8f"
+    },
+    {
+      "path": "port-connection/after.png",
+      "kind": "screenshot",
+      "sha256": "9fbf9e8722d77ed6e6e2c6d5bc6300bfbfff87b5baf8afcc5d94a55de6957980"
+    },
+    {
+      "path": "port-connection/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "0f90aa6f26308fceed113886e1f392bdd0f02b3ec1db7ebc34de117cd79519e6"
+    },
+    {
+      "path": "port-connection/review.mp4",
+      "kind": "recording",
+      "sha256": "e6d13e1cc17e27e8b1dff83438b28342ff1bf2b9bd330a5a200432542b707984"
+    },
+    {
+      "path": "port-connection/actions.log",
+      "kind": "log",
+      "sha256": "006b651adaefd1aba640830b4c9ad256b4b5fee9fd4b7f416c439883df1a8616"
+    }
+  ]
+}
