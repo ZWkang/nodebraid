@@ -1,0 +1,35 @@
+## Spec Compliance Review (Round 1) — Issue #362
+
+**Verdict:** `passed`
+
+### Verified Revision Identity
+- **Branch:** `feat/issue-362`
+- **Base (`HEAD^`):** `65c68669ac63fb213c387b4c2b99f540fc5883c4`
+- **Head:** `e0277e3d73269d106727a21f74a13c5ff936350e`
+- **Tree:** `59bc815f958fe29f0b4f8e2bcf0a31c809188828`
+- **Canonical binary `patchDigest` (SHA-256):** `47de3193bc3bbe975fffbed413b3e81975f10f25d97f05b71eac497a71be620c`
+- **Worktree status:** clean (`git status --porcelain=v1` empty; `git diff --check HEAD^ HEAD` clean)
+- **Changed files (2):** `packages/plugin-interaction/src/box-selection.ts`, `packages/plugin-interaction/tests/auto-pan-axis-lock-box-selection.test.ts`
+
+### Acceptance Criteria Trace
+| AC | Spec Requirement | Status | Verification Evidence |
+| --- | --- | --- | --- |
+| AC 1 | `packages/plugin-interaction/src/box-selection.ts` evaluates `nodeCenter` and `segmentIntersectsRect` without `Infinity` / `NaN` overflow on valid finite node coordinates, node sizes, edge waypoints, and `WorldRect`s, preserving normal-range behavior across `'intersect'`, `'contain'`, and `'directional'` modes | **Met** | Replaced unscaled float64 arithmetic with `ExactCoord` (`base + offset * 2^offsetShift`), error-bounded float64 fast path (`[1e-100, 1e100]`, margin `1e-12` >600× worst-case rounding error), and exact IEEE-754 `BigInt` dyadic 2D SAT fallback (`compareCoord`, `orient2dSign`, `segmentIntersectsRect`, `boundsIntersect`, `boundsContain`). Independent verification against an exact `BigInt` rational Liang-Barsky oracle produced `0/10,000` extreme-coordinate edge mismatches (covering `±Number.MAX_VALUE`, `±Number.MIN_VALUE`, subnormals, `-0`, `1e±100` fast-path boundaries, overflowing `nodeCenter`, overflowing `WorldRect`, waypoints), `0/10,000` extreme node-bounds mismatches, `0/44` near-collinear fast-path boundary mismatches, and `0/15,000` normal-range parity diffs vs base across `'intersect'`, `'contain'`, `'directional'`, and waypoint edges. |
+| AC 2 | Public-seam regression tests in `packages/plugin-interaction/tests/auto-pan-axis-lock-box-selection.test.ts` cover spanning diagonal (disjoint + crossing), spanning horizontal/vertical (crossing + disjoint), and overflowing `nodeCenter` (disjoint + crossing + `'contain'`) | **Met** | Added public-seam test (`packages/plugin-interaction/tests/auto-pan-axis-lock-box-selection.test.ts:732-955`) driving `interactionPlugin` via `pointer.down`/`move`/`up` and reading `session.getSnapshot().selection`. All 3 Issue #362 minimal reproductions fail on base and pass on head: spanning diagonal disjoint (`base: ["e-diag"]` -> `head: []`; note issue #362's parenthetical `(100,90)-(200,120)` actually straddles `y = x` at `(100,100)`, while true disjoint boxes `(1e307,-1e307)-(1e307+1e295,-1e307+1e295)` and `(100,10)-(200,40)` fail on base and pass on head), spanning horizontal crossing (`base: []` -> `head: ["e-horiz"]`), spanning vertical crossing (`base: []` -> `head: ["e-vert"]`), overflowing `nodeCenter` disjoint (`base: ["e-wide"]` -> `head: []`) and crossing (`base: []` -> `head: ["e-neg-poswide"]`), plus `'contain'` exclusion of overflowing `nWideDiag`/`eWideDiag`. 7 of 9 sub-cases (steps 1, 3, 4, 5, 6, 7, 8) fail on base and all 9 pass on head. |
+| AC 3 | Full `bun run check` passes | **Deferred to `agents:run verify`** | Read-only checks passed at head: `bun test packages/plugin-interaction/tests/` (`537 pass, 0 fail, 5004 expect()` across 26 files), `bunx tsgo --noEmit -p packages/plugin-interaction/tsconfig.json` (exit 0), `git diff --check HEAD^ HEAD` (clean). Full workspace `bun run check` remains for `agents:run verify`. |
+
+### Findings & Scope Check
+- **Blocking findings:** None (0 missing requirements, 0 wrong implementations, 0 scope creep). Extending `ExactCoord`/`RectBounds` to `boundsIntersect`/`boundsContain` in `packages/plugin-interaction/src/box-selection.ts` avoids `Infinity <= Infinity` overflow on `node.position + node.size` and `rect.x + rect.width`, directly supporting AC 1 with no public API changes (`computeBoxSelection` is internal to `packages/plugin-interaction/src/box-selection.ts`, called only from `packages/plugin-interaction/src/select-mode.ts`).
+- **Non-blocking test-strength notes (not AC violations):**
+  1. In `packages/plugin-interaction/tests/auto-pan-axis-lock-box-selection.test.ts:943-945` (extra sub-scale underflow check, step 8), `1e-10 / 1e308 = 1e-318` remains a nonzero subnormal in IEEE-754, so `eUnderflowDiag` in isolation does not false-positive on base for `y ∈ [1e-10, 2e-10]` (step 8 still fails on base due to `eDiag`/`eWideDiag`). Using `y ∈ [1e-17, 2e-17]` (`1e-17 / 1e308 -> 0`) would additionally make `eUnderflowDiag` itself discriminate base (`["e-under"]`) vs head (`[]`); the head implementation already passes true sub-scale underflow (`[]`).
+  2. In `packages/plugin-interaction/tests/auto-pan-axis-lock-box-selection.test.ts:947-951` (step 9), `[0..1.5e308]` guards against half-scaled `nodeCenter` bugs (`0.9e308 <= 1.5e308`), while `[0..Number.MAX_VALUE]` would additionally guard against clamping `nodeCenter` to `Number.MAX_VALUE` (head passes both).
+
+### Independent `pr-risk` Assessment
+```json
+{
+  "level": "medium",
+  "rationale": "Modifies public framework implementation under packages/plugin-interaction/src/box-selection.ts (path floor: medium), replacing floating-point Liang-Barsky and direct nodeCenter/rect-bound arithmetic with a guarded float64 fast path and exact BigInt IEEE-754 dyadic 2D SAT fallback. No public API, config schema, export surface, or lifecycle boundary changes, and normal-range box-selection semantics remain backward-compatible, so focused human review of the numerical predicates and fast-path bounds is sufficient.",
+  "evidence": "Verified exact revision identity (base 65c68669ac63fb213c387b4c2b99f540fc5883c4, head e0277e3d73269d106727a21f74a13c5ff936350e, tree 59bc815f958fe29f0b4f8e2bcf0a31c809188828, patchDigest 47de3193bc3bbe975fffbed413b3e81975f10f25d97f05b71eac497a71be620c) on clean worktree across packages/plugin-interaction/src/box-selection.ts and packages/plugin-interaction/tests/auto-pan-axis-lock-box-selection.test.ts. Confirmed computeBoxSelection is internal (only caller: packages/plugin-interaction/src/select-mode.ts; not exported by packages/plugin-interaction/src/index.ts). Executed bun test packages/plugin-interaction/tests/ (537 pass, 0 fail), bunx tsgo --noEmit -p packages/plugin-interaction/tsconfig.json (exit 0), git diff --check (clean), all Issue #362 base-vs-head reproductions, 10,000 extreme-coordinate edge + 10,000 node-bounds + 44 near-collinear exact BigInt oracle checks (0 mismatches), and 15,000 normal-range base-vs-head parity checks (0 diffs). Full bun run check remains for agents:run verify.",
+  "rollback": "Revert commit e0277e3d73269d106727a21f74a13c5ff936350e on packages/plugin-interaction/src/box-selection.ts and packages/plugin-interaction/tests/auto-pan-axis-lock-box-selection.test.ts; pure in-memory selection geometry with no persisted state, schema migration, or irreversible side effects."
+}
+```
