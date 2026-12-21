@@ -911,4 +911,138 @@ describe('@nodebraid/edge-routing', () => {
       distanceToEdgeRoute({ x: 3 * 2 ** 500, y: 2 ** 500 + 2 ** 490 }, extremeRatioCollinearRoute),
     ).toBeGreaterThan(0);
   });
+
+  it('scale-normalizes computeRouteArrow and computeHandlesAndLabel across large diagonal, spanning, L-shaped, and subnormal routes', () => {
+    // 1. Large diagonal route (0, 0) -> (1.5e308, 1.5e308): raw hypot overflows Infinity without max-norm scaling.
+    const diagArrowLen = 1e307;
+    const diagArrowHalf = 5e306;
+    const diagRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1.5e308, y: 1.5e308 },
+      targetNormal: { x: 0, y: -1 },
+      arrowLength: diagArrowLen,
+      arrowHalfWidth: diagArrowHalf,
+      handleInset: 1e307,
+    });
+    const baseDiag = 1.5e308 - Math.SQRT1_2 * diagArrowLen;
+    expect(diagRoute.arrow.tip).toEqual({ x: 1.5e308, y: 1.5e308 });
+    expect(Math.abs(diagRoute.arrow.left.x - (baseDiag + Math.SQRT1_2 * diagArrowHalf))).toBeLessThan(1e294);
+    expect(Math.abs(diagRoute.arrow.left.y - (baseDiag - Math.SQRT1_2 * diagArrowHalf))).toBeLessThan(1e294);
+    expect(Math.abs(diagRoute.arrow.right.x - (baseDiag - Math.SQRT1_2 * diagArrowHalf))).toBeLessThan(1e294);
+    expect(Math.abs(diagRoute.arrow.right.y - (baseDiag + Math.SQRT1_2 * diagArrowHalf))).toBeLessThan(1e294);
+    expect(Math.abs(diagRoute.labelPoint.x - 7.5e307)).toBeLessThan(1e294);
+    expect(Math.abs(diagRoute.labelPoint.y - 7.5e307)).toBeLessThan(1e294);
+
+    // 2. Subnormal diagonal route (0, 0) -> (Number.MIN_VALUE, Number.MIN_VALUE): avoids sqrt(2) arrow oversizing.
+    const subnormalRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: Number.MIN_VALUE, y: Number.MIN_VALUE },
+      arrowLength: 10,
+      arrowHalfWidth: 5,
+    });
+    const subBase = -10 * Math.SQRT1_2;
+    expect(subnormalRoute.arrow.left.x).toBeCloseTo(subBase + 5 * Math.SQRT1_2, 10);
+    expect(subnormalRoute.arrow.left.y).toBeCloseTo(subBase - 5 * Math.SQRT1_2, 10);
+    expect(subnormalRoute.arrow.right.x).toBeCloseTo(subBase - 5 * Math.SQRT1_2, 10);
+    expect(subnormalRoute.arrow.right.y).toBeCloseTo(subBase + 5 * Math.SQRT1_2, 10);
+
+    // 3. Large L-shaped waypoint route whose sum of span lengths (3e308) exceeds Number.MAX_VALUE.
+    const lRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1.5e308, y: 1.5e308 },
+      waypoints: [{ x: 1.5e308, y: 0 }],
+      arrowLength: 1e307,
+      arrowHalfWidth: 5e306,
+      handleInset: 1e307,
+    });
+    expect(lRoute.labelPoint).toEqual({ x: 1.5e308, y: 0 });
+    expect(Math.abs(lRoute.sourceHandle.x - 1e307)).toBeLessThan(1e294);
+    expect(lRoute.sourceHandle.y).toBe(0);
+    expect(lRoute.targetHandle.x).toBe(1.5e308);
+    expect(Math.abs(lRoute.targetHandle.y - 1.4e308)).toBeLessThan(1e294);
+
+    // 4. Huge first span followed by normal last span keeps targetHandle exact along the final span.
+    const asymmetricLRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1.5e308, y: 100 },
+      waypoints: [{ x: 1.5e308, y: 0 }],
+      handleInset: 16,
+      arrowLength: 10,
+      arrowHalfWidth: 5,
+    });
+    expect(asymmetricLRoute.targetHandle).toEqual({ x: 1.5e308, y: 84 });
+    expect(Math.abs(asymmetricLRoute.labelPoint.x - 7.5e307)).toBeLessThan(1e294);
+    expect(asymmetricLRoute.labelPoint.y).toBe(0);
+
+    // 5. Extreme spanning normal vectors normalize cleanly without overflow or subnormal distortion.
+    const extremeNormalRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 0, y: 0 },
+      targetNormal: { x: 1.5e308, y: 1.5e308 },
+      arrowLength: 10,
+      arrowHalfWidth: 5,
+    });
+    expect(extremeNormalRoute.arrow.left.x).toBeCloseTo(10 * Math.SQRT1_2 - 5 * Math.SQRT1_2, 10);
+    expect(extremeNormalRoute.arrow.left.y).toBeCloseTo(10 * Math.SQRT1_2 + 5 * Math.SQRT1_2, 10);
+
+    // 6. Subnormal multi-segment route places labelPoint along true arc length (sqrt(2) vs 1), not distorted 1 vs 1.
+    // Five (MIN_VALUE, MIN_VALUE) steps have true length 5*sqrt(2)*MIN_VALUE (~7.071*MIN_VALUE) vs distorted 5*MIN_VALUE;
+    // paired with a 7*MIN_VALUE vertical leg, true arc midpoint stays on the diagonal (y < 5*MIN_VALUE) instead of y = 6*MIN_VALUE.
+    const mv = Number.MIN_VALUE;
+    const subnormalLRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 5 * mv, y: 12 * mv },
+      waypoints: [
+        { x: mv, y: mv },
+        { x: 2 * mv, y: 2 * mv },
+        { x: 3 * mv, y: 3 * mv },
+        { x: 4 * mv, y: 4 * mv },
+        { x: 5 * mv, y: 5 * mv },
+      ],
+      arrowLength: 10,
+      arrowHalfWidth: 5,
+    });
+    expect(subnormalLRoute.labelPoint.x).toBe(5 * mv);
+    expect(subnormalLRoute.labelPoint.y).toBe(5 * mv);
+
+    // 7. Large diagonal cubic Bézier with finite bounds (1.4e308 x 1.4e308) whose arc length (> 1.98e308) exceeds MAX_VALUE.
+    // Without scaled arc-length summation, totalLength overflows Infinity and falls back to off-curve chord midpoint (0, 0).
+    const largeDiagCubic = routeEdge({
+      strategy: 'bezier',
+      source: { x: -7e307, y: -7e307 },
+      target: { x: 7e307, y: 7e307 },
+      sourceNormal: { x: 1, y: 0 },
+      targetNormal: { x: 0, y: -1 },
+      stubLength: 0,
+      arrowLength: 1e307,
+      arrowHalfWidth: 5e306,
+      handleInset: 1e307,
+    });
+    expect(largeDiagCubic.labelPoint.x).toBeGreaterThan(2e307);
+    expect(largeDiagCubic.labelPoint.y).toBeLessThan(-2e307);
+    expect(distanceToEdgeRoute(largeDiagCubic.labelPoint, largeDiagCubic)).toBeLessThan(1e294);
+    expect(largeDiagCubic.sourceHandle).not.toEqual({ x: -7e307, y: -7e307 });
+    expect(largeDiagCubic.targetHandle).not.toEqual({ x: 7e307, y: 7e307 });
+    expect(distanceToEdgeRoute(largeDiagCubic.sourceHandle, largeDiagCubic)).toBeLessThan(1e294);
+    expect(distanceToEdgeRoute(largeDiagCubic.targetHandle, largeDiagCubic)).toBeLessThan(1e294);
+
+    // 8. Large diagonal straight route (-8e307, -8e307) -> (8e307, 8e307) (finite bounds, length 2.26e308 > MAX_VALUE).
+    const largeSpanningDiag = routeEdge({
+      strategy: 'straight',
+      source: { x: -8e307, y: -8e307 },
+      target: { x: 8e307, y: 8e307 },
+      handleInset: 1e307,
+      arrowLength: 1e307,
+      arrowHalfWidth: 5e306,
+    });
+    expect(largeSpanningDiag.labelPoint).toEqual({ x: 0, y: 0 });
+    expect(Math.abs(largeSpanningDiag.sourceHandle.x - (-8e307 + Math.SQRT1_2 * 1e307))).toBeLessThan(1e294);
+    expect(Math.abs(largeSpanningDiag.targetHandle.x - (8e307 - Math.SQRT1_2 * 1e307))).toBeLessThan(1e294);
+  });
 });

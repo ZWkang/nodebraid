@@ -30,11 +30,28 @@ export function midpoint(a: EdgeRoutePoint, b: EdgeRoutePoint): EdgeRoutePoint {
   return freezePoint(a.x / 2 + b.x / 2, a.y / 2 + b.y / 2);
 }
 
+function normalizeVector(dx: number, dy: number): EdgeRouteNormal | null {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+  const maxComp = Math.max(Math.abs(dx), Math.abs(dy));
+  if (maxComp === 0) return null;
+  const sx = dx / maxComp;
+  const sy = dy / maxComp;
+  const norm = Math.hypot(sx, sy);
+  return freezePoint(sx / norm, sy / norm);
+}
+
+function normalizeSegmentDirection(from: EdgeRoutePoint, to: EdgeRoutePoint): EdgeRouteNormal | null {
+  let dx = to.x - from.x;
+  let dy = to.y - from.y;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    dx = to.x / 2 - from.x / 2;
+    dy = to.y / 2 - from.y / 2;
+  }
+  return normalizeVector(dx, dy);
+}
+
 export function normalizeNormal(normal: EdgeRouteNormal): EdgeRouteNormal | null {
-  if (!Number.isFinite(normal.x) || !Number.isFinite(normal.y)) return null;
-  const length = Math.hypot(normal.x, normal.y);
-  if (!Number.isFinite(length) || length === 0) return null;
-  return freezePoint(normal.x / length, normal.y / length);
+  return normalizeVector(normal.x, normal.y);
 }
 
 export function cubicPoint(segment: EdgeRouteCubicSegment, t: number): EdgeRoutePoint {
@@ -56,36 +73,23 @@ export function computeRouteArrow(
   arrowLength: number,
   arrowHalfWidth: number,
 ): EdgeRouteArrow {
-  let ux = -targetNormal.x;
-  let uy = -targetNormal.y;
-
-  const tryDirection = (dx: number, dy: number): boolean => {
-    const length = Math.hypot(dx, dy);
-    if (!Number.isFinite(length) || length === 0) return false;
-    ux = dx / length;
-    uy = dy / length;
-    return true;
-  };
+  const fallback = normalizeVector(-targetNormal.x, -targetNormal.y);
+  let ux = fallback?.x ?? 1;
+  let uy = fallback?.y ?? 0;
 
   for (let index = segments.length - 1; index >= 0; index -= 1) {
     const segment = segments[index]!;
-    if (segment.kind === 'line') {
-      if (tryDirection(segment.end.x - segment.start.x, segment.end.y - segment.start.y)) break;
-    } else {
-      if (
-        tryDirection(segment.end.x - segment.control2.x, segment.end.y - segment.control2.y) ||
-        tryDirection(segment.end.x - segment.control1.x, segment.end.y - segment.control1.y) ||
-        tryDirection(segment.end.x - segment.start.x, segment.end.y - segment.start.y)
-      ) {
-        break;
-      }
+    const direction =
+      segment.kind === 'line'
+        ? normalizeSegmentDirection(segment.start, segment.end)
+        : (normalizeSegmentDirection(segment.control2, segment.end) ??
+          normalizeSegmentDirection(segment.control1, segment.end) ??
+          normalizeSegmentDirection(segment.start, segment.end));
+    if (direction !== null) {
+      ux = direction.x;
+      uy = direction.y;
+      break;
     }
-  }
-
-  const normalLen = Math.hypot(ux, uy);
-  if (!Number.isFinite(normalLen) || normalLen === 0) {
-    ux = 1;
-    uy = 0;
   }
 
   const baseX = target.x - ux * arrowLength;
@@ -97,15 +101,84 @@ export function computeRouteArrow(
   });
 }
 
+interface SpanLength {
+  readonly mantissa: number;
+  readonly exp: number;
+}
+
 interface PolylineSpan {
   readonly start: EdgeRoutePoint;
   readonly end: EdgeRoutePoint;
-  readonly length: number;
+  readonly rawLength: SpanLength;
+  readonly scaledLength: number;
   readonly cubic?: {
     readonly segment: EdgeRouteCubicSegment;
     readonly tStart: number;
     readonly tEnd: number;
   };
+}
+
+function scaleByPowerOfTwo(value: number, exp: number): number {
+  let result = value;
+  let remaining = exp;
+  while (remaining > 512) {
+    result *= 2 ** 512;
+    if (!Number.isFinite(result)) return result;
+    remaining -= 512;
+  }
+  while (remaining < -512) {
+    result *= 2 ** -512;
+    if (result === 0) return 0;
+    remaining += 512;
+  }
+  return result * 2 ** remaining;
+}
+
+function measureSpanLength(start: EdgeRoutePoint, end: EdgeRoutePoint): SpanLength {
+  let extraExp = 0;
+  let dx = end.x - start.x;
+  let dy = end.y - start.y;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    extraExp = 1;
+    dx = end.x / 2 - start.x / 2;
+    dy = end.y / 2 - start.y / 2;
+  }
+  const maxComp = Math.max(Math.abs(dx), Math.abs(dy));
+  if (!Number.isFinite(maxComp) || maxComp === 0) {
+    return { mantissa: 0, exp: 0 };
+  }
+  const compExp = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(maxComp))));
+  const mantissa = (maxComp / 2 ** compExp) * Math.hypot(dx / maxComp, dy / maxComp);
+  return { mantissa, exp: compExp + extraExp };
+}
+
+function interpolateCoord(start: number, end: number, ratio: number): number {
+  if (ratio <= 0) return start;
+  if (ratio >= 1) return end;
+  const delta = end - start;
+  if (Number.isFinite(delta)) {
+    return start + delta * ratio;
+  }
+  return start * (1 - ratio) + end * ratio;
+}
+
+function interpolateSpanPoint(span: PolylineSpan, ratio: number, fromEnd: boolean): EdgeRoutePoint {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  if (span.cubic) {
+    const t = fromEnd
+      ? span.cubic.tEnd - (span.cubic.tEnd - span.cubic.tStart) * clamped
+      : span.cubic.tStart + (span.cubic.tEnd - span.cubic.tStart) * clamped;
+    return cubicPoint(span.cubic.segment, t);
+  }
+  return fromEnd
+    ? freezePoint(
+        interpolateCoord(span.end.x, span.start.x, clamped),
+        interpolateCoord(span.end.y, span.start.y, clamped),
+      )
+    : freezePoint(
+        interpolateCoord(span.start.x, span.end.x, clamped),
+        interpolateCoord(span.start.y, span.end.y, clamped),
+      );
 }
 
 export function computeHandlesAndLabel(
@@ -115,22 +188,32 @@ export function computeHandlesAndLabel(
   handleInset: number,
   preferredLabelPoint?: EdgeRoutePoint,
 ): Readonly<{ sourceHandle: EdgeRoutePoint; targetHandle: EdgeRoutePoint; labelPoint: EdgeRoutePoint }> {
-  const spans: PolylineSpan[] = [];
+  const rawSpans: Array<Omit<PolylineSpan, 'scaledLength'>> = [];
+  let maxExp = Number.NEGATIVE_INFINITY;
+  const pushSpan = (span: Omit<PolylineSpan, 'scaledLength'>) => {
+    rawSpans.push(span);
+    if (span.rawLength.mantissa > 0 && span.rawLength.exp > maxExp) {
+      maxExp = span.rawLength.exp;
+    }
+  };
+
   for (const segment of segments) {
     if (segment.kind === 'line') {
-      const length = Math.hypot(segment.end.x - segment.start.x, segment.end.y - segment.start.y);
-      spans.push({ start: segment.start, end: segment.end, length });
+      pushSpan({
+        start: segment.start,
+        end: segment.end,
+        rawLength: measureSpanLength(segment.start, segment.end),
+      });
     } else {
       let prev = segment.start;
       for (let step = 1; step <= CUBIC_SAMPLE_STEPS; step += 1) {
         const tStart = (step - 1) / CUBIC_SAMPLE_STEPS;
         const tEnd = step / CUBIC_SAMPLE_STEPS;
         const next = cubicPoint(segment, tEnd);
-        const length = Math.hypot(next.x - prev.x, next.y - prev.y);
-        spans.push({
+        pushSpan({
           start: prev,
           end: next,
-          length,
+          rawLength: measureSpanLength(prev, next),
           cubic: { segment, tStart, tEnd },
         });
         prev = next;
@@ -138,12 +221,7 @@ export function computeHandlesAndLabel(
     }
   }
 
-  let totalLength = 0;
-  for (const span of spans) {
-    totalLength += span.length;
-  }
-
-  if (spans.length === 0 || !Number.isFinite(totalLength) || totalLength === 0) {
+  if (rawSpans.length === 0 || !Number.isFinite(maxExp)) {
     return {
       sourceHandle: source,
       targetHandle: target,
@@ -151,32 +229,81 @@ export function computeHandlesAndLabel(
     };
   }
 
-  const offset = Math.min(handleInset, totalLength / 4);
+  const spans: PolylineSpan[] = rawSpans.map((span) => ({
+    ...span,
+    scaledLength:
+      span.rawLength.mantissa === 0 ? 0 : scaleByPowerOfTwo(span.rawLength.mantissa, span.rawLength.exp - maxExp),
+  }));
+
+  let totalScaledLength = 0;
+  for (const span of spans) {
+    totalScaledLength += span.scaledLength;
+  }
+
+  if (!Number.isFinite(totalScaledLength) || totalScaledLength === 0) {
+    return {
+      sourceHandle: source,
+      targetHandle: target,
+      labelPoint: preferredLabelPoint ?? midpoint(source, target),
+    };
+  }
+
+  const scaledHandleInset = scaleByPowerOfTwo(handleInset, -maxExp);
+  const scaledOffset = Math.min(scaledHandleInset, totalScaledLength / 4);
+  const useScaledInset = scaledHandleInset >= totalScaledLength / 4 || maxExp <= 0;
   return {
-    sourceHandle: pointAtSpanDistance(spans, offset),
-    targetHandle: pointAtSpanDistance(spans, totalLength - offset),
-    labelPoint: preferredLabelPoint ?? pointAtSpanDistance(spans, totalLength / 2),
+    sourceHandle: useScaledInset
+      ? pointAtScaledDistance(spans, scaledOffset, false)
+      : pointAtUnscaledDistance(spans, handleInset, false),
+    targetHandle: useScaledInset
+      ? pointAtScaledDistance(spans, scaledOffset, true)
+      : pointAtUnscaledDistance(spans, handleInset, true),
+    labelPoint: preferredLabelPoint ?? pointAtScaledDistance(spans, totalScaledLength / 2, false),
   };
 }
 
-function pointAtSpanDistance(spans: readonly PolylineSpan[], targetDistance: number): EdgeRoutePoint {
+function pointAtScaledDistance(
+  spans: readonly PolylineSpan[],
+  targetDistance: number,
+  fromEnd: boolean,
+): EdgeRoutePoint {
   let traversed = 0;
-  for (const span of spans) {
-    if (span.length === 0) continue;
-    if (traversed + span.length >= targetDistance) {
-      const ratio = (targetDistance - traversed) / span.length;
-      if (span.cubic) {
-        const t = span.cubic.tStart + (span.cubic.tEnd - span.cubic.tStart) * ratio;
-        return cubicPoint(span.cubic.segment, t);
-      }
-      return freezePoint(
-        span.start.x + (span.end.x - span.start.x) * ratio,
-        span.start.y + (span.end.y - span.start.y) * ratio,
-      );
+  const step = fromEnd ? -1 : 1;
+  for (let index = fromEnd ? spans.length - 1 : 0; index >= 0 && index < spans.length; index += step) {
+    const span = spans[index]!;
+    if (span.scaledLength === 0) continue;
+    if (traversed + span.scaledLength >= targetDistance) {
+      const ratio = (targetDistance - traversed) / span.scaledLength;
+      return interpolateSpanPoint(span, ratio, fromEnd);
     }
-    traversed += span.length;
+    traversed += span.scaledLength;
   }
-  return spans[spans.length - 1]!.end;
+  return fromEnd ? spans[0]!.start : spans[spans.length - 1]!.end;
+}
+
+function pointAtUnscaledDistance(
+  spans: readonly PolylineSpan[],
+  targetDistance: number,
+  fromEnd: boolean,
+): EdgeRoutePoint {
+  let remaining = targetDistance;
+  const step = fromEnd ? -1 : 1;
+  for (let index = fromEnd ? spans.length - 1 : 0; index >= 0 && index < spans.length; index += step) {
+    const span = spans[index]!;
+    if (span.rawLength.mantissa === 0) continue;
+    const spanLen = scaleByPowerOfTwo(span.rawLength.mantissa, span.rawLength.exp);
+    if (spanLen >= remaining) {
+      const ratio =
+        remaining === 0
+          ? 0
+          : Number.isFinite(spanLen)
+            ? remaining / spanLen
+            : scaleByPowerOfTwo(remaining / span.rawLength.mantissa, -span.rawLength.exp);
+      return interpolateSpanPoint(span, ratio, fromEnd);
+    }
+    remaining -= spanLen;
+  }
+  return fromEnd ? spans[0]!.start : spans[spans.length - 1]!.end;
 }
 
 export function computeRouteBounds(segments: readonly EdgeRouteSegment[], arrow: EdgeRouteArrow): EdgeRouteBounds {
