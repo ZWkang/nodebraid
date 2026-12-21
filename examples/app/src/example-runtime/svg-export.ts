@@ -364,13 +364,25 @@ function readGraphicsBBox(element: Element): SvgBounds | null {
 
 function cubicAxisExtrema(p0: number, p1: number, p2: number, p3: number): number[] {
   const values = [p0, p3];
-  const a = -p0 + 3 * p1 - 3 * p2 + p3;
-  const b = 2 * (p0 - 2 * p1 + p2);
-  const c = p1 - p0;
-  const evaluate = (t: number) => {
-    const u = 1 - t;
-    return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
-  };
+  let d0 = p1 - p0;
+  let d1 = p2 - p1;
+  let d2 = p3 - p2;
+  if (!Number.isFinite(d0) || !Number.isFinite(d1) || !Number.isFinite(d2)) {
+    // Half-scaling stays finite for any finite IEEE-754 control coordinates.
+    d0 = p1 / 2 - p0 / 2;
+    d1 = p2 / 2 - p1 / 2;
+    d2 = p3 / 2 - p2 / 2;
+  }
+  const scale = Math.max(Math.abs(d0), Math.abs(d1), Math.abs(d2));
+  if (!Number.isFinite(scale) || scale === 0) return values;
+
+  const u0 = d0 / scale;
+  const u1 = d1 / scale;
+  const u2 = d2 / scale;
+  const a = u2 - 2 * u1 + u0;
+  const b = 2 * (u1 - u0);
+  const c = u0;
+  const evaluate = (t: number) => evaluateCubicAxis(p0, p1, p2, p3, t);
   if (Math.abs(a) < 1e-12) {
     if (Math.abs(b) > 1e-12) {
       const t = -c / b;
@@ -381,10 +393,27 @@ function cubicAxisExtrema(p0: number, p1: number, p2: number, p3: number): numbe
   const discriminant = b * b - 4 * a * c;
   if (discriminant < 0) return values;
   const root = Math.sqrt(discriminant);
-  for (const t of [(-b - root) / (2 * a), (-b + root) / (2 * a)]) {
-    if (t > 0 && t < 1) values.push(evaluate(t));
-  }
+  const q = -0.5 * (b + (b >= 0 ? root : -root));
+  if (q === 0) return values;
+  const t1 = q / a;
+  const t2 = c / q;
+  if (t1 > 0 && t1 < 1) values.push(evaluate(t1));
+  if (t2 > 0 && t2 < 1 && t2 !== t1) values.push(evaluate(t2));
   return values;
+}
+
+function evaluateCubicAxis(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const u = 1 - t;
+  const lerp = (start: number, end: number) => {
+    if (start === end) return start;
+    const low = Math.min(start, end);
+    const high = Math.max(start, end);
+    return Math.min(high, Math.max(low, u * start + t * end));
+  };
+  const q0 = lerp(p0, p1);
+  const q1 = lerp(p1, p2);
+  const q2 = lerp(p2, p3);
+  return lerp(lerp(q0, q1), lerp(q1, q2));
 }
 
 function formatSvgNumber(value: number): string {

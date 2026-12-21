@@ -693,3 +693,199 @@ test('negative zero coordinates are normalized to positive zero and threshold ch
   expect(distributeMoves).toHaveLength(1);
   expect(Object.is(distributeMoves[0]!.position.x, 0)).toBe(true);
 });
+
+test('distribute stays finite, ordered, and idempotent across extreme spanning and overflowing bounds', async () => {
+  const applyMoves = (nodes: readonly CanvasNode[], moves: ReturnType<typeof planSelectionArrange>): CanvasNode[] => {
+    const moveById = new Map(moves.map((move) => [move.nodeId, move.position]));
+    return nodes.map((node) => ({ ...node, position: moveById.get(node.id) ?? node.position }));
+  };
+
+  // 1. Non-last node whose position + size overflows Number.MAX_VALUE must emit finite, idempotent moves.
+  const overflowingEndNodes: readonly CanvasNode[] = [
+    makeNode('a', 0, 0, 100, 50),
+    makeNode('b', 1e308, 0, 1e308, 50),
+    makeNode('c', 1.5e308, 0, 100, 50),
+  ];
+  const infEndMoves = planSelectionArrange(overflowingEndNodes, 'distribute-horizontal');
+  expect(infEndMoves.length).toBeGreaterThan(0);
+  for (const move of infEndMoves) {
+    expect(Number.isFinite(move.position.x)).toBe(true);
+    expect(Number.isFinite(move.position.y)).toBe(true);
+  }
+  const afterInfEnd = applyMoves(overflowingEndNodes, infEndMoves);
+  expect(planSelectionArrange(afterInfEnd, 'distribute-horizontal')).toEqual([]);
+
+  // Also verify arrangeSelectedNodes commits cleanly through moveNodesCommand without INVALID_MOVE.
+  const runtime = await createTestRuntime(overflowingEndNodes);
+  try {
+    runtime.session.setSelection({ nodeIds: [nodeId('a'), nodeId('b'), nodeId('c')], edgeIds: [] });
+    const commit = await arrangeSelectedNodes(runtime, 'distribute-horizontal');
+    expect(commit).not.toBeNull();
+    const afterCommit = positionsOf(runtime.kernel);
+    expect(Number.isFinite(afterCommit.b!.x)).toBe(true);
+    expect(Number.isFinite(afterCommit.c!.x)).toBe(true);
+    expect(await arrangeSelectedNodes(runtime, 'distribute-horizontal')).toBeNull();
+  } finally {
+    await runtime.host.dispose();
+  }
+
+  // 2. Opposite-sign spanning coordinates keep the centered middle node at 0 instead of collapsing to maxEnd.
+  const spanningNodes: readonly CanvasNode[] = [
+    makeNode('a', -1e308, 0, 100, 50),
+    makeNode('b', 0, 0, 100, 50),
+    makeNode('c', 1e308, 0, 100, 50),
+  ];
+  expect(planSelectionArrange(spanningNodes, 'distribute-horizontal')).toEqual([]);
+
+  // 3. Overflow fallback linearly interpolates across spanning coordinates without overflowing lastStart - minStart.
+  const fallbackSpanNodes: readonly CanvasNode[] = [
+    makeNode('a', -1e308, 0, 1.5e308, 50),
+    makeNode('b', -5e307, 0, 0.8e308, 50),
+    makeNode('c', 1e308, 0, 100, 50),
+  ];
+  expect(planSelectionArrange(fallbackSpanNodes, 'distribute-horizontal')).toEqual([
+    { nodeId: nodeId('b'), basePosition: { x: -5e307, y: 0 }, position: { x: 0, y: 0 } },
+  ]);
+  expect(
+    planSelectionArrange(
+      applyMoves(fallbackSpanNodes, planSelectionArrange(fallbackSpanNodes, 'distribute-horizontal')),
+      'distribute-horizontal',
+    ),
+  ).toEqual([]);
+
+  // 4. fitWithinMaxEnd stays finite when maxEnd is Number.MAX_VALUE and maxEnd - size + size rounds to Infinity.
+  const maxEndRoundingNodes: readonly CanvasNode[] = [
+    makeNode('n0', 5e307, 0, 8e307, 10),
+    makeNode('n1', Number.MIN_VALUE, 10, 50, 10),
+    makeNode('n2', 1e-13, 20, 0.1, 10),
+    makeNode('n3', 1e-13, 30, Number.MAX_VALUE, 10),
+    makeNode('n4', Number.MAX_VALUE, 40, 1e20, 10),
+  ];
+  const maxEndMoves = planSelectionArrange(maxEndRoundingNodes, 'distribute-horizontal');
+  for (const move of maxEndMoves) {
+    expect(Number.isFinite(move.position.x)).toBe(true);
+    expect(move.position.x).toBeGreaterThanOrEqual(Number.MIN_VALUE);
+  }
+  expect(planSelectionArrange(applyMoves(maxEndRoundingNodes, maxEndMoves), 'distribute-horizontal')).toEqual([]);
+
+  // 5. Equal-position tie-breaking compares extents directly without float64 absorption at 1e20 or Infinity - Infinity NaN at 1e308.
+  const tieAbsorbNodes: readonly CanvasNode[] = [
+    makeNode('a', 1e20, 0, 200, 50),
+    makeNode('b', 1e20, 0, 100, 50),
+    makeNode('c', 1e20 + 1e6, 0, 100, 50),
+  ];
+  const tieMoves = planSelectionArrange(tieAbsorbNodes, 'distribute-horizontal');
+  expect(tieMoves.map((move) => move.nodeId)).toEqual([nodeId('a')]);
+  expect(planSelectionArrange(applyMoves(tieAbsorbNodes, tieMoves), 'distribute-horizontal')).toEqual([]);
+
+  const tieOverflowNodes: readonly CanvasNode[] = [
+    makeNode('a', 1e308, 0, 1.2e308, 50),
+    makeNode('b', 1e308, 0, 1e308, 50),
+    makeNode('c', 1.6e308, 0, 1.5e308, 50),
+  ];
+  const tieOverflowMoves = planSelectionArrange(tieOverflowNodes, 'distribute-horizontal');
+  expect(tieOverflowMoves.map((move) => move.nodeId)).toEqual([nodeId('a')]);
+  expect(Number.isFinite(tieOverflowMoves[0]!.position.x)).toBe(true);
+  expect(planSelectionArrange(applyMoves(tieOverflowNodes, tieOverflowMoves), 'distribute-horizontal')).toEqual([]);
+
+  // 6. Exact half-gap preserves small free space and stays idempotent when overflowing span cancels nonLastExtent.
+  const exactHalfGapCases: ReadonlyArray<readonly CanvasNode[]> = [
+    [makeNode('a', 0, 0, 1e308, 50), makeNode('b', 1, 0, 1e308, 50), makeNode('c', 1e308, 0, 1e308, 50)],
+    [makeNode('a', -1e308, 0, 1e308, 50), makeNode('b', 0, 0, 1e308, 50), makeNode('c', 1e308, 0, 1e308, 50)],
+    [
+      makeNode('a', -1e308, 0, 1.5e308, 50),
+      makeNode('b', -1e308, 0, 1.5e308, 50),
+      makeNode('c', 1e308, 0, 100, 50),
+      makeNode('d', 1e308, 0, 100, 50),
+    ],
+    [
+      makeNode('n0', -1.7976931348623155e308, 0, 1.7976931348623157e308, 10),
+      makeNode('n1', 1.0000000000000002e308, 0, 3.99168061906944e292, 10),
+      makeNode('n2', 1e308, 0, 1.7976931348623153e308, 10),
+      makeNode('n3', 1.7976931348623153e308, 0, 3.99168061906944e292, 10),
+    ],
+  ];
+  for (const nodes of exactHalfGapCases) {
+    const moves = planSelectionArrange(nodes, 'distribute-horizontal');
+    for (const move of moves) {
+      expect(Number.isFinite(move.position.x)).toBe(true);
+      expect(Object.is(move.position.x, -0)).toBe(false);
+    }
+    expect(planSelectionArrange(applyMoves(nodes, moves), 'distribute-horizontal')).toEqual([]);
+  }
+
+  // Value-level checks that exactHalfGap is not absorbed into extentOf(prev) / 2 on spanning cancellation.
+  const exactCancel3Nodes: readonly CanvasNode[] = [
+    makeNode('a', -1e308, 0, 1e308, 50),
+    makeNode('b', 500, 0, 1e308, 50),
+    makeNode('c', 1.0000000000000002e308, 0, 100, 50),
+  ];
+  const exactCancel3Moves = planSelectionArrange(exactCancel3Nodes, 'distribute-horizontal');
+  const expectedGap3 = 2 ** 970; // half of 2^971 true free space
+  expect(exactCancel3Moves).toEqual([
+    { nodeId: nodeId('b'), basePosition: { x: 500, y: 0 }, position: { x: expectedGap3, y: 0 } },
+  ]);
+  expect(planSelectionArrange(applyMoves(exactCancel3Nodes, exactCancel3Moves), 'distribute-horizontal')).toEqual([]);
+
+  const exactCancel4Nodes: readonly CanvasNode[] = [
+    makeNode('a', -1e308, 0, 1e308, 50),
+    makeNode('b', 100, 0, 100, 50),
+    makeNode('c', 200, 0, 1e308, 50),
+    makeNode('d', 1.0000000000000002e308, 0, 100, 50),
+  ];
+  const exactCancel4Moves = planSelectionArrange(exactCancel4Nodes, 'distribute-horizontal');
+  const expectedGap4 = (2 ** 971 - 100) / 3;
+  expect(exactCancel4Moves.map((move) => move.nodeId)).toEqual([nodeId('b'), nodeId('c')]);
+  expect(exactCancel4Moves[0]!.position.x).toBeCloseTo(expectedGap4, -278);
+  expect(exactCancel4Moves[1]!.position.x).toBeCloseTo(2 * expectedGap4, -278);
+  expect(planSelectionArrange(applyMoves(exactCancel4Nodes, exactCancel4Moves), 'distribute-horizontal')).toEqual([]);
+
+  const exactCase4Moves = planSelectionArrange(exactHalfGapCases[3]!, 'distribute-horizontal');
+  expect(exactCase4Moves).toEqual([
+    {
+      nodeId: nodeId('n1'),
+      basePosition: { x: 1.0000000000000002e308, y: 0 },
+      position: { x: 1.7976931348623153e308, y: 0 },
+    },
+    {
+      nodeId: nodeId('n2'),
+      basePosition: { x: 1e308, y: 0 },
+      position: { x: (2 / 3) * 2 ** 971, y: 0 },
+    },
+    {
+      nodeId: nodeId('n3'),
+      basePosition: { x: 1.7976931348623153e308, y: 0 },
+      position: { x: Number.MAX_VALUE, y: 0 },
+    },
+  ]);
+
+  // 7. Wider preceding node clamping near ULP boundaries avoids tie-break swaps on repeat across horizontal and vertical axes.
+  const ulp1e20 = 2 ** (66 - 52);
+  const ulpMax = 2 ** (1023 - 52);
+  const clampTieCases: ReadonlyArray<readonly CanvasNode[]> = [
+    [
+      makeNode('a', 1e20, 0, 200, 50),
+      makeNode('b', 1e20 + ulp1e20, 0, 100, 50),
+      makeNode('c', 1e20 + 2 * ulp1e20, 0, 50, 50),
+    ],
+    [
+      makeNode('a', Number.MAX_VALUE - 2 * ulpMax, 0, 2 * ulpMax, 50),
+      makeNode('b', Number.MAX_VALUE - ulpMax, 0, ulpMax, 50),
+      makeNode('c', Number.MAX_VALUE, 0, 100, 50),
+    ],
+  ];
+  for (const nodes of clampTieCases) {
+    const hMoves = planSelectionArrange(nodes, 'distribute-horizontal');
+    for (const move of hMoves) expect(Number.isFinite(move.position.x)).toBe(true);
+    expect(planSelectionArrange(applyMoves(nodes, hMoves), 'distribute-horizontal')).toEqual([]);
+
+    const verticalNodes = nodes.map((node) => ({
+      ...node,
+      position: { x: 0, y: node.position.x },
+      size: { width: node.size!.height, height: node.size!.width },
+    }));
+    const vMoves = planSelectionArrange(verticalNodes, 'distribute-vertical');
+    for (const move of vMoves) expect(Number.isFinite(move.position.y)).toBe(true);
+    expect(planSelectionArrange(applyMoves(verticalNodes, vMoves), 'distribute-vertical')).toEqual([]);
+  }
+});
