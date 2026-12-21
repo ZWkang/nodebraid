@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "d5574b11ff0aec1e105822e7b585cc02edafe7df",
+    "expectedParent": "d5574b11ff0aec1e105822e7b585cc02edafe7df",
+    "head": "31dc71102db6f878adb56220015dcfe45b27c92d",
+    "tree": "546a7fe01abab95c9c606860ba9708f0a5085766",
+    "patch": "62c8f0d6a611c6a784c673b2790655d05eca129386b559d26ef1bb383480f573",
+    "localHead": "31dc71102db6f878adb56220015dcfe45b27c92d"
+  },
+  "task": {
+    "run": "issue-371-r1-20261221",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 371
+    },
+    "request": "Issue #371: avoid uncaught RangeError and overflow in resolveOverlayGeometry across renderer-svg and renderer-canvas2d",
+    "plan": [
+      {
+        "id": "fix-renderer-resolve-overlay-geometry",
+        "blockedBy": [],
+        "acceptance": "Guard world-point, screenRect, and worldToScreen projection math in packages/renderer-svg/src/overlay-geometry.ts and packages/renderer-canvas2d/src/overlay-geometry.ts with finite clamping matching computeVisibleWorldRect, add regression tests in both packages, and pass full bun run check."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "31dc71102db6f878adb56220015dcfe45b27c92d",
+      "tree": "546a7fe01abab95c9c606860ba9708f0a5085766",
+      "patch": "62c8f0d6a611c6a784c673b2790655d05eca129386b559d26ef1bb383480f573",
+      "report": "## Verdict: PASSED\n\n### Revision Identity\n- `base`: `d5574b11ff0aec1e105822e7b585cc02edafe7df`\n- `head`: `31dc71102db6f878adb56220015dcfe45b27c92d`\n- `tree`: `546a7fe01abab95c9c606860ba9708f0a5085766`\n- `patch`: `62c8f0d6a611c6a784c673b2790655d05eca129386b559d26ef1bb383480f573`\n- Working tree: clean (`git status --porcelain` empty; `git diff --check` clean).\n\n### What This Change Does\nGuards `resolveOverlayGeometryValue` and multi-port `along()` geometry in both `@nodebraid/renderer-svg` and `@nodebraid/renderer-canvas2d` against IEEE-754 finite overflow under extreme coordinates, sizes, zoom, and pan. Normal-range projections keep delegating directly to `worldToScreen` from `@nodebraid/session-api`, while overflow paths recover opposite-sign pan+zoom cancellation accurately or clamp to finite bounds without throwing `RangeError` or leaking `±Infinity`/`NaN`/`-0`.\n\n### Mathematical & Standards Assessment\n- **`projectAxisToScreen` / `projectWorldToScreen`**: Mathematically sound. Whenever the exact real result `|coord * zoom + offset| <= Number.MAX_VALUE`, `|coord * zoom| <= 2 * Number.MAX_VALUE`; because `coord` is normal whenever `coord * zoom` overflows, `coord / 2` is exact, so `halfScaled = (coord / 2) * zoom` is guaranteed finite and `(halfScaled + offset / 2) * 2` recovers the finite cancelling coordinate. Whenever `halfScaled` itself overflows, `|coord * zoom| > 2 * Number.MAX_VALUE` while `|offset| <= Number.MAX_VALUE`, so clamping to `sign(coord) * Number.MAX_VALUE` is exact.\n- **`clampNonNegativeFinite` & `clampFinite`**: Correctly separates non-negative sizes (`0` preserved for zero-size/unsized nodes and underflow; `+Infinity` clamped to `Number.MAX_VALUE`; `-0` normalized to `0`) from positive-only `clampPositiveFinite`.\n- **`resolveOverlayGeometryValue` & `createPointOverlayGeometry`**: Properly guards `position + size / 2`, `size * zoom`, straight-edge endpoint midpoints (`clampFinite(source) / 2 + clampFinite(destination) / 2`, preventing `Infinity + -Infinity = NaN`), and point/port/routed-edge projection. `rectsIntersect` preserves exact ordering when `x + width` overflows to `+Infinity`, and `captureOverlayAnchorTarget` retains `RendererError('INVALID_OVERLAY_TARGET')` untouched.\n- **`port-geometry.ts` `along()`**: Keeps bit-for-bit identical `(extent * (index + 1)) / (count + 1)` when `extent * (index + 1)` is finite, falling back to `extent * ((index + 1) / (count + 1))` when intermediate scaling overflows.\n\n### Blocking Findings\nNone.\n\n### Non-Blocking Observations\n1. Redundant halving on finite-`scaled` overflow branch in `projectAxisToScreen` produces identical clamping to `clampFinite(direct)`.\n2. Negative-coordinate and `zoom > 2` overflow branches and explicit `code === 'INVALID_OVERLAY_TARGET'` assertions were independently verified via numerical probes and browser tests.\n\n### Verification Executed\n- Revision identity verified at `head` `31dc71102db6f878adb56220015dcfe45b27c92d`, `tree` `546a7fe01abab95c9c606860ba9708f0a5085766`, `patch` `62c8f0d6a611c6a784c673b2790655d05eca129386b559d26ef1bb383480f573`.\n- `bun test packages/renderer-svg/tests/ packages/renderer-canvas2d/tests/`: **31 pass, 0 fail** (598 `expect()` calls across 8 files).\n- `bunx oxlint` on all 6 changed files: **0 warnings, 0 errors**.\n- `bunx prettier --check` on all 6 changed files: **passed**.\n- `bunx tsgo --noEmit -p packages/renderer-svg/tsconfig.json` and `packages/renderer-canvas2d/tsconfig.json`: **0 errors** each.\n- Read-only numerical & parity probes: 32,276 cross-backend extreme combinations (0 parity differences, 0 `-0`) and 5,408 exact BigInt rational comparisons on `projectAxisToScreen` (0 mismatches).",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework implementation under packages/renderer-svg/src/ and packages/renderer-canvas2d/src/ (path floor: medium), changing runtime overlay and port geometry overflow behavior across both renderer providers while keeping normal-range projection, public types, and RendererError contracts backwards-compatible.",
+        "evidence": "Verified exact revision identity (head 31dc71102db6f878adb56220015dcfe45b27c92d, tree 546a7fe01abab95c9c606860ba9708f0a5085766, patch 62c8f0d6a611c6a784c673b2790655d05eca129386b559d26ef1bb383480f573); passed bun test packages/renderer-svg/tests/ packages/renderer-canvas2d/tests/ (31 pass, 0 fail), oxlint (0 errors), prettier --check, package tsgo --noEmit for both renderers, 32,276 cross-backend extreme numerical parity probes, and 5,408 exact IEEE-754 BigInt verification cases.",
+        "rollback": "Clean single-commit revert of 31dc71102db6f878adb56220015dcfe45b27c92d restores prior overlay-geometry.ts and port-geometry.ts behavior and removes the two new unit test files with no schema, persisted state, or API compatibility side effects."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "31dc71102db6f878adb56220015dcfe45b27c92d",
+      "tree": "546a7fe01abab95c9c606860ba9708f0a5085766",
+      "patch": "62c8f0d6a611c6a784c673b2790655d05eca129386b559d26ef1bb383480f573",
+      "report": "## Verdict: PASSED\n\n### Revision Identity\n- `base`: `d5574b11ff0aec1e105822e7b585cc02edafe7df`\n- `head`: `31dc71102db6f878adb56220015dcfe45b27c92d`\n- `tree`: `546a7fe01abab95c9c606860ba9708f0a5085766`\n- `patch`: `62c8f0d6a611c6a784c673b2790655d05eca129386b559d26ef1bb383480f573`\n- Working tree: clean; single commit `fix(renderers): guard resolveOverlayGeometry against overflow` (`Refs #371`).\n\n### Criterion-by-Criterion Compliance Checklist\n- **AC 1 — Finite clamping for `node`, `edge-label`, and `port` overlay geometry across both renderers**: **PASS** — Both `packages/renderer-svg` and `packages/renderer-canvas2d` guard node center/size/projection, straight/routed/port edge-label midpoint and projection, and multi-port `along()` spacing plus right/bottom port projection without throwing `RangeError` or emitting `Infinity`/`NaN`, with exact SVG/Canvas2D parity.\n- **AC 2 — Preserve normal-range `worldToScreen`, `visible`, negative-zero normalization, and `INVALID_OVERLAY_TARGET`**: **PASS** — Normal-range projections delegate directly to `worldToScreen`, fallback helpers normalize `-0` to `+0`, `visible` intersection and `captureOverlayAnchorTarget` (`INVALID_OVERLAY_TARGET`) are untouched.\n- **AC 3 — Regression tests in both `packages/renderer-svg/tests/` and `packages/renderer-canvas2d/tests/`**: **PASS** — Matching `overlay-geometry.test.ts` suites added in both packages.\n- **AC 4 — Full `bun run check` passes**: **DEFERRED TO VERIFY/CI** — Executed by managed `agents:run verify` and CI.\n\n### Blocking Findings\nNone.\n\n### Non-Blocking Observations\n1. Pan-overflow scenario in unit tests asserts directly on `node`; `edge-label` and `port` share `projectWorldToScreen` and passed the cross-renderer probe.\n2. New unit tests assert `toThrow(RendererError)` without checking `error.code` or `Object.is(value, -0)`; both invariants are preserved and passed the cross-renderer probe.\n\n### Verification Executed\n- Revision identity verified.\n- `bun test packages/renderer-svg/tests/ packages/renderer-canvas2d/tests/`: **31 pass, 0 fail** (598 assertions across 8 files).\n- `bunx tsgo --noEmit` on both renderer packages: **0 errors**.\n- `bunx oxlint`: **0 errors** (0 warnings in changed files).\n- `bunx prettier --check packages/renderer-svg/ packages/renderer-canvas2d/`: **pass**.\n- Read-only cross-renderer probe: **96/96 cases passed** with exact SVG/Canvas2D parity.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Changes modify public framework implementation in packages/renderer-svg/src/ and packages/renderer-canvas2d/src/ (minimum medium path floor under pr-risk) to clamp extreme-coordinate overlay projection and port spacing arithmetic. Normal-range behavior delegates unchanged to worldToScreen and existing intersection/validation logic, with no public API signature, lifecycle, dependency, or workflow changes.",
+        "evidence": "Verified at head 31dc71102db6f878adb56220015dcfe45b27c92d (tree 546a7fe01abab95c9c606860ba9708f0a5085766, patch 62c8f0d6a611c6a784c673b2790655d05eca129386b559d26ef1bb383480f573): bun test packages/renderer-svg/tests/ packages/renderer-canvas2d/tests/ (31 pass, 0 fail), package-level tsgo --noEmit on both renderers (0 errors), oxlint (0 errors), prettier --check on both renderer packages (pass), and a 96-case read-only overflow/negative-zero/parity probe across both renderers. Full bun run check including browser suites remains to be verified by agents:run verify / CI.",
+        "rollback": "Revert single commit 31dc71102db6f878adb56220015dcfe45b27c92d (git revert 31dc71102db6f878adb56220015dcfe45b27c92d). Pure in-memory projection math and unit tests only; no persistent state, schema, or irreversible side effects."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/renderer-canvas2d/src/overlay-geometry.ts",
+    "packages/renderer-canvas2d/src/port-geometry.ts",
+    "packages/renderer-canvas2d/tests/overlay-geometry.test.ts",
+    "packages/renderer-svg/src/overlay-geometry.ts",
+    "packages/renderer-svg/src/port-geometry.ts",
+    "packages/renderer-svg/tests/overlay-geometry.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public framework implementation under packages/renderer-svg/src/ and packages/renderer-canvas2d/src/ (path floor: medium), changing runtime overlay and port geometry overflow behavior across both renderer providers while keeping normal-range projection, public types, and RendererError contracts backwards-compatible.",
+      "spec: medium — Changes modify public framework implementation in packages/renderer-svg/src/ and packages/renderer-canvas2d/src/ (minimum medium path floor under pr-risk) to clamp extreme-coordinate overlay projection and port spacing arithmetic. Normal-range behavior delegates unchanged to worldToScreen and existing intersection/validation logic, with no public API signature, lifecycle, dependency, or workflow changes.",
+      "packages/renderer-canvas2d/src/overlay-geometry.ts: minimum medium risk.",
+      "packages/renderer-canvas2d/src/port-geometry.ts: minimum medium risk.",
+      "packages/renderer-svg/src/overlay-geometry.ts: minimum medium risk.",
+      "packages/renderer-svg/src/port-geometry.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": null,
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "9d029102c437fedf4304673262553bda36c7fb0811d62a7f16bc29c6226fe96d"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "ec7628a31c0619d7140ef4a4b4bbb84026300cc5e0ecf28ee4a75f6280adc990"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "50ae1630ea4b4c2107cecf65ee25f953fd5912b6d29f80fac2b43897ccec5fa9"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "175a95d521473bc481cfb5b8de83a0be5d0cf1d7f5e652f17b1650243ab0cfb9"
+    }
+  ]
+}
