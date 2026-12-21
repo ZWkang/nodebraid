@@ -237,3 +237,69 @@ test.each([Number.POSITIVE_INFINITY, 4_294_967_296])(
     ).toThrow(expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_FRAGMENT' }));
   },
 );
+
+test('rejects BigInt, Symbol, and non-primitive Proxy array lengths with structured CanvasFragmentError', () => {
+  const badLengths: unknown[] = [
+    1n,
+    Symbol('len'),
+    Object.create(null),
+    { [Symbol.toPrimitive]: () => 1n },
+    { valueOf: () => Symbol('val') },
+  ];
+
+  for (const badLength of badLengths) {
+    const badProxy = new Proxy([], {
+      get(target, key, receiver) {
+        return key === 'length' ? badLength : Reflect.get(target, key, receiver);
+      },
+    });
+
+    expect(() =>
+      acceptCanvasFragment({
+        type: 'nodebraid.canvas-fragment',
+        nodes: badProxy,
+        edges: [],
+        selection: { nodeIds: [], edgeIds: [] },
+      }),
+    ).toThrow(expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_FRAGMENT' }));
+
+    const waypointInput = fragmentInput();
+    (waypointInput.edges[0] as Record<string, unknown>).waypoints = badProxy;
+    expect(() => acceptCanvasFragment(waypointInput)).toThrow(
+      expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_FRAGMENT' }),
+    );
+
+    const mappings = materializationInput();
+    mappings.nodes = badProxy as never;
+    expect(() => materializeCanvasFragment(fragmentInput(), mappings, { x: 0, y: 0 })).toThrow(
+      expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_MATERIALIZATION' }),
+    );
+  }
+
+  // Caller-thrown valueOf error on a Proxy length object is preserved unchanged.
+  const callerError = new TypeError('caller length coercion failure');
+  const throwingLengthProxy = new Proxy([], {
+    get(target, key, receiver) {
+      if (key === 'length') {
+        return {
+          valueOf() {
+            throw callerError;
+          },
+        };
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  let caught: unknown;
+  try {
+    acceptCanvasFragment({
+      type: 'nodebraid.canvas-fragment',
+      nodes: throwingLengthProxy,
+      edges: [],
+      selection: { nodeIds: [], edgeIds: [] },
+    });
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBe(callerError);
+});
