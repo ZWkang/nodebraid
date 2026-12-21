@@ -10,6 +10,22 @@ function boundsIntersect(left: WorldBounds, right: WorldBounds): boolean {
   return left.minX <= right.maxX && left.maxX >= right.minX && left.minY <= right.maxY && left.maxY >= right.minY;
 }
 
+function exactAxisWithin(coord: number, min: number, max: number, tolerance: number): boolean {
+  if (coord < min) return exactOracleDiffWithin(min, coord, tolerance);
+  if (coord > max) return exactOracleDiffWithin(coord, max, tolerance);
+  return true;
+}
+
+function exactOracleDiffWithin(high: number, low: number, tolerance: number): boolean {
+  const negLow = -low;
+  const sum = high + negLow;
+  if (!Number.isFinite(sum)) return false;
+  if (sum < tolerance) return true;
+  if (sum > tolerance) return false;
+  const err = Math.abs(high) >= Math.abs(negLow) ? negLow - (sum - high) : high - (sum - negLow);
+  return err <= 0;
+}
+
 function createBruteForceOracle() {
   const entries = new Map<string, WorldBounds>();
   return {
@@ -33,13 +49,16 @@ function createBruteForceOracle() {
       return result.sort(compareIds);
     },
     queryPoint(point: Readonly<{ x: number; y: number }>, tolerance = 0): string[] {
-      const rect: WorldBounds = {
-        minX: point.x - tolerance,
-        minY: point.y - tolerance,
-        maxX: point.x + tolerance,
-        maxY: point.y + tolerance,
-      };
-      return this.queryRect(rect);
+      const result: string[] = [];
+      for (const [id, bounds] of entries) {
+        if (
+          exactAxisWithin(point.x, bounds.minX, bounds.maxX, tolerance) &&
+          exactAxisWithin(point.y, bounds.minY, bounds.maxY, tolerance)
+        ) {
+          result.push(id);
+        }
+      }
+      return result.sort(compareIds);
     },
     clear() {
       entries.clear();
@@ -386,5 +405,36 @@ describe('@nodebraid/spatial-index', () => {
     index.bulkLoad(singleReadProxy);
     expect(lengthReads).toBe(1);
     expect(index.queryRect({ minX: -100, minY: -100, maxX: 100, maxY: 100 })).toEqual(['first', 'seed']);
+  });
+
+  test('queryPoint uses exact closed-interval distance without float64 outward-rounding false positives', () => {
+    const index = createSpatialIndex<string>();
+    const base = 2 ** 53;
+
+    index.insert({ id: 'box-left', bounds: { minX: base - 10, minY: 0, maxX: base, maxY: 10 } });
+    index.insert({ id: 'box-right', bounds: { minX: base + 2, minY: 0, maxX: base + 10, maxY: 10 } });
+
+    // Exact distance is 2 (> 1 and > 1.5), even though (base + 2) - 1 rounds to base and base + 1.5 rounds to base + 2.
+    expect(index.queryPoint({ x: base + 2, y: 5 }, 1)).toEqual(['box-right']);
+    expect(index.queryPoint({ x: base, y: 5 }, 1.5)).toEqual(['box-left']);
+
+    // Exact distance === 2 includes both boxes.
+    expect(index.queryPoint({ x: base + 2, y: 5 }, 2)).toEqual(['box-left', 'box-right']);
+    expect(index.queryPoint({ x: base, y: 5 }, 2)).toEqual(['box-left', 'box-right']);
+
+    // Inward-rounding boundary: exact (2^53) - (-1) = 2^53 + 1 > 2^53 (must exclude).
+    const boundary = createSpatialIndex<string>();
+    boundary.insert({ id: 'neg-one', bounds: { minX: -1, minY: 0, maxX: -1, maxY: 0 } });
+    boundary.insert({ id: 'pos-one', bounds: { minX: 1, minY: 0, maxX: 1, maxY: 0 } });
+    expect(boundary.queryPoint({ x: base, y: 0 }, base)).toEqual(['pos-one']);
+    // Outward-rounding boundary: exact (2^53 + 2) - 1 = 2^53 + 1 < 2^53 + 2 (must include).
+    expect(boundary.queryPoint({ x: base + 2, y: 0 }, base + 2)).toEqual(['pos-one']);
+
+    // Extreme opposite-sign coordinates near Number.MAX_VALUE must not overflow or misclassify.
+    const extreme = createSpatialIndex<string>();
+    extreme.insert({ id: 'neg-max', bounds: { minX: -Number.MAX_VALUE, minY: 0, maxX: -Number.MAX_VALUE, maxY: 0 } });
+    extreme.insert({ id: 'pos-max', bounds: { minX: Number.MAX_VALUE, minY: 0, maxX: Number.MAX_VALUE, maxY: 0 } });
+    expect(extreme.queryPoint({ x: Number.MAX_VALUE, y: 0 }, Number.MAX_VALUE)).toEqual(['pos-max']);
+    expect(extreme.queryPoint({ x: 0, y: 0 }, Number.MAX_VALUE)).toEqual(['neg-max', 'pos-max']);
   });
 });
