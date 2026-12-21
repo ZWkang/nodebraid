@@ -728,6 +728,231 @@ describe('Box Selection Modes and includeEdges', () => {
       await f.host.dispose();
     }
   });
+
+  test('includeEdges avoids finite overflow and underflow on extreme-coordinate edges and overflowing nodeCenter', async () => {
+    const f = await activateFixture({ boxSelection: { mode: 'directional', includeEdges: true } });
+    try {
+      const nDiag1 = nodeId('extreme-diag-1');
+      const nDiag2 = nodeId('extreme-diag-2');
+      const nHoriz1 = nodeId('extreme-horiz-1');
+      const nHoriz2 = nodeId('extreme-horiz-2');
+      const nVert1 = nodeId('extreme-vert-1');
+      const nVert2 = nodeId('extreme-vert-2');
+      const nOrigin = nodeId('extreme-origin');
+      const nWideDiag = nodeId('extreme-wide-diag');
+      const nWideHoriz = nodeId('extreme-wide-horiz');
+      const nTinyOrigin = nodeId('extreme-tiny-origin');
+      const nFarDiag = nodeId('extreme-far-diag');
+      const eDiag = edgeId('extreme-edge-diag');
+      const eHoriz = edgeId('extreme-edge-horiz');
+      const eVert = edgeId('extreme-edge-vert');
+      const eWideDiag = edgeId('extreme-edge-wide-diag');
+      const eWideHoriz = edgeId('extreme-edge-wide-horiz');
+      const eUnderflowDiag = edgeId('extreme-edge-underflow-diag');
+
+      f.kernel.transact((tx) => {
+        for (const existingEdge of [abId, bcId, acId]) tx.edges.remove(existingEdge);
+        for (const existingNode of [alphaId, betaId, gammaId, farId, unsizedId]) tx.nodes.remove(existingNode);
+
+        tx.nodes.add({
+          id: nDiag1,
+          type: 'step',
+          position: { x: -1e308, y: -1e308 },
+          size: { width: 10, height: 10 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: nDiag2,
+          type: 'step',
+          position: { x: 1e308, y: 1e308 },
+          size: { width: 10, height: 10 },
+          data: null,
+        });
+        tx.edges.add({ id: eDiag, type: 'flow', source: { nodeId: nDiag1 }, target: { nodeId: nDiag2 }, data: null });
+
+        tx.nodes.add({
+          id: nHoriz1,
+          type: 'step',
+          position: { x: -1e308, y: 0 },
+          size: { width: 10, height: 10 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: nHoriz2,
+          type: 'step',
+          position: { x: 1e308, y: 0 },
+          size: { width: 10, height: 10 },
+          data: null,
+        });
+        tx.edges.add({
+          id: eHoriz,
+          type: 'flow',
+          source: { nodeId: nHoriz1 },
+          target: { nodeId: nHoriz2 },
+          data: null,
+        });
+
+        tx.nodes.add({
+          id: nVert1,
+          type: 'step',
+          position: { x: 500, y: -1e308 },
+          size: { width: 10, height: 10 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: nVert2,
+          type: 'step',
+          position: { x: 500, y: 1e308 },
+          size: { width: 10, height: 10 },
+          data: null,
+        });
+        tx.edges.add({
+          id: eVert,
+          type: 'flow',
+          source: { nodeId: nVert1 },
+          target: { nodeId: nVert2 },
+          data: null,
+        });
+
+        // Overflowing nodeCenter: position + size / 2 = 1.8e308 > Number.MAX_VALUE
+        tx.nodes.add({
+          id: nOrigin,
+          type: 'step',
+          position: { x: 0, y: 1000 },
+          size: { width: 10, height: 10 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: nWideDiag,
+          type: 'step',
+          position: { x: 1e308, y: 1e308 },
+          size: { width: 1.6e308, height: 1.6e308 },
+          data: null,
+        });
+        tx.edges.add({
+          id: eWideDiag,
+          type: 'flow',
+          source: { nodeId: nOrigin },
+          target: { nodeId: nWideDiag },
+          data: null,
+        });
+
+        tx.nodes.add({
+          id: nWideHoriz,
+          type: 'step',
+          position: { x: 1e308, y: 200 },
+          size: { width: 1.6e308, height: 10 },
+          data: null,
+        });
+        tx.edges.add({
+          id: eWideHoriz,
+          type: 'flow',
+          source: { nodeId: nHoriz1 },
+          target: { nodeId: nWideHoriz },
+          data: null,
+        });
+
+        // Finite large diagonal where Liang-Barsky division (minX - start.x) / dx underflows to 0
+        tx.nodes.add({
+          id: nTinyOrigin,
+          type: 'step',
+          position: { x: 0, y: 0 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: nFarDiag,
+          type: 'step',
+          position: { x: 1e308, y: 1e308 },
+          data: null,
+        });
+        tx.edges.add({
+          id: eUnderflowDiag,
+          type: 'flow',
+          source: { nodeId: nTinyOrigin },
+          target: { nodeId: nFarDiag },
+          data: null,
+        });
+      });
+
+      const boxSelectWorld = (startWorld: Point, endWorld: Point) => {
+        // Screen points cross dragThreshold cleanly while worldPoints carry exact extreme coordinates.
+        f.renderer.nextHit = () => ({ type: 'canvas', worldPoint: startWorld });
+        f.renderer.emit({
+          type: 'pointer.down',
+          pointerId: 1,
+          pointerType: 'mouse',
+          button: 'primary',
+          pressedButtons: ['primary'],
+          screenPoint: { x: 10, y: 10 },
+          worldPoint: startWorld,
+          modifiers: noModifiers,
+        });
+        f.renderer.emit({
+          type: 'pointer.move',
+          pointerId: 1,
+          pointerType: 'mouse',
+          button: null,
+          pressedButtons: ['primary'],
+          screenPoint: { x: 100, y: 100 },
+          worldPoint: endWorld,
+          modifiers: noModifiers,
+        });
+        f.renderer.emit({
+          type: 'pointer.up',
+          pointerId: 1,
+          pointerType: 'mouse',
+          button: 'primary',
+          pressedButtons: [],
+          screenPoint: { x: 100, y: 100 },
+          worldPoint: endWorld,
+          modifiers: noModifiers,
+        });
+      };
+
+      // 1. Disjoint box far off spanning diagonal eDiag (right-to-left => intersect): no false positive.
+      boxSelectWorld({ x: 1e307 + 1e295, y: -1e307 }, { x: 1e307, y: -1e307 + 1e295 });
+      expect(f.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+
+      // 2. Crossing box straddling spanning diagonal eDiag and eUnderflowDiag along y = x (intersect): selected.
+      boxSelectWorld({ x: 5e307 + 1e306, y: 5e307 - 1e306 }, { x: 5e307 - 1e306, y: 5e307 + 1e306 });
+      expect(f.session.getSnapshot().selection).toEqual({
+        nodeIds: [],
+        edgeIds: [eDiag, eUnderflowDiag, eWideDiag],
+      });
+
+      // 3. Crossing box directly over spanning horizontal eHoriz (y = 5) and eWideHoriz (y in [5, 205]): no false negative.
+      boxSelectWorld({ x: 9e307, y: -10 }, { x: 8e307, y: 20 });
+      expect(f.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [eHoriz] });
+
+      // 4. Disjoint box off spanning horizontal eHoriz (y = -500..-400): not selected.
+      boxSelectWorld({ x: 9e307, y: -500 }, { x: 8e307, y: -400 });
+      expect(f.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+
+      // 5. Crossing box directly over spanning vertical eVert (x = 505, y in [8e307, 9e307]): no false negative.
+      boxSelectWorld({ x: 520, y: 8e307 }, { x: 490, y: 9e307 });
+      expect(f.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [eVert] });
+
+      // 6. Overflowing nodeCenter eWideDiag: disjoint box in opposite quadrant (1000..-1000) must not false-select.
+      boxSelectWorld({ x: 1100, y: -1000 }, { x: 1000, y: -900 });
+      expect(f.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+
+      // 7. Overflowing nodeCenter eWideHoriz from (-1e308, 5) to (1.8e308, 205): crossing box at x=[8e307, 9e307], y=[100, 200] must select it.
+      boxSelectWorld({ x: 9e307, y: 100 }, { x: 8e307, y: 200 });
+      expect(f.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [eWideHoriz] });
+
+      // 8. Disjoint sub-scale box [1e-20, 2e-20] x [1e-10, 2e-10] off diagonal (0,0)->(1e308,1e308): no underflow false positive.
+      boxSelectWorld({ x: 2e-20, y: 1e-10 }, { x: 1e-20, y: 2e-10 });
+      expect(f.session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+
+      // 9. Contain mode (left-to-right drag) over [0..1.5e308] x [0..1.5e308]: nWideDiag (center 1.8e308) and eWideDiag must NOT be contained.
+      boxSelectWorld({ x: 0, y: 0 }, { x: 1.5e308, y: 1.5e308 });
+      expect(f.session.getSnapshot().selection.nodeIds).not.toContain(nWideDiag);
+      expect(f.session.getSnapshot().selection.edgeIds).not.toContain(eWideDiag);
+      expect(f.session.getSnapshot().selection.edgeIds).toContain(eUnderflowDiag);
+    } finally {
+      await f.host.dispose();
+    }
+  });
 });
 
 async function activateFixture(interactionConfig?: InteractionConfig, sessionConfig?: SessionConfig) {
