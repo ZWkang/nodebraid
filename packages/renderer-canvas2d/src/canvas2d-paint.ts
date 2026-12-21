@@ -69,6 +69,7 @@ export interface Canvas2dPaintScene {
   readonly edgeConfig: Canvas2dEdgeConfig | undefined;
   readonly renderNode: Canvas2dNodeRenderer | undefined;
   readonly isDisposed?: () => boolean;
+  readonly isContextLost?: () => boolean;
 }
 
 /** @internal */
@@ -106,7 +107,7 @@ export function paintCanvas2dScene(
 
     paintEdgesLayer(ctx, scene, visibleEdgeIds, effectiveViewport.zoom);
     paintNodesLayer(ctx, scene, visibleNodeIds, effectiveViewport.zoom, dpr);
-    if (scene.isDisposed?.()) return;
+    if (shouldAbortPaint(ctx, scene)) return;
     paintInteractionLayer(ctx, scene, visibleNodeIds, cullingBounds, effectiveViewport.zoom);
   } finally {
     ctx.restore();
@@ -293,11 +294,11 @@ function paintNodesLayer(
   dpr: number,
 ): void {
   if (visibleNodeIds.length === 0) return;
-  const { getEffectiveNode, selectedNodeIds, renderNode, isDisposed } = scene;
+  const { getEffectiveNode, selectedNodeIds, renderNode } = scene;
 
   if (renderNode) {
     for (const nodeId of visibleNodeIds) {
-      if (isDisposed?.()) return;
+      if (shouldAbortPaint(ctx, scene)) return;
       const node = getEffectiveNode(nodeId);
       if (!node?.size) continue;
       const selected = selectedNodeIds.has(nodeId);
@@ -649,6 +650,10 @@ function traceArrow(ctx: CanvasRenderingContext2D, arrow: EdgeRouteArrow): void 
   ctx.lineTo(arrow.left.x, arrow.left.y);
   ctx.lineTo(arrow.right.x, arrow.right.y);
   ctx.closePath();
+}
+
+function shouldAbortPaint(ctx: CanvasRenderingContext2D, scene: Canvas2dPaintScene): boolean {
+  return Boolean(scene.isDisposed?.() || scene.isContextLost?.() || ctx.isContextLost?.());
 }
 
 function traceRoundedRect(
