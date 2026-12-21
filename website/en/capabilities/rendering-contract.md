@@ -83,7 +83,7 @@ The NodeBraid packages have not been publicly released. Verify them from source 
 - The current official concrete Providers are SVG (`@nodebraid/renderer-svg`) and native HTML5 Canvas 2D (`@nodebraid/renderer-canvas2d`); there is no WebGL, Konva, or Pixi Provider. The React Adapter is a separate lifecycle module, not a Renderer Provider;
 - No default Provider, dynamic Registry, or universal `HTMLElement` mount;
 - The Renderer does not modify the Document or Session and does not execute Commands directly;
-- The initial input contract includes Pointer, Wheel, Keyboard, and Focus, without native events or backend targets;
+- The input contract includes `PointerInput`, `PointerLeaveInput`, `DoubleClickInput`, `ContextMenuInput`, `WheelInput`, `KeyboardInput`, and `FocusInput`, without native events or backend targets;
 - Hit Result identifies only semantic Canvas, Node, Edge, Port, Connection Anchor, or Edge Endpoint targets and does not expose scene objects, z-order, or arbitrary details;
 - No business-specific Node visuals, animation, text editing, or complete canvas product; Interaction behavior belongs to the separate Runtime Plugin.
 

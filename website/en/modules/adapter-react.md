@@ -16,7 +16,7 @@ React callback ref and exposes immutable `pending`, `ready`, and `failed` mount 
 Strict Mode replay, stale generations, late-Runtime cleanup, serialized create/dispose, and final
 cleanup Failure reporting.
 
-It also provides `useKernelView()`, `useSessionSnapshot()`, `useHistorySnapshot()`, `useRendererProjection()`, and `useOverlayGeometry()` to project existing stable Runtime Services and effective Renderer projection/overlay geometry into React through `useSyncExternalStore`, plus `formatViewportCssTransform()` to format a validated `Viewport` into a CSS transform string. The Adapter does not select a Renderer, create a Plugin Host, duplicate Document writes, or provide product UI.
+It also provides `useKernelView()`, `useSessionSnapshot()`, `useHistorySnapshot()`, `useServiceSnapshot()` (all supporting optional `(service, selector, isEqual?)` fine-grained selection), `useRendererProjection()`, and `useOverlayGeometry()` to project existing stable Runtime Services and effective Renderer projection/overlay geometry into React through `useSyncExternalStore`, plus `formatViewportCssTransform()` to format a validated `Viewport` into a CSS transform string. The Adapter does not select a Renderer, create a Plugin Host, duplicate Document writes, or provide product UI.
 
 ## Public entry points
 
@@ -79,12 +79,11 @@ Attach `mount.ref` to one live Target only; a second simultaneous Target fails e
 - React cannot await effect cleanup, so deterministic means exactly-once ownership and strict ordering, not a Promise returned by component unmount;
 - the Factory remains responsible for rolling back partial initialization before it rejects.
 
-v0 verifies React 19 client rendering only. Snapshot Hooks provide no `getServerSnapshot`; SSR fails
-explicitly rather than guessing that a live getter is a reproducible hydration Snapshot.
+Supports React 18 and React 19 (`react: ">=18.0.0 <20.0.0"`). `useKernelView()`, `useSessionSnapshot()`, `useHistorySnapshot()`, and `useServiceSnapshot()` use `useIsomorphicLayoutEffect` and pass `getServerSnapshot` to `useSyncExternalStore`, enabling deterministic SSR from a server-side Service; `useRendererProjection()` and `useOverlayGeometry()` remain client-only (omitting `getServerSnapshot` and failing explicitly on SSR).
 
 ## Limitations and non-goals
 
-- No Provider, Context, selector, or optional Snapshot;
+- No Provider, Context, or optional Snapshot;
 - no React Node Components, Renderer JSX, toolbars, panels, minimaps, or product UI;
 - no controlled Document, write proxy, Tool Registry, Serialization, or Persistence;
 - no dependency on DOM, a concrete Renderer Provider, the Cordis implementation, or the `@nodebraid/core` facade;

@@ -30,18 +30,21 @@ Renderer 和应用需要读取 Selection/Viewport 并执行世界/屏幕坐标�
 
 类型契约：
 
-| 类型                 | 语义                                                                               |
-| -------------------- | ---------------------------------------------------------------------------------- |
-| `SelectionSnapshot`  | 当前选中的 NodeId 与 EdgeId 集合；数组顺序只用于确定性观察，不表达主选项或选择顺序 |
-| `Viewport`           | `{ x, y, zoom }` 逻辑视图变换；浏览器 Provider 将 x/y 解释为 CSS pixel             |
-| `SessionSnapshot`    | 由一份 Selection Snapshot 与一份 Viewport 组成的不可变本地视图状态                 |
-| `ScreenPoint`        | 逻辑屏幕坐标 `{ x, y }`，不含设备像素或 backing store 缩放                         |
-| `WorldRect`          | 方向无关的世界坐标矩形 `{ x, y, width, height }`                                   |
-| `ZoomLimits`         | 可选缩放上下限 `{ minZoom?: number; maxZoom?: number }`，由调用方传入              |
-| `FitViewportOptions` | `ZoomLimits & { padding?: number }`，`padding` 默认为 `0`                          |
+| 类型                      | 语义                                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| `SelectionSnapshot`       | 当前选中的 NodeId 与 EdgeId 集合；数组顺序只用于确定性观察，不表达主选项或选择顺序 |
+| `Viewport`                | `{ x, y, zoom }` 逻辑视图变换；浏览器 Provider 将 x/y 解释为 CSS pixel             |
+| `SessionSnapshot`         | 由一份 Selection Snapshot 与一份 Viewport 组成的不可变本地视图状态                 |
+| `ScreenPoint`             | 逻辑屏幕坐标 `{ x, y }`，不含设备像素或 backing store 缩放                         |
+| `WorldRect`               | 方向无关的世界坐标矩形 `{ x, y, width, height }`                                   |
+| `ZoomLimits`              | 可选缩放上下限 `{ minZoom?: number; maxZoom?: number }`，由调用方传入              |
+| `ViewportTranslateExtent` | 逻辑屏幕平移边界 `{ minX, minY, maxX, maxY }`（约束 `Viewport.x` 与 `Viewport.y`） |
+| `ViewportConstraints`     | 组合可选 `zoomLimits?: ZoomLimits` 与 `translateExtent?: ViewportTranslateExtent`  |
+| `FitViewportOptions`      | `ZoomLimits & { padding?: number }`，`padding` 默认为 `0`                          |
 
 纯几何与 Viewport 函数（均返回冻结对象并对 `-0` 归一化为 `0`）：
 
+- `clampViewport(viewport, constraints?)`：按 `ViewportConstraints`（`zoomLimits` 与 `translateExtent`）校验并钳制 `Viewport`；
 - `createWorldRect(start, end)`：由两个世界坐标点构造方向无关的 `WorldRect`；
 - `worldToScreen(point, viewport)` / `screenToWorld(point, viewport)`：按 ADR-0018 公式 `screen = world * zoom + offset` 互转；
 - `getVisibleWorldRect(viewport, targetSize)`：计算当前逻辑目标尺寸在世界坐标中的可见矩形；

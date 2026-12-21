@@ -29,14 +29,14 @@ Selection and Viewport change frequently, but they should not enter Document His
 
 ## What it provides
 
-- `sessionPlugin`: a configuration-free Runtime Plugin that statically requires `kernelService` and provides `sessionService`.
+- `sessionPlugin`: a Runtime Plugin that statically requires `kernelService`, provides `sessionService`, and accepts optional `SessionConfig` (`initialViewport`, `zoomLimits`, `translateExtent`).
 - `sessionService`: the strongly typed Runtime Service Token.
 - `SessionService.getSnapshot()`: reads the current immutable Session Snapshot.
 - `SessionService.subscribe()`: subscribes to state transitions; listeners read the current value through `getSnapshot()`.
-- `setSelection()` / `clearSelection()`: replace or clear Selection.
-- `setViewport()`: replaces and validates Viewport.
-- `SelectionInput`: caller mutation input; Snapshot value types are re-exported from `@nodebraid/session-api`.
-- `SessionError`: stable codes for input, entity, subscriber, and disposed errors.
+- `setSelection()` / `addToSelection()` / `removeFromSelection()` / `toggleSelection()` / `clearSelection()`: replace, incrementally update, or clear Selection.
+- `setViewport()` / `transitionViewport()`: validate, clamp against configured constraints, and update or smoothly transition Viewport (with `ViewportTransitionOptions` cancellation and interruption semantics).
+- `SelectionInput` / `SessionConfig` / `ViewportTransitionOptions`: caller config and mutation inputs; value types (`SelectionSnapshot`, `Viewport`, `SessionSnapshot`, `ZoomLimits`, `ViewportTranslateExtent`, `ViewportConstraints`) are re-exported from `@nodebraid/session-api`.
+- `SessionError`: stable error codes for config, input, entity, transition, subscriber, and disposed failures (`INVALID_CONFIG`, `INVALID_SELECTION`, `SELECTION_ENTITY_NOT_FOUND`, `INVALID_VIEWPORT`, `INVALID_TRANSITION`, `INVALID_SUBSCRIBER`, `SERVICE_DISPOSED`).
 - `sessionDiagnosticEvents`: exposes the `nodebraid.plugin.session.subscriber.fault` event name.
 
 ## Dependencies and composition
@@ -87,10 +87,10 @@ try {
 
 ## State and lifecycle semantics
 
-- `sessionPlugin` activates after `kernelService` becomes available. Every Activation starts with an empty Selection and `{ x: 0, y: 0, zoom: 1 }`.
-- `setSelection()` validates input shape, deduplicates and sorts by canonical ID, then validates every Node and Edge against the current Canvas View. If any entity is unknown, the entire call is rejected and the Snapshot remains unchanged.
+- `sessionPlugin` activates after `kernelService` becomes available. Every Activation starts with an empty Selection and `{ x: 0, y: 0, zoom: 1 }` (or the clamped `SessionConfig.initialViewport` when configured).
+- `setSelection()`, `addToSelection()`, `removeFromSelection()`, and `toggleSelection()` validate input shape, deduplicate and sort by canonical ID, then validate every Node and Edge against the current Canvas View. If any entity is unknown, the entire call is rejected and the Snapshot remains unchanged.
 - Kernel Commit reconciliation uses the `after` View carried by that Commit. It never rereads a Kernel that may already have advanced and does not create another Change Set or History entry.
-- `setViewport()` requires finite x/y values and a finite positive zoom, and normalizes `-0` to `0`. It does not add silent minimum or maximum zoom limits.
+- `setViewport()` requires finite x/y values and a finite positive zoom, and normalizes `-0` to `0`. It never adds silent default zoom or pan bounds, and clamps through `@nodebraid/session-api`'s `clampViewport()` whenever `SessionConfig.zoomLimits` or `translateExtent` is explicitly configured. `transitionViewport()` animates smoothly toward the clamped target with optional duration, easing, and `AbortSignal`, resolving to `false` when cancelled or superseded by another viewport write or disposal.
 - An equivalent Selection or Viewport does not replace the Snapshot or notify subscribers. When only one part changes, the unchanged child Snapshot keeps its original reference.
 - Each transition freezes the current subscriber set for that round. Reentrant mutations and Kernel reconciliation during notification enter a FIFO breadth-first queue, so every subscriber reads the same Snapshot before the next round begins.
 - Each `subscribe()` call owns an independent, idempotent unsubscribe function, even when several subscriptions use the same listener.
@@ -102,7 +102,7 @@ try {
 - Session state is not the Document, owns no Node or Edge, and cannot bypass Kernel Transactions to write the graph.
 - Session state does not enter History, Persistence, or Collaboration. A new Activation does not restore old Selection or Viewport state.
 - The first version of Selection has no primary item, selection ordering, preselection, hover, or cross-Document preselection.
-- Viewport defines no product-level minimum or maximum zoom and does not own device pixel ratio, a Renderer backing store, or coordinate conversion helpers.
+- Viewport enforces no default product-level minimum/maximum zoom or translate bounds unless configured through `SessionConfig`, and does not own device pixel ratio, a Renderer backing store, or coordinate conversion helpers.
 - The Service has no generic patch/batch update, asynchronous listener, or lifecycle disposal method; the Plugin Host owns lifecycle.
 - Does not include Renderer, Interaction, Command, keyboard shortcuts, or tool state.
 

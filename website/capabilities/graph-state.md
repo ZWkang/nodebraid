@@ -86,8 +86,8 @@ import { sessionPlugin, sessionService } from '@nodebraid/plugin-session';
 
 - Session 不是 Document、History、Persistence 或 Collaboration 状态。
 - Kernel 不负责 Selection、Viewport、Renderer、Command 或 Plugin 生命周期。
-- Graph State 不提供数据库存储、远程同步、CRDT、Schema migration 或业务数据解释。
-- Selection 不表达主选项或选择先后；Viewport 不包含产品级缩放上下限。
+- Graph State 不提供数据库存储、远程同步、CRDT 或业务数据解释（`@nodebraid/document` 提供显式 `migrations` 文档格式迁移，而业务数据转换仍由应用 Data Codec 拥有）。
+- Selection 不表达主选项或选择先后；未配置 `SessionConfig` 时 Viewport 不施加默认产品级缩放上下限。
 - Node/Edge `data` 对 Kernel 是不透明值；领域层必须自行保持不可变使用方式。
 - 当前已交付 Renderer contract、Runtime adapter 与 SVG Provider；Graph State 本身仍不拥有或绘制可见画布。
 

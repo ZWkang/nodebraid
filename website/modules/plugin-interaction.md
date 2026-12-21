@@ -15,8 +15,8 @@ Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Pl
 
 ## 提供的能力
 
-- `interactionPlugin`：拥有单一输入与投影 authority，并在同一 Activation 内提供 `connectionFeedbackService`、`interactionShortcutService`、`nodePlacementService`、`gridSnapService` 与 `interactionToolService`；
-- `InteractionConfig` / `EffectiveInteractionConfig`：`dragThreshold`（默认 `4`）、`wheelZoomSensitivity`（默认 `0.002`）、`minZoom`（默认 `0.1`）、`maxZoom`（默认 `8`）、可选同步 `connectionRule`（`ConnectionRule`、`ConnectionRuleContext`、`ConnectionRuleReason`、`ConnectionDecision`）、可选 `connection`（`ConnectionConfig`：`materializeEdge: ConnectionMaterializer`，输入 `ConnectionMaterializationInput`）、可选初始 `gridSnap`（`GridSnap`，默认 `{ enabled: false }`）、可选 `autoPan`（`AutoPanConfig`，默认禁用，`edgeMargin` 默认 `36`、`maxSpeed` 默认 `640`）与可选 `boxSelection`（`BoxSelectionConfig`、`BoxSelectionMode`，默认 `{ mode: 'intersect', includeEdges: false }`）；
+- `interactionPlugin`：拥有单一输入与投影 authority，并在同一 Activation 内提供 `connectionFeedbackService`、`interactionShortcutService`、`nodePlacementService`、`gridSnapService`、`interactionHoverService`、`interactionModeService` 与 `interactionToolService`；
+- `InteractionConfig` / `EffectiveInteractionConfig`：`dragThreshold`（默认 `4`）、`wheelZoomSensitivity`（默认 `0.002`）、`minZoom`（默认 `0.1`）、`maxZoom`（默认 `8`）、`wheelMode`（`'zoom' | 'pan-and-pinch'`，默认 `'zoom'`）、`touchGestures`（默认 `false`，开启后支持双指 `viewport-pinch` 缩放平移及单指 touch/pen 交互）、可选同步 `connectionRule`（`ConnectionRule`、`ConnectionRuleContext`、`ConnectionRuleReason`、`ConnectionDecision`）、可选 `connection`（`ConnectionConfig`：`materializeEdge: ConnectionMaterializer`，输入 `ConnectionMaterializationInput`）、可选初始 `gridSnap`（`GridSnap`，默认 `{ enabled: false }`）、可选初始 `mode`（`InteractionMode`，默认 `'edit'`）、可选 `autoPan`（`AutoPanConfig`，默认禁用，`edgeMargin` 默认 `36`、`maxSpeed` 默认 `640`）与可选 `boxSelection`（`BoxSelectionConfig`、`BoxSelectionMode`，默认 `{ mode: 'intersect', includeEdges: false }`）；
 - `moveNodesCommand`：ID 为 `interaction.nodes.move`（`MoveNodeInput`、`MoveNodesInput`、`MoveNodesResult`），一次同步 Transaction 更新全部目标 Node；
 - `createEdgeCommand`：ID 为 `interaction.edge.create`（`CreateEdgeInput`、`CreateEdgeResult`），一次同步 Transaction 创建完整 Edge；
 - `reconnectEdgeCommand`：ID 为 `interaction.edge.reconnect`（`ReconnectEdgeInput`、`ReconnectEdgeResult`），一次同步 Transaction 改接已有 Edge 的一端并保留 Edge ID、type、opaque data 与另一端；
@@ -26,13 +26,15 @@ Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Pl
 - `nodePlacementService`（`NodeMaterializationInput`、`NodeMaterializer`、`NodePlacement`、`NodePlacementResult`、`NodePlacementService`）：单次点击空白画布放置 Node；
 - `connectionFeedbackService`（`ConnectionFeedbackService`）：订阅连接/改接预览与拒绝快照；
 - `gridSnapService`（`GridSnap`、`GridSnapService`）：读取、订阅与动态更新拖动网格吸附策略；
+- `interactionHoverService`（`HoverSnapshot`、`InteractionHoverService`）：读取与订阅当前悬停目标快照；
+- `interactionModeService`（`InteractionMode`、`InteractionModeService`）：读取、订阅与动态切换 `'edit' | 'read-only'` 交互模式；
 - `interactionToolService`（`InteractionTool`、`InteractionToolCancelReason`、`InteractionToolContext`、`InteractionToolRegistration`、`InteractionToolService`、`InteractionToolSnapshot`）：在单一投影权威下注册与切换互斥自定义工具（ADR-0097）；
-- `InteractionError` / `InteractionErrorCode`（共 23 个结构化错误码，见下表）；
-- `interactionDiagnosticEvents`：`pointerRejected`、`inputRejected`、`gestureCancelled`、`connectionFeedbackFault`、`connectionMaterializerFault`、`gridSnapFault`、`nodePlacementFault`、`toolFault`、`commandFault`。
+- `InteractionError` / `InteractionErrorCode`（共 27 个结构化错误码，见下表）；
+- `interactionDiagnosticEvents`：`pointerRejected`、`inputRejected`、`gestureCancelled`、`connectionFeedbackFault`、`connectionMaterializerFault`、`gridSnapFault`、`hoverFault`、`modeFault`、`nodePlacementFault`、`toolFault`、`commandFault`。
 
 Shortcut consumer Plugin 可以注册不可变 physical-code + modifier alternatives 与无输入 typed Command，并可显式声明 `allowInReadOnly`（默认 `false`）与 `allowRepeat`（默认 `false`）。Interaction 统一处理 Binding 冲突、连发策略、只读写门控、Active Gesture、capability unavailable、execution abort 与 Input Disposition；consumer 不直接订阅 Renderer。
 
-当前行为还包括 mouse-only Port-aware 与 Node-level Edge Connection 及 Edge Reconnection：Renderer 为带 Port 定义的 Node 提供 Port Hit，为无 Port Node 提供 source/target Anchor，并为已选中 Edge 提供 `edge-endpoint` 改接手柄；应用 materializer 拥有新建 Edge 的 ID/type/data，Interaction 验证 source/target role、当前 Port 定义与可选 `connectionRule`，并只在 pointerup 提交一次 typed Command（`createEdgeCommand` 或 `reconnectEdgeCommand`）。
+当前行为还包括 Port-aware 与 Node-level Edge Connection 及 Edge Reconnection（默认支持 mouse，开启 `touchGestures: true` 后同时支持 touch/pen）：Renderer 为带 Port 定义的 Node 提供 Port Hit，为无 Port Node 提供 source/target Anchor，并为已选中 Edge 提供 `edge-endpoint` 改接手柄；应用 materializer 拥有新建 Edge 的 ID/type/data，Interaction 验证 source/target role、当前 Port 定义与可选 `connectionRule`，并只在 pointerup 提交一次 typed Command（`createEdgeCommand` 或 `reconnectEdgeCommand`）。
 
 Primary pointer 从空白 Canvas 拖动超过 threshold 后进入 Box Selection；Preview 只包含 World Rect，pointerup 按当前 Kernel View 的 Node position/size 及可选 `boxSelection` 配置（`mode: 'intersect' | 'contain' | 'directional'`、`includeEdges`；默认 `{ mode: 'intersect', includeEdges: false }` 保持与 ADR-0071 100% 兼容）更新 Session。`'directional'` 按从左向右拖为 `'contain'`、从右向左拖为 `'intersect'` 切换；开启 `includeEdges: true` 时按两端节点中心与 `edge.waypoints` 折线同步匹配连线并按规范 ID 排序。Shift、Control 或 Meta 与既有 Additive Modifier 语义一致，合并已有 Selection；中键和 Space Pan 优先。
 
@@ -40,7 +42,7 @@ Renderer 拥有 Focus 且没有 Active Gesture 时，无任何修饰键的 logic
 
 ## 依赖与写入方向
 
-Plugin 静态要求 Renderer、Session、Command、Kernel 与 Port Service，提供 `connectionFeedbackService`、`interactionShortcutService`、`nodePlacementService`、`gridSnapService` 与 `interactionToolService`，不公开内部 Active Gesture 状态。
+Plugin 静态要求 Renderer、Session、Command、Kernel 与 Port Service，提供 `connectionFeedbackService`、`interactionShortcutService`、`nodePlacementService`、`gridSnapService`、`interactionHoverService`、`interactionModeService` 与 `interactionToolService`，不公开内部 Active Gesture 状态。
 
 ```text
 RendererService ─▶ Input / Hit / Capture / Projection
@@ -52,7 +54,7 @@ Pointermove 只替换 Interaction Projection。pointerup 先清 Preview 并回�
 
 ## 生命周期与错误
 
-同一 Activation 只有一个 Gesture Pointer。额外 Pointer 与 Gesture 中的 Wheel 有稳定诊断；pointercancel、lost capture、stale Node/Viewport、Plugin unload 或依赖丢失都不会提交 Preview。复合 cleanup 停止订阅、清 Binding、释放 Capture、撤回活跃自定义工具、清状态并等待 Command Registration；并列失败以 `AggregateError` 完整暴露。依赖恢复创建全新 idle Activation。
+单指手势在同一 Activation 下仅由一个 Gesture Pointer 拥有；开启 `touchGestures: true` 时额外支持双指 `viewport-pinch` 缩放/平移及单指 touch/pen 手势，同时 `wheelMode: 'pan-and-pinch'` 支持触控板平移与双指捏合缩放。额外非法 Pointer 与 Gesture 中的 Wheel 有稳定诊断；pointercancel、lost capture、stale Node/Viewport、Plugin unload 或依赖丢失都不会提交 Preview。复合 cleanup 停止订阅、清 Binding、释放 Capture、撤回活跃自定义工具、清状态并等待 Command Registration；并列失败以 `AggregateError` 完整暴露。依赖恢复创建全新 idle Activation。
 
 | Code                                                                     | 触发场景                                                              |
 | ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
@@ -63,6 +65,8 @@ Pointermove 只替换 Interaction Projection。pointerup 先清 Preview 并回�
 | `INVALID_SHORTCUT` / `SHORTCUT_ALREADY_REGISTERED` / `SHORTCUT_DISPOSED` | 快捷键定义非法、组合冲突或在 Activation 结束后注册                    |
 | `INVALID_NODE_PLACEMENT` / `PLACEMENT_BUSY` / `PLACEMENT_DISPOSED`       | 放置 materializer 非法、存在活动手势冲突或 Activation 已结束          |
 | `INVALID_GRID_SNAP` / `GRID_SNAP_DISPOSED`                               | `gridSnapService.set()` 参数非法或在 Activation 结束后访问服务        |
+| `INVALID_INTERACTION_MODE` / `INTERACTION_MODE_DISPOSED` / `READ_ONLY`   | 交互模式值非法、Activation 结束后访问模式服务或在只读模式下拒绝写操作 |
+| `HOVER_DISPOSED`                                                         | 在 Activation 结束后读取或订阅旧 `interactionHoverService`            |
 | `INVALID_TOOL` / `RESERVED_TOOL_ID` / `TOOL_ALREADY_REGISTERED`          | 工具定义非法、尝试注册保留 ID `'select'` 或重复注册同 ID 工具         |
 | `TOOL_NOT_FOUND` / `TOOL_INACTIVE` / `TOOL_DISPOSED`                     | 切换未知工具、非活跃工具调用上下文或工具注册/Activation 已释放        |
 | `STALE_GESTURE` / `STALE_SELECTION`                                      | 提交时 Node/Edge 起点或 Selection 证据已被竞争 Commit 替换            |
@@ -107,4 +111,4 @@ Interaction 统一路由放置与普通手势。primary 点击在空白处开始
 
 ## 非目标与验证
 
-当前不包含 self-loop（内置结构约束拒绝自环；业务连线规则由应用通过 `connectionRule` 注入）、Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 组合实现）、对象/辅助线对齐吸附、Clipboard、确认弹窗、soft delete、pinch/touch 工具、HTML overlay、内置文本编辑、协作 presence 或产品 UI。成功行为由真实 Chromium 中的完整 Runtime + SVG seam 与 package 单元测试验证。
+当前不包含 self-loop（内置结构约束拒绝自环；业务连线规则由应用通过 `connectionRule` 注入）、Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 组合实现）、对象/辅助线对齐吸附、Clipboard、确认弹窗、soft delete、HTML overlay、内置文本编辑、协作 presence 或产品 UI。成功行为由真实 Chromium 中的完整 Runtime + SVG seam 与 package 单元测试验证。

@@ -16,7 +16,7 @@ callback ref，并用不可变 `pending`、`ready`、`failed` Snapshot 暴露挂
 Strict Mode 重放、过期 generation、迟到 Runtime 清理、串行 create/dispose 与最终 cleanup
 Failure reporting。
 
-它还提供 `useKernelView()`、`useSessionSnapshot()`、`useHistorySnapshot()`、`useRendererProjection()` 与 `useOverlayGeometry()`，把现有稳定 Runtime Service 与有效 Renderer 投影/浮层几何通过 `useSyncExternalStore` 投影到 React，并提供 `formatViewportCssTransform()` 将已校验的 `Viewport` 格式化为 CSS 变换字符串。Adapter 不选择 Renderer、不创建 Plugin Host、不复制 Document 写入，也不提供产品 UI。
+它还提供 `useKernelView()`、`useSessionSnapshot()`、`useHistorySnapshot()`、`useServiceSnapshot()`（均支持可选 `(service, selector, isEqual?)` 细粒度投影）、`useRendererProjection()` 与 `useOverlayGeometry()`，把现有稳定 Runtime Service 与有效 Renderer 投影/浮层几何通过 `useSyncExternalStore` 投影到 React，并提供 `formatViewportCssTransform()` 将已校验的 `Viewport` 格式化为 CSS 变换字符串。Adapter 不选择 Renderer、不创建 Plugin Host、不复制 Document 写入，也不提供产品 UI。
 
 ## 公共入口
 
@@ -78,12 +78,11 @@ Runtime Factory identity 必须稳定；改变 Factory 或 Target identity 表�
 - React 不会等待 effect cleanup，所以确定性表示 exactly-once ownership 与严格顺序，不表示 component unmount 返回 Promise；
 - Factory reject 前的部分初始化资源仍由 Factory 自己回滚。
 
-v0 只验证 React 19 client rendering。Snapshot Hooks 不提供 `getServerSnapshot`；SSR 会
-显式失败，不会把 live getter 猜成 hydration Snapshot。
+支持 React 18 与 React 19（`react: ">=18.0.0 <20.0.0"`）。`useKernelView()`、`useSessionSnapshot()`、`useHistorySnapshot()` 与 `useServiceSnapshot()` 使用 `useIsomorphicLayoutEffect` 并向 `useSyncExternalStore` 提供 `getServerSnapshot`，支持在 SSR 中基于服务端已有 Service 确定性渲染；`useRendererProjection()` 与 `useOverlayGeometry()` 仍为客户端专用（不提供 `getServerSnapshot`，SSR 时显式失败）。
 
 ## 限制与非目标
 
-- 不提供 Provider、Context、selector 或 optional Snapshot；
+- 不提供 Provider、Context 或 optional Snapshot；
 - 不提供 React Node Component、Renderer JSX、Toolbar、Panel、Minimap 或产品 UI；
 - 不提供 controlled Document、写入代理、Tool Registry、Serialization 或 Persistence；
 - 不依赖 DOM、具体 Renderer Provider、Cordis implementation 或 `@nodebraid/core` facade；

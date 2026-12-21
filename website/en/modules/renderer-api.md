@@ -31,7 +31,7 @@ Ordinary applications interact with this seam directly only when selecting or im
 - `RendererProjectionSnapshot`, `ScreenRect`, `OverlayAnchorTarget`, and `OverlayGeometry`: referentially stable viewport/target-size projection snapshots and `node` / `edge-label` / `port` overlay geometry values derived from Effective Renderer State;
 - `RendererFactory<Config>`: creates one Renderer Instance from immutable Provider-specific config;
 - `RendererDocumentUpdate`: `reset` establishes a complete Baseline, while `commit` delivers one complete Canvas Commit;
-- `RendererInput`: a discriminated union of Pointer, Wheel, Keyboard, and Focus input;
+- `RendererInput`: a discriminated union of `PointerInput`, `PointerLeaveInput`, `DoubleClickInput`, `ContextMenuInput`, `WheelInput`, `KeyboardInput`, and `FocusInput`;
 - `InputDisposition`: lets a dedicated control listener synchronously prevent the current backend default action before behavior is queued, without receiving a native Event;
 - `ScreenPoint` (re-exported in place from `@nodebraid/session-api`), `InputModifiers`, `PointerButton`, and `PointerType`;
 - `HitResult`: a semantic Canvas, Node, Edge, Port, Node-level Connection Anchor, or Edge Endpoint target plus a World Point;
@@ -109,6 +109,7 @@ Renderer Input Subscription first runs synchronous Disposition control listeners
 | `INVALID_INTERACTION_PROJECTION` | Invalid Interaction Projection structure                                 |
 | `INTERACTION_OUT_OF_SYNC`        | Stale Document or Viewport evidence for a Projection                     |
 | `INVALID_DECORATION_SNAPSHOT`    | Invalid Decoration Snapshot structure, layer ID, or decoration entry     |
+| `INVALID_CURSOR`                 | Invalid `RendererCursor` value passed to `setCursor()`                   |
 | `RENDERER_DISPOSED`              | Terminal disposal of the Renderer Instance has begun                     |
 
 Concrete Providers implement these constraints. Structural validation must happen before the Baseline or logical state is changed. Original Provider Factory, backend projection, and disposal failures preserve their identity.

@@ -221,16 +221,16 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         name: '@nodebraid/layout-dagre',
         slug: 'layout-dagre',
         summary: {
-          zh: 'Dagre whole-canvas full Layout Provider。',
-          en: 'The Dagre whole-canvas full Layout Provider.',
+          zh: 'Dagre full 与 subset Layout Provider。',
+          en: 'The Dagre full and subset Layout Provider.',
         },
       },
       {
         name: '@nodebraid/layout-elk',
         slug: 'layout-elk',
         summary: {
-          zh: 'ELK full、incremental 与 Fixed Node Provider。',
-          en: 'The ELK full, incremental, and Fixed Node Provider.',
+          zh: 'ELK full、subset、nested、Port-aware layered、incremental 与 Fixed Node Provider。',
+          en: 'The ELK full, subset, nested, port-aware layered, incremental, and Fixed Node Provider.',
         },
       },
     ],
@@ -287,8 +287,8 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
         name: '@nodebraid/plugin-clipboard',
         slug: 'plugin-clipboard',
         summary: {
-          zh: '显式 Clipboard Copy/Paste Behavior 与 Shortcut Plugin。',
-          en: 'Explicit Clipboard Copy/Paste Behavior and Shortcut Plugins.',
+          zh: '显式 Clipboard Copy/Cut/Paste Behavior 与 Shortcut Plugin。',
+          en: 'Explicit Clipboard Copy/Cut/Paste Behavior and Shortcut Plugins.',
         },
       },
     ],
