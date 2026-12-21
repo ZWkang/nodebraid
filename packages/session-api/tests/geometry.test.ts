@@ -74,6 +74,115 @@ describe('coordinate transforms and world rects', () => {
     expect(() => screenToWorld({ x: Number.MAX_VALUE, y: 0 }, { x: 0, y: 0, zoom: 0.5 })).toThrow(RangeError);
   });
 
+  test('screenToWorld, worldToScreen, centerViewportOnPoint, and fitViewport avoid intermediate subtraction/product overflow', () => {
+    // 1. screenToWorld: opposite-sign screenPoint and viewport offset avoid (screen - offset) overflow when zoom > 1.
+    const worldFromSpanning = screenToWorld({ x: 1e308, y: -1e308 }, { x: -1e308, y: 1e308, zoom: 10 });
+    expect(worldFromSpanning).toEqual({ x: 2e307, y: -2e307 });
+    expect(Object.isFrozen(worldFromSpanning)).toBe(true);
+    expect(() => screenToWorld({ x: 1e308, y: 0 }, { x: -1e308, y: 0, zoom: 1 })).toThrow(RangeError);
+    expect(() => screenToWorld({ x: 1.5e308, y: 0 }, { x: -1.5e308, y: 0, zoom: 1.5 })).toThrow(RangeError);
+
+    // 2. worldToScreen: overflowing world * zoom cancels with opposite-sign offset (both |world| >= zoom and zoom > |world|).
+    const screenFromLargeWorld = worldToScreen({ x: 1.2e308, y: -1.2e308 }, { x: -1.5e308, y: 1.5e308, zoom: 1.6 });
+    expect(Math.abs(screenFromLargeWorld.x - 4.2e307) / 4.2e307).toBeLessThan(1e-14);
+    expect(Math.abs(screenFromLargeWorld.y - -4.2e307) / 4.2e307).toBeLessThan(1e-14);
+    expect(Object.isFrozen(screenFromLargeWorld)).toBe(true);
+
+    const screenFromLargeZoom = worldToScreen({ x: 1.6, y: -1.6 }, { x: -1.5e308, y: 1.5e308, zoom: 1.2e308 });
+    expect(Math.abs(screenFromLargeZoom.x - 4.2e307) / 4.2e307).toBeLessThan(1e-14);
+    expect(Math.abs(screenFromLargeZoom.y - -4.2e307) / 4.2e307).toBeLessThan(1e-14);
+    expect(Object.isFrozen(screenFromLargeZoom)).toBe(true);
+
+    const screenExactDyadic = worldToScreen({ x: 1.25e308, y: -0 }, { x: -1.5e308, y: -0, zoom: 1.5 });
+    expect(screenExactDyadic).toEqual({ x: 3.75e307, y: 0 });
+    expect(Object.is(screenExactDyadic.y, 0)).toBe(true);
+
+    const screenExactMax = worldToScreen(
+      { x: Number.MAX_VALUE, y: -Number.MAX_VALUE },
+      { x: -Number.MAX_VALUE, y: Number.MAX_VALUE, zoom: 2 },
+    );
+    expect(screenExactMax).toEqual({ x: Number.MAX_VALUE, y: -Number.MAX_VALUE });
+
+    // Truly overflowing worldToScreen still throws RangeError.
+    expect(() => worldToScreen({ x: 1.2e308, y: 0 }, { x: 1.5e308, y: 0, zoom: 1.6 })).toThrow(RangeError);
+    expect(() => worldToScreen({ x: 1e308, y: 0 }, { x: -1e308, y: 0, zoom: 1e308 })).toThrow(RangeError);
+
+    // 3. centerViewportOnPoint: overflowing world * zoom cancels against targetSize / 2.
+    const centered = centerViewportOnPoint(
+      { x: 0, y: 0, zoom: 1.6 },
+      { x: 1.2e308, y: 0 },
+      { width: 1.5e308, height: 100 },
+    );
+    expect(Math.abs(centered.x - -1.17e308) / 1.17e308).toBeLessThan(1e-14);
+    expect(centered.y).toBe(50);
+    expect(centered.zoom).toBe(1.6);
+    expect(Object.isFrozen(centered)).toBe(true);
+
+    const centeredLargeZoom = centerViewportOnPoint(
+      { x: 0, y: 0, zoom: 1.2e308 },
+      { x: 1.6, y: 1.6 },
+      { width: 1.5e308, height: 1.5e308 },
+    );
+    expect(Math.abs(centeredLargeZoom.x - -1.17e308) / 1.17e308).toBeLessThan(1e-14);
+    expect(Math.abs(centeredLargeZoom.y - -1.17e308) / 1.17e308).toBeLessThan(1e-14);
+    expect(centeredLargeZoom.zoom).toBe(1.2e308);
+    expect(Object.isFrozen(centeredLargeZoom)).toBe(true);
+
+    const centeredZero = centerViewportOnPoint(
+      { x: 0, y: 0, zoom: 2 },
+      { x: 0.4e308, y: 0.4e308 },
+      { width: 1.6e308, height: 1.6e308 },
+    );
+    expect(centeredZero).toEqual({ x: 0, y: 0, zoom: 2 });
+    expect(Object.is(centeredZero.x, 0)).toBe(true);
+    expect(Object.is(centeredZero.y, 0)).toBe(true);
+
+    expect(() =>
+      centerViewportOnPoint({ x: 0, y: 0, zoom: 1.6 }, { x: -1.2e308, y: 0 }, { width: 1.5e308, height: 100 }),
+    ).toThrow(RangeError);
+    expect(() =>
+      centerViewportOnPoint({ x: 0, y: 0, zoom: 1.6 }, { x: 1.2e308, y: 0 }, { width: 100, height: 100 }),
+    ).toThrow(RangeError);
+
+    // 4. fitViewportToRect and fitViewport: overflowing center * zoom cancels against targetSize / 2.
+    const fittedRect = fitViewportToRect(
+      { x: 1.2e308, y: 0, width: 0, height: 0 },
+      { width: 1.5e308, height: 100 },
+      { maxZoom: 1.6 },
+    );
+    expect(Math.abs(fittedRect.x - -1.17e308) / 1.17e308).toBeLessThan(1e-14);
+    expect(fittedRect.y).toBe(50);
+    expect(fittedRect.zoom).toBe(1.6);
+    expect(Object.isFrozen(fittedRect)).toBe(true);
+
+    const fittedNodes = fitViewport(
+      [{ position: { x: 1.2e308, y: 0 } }],
+      { width: 1.5e308, height: 100 },
+      { maxZoom: 1.6 },
+    );
+    expect(fittedNodes).not.toBeNull();
+    expect(Math.abs(fittedNodes!.x - -1.17e308) / 1.17e308).toBeLessThan(1e-14);
+    expect(fittedNodes!.y).toBe(50);
+    expect(fittedNodes!.zoom).toBe(1.6);
+    expect(Object.isFrozen(fittedNodes)).toBe(true);
+
+    const fittedNonZeroRect = fitViewportToRect(
+      { x: 1.2e308, y: 0, width: 1e307, height: 10 },
+      { width: 1.5e308, height: 100 },
+      { maxZoom: 1.6 },
+    );
+    expect(Math.abs(fittedNonZeroRect.x - -1.25e308) / 1.25e308).toBeLessThan(1e-14);
+    expect(fittedNonZeroRect.y).toBe(42);
+    expect(fittedNonZeroRect.zoom).toBe(1.6);
+
+    expect(() =>
+      fitViewportToRect({ x: -1.2e308, y: 0, width: 0, height: 0 }, { width: 1.5e308, height: 100 }, { maxZoom: 1.6 }),
+    ).toThrow(RangeError);
+    expect(() =>
+      fitViewport([{ position: { x: 1.2e308, y: 0 } }], { width: 100, height: 100 }, { maxZoom: 1.6 }),
+    ).toThrow(RangeError);
+  });
+
   test('getVisibleWorldRect projects Target logical bounds into world coordinates', () => {
     const origin = getVisibleWorldRect({ x: 0, y: 0, zoom: 1 }, { width: 960, height: 640 });
     expect(origin).toEqual({ x: 0, y: 0, width: 960, height: 640 });

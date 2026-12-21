@@ -224,6 +224,23 @@ function computeZoomViewportAtPoint(
   return Object.freeze({ x, y, zoom: nextZoom });
 }
 
+function screenToWorldAxis(screen: number, offset: number, zoom: number): number {
+  const diff = screen - offset;
+  if (Number.isFinite(diff)) {
+    return diff / zoom;
+  }
+  return screen / zoom - offset / zoom;
+}
+
+function scaledOffsetSum(factor: number, scale: number, offset: number): number {
+  const product = factor * scale;
+  if (Number.isFinite(product)) {
+    return product + offset;
+  }
+  const halfProduct = Math.abs(factor) >= scale ? (factor / 2) * scale : factor * (scale / 2);
+  return (halfProduct + offset / 2) * 2;
+}
+
 function computeFitViewport(rect: WorldRect, target: Size, options: CapturedFitOptions): Viewport {
   const rawZoom =
     rect.width === 0 && rect.height === 0
@@ -236,8 +253,8 @@ function computeFitViewport(rect: WorldRect, target: Size, options: CapturedFitO
   const zoom = clampZoom(rawZoom, options);
   const centerX = assertFinite(rect.x + rect.width / 2, 'WorldRect center.x');
   const centerY = assertFinite(rect.y + rect.height / 2, 'WorldRect center.y');
-  const x = assertFinite(target.width / 2 - centerX * zoom, 'Viewport.x');
-  const y = assertFinite(target.height / 2 - centerY * zoom, 'Viewport.y');
+  const x = assertFinite(scaledOffsetSum(-centerX, zoom, target.width / 2), 'Viewport.x');
+  const y = assertFinite(scaledOffsetSum(-centerY, zoom, target.height / 2), 'Viewport.y');
   return Object.freeze({ x, y, zoom });
 }
 
@@ -257,16 +274,16 @@ export function createWorldRect(start: Point, end: Point): WorldRect {
 export function worldToScreen(point: Point, viewport: Viewport): ScreenPoint {
   const worldPoint = capturePoint(point, 'point');
   const current = captureViewport(viewport);
-  const x = assertFinite(worldPoint.x * current.zoom + current.x, 'ScreenPoint.x');
-  const y = assertFinite(worldPoint.y * current.zoom + current.y, 'ScreenPoint.y');
+  const x = assertFinite(scaledOffsetSum(worldPoint.x, current.zoom, current.x), 'ScreenPoint.x');
+  const y = assertFinite(scaledOffsetSum(worldPoint.y, current.zoom, current.y), 'ScreenPoint.y');
   return Object.freeze({ x, y });
 }
 
 export function screenToWorld(point: ScreenPoint, viewport: Viewport): Point {
   const screenPoint = capturePoint(point, 'point');
   const current = captureViewport(viewport);
-  const x = assertFinite((screenPoint.x - current.x) / current.zoom, 'Point.x');
-  const y = assertFinite((screenPoint.y - current.y) / current.zoom, 'Point.y');
+  const x = assertFinite(screenToWorldAxis(screenPoint.x, current.x, current.zoom), 'Point.x');
+  const y = assertFinite(screenToWorldAxis(screenPoint.y, current.y, current.zoom), 'Point.y');
   return Object.freeze({ x, y });
 }
 
@@ -369,8 +386,8 @@ export function centerViewportOnPoint(viewport: Viewport, point: Point, targetSi
   const current = captureViewport(viewport);
   const worldPoint = capturePoint(point, 'point');
   const target = captureTargetSize(targetSize);
-  const x = assertFinite(target.width / 2 - worldPoint.x * current.zoom, 'Viewport.x');
-  const y = assertFinite(target.height / 2 - worldPoint.y * current.zoom, 'Viewport.y');
+  const x = assertFinite(scaledOffsetSum(-worldPoint.x, current.zoom, target.width / 2), 'Viewport.x');
+  const y = assertFinite(scaledOffsetSum(-worldPoint.y, current.zoom, target.height / 2), 'Viewport.y');
   return Object.freeze({ x, y, zoom: current.zoom });
 }
 
