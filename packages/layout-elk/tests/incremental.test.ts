@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
 import { createLayoutInput, type LayoutError } from '@nodebraid/layout-api';
 
-import { elkLayoutEngine } from '../src';
+import { createElkLayoutEngine, elkLayoutEngine, type ElkGraphLike } from '../src';
 
 test('ELK Stress keeps Fixed Nodes and their connected layout in absolute world coordinates', async () => {
   const leftId = nodeId('left');
@@ -167,4 +167,284 @@ test('ELK rejects incremental and Fixed Node requests for unproven algorithms', 
       details: { feature: 'fixedNodes', providerId: 'elk' },
     },
   ]);
+});
+
+test('ELK avoids finite coordinate overflow across subset, incremental, and fixed-node world translations', async () => {
+  // 1. Real ELK layered subset layout with extreme and normal anchors under padding = 1e308 stays finite and exact.
+  const a = nodeId('a');
+  const b = nodeId('b');
+  const c = nodeId('c');
+  const outside = nodeId('outside');
+  for (const anchorX of [-1e308, -7e307, 100]) {
+    const subsetKernel = createCanvasKernel();
+    subsetKernel.transact((tx) => {
+      tx.nodes.add({
+        id: a,
+        type: 'task',
+        position: { x: anchorX, y: 0 },
+        size: { width: 100, height: 50 },
+        data: null,
+      });
+      tx.nodes.add({
+        id: outside,
+        type: 'task',
+        position: { x: 0, y: 0 },
+        size: { width: 100, height: 50 },
+        data: null,
+      });
+    });
+    const subsetProposal = await elkLayoutEngine.compute(
+      createLayoutInput(subsetKernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [a] }),
+      { algorithm: 'layered', padding: 1e308, emitWaypoints: true },
+      { signal: new AbortController().signal },
+    );
+    expect(subsetProposal.positions).toEqual([{ id: a, position: { x: anchorX, y: 0 } }]);
+  }
+
+  // 2. Real ELK stress incremental layout with 3 nodes and padding = 1e308 / Number.MAX_VALUE avoids overflow and preserves centroid.
+  const incKernel = createCanvasKernel();
+  incKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 100, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: c, type: 'task', position: { x: 200, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    tx.edges.add({ id: edgeId('e2'), type: 'flow', source: { nodeId: b }, target: { nodeId: c }, data: null });
+  });
+  for (const padding of [1e308, Number.MAX_VALUE]) {
+    const incProposal = await elkLayoutEngine.compute(
+      createLayoutInput(incKernel.read(), { mode: 'incremental', fixedNodeIds: [] }),
+      { algorithm: 'stress', padding },
+      { signal: new AbortController().signal },
+    );
+    expect(incProposal.positions).toHaveLength(3);
+    expect(
+      incProposal.positions.every(({ position }) => Number.isFinite(position.x) && Number.isFinite(position.y)),
+    ).toBeTrue();
+    const meanX =
+      incProposal.positions.reduce((sum, entry) => sum + entry.position.x, 0) / incProposal.positions.length;
+    expect(meanX).toBeCloseTo(100, 6);
+  }
+
+  // 3. Real and mocked fixed-node component translation stays exact under large padding and opposite-sign anchors.
+  for (const anchorX of [100, -100, -7e307]) {
+    const realFixedKernel = createCanvasKernel();
+    realFixedKernel.transact((tx) => {
+      tx.nodes.add({
+        id: a,
+        type: 'task',
+        position: { x: anchorX, y: 0 },
+        size: { width: 100, height: 50 },
+        data: null,
+      });
+    });
+    const realFixedProposal = await elkLayoutEngine.compute(
+      createLayoutInput(realFixedKernel.read(), { mode: 'full', fixedNodeIds: [a] }),
+      { algorithm: 'stress', padding: 1e308 },
+      { signal: new AbortController().signal },
+    );
+    expect(realFixedProposal.positions).toEqual([{ id: a, position: { x: anchorX, y: 0 } }]);
+  }
+
+  const fixedEngine = createElkLayoutEngine({
+    id: 'elk-fixed-extreme',
+    elkFactory: async () => ({
+      async layout(graph: ElkGraphLike): Promise<ElkGraphLike> {
+        return {
+          ...graph,
+          children: (graph.children ?? []).map((child, index) => ({
+            ...child,
+            x: 1e308,
+            y: index * 100,
+          })),
+        };
+      },
+    }),
+  });
+  for (const anchorX of [-1e308, -7e307]) {
+    const fixedKernel = createCanvasKernel();
+    fixedKernel.transact((tx) => {
+      tx.nodes.add({
+        id: a,
+        type: 'task',
+        position: { x: anchorX, y: 0 },
+        size: { width: 100, height: 50 },
+        data: null,
+      });
+      tx.nodes.add({
+        id: b,
+        type: 'task',
+        position: { x: anchorX, y: 100 },
+        size: { width: 100, height: 50 },
+        data: null,
+      });
+      tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    });
+    const fixedProposal = await fixedEngine.compute(
+      createLayoutInput(fixedKernel.read(), { mode: 'full', fixedNodeIds: [a] }),
+      { algorithm: 'stress' },
+      { signal: new AbortController().signal },
+    );
+    expect(fixedProposal.positions).toEqual([
+      { id: a, position: { x: anchorX, y: 0 } },
+      { id: b, position: { x: anchorX, y: 100 } },
+    ]);
+  }
+
+  // 4. Layered subset edge waypoints (top-level and nested compound containers) stay finite and preserve fractional precision.
+  const parent = nodeId('parent');
+  const nestedOverflowKernel = createCanvasKernel();
+  nestedOverflowKernel.transact((tx) => {
+    tx.nodes.add({
+      id: parent,
+      type: 'group',
+      position: { x: 0, y: 0 },
+      size: { width: 400, height: 300 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: a,
+      parentId: parent,
+      type: 'task',
+      position: { x: 10, y: 10 },
+      size: { width: 0.8e308, height: 50 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: b,
+      parentId: parent,
+      type: 'task',
+      position: { x: 10, y: 100 },
+      size: { width: 0.8e308, height: 50 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: c,
+      parentId: parent,
+      type: 'task',
+      position: { x: 10, y: 200 },
+      size: { width: 0.8e308, height: 50 },
+      data: null,
+    });
+    tx.nodes.add({ id: outside, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('ab'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    tx.edges.add({ id: edgeId('bc'), type: 'flow', source: { nodeId: b }, target: { nodeId: c }, data: null });
+    tx.edges.add({ id: edgeId('ac'), type: 'flow', source: { nodeId: a }, target: { nodeId: c }, data: null });
+  });
+  const nestedOverflowProposal = await elkLayoutEngine.compute(
+    createLayoutInput(nestedOverflowKernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [parent, a, b, c] }),
+    { algorithm: 'layered', padding: 1e308, emitWaypoints: true },
+    { signal: new AbortController().signal },
+  );
+  expect(nestedOverflowProposal.edgeWaypoints).toBeDefined();
+  expect(nestedOverflowProposal.edgeWaypoints!.some((edge) => edge.waypoints.length > 0)).toBeTrue();
+  for (const edge of nestedOverflowProposal.edgeWaypoints!) {
+    for (const pt of edge.waypoints) {
+      expect(Number.isFinite(pt.x)).toBeTrue();
+      expect(Number.isFinite(pt.y)).toBeTrue();
+    }
+  }
+
+  const nestedPrecisionKernel = createCanvasKernel();
+  nestedPrecisionKernel.transact((tx) => {
+    tx.nodes.add({
+      id: parent,
+      type: 'group',
+      position: { x: 0, y: 0 },
+      size: { width: 400, height: 300 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: a,
+      parentId: parent,
+      type: 'task',
+      position: { x: 10, y: 10 },
+      size: { width: 100.25, height: 50.5 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: b,
+      parentId: parent,
+      type: 'task',
+      position: { x: 10, y: 100 },
+      size: { width: 100.25, height: 50.5 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: c,
+      parentId: parent,
+      type: 'task',
+      position: { x: 10, y: 200 },
+      size: { width: 100.25, height: 50.5 },
+      data: null,
+    });
+    tx.nodes.add({ id: outside, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('ab'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    tx.edges.add({ id: edgeId('bc'), type: 'flow', source: { nodeId: b }, target: { nodeId: c }, data: null });
+    tx.edges.add({ id: edgeId('ac'), type: 'flow', source: { nodeId: a }, target: { nodeId: c }, data: null });
+  });
+  const nestedZeroPadding = await elkLayoutEngine.compute(
+    createLayoutInput(nestedPrecisionKernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [parent, a, b, c] }),
+    { algorithm: 'layered', padding: 0, emitWaypoints: true },
+    { signal: new AbortController().signal },
+  );
+  const nestedLargePadding = await elkLayoutEngine.compute(
+    createLayoutInput(nestedPrecisionKernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [parent, a, b, c] }),
+    { algorithm: 'layered', padding: 1e16, emitWaypoints: true },
+    { signal: new AbortController().signal },
+  );
+  expect(nestedLargePadding.edgeWaypoints).toEqual(nestedZeroPadding.edgeWaypoints);
+  expect(
+    nestedLargePadding.edgeWaypoints!.some((edge) =>
+      edge.waypoints.some((pt) => !Number.isInteger(pt.x) || !Number.isInteger(pt.y)),
+    ),
+  ).toBeTrue();
+
+  const waypointEngine = createElkLayoutEngine({
+    id: 'elk-subset-waypoints-extreme',
+    elkFactory: async () => ({
+      async layout(graph: ElkGraphLike): Promise<ElkGraphLike> {
+        return {
+          ...graph,
+          children: (graph.children ?? []).map((child, index) => ({
+            ...child,
+            x: 1e308,
+            y: index * 100,
+          })),
+          edges: (graph.edges ?? []).map((edge) => ({
+            ...edge,
+            sections: [
+              {
+                startPoint: { x: 1e308, y: 25 },
+                bendPoints: [{ x: 1e308, y: 60 }],
+                endPoint: { x: 1e308, y: 100 },
+              },
+            ],
+          })),
+        };
+      },
+    }),
+  });
+  const wpKernel = createCanvasKernel();
+  wpKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: -1e308, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({
+      id: b,
+      type: 'task',
+      position: { x: -1e308, y: 100 },
+      size: { width: 100, height: 50 },
+      data: null,
+    });
+    tx.nodes.add({ id: outside, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+  });
+  const wpProposal = await waypointEngine.compute(
+    createLayoutInput(wpKernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [a, b] }),
+    { algorithm: 'layered', emitWaypoints: true },
+    { signal: new AbortController().signal },
+  );
+  expect(wpProposal.positions).toEqual([
+    { id: a, position: { x: -1e308, y: 0 } },
+    { id: b, position: { x: -1e308, y: 100 } },
+  ]);
+  expect(wpProposal.edgeWaypoints).toEqual([{ id: edgeId('e1'), waypoints: [{ x: -1e308, y: 60 }] }]);
 });
