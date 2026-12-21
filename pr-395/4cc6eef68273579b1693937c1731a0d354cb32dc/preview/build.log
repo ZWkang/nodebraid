@@ -107,7 +107,7 @@ dist/assets/preload-helper-z_TiTAoB.js                      35.02 kB │ gzip:  
 dist/assets/index-B5le0jzR.js                              348.91 kB │ gzip: 113.69 kB
 dist/assets/example-canvas-page-DqeG18Jj.js                668.43 kB │ gzip: 193.23 kB
 
-[32m✓ built in 759ms[39m
+[32m✓ built in 1.01s[39m
 [33m[plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
