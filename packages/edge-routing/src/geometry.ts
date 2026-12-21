@@ -515,27 +515,179 @@ export function distanceToTriangle(point: EdgeRoutePoint, arrow: EdgeRouteArrow)
   return Math.min(distanceToSegment(point, a, b), distanceToSegment(point, b, c), distanceToSegment(point, c, a));
 }
 
-export function distanceToSegment(point: EdgeRoutePoint, start: EdgeRoutePoint, end: EdgeRoutePoint): number {
-  let factor = 1;
-  let dxRaw = end.x - start.x;
-  let dyRaw = end.y - start.y;
-  let px = point.x - start.x;
-  let py = point.y - start.y;
-  let length = Math.hypot(dxRaw, dyRaw);
-  if (!Number.isFinite(length) || !Number.isFinite(px) || !Number.isFinite(py)) {
-    // Scaling by 4 guarantees finite differences, lengths, and dot products across all finite IEEE 754 doubles.
-    factor = 4;
-    dxRaw = end.x / 4 - start.x / 4;
-    dyRaw = end.y / 4 - start.y / 4;
-    px = point.x / 4 - start.x / 4;
-    py = point.y / 4 - start.y / 4;
-    length = Math.hypot(dxRaw, dyRaw);
+interface Dyadic {
+  readonly mantissa: bigint;
+  readonly exp: number;
+}
+
+interface ScaledMagnitude {
+  readonly mantissa: bigint;
+  readonly exp: number;
+}
+
+const EXACT_PRECISION_BITS = 80;
+const f64Scratch = new Float64Array(1);
+const u64Scratch = new BigUint64Array(f64Scratch.buffer);
+
+function numberToDyadic(value: number): Dyadic {
+  if (value === 0) return { mantissa: 0n, exp: 0 };
+  f64Scratch[0] = value;
+  const bits = u64Scratch[0]!;
+  const negative = bits >> 63n !== 0n;
+  const rawExp = Number((bits >> 52n) & 0x7ffn);
+  const rawFrac = bits & 0xfffffffffffffn;
+  const magnitude = rawExp === 0 ? rawFrac : rawFrac | (1n << 52n);
+  const exp = rawExp === 0 ? -1074 : rawExp - 1075;
+  return { mantissa: negative ? -magnitude : magnitude, exp };
+}
+
+function subDyadic(left: Dyadic, right: Dyadic): Dyadic {
+  if (right.mantissa === 0n) return left;
+  if (left.mantissa === 0n) return { mantissa: -right.mantissa, exp: right.exp };
+  if (left.exp >= right.exp) {
+    return { mantissa: (left.mantissa << BigInt(left.exp - right.exp)) - right.mantissa, exp: right.exp };
   }
-  if (length === 0) return Math.hypot(px, py) * factor;
-  const dx = dxRaw / length;
-  const dy = dyRaw / length;
-  const along = Math.max(0, Math.min(length, px * dx + py * dy));
-  return Math.hypot(px - along * dx, py - along * dy) * factor;
+  return { mantissa: left.mantissa - (right.mantissa << BigInt(right.exp - left.exp)), exp: left.exp };
+}
+
+function addDyadic(left: Dyadic, right: Dyadic): Dyadic {
+  return subDyadic(left, { mantissa: -right.mantissa, exp: right.exp });
+}
+
+function mulDyadic(left: Dyadic, right: Dyadic): Dyadic {
+  if (left.mantissa === 0n || right.mantissa === 0n) return { mantissa: 0n, exp: 0 };
+  return { mantissa: left.mantissa * right.mantissa, exp: left.exp + right.exp };
+}
+
+function bigIntSqrt(value: bigint): bigint {
+  if (value < 2n) return value;
+  let estimate = 1n << BigInt((value.toString(2).length + 1) >> 1);
+  for (;;) {
+    const next = (estimate + value / estimate) >> 1n;
+    if (next >= estimate) return estimate;
+    estimate = next;
+  }
+}
+
+function scaleDyadicMagnitude(value: Dyadic, targetBits: number): ScaledMagnitude | null {
+  if (value.mantissa === 0n) return null;
+  const abs = value.mantissa < 0n ? -value.mantissa : value.mantissa;
+  const bitLen = abs.toString(2).length;
+  const shift = bitLen - targetBits;
+  if (shift > 0) {
+    return { mantissa: abs >> BigInt(shift), exp: value.exp + shift };
+  }
+  return { mantissa: abs << BigInt(-shift), exp: value.exp + shift };
+}
+
+function dyadicNorm(x: Dyadic, y: Dyadic): ScaledMagnitude | null {
+  const nx = scaleDyadicMagnitude(x, EXACT_PRECISION_BITS);
+  const ny = scaleDyadicMagnitude(y, EXACT_PRECISION_BITS);
+  if (nx === null) return ny;
+  if (ny === null) return nx;
+  const [hi, lo] = nx.exp >= ny.exp ? [nx, ny] : [ny, nx];
+  const diff = hi.exp - lo.exp;
+  if (diff > EXACT_PRECISION_BITS + 4) return hi;
+  const mx = hi.mantissa << BigInt(diff);
+  const root = bigIntSqrt(mx * mx + lo.mantissa * lo.mantissa);
+  return scaleDyadicMagnitude({ mantissa: root, exp: lo.exp }, EXACT_PRECISION_BITS);
+}
+
+function roundBigIntToNumber(mantissa: bigint, exp: number): number {
+  if (mantissa === 0n) return 0;
+  const bitLen = mantissa.toString(2).length;
+  const msbExp = exp + bitLen - 1;
+  if (msbExp > 1023) return Number.POSITIVE_INFINITY;
+  if (msbExp < -1075) return 0;
+  const targetExp = Math.max(-1074, msbExp - 52);
+  const shift = targetExp - exp;
+  let significand: bigint;
+  if (shift <= 0) {
+    significand = mantissa << BigInt(-shift);
+  } else {
+    const half = 1n << BigInt(shift - 1);
+    const remainder = mantissa & ((1n << BigInt(shift)) - 1n);
+    significand = mantissa >> BigInt(shift);
+    if (remainder > half || (remainder === half && (significand & 1n) === 1n)) {
+      significand += 1n;
+    }
+  }
+  return significand === 0n ? 0 : scaleByPowerOfTwo(Number(significand), targetExp);
+}
+
+function exactDistanceToSegment(point: EdgeRoutePoint, start: EdgeRoutePoint, end: EdgeRoutePoint): number {
+  const sx = numberToDyadic(start.x);
+  const sy = numberToDyadic(start.y);
+  const ex = numberToDyadic(end.x);
+  const ey = numberToDyadic(end.y);
+  const px = numberToDyadic(point.x);
+  const py = numberToDyadic(point.y);
+
+  const ux = subDyadic(ex, sx);
+  const uy = subDyadic(ey, sy);
+  const vx = subDyadic(px, sx);
+  const vy = subDyadic(py, sy);
+
+  const uNorm = dyadicNorm(ux, uy);
+  if (uNorm === null) {
+    const vNorm = dyadicNorm(vx, vy);
+    return vNorm === null ? 0 : roundBigIntToNumber(vNorm.mantissa, vNorm.exp);
+  }
+  const dotStart = addDyadic(mulDyadic(vx, ux), mulDyadic(vy, uy));
+  if (dotStart.mantissa <= 0n) {
+    const vNorm = dyadicNorm(vx, vy);
+    return vNorm === null ? 0 : roundBigIntToNumber(vNorm.mantissa, vNorm.exp);
+  }
+  const wx = subDyadic(px, ex);
+  const wy = subDyadic(py, ey);
+  const dotEnd = addDyadic(mulDyadic(wx, ux), mulDyadic(wy, uy));
+  if (dotEnd.mantissa >= 0n) {
+    const wNorm = dyadicNorm(wx, wy);
+    return wNorm === null ? 0 : roundBigIntToNumber(wNorm.mantissa, wNorm.exp);
+  }
+  const det = subDyadic(mulDyadic(ux, vy), mulDyadic(uy, vx));
+  const detScaled = scaleDyadicMagnitude(det, EXACT_PRECISION_BITS * 2);
+  if (detScaled === null) return 0;
+  return roundBigIntToNumber(detScaled.mantissa / uNorm.mantissa, detScaled.exp - uNorm.exp);
+}
+
+export function distanceToSegment(point: EdgeRoutePoint, start: EdgeRoutePoint, end: EdgeRoutePoint): number {
+  if (
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    !Number.isFinite(start.x) ||
+    !Number.isFinite(start.y) ||
+    !Number.isFinite(end.x) ||
+    !Number.isFinite(end.y)
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const maxCoord = Math.max(
+    Math.abs(point.x),
+    Math.abs(point.y),
+    Math.abs(start.x),
+    Math.abs(start.y),
+    Math.abs(end.x),
+    Math.abs(end.y),
+  );
+  if (maxCoord <= 1e5) {
+    if (start.x === end.x && start.y === end.y) {
+      return Math.hypot(point.x - start.x, point.y - start.y);
+    }
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const squaredLength = dx * dx + dy * dy;
+    if (squaredLength >= 1e-12) {
+      const px = point.x - start.x;
+      const py = point.y - start.y;
+      const projection = Math.max(0, Math.min(1, (px * dx + py * dy) / squaredLength));
+      const distance = Math.hypot(px - projection * dx, py - projection * dy);
+      if (distance >= maxCoord * 1e-3 && distance > 0) {
+        return distance;
+      }
+    }
+  }
+  return exactDistanceToSegment(point, start, end);
 }
 
 function distanceToCubic(point: EdgeRoutePoint, segment: EdgeRouteCubicSegment): number {
