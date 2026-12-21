@@ -27,8 +27,9 @@ export const dagreLayoutEngine = defineLayoutEngine<DagreLayoutConfig>({
         nodesep: effectiveConfig.nodeSpacing,
         edgesep: effectiveConfig.edgeSpacing,
         ranksep: rankSpacing,
-        marginx: effectiveConfig.marginX,
-        marginy: effectiveConfig.marginY,
+        // Apply margins after Dagre finishes assignNodeIntersects so large margins do not absorb node/edge coordinates below float64 ULP.
+        marginx: 0,
+        marginy: 0,
       })
       .setDefaultEdgeLabel(() => ({}));
     for (const node of input.nodes) {
@@ -69,15 +70,21 @@ export const dagreLayoutEngine = defineLayoutEngine<DagreLayoutConfig>({
       }
       hasSubsetOffset = origMinX !== layoutMinX || origMinY !== layoutMinY;
     }
-    const positions = !hasSubsetOffset
-      ? rawPositions
-      : rawPositions.map((entry) => ({
-          id: entry.id,
-          position: {
-            x: shiftCoord(entry.position.x, origMinX, layoutMinX),
-            y: shiftCoord(entry.position.y, origMinY, layoutMinY),
-          },
-        }));
+    const applyMargin = input.isSubset !== true && (effectiveConfig.marginX !== 0 || effectiveConfig.marginY !== 0);
+    const translateX = (value: number): number =>
+      hasSubsetOffset ? shiftCoord(value, origMinX, layoutMinX) : applyMargin ? value + effectiveConfig.marginX : value;
+    const translateY = (value: number): number =>
+      hasSubsetOffset ? shiftCoord(value, origMinY, layoutMinY) : applyMargin ? value + effectiveConfig.marginY : value;
+    const positions =
+      hasSubsetOffset || applyMargin
+        ? rawPositions.map((entry) => ({
+            id: entry.id,
+            position: {
+              x: translateX(entry.position.x),
+              y: translateY(entry.position.y),
+            },
+          }))
+        : rawPositions;
     let edgeWaypoints: LayoutEdgeWaypoints[] | undefined;
     if (effectiveConfig.emitWaypoints) {
       edgeWaypoints = input.edges.map((edge, index) => {
@@ -91,8 +98,8 @@ export const dagreLayoutEngine = defineLayoutEngine<DagreLayoutConfig>({
         if (points && points.length > 2) {
           for (let i = 1; i < points.length - 1; i += 1) {
             const point = points[i]!;
-            const x = hasSubsetOffset ? shiftCoord(point.x, origMinX, layoutMinX) : point.x;
-            const y = hasSubsetOffset ? shiftCoord(point.y, origMinY, layoutMinY) : point.y;
+            const x = translateX(point.x);
+            const y = translateY(point.y);
             const prev = interior[interior.length - 1];
             if (prev && prev.x === x && prev.y === y) continue;
             interior.push({ x, y });
@@ -111,31 +118,30 @@ export const dagreLayoutEngine = defineLayoutEngine<DagreLayoutConfig>({
 
 function resolveDagreRankSpacing(input: LayoutInput, config: EffectiveDagreLayoutConfig): number {
   const horizontal = config.direction === 'LR' || config.direction === 'RL';
-  const rankMargin = horizontal ? config.marginX : config.marginY;
   let totalRankExtent = 0;
-  let hasZeroRankNode = false;
+  const connectedNodeIds = new Set<string>();
+  for (const edge of input.edges) {
+    if (edge.sourceNodeId === edge.targetNodeId) continue;
+    connectedNodeIds.add(edge.sourceNodeId);
+    connectedNodeIds.add(edge.targetNodeId);
+  }
+  if (connectedNodeIds.size === 0) return config.rankSpacing;
+
+  let minConnectedRankExtent = Number.POSITIVE_INFINITY;
   for (const node of input.nodes) {
     const rankExtent = horizontal ? node.size.width : node.size.height;
     totalRankExtent += rankExtent;
-    if (rankExtent === 0) hasZeroRankNode = true;
+    if (connectedNodeIds.has(node.id) && rankExtent < minConnectedRankExtent) {
+      minConnectedRankExtent = rankExtent;
+    }
   }
-  const rankScale = Math.min(Number.MAX_VALUE, totalRankExtent + rankMargin);
-  if (!hasZeroRankNode || rankScale + config.rankSpacing / 4 > rankScale) {
+  const rankScale = Math.min(Number.MAX_VALUE, totalRankExtent + config.rankSpacing * input.nodes.length);
+  const effectiveStep = Math.max(minConnectedRankExtent / 2, config.rankSpacing / 2);
+  if (Number.isFinite(effectiveStep) && effectiveStep > rankScale * Number.EPSILON) {
     return config.rankSpacing;
   }
-  const zeroRankNodes = new Set<string>();
-  for (const node of input.nodes) {
-    const rankExtent = horizontal ? node.size.width : node.size.height;
-    if (rankExtent === 0) zeroRankNodes.add(node.id);
-  }
-  const hasConnectedZeroRankNode = input.edges.some(
-    (edge) =>
-      edge.sourceNodeId !== edge.targetNodeId &&
-      (zeroRankNodes.has(edge.sourceNodeId) || zeroRankNodes.has(edge.targetNodeId)),
-  );
-  if (!hasConnectedZeroRankNode) return config.rankSpacing;
-  // Dagre's assignNodeIntersects crashes when ranksep collapses below float64 ULP at a connected zero-rank-extent node.
-  return Math.max(1e-9, rankScale * 1e-12);
+  // Dagre's assignNodeIntersects crashes when a connected node's rank center coincides with its adjacent edge point below float64 ULP.
+  return Math.max(config.rankSpacing, 1e-9, rankScale * 1e-12);
 }
 
 function shiftCoord(value: number, origOrigin: number, layoutOrigin: number): number {
