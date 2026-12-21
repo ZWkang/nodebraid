@@ -1630,6 +1630,80 @@ describe('@nodebraid/edge-routing', () => {
       1e-12,
     );
 
+    // 11b. Large-scale collinear fold-backs with non-dyadic rational (t* = 1/3, 2/3) and irrational extrema (horizontal & diagonal).
+    for (const scale of [2 ** 18, 2 ** 300, p1000]) {
+      const colDeg1 = makeCubicRoute({ x: -scale, y: 0 }, { x: scale, y: 0 }, { x: 0, y: 0 }, { x: -4 * scale, y: 0 });
+      const colDeg1Rev = makeCubicRoute(
+        { x: -4 * scale, y: 0 },
+        { x: 0, y: 0 },
+        { x: scale, y: 0 },
+        { x: -scale, y: 0 },
+      );
+      expect(distanceToEdgeRoute({ x: 0, y: 0 }, colDeg1)).toBe(0);
+      expect(distanceToEdgeRoute({ x: 0, y: 1 }, colDeg1)).toBe(1);
+      expect(distanceToEdgeRoute({ x: 0, y: 1e-100 }, colDeg1)).toBe(1e-100);
+      expect(distanceToEdgeRoute({ x: 0, y: 0 }, colDeg1Rev)).toBe(0);
+      expect(distanceToEdgeRoute({ x: 0, y: 1 }, colDeg1Rev)).toBe(1);
+
+      const colDeg2 = makeCubicRoute(
+        { x: -3 * scale, y: 0 },
+        { x: 2 * scale, y: 0 },
+        { x: 4 * scale, y: 0 },
+        { x: -24 * scale, y: 0 },
+      );
+      const colDeg2Rev = makeCubicRoute(
+        { x: -24 * scale, y: 0 },
+        { x: 4 * scale, y: 0 },
+        { x: 2 * scale, y: 0 },
+        { x: -3 * scale, y: 0 },
+      );
+      const colDeg2Diag = makeCubicRoute(
+        { x: -3 * scale, y: -3 * scale },
+        { x: 2 * scale, y: 2 * scale },
+        { x: 4 * scale, y: 4 * scale },
+        { x: -24 * scale, y: -24 * scale },
+      );
+      expect(distanceToEdgeRoute({ x: 0, y: 0 }, colDeg2)).toBe(0);
+      expect(distanceToEdgeRoute({ x: 0, y: 1 }, colDeg2)).toBe(1);
+      expect(distanceToEdgeRoute({ x: 0, y: 0 }, colDeg2Rev)).toBe(0);
+      expect(distanceToEdgeRoute({ x: 0, y: 0 }, colDeg2Diag)).toBe(0);
+    }
+
+    const colIrrational = makeCubicRoute(
+      { x: -p1000, y: 0 },
+      { x: p1000, y: 0 },
+      { x: 1, y: 0 },
+      { x: -4 * p1000, y: 0 },
+    );
+    const colIrrationalRev = makeCubicRoute(
+      { x: -4 * p1000, y: 0 },
+      { x: 1, y: 0 },
+      { x: p1000, y: 0 },
+      { x: -p1000, y: 0 },
+    );
+    expect(distanceToEdgeRoute({ x: 0, y: 0 }, colIrrational)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 0, y: 1 }, colIrrational)).toBe(1);
+    expect(distanceToEdgeRoute({ x: 2 / 9, y: 0 }, colIrrational)).toBeLessThan(1e-15);
+    expect(distanceToEdgeRoute({ x: 0, y: 0 }, colIrrationalRev)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 0, y: 1 }, colIrrationalRev)).toBe(1);
+
+    // 11c. Near-orthogonal extreme endpoint root (estShift > EXACT_CUBIC_MAX_SHIFT) clamps scale jump cleanly.
+    const p1020 = 2 ** 1020;
+    const nearOrthoRev = makeCubicRoute(
+      { x: p1020, y: p1020 },
+      { x: Number.MIN_VALUE, y: p1020 },
+      { x: Number.MIN_VALUE, y: p1020 },
+      { x: 0, y: 0 },
+    );
+    const nearOrthoFwd = makeCubicRoute(
+      { x: 0, y: 0 },
+      { x: Number.MIN_VALUE, y: p1020 },
+      { x: Number.MIN_VALUE, y: p1020 },
+      { x: p1020, y: p1020 },
+    );
+    expect(distanceToEdgeRoute({ x: Number.MIN_VALUE, y: 0 }, nearOrthoRev)).toBe(Number.MIN_VALUE);
+    expect(distanceToEdgeRoute({ x: Number.MIN_VALUE, y: 0 }, nearOrthoFwd)).toBe(Number.MIN_VALUE);
+
     // 12. High second-derivative (B''-dominated) cubic maintains full double precision at stationary minimum.
     const accelDominated = makeCubicRoute(
       { x: 0, y: 0 },

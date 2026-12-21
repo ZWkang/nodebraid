@@ -936,13 +936,13 @@ function bigIntBitLength(value: bigint): number {
   return abs === 0n ? 0 : abs.toString(2).length;
 }
 
-function rationalToDyadic(num: bigint, den: bigint): DyadicRational {
+function rationalToDyadic(num: bigint, den: bigint, precisionBits: number): DyadicRational {
   const exp = bigIntBitLength(num) - bigIntBitLength(den);
-  const shift = Math.max(EXACT_COLLINEAR_EXTRA_BITS, -exp + EXACT_COLLINEAR_EXTRA_BITS);
+  const shift = Math.max(precisionBits, -exp + precisionBits);
   return { n: (num << BigInt(shift)) / den, shift };
 }
 
-function positiveHalfQuadraticRoots(a: bigint, b: bigint, c: bigint): DyadicRational[] {
+function positiveHalfQuadraticRoots(a: bigint, b: bigint, c: bigint, precisionBits: number): DyadicRational[] {
   let A = a;
   let B = b;
   let C = c;
@@ -953,7 +953,7 @@ function positiveHalfQuadraticRoots(a: bigint, b: bigint, c: bigint): DyadicRati
   }
   const disc = B * B - 4n * A * C;
   if (disc < 0n) return [];
-  const k = BigInt(EXACT_COLLINEAR_EXTRA_BITS);
+  const k = BigInt(precisionBits);
   const absB = B < 0n ? -B : B;
   const sqrtDisc = bigIntSqrt(disc << (2n * k));
   const sum = (absB << k) + sqrtDisc;
@@ -968,14 +968,14 @@ function positiveHalfQuadraticRoots(a: bigint, b: bigint, c: bigint): DyadicRati
   const roots: DyadicRational[] = [];
   for (const { num, den } of candidates) {
     if (num > 0n && 2n * num <= den + 1n) {
-      const root = rationalToDyadic(num, den);
+      const root = rationalToDyadic(num, den, precisionBits);
       if (root.n > 0n && root.n < 1n << BigInt(root.shift)) roots.push(root);
     }
   }
   return roots;
 }
 
-function exactQuadraticUnitRoots(coeffs: readonly bigint[]): DyadicRational[] {
+function exactQuadraticUnitRoots(coeffs: readonly bigint[], precisionBits: number): DyadicRational[] {
   const trimmed = trimIntPoly(coeffs);
   const degree = trimmed.length - 1;
   if (degree <= 0) return [];
@@ -987,16 +987,16 @@ function exactQuadraticUnitRoots(coeffs: readonly bigint[]): DyadicRational[] {
     if (num <= 0n || num >= den) return [];
     const comp = den - num;
     const minExp = Math.min(bigIntBitLength(num) - bigIntBitLength(den), bigIntBitLength(comp) - bigIntBitLength(den));
-    const shift = Math.max(EXACT_COLLINEAR_EXTRA_BITS, -minExp + EXACT_COLLINEAR_EXTRA_BITS);
+    const shift = Math.max(precisionBits, -minExp + precisionBits);
     const n = (num << BigInt(shift)) / den;
     return n > 0n && n < 1n << BigInt(shift) ? [{ n, shift }] : [];
   }
   const c0 = trimmed[0]!;
   const c1 = trimmed[1]!;
   const c2 = trimmed[2]!;
-  const roots = positiveHalfQuadraticRoots(c2, c1, c0);
+  const roots = positiveHalfQuadraticRoots(c2, c1, c0, precisionBits);
   // Solve u = 1 - t in (0, 1/2] with zero cancellation near t = 1.
-  for (const u of positiveHalfQuadraticRoots(c2, -(2n * c2 + c1), c0 + c1 + c2)) {
+  for (const u of positiveHalfQuadraticRoots(c2, -(2n * c2 + c1), c0 + c1 + c2, precisionBits)) {
     const tNum = (1n << BigInt(u.shift)) - u.n;
     if (tNum > 0n && tNum < 1n << BigInt(u.shift)) {
       roots.push({ n: tNum, shift: u.shift });
@@ -1033,7 +1033,7 @@ function evalDyadicCubicSecondDeriv1D(c2: Dyadic, c3: Dyadic, t: DyadicRational)
 }
 
 function dyadicMsbExp(value: ScaledMagnitude): number {
-  return value.exp + value.mantissa.toString(2).length - 1;
+  return value.exp + bigIntBitLength(value.mantissa) - 1;
 }
 
 function refineCubicStationaryRoot(
@@ -1053,7 +1053,7 @@ function refineCubicStationaryRoot(
   const isTightEnough = (loVal: bigint, hiVal: bigint, currentShift: number): boolean => {
     if (currentShift >= EXACT_CUBIC_MAX_SHIFT) return true;
     const mid: DyadicRational = { n: (loVal + hiVal) >> 1n, shift: currentShift };
-    const widthBits = (hiVal - loVal).toString(2).length;
+    const widthBits = bigIntBitLength(hiVal - loVal);
     const dtExp = widthBits - currentShift;
     const vx = evalDyadicCubicDeriv1D(c1.x, c2.x, c3.x, mid);
     const vy = evalDyadicCubicDeriv1D(c1.y, c2.y, c3.y, mid);
@@ -1073,22 +1073,26 @@ function refineCubicStationaryRoot(
     return posErrExp <= dyadicMsbExp(dNorm) - 56;
   };
 
+  let newtonStepCap = 32;
+  let newtonCooldown = 0;
+
   while (!isTightEnough(lo, hi, shift)) {
     let advanced = false;
 
-    // Fast scale jump for extreme near-0 or near-1 roots (e.g. t ~ 2^-2097).
+    // Fast scale jump for extreme near-0 or near-1 roots (e.g. t ~ 2^-2097 or 2^-4194).
     if (hi - lo === 1n && shift >= 8 && shift < EXACT_CUBIC_MAX_SHIFT) {
       if (lo === 0n) {
         const f0 = poly[0]!;
         const fp0 = polyDeriv[0] ?? 0n;
         if (f0 !== 0n && fp0 !== 0n && f0 < 0n !== fp0 < 0n) {
           const estShift = bigIntBitLength(fp0) - bigIntBitLength(f0) - 4;
-          if (estShift > shift + 8 && estShift < EXACT_CUBIC_MAX_SHIFT) {
-            const fJump = evalIntPolyAtDyadic(poly, 1n, estShift);
-            if (fJump === 0n) return { n: 1n, shift: estShift };
+          const jumpShift = Math.min(estShift, EXACT_CUBIC_MAX_SHIFT - 1);
+          if (jumpShift > shift + 8) {
+            const fJump = evalIntPolyAtDyadic(poly, 1n, jumpShift);
+            if (fJump === 0n) return { n: 1n, shift: jumpShift };
             if (fJump < 0n !== negAtLo) {
               hi = 1n;
-              shift = estShift;
+              shift = jumpShift;
               advanced = true;
             }
           }
@@ -1098,14 +1102,15 @@ function refineCubicStationaryRoot(
         const fp1 = evalIntPolyAtOne(polyDeriv);
         if (f1 !== 0n && fp1 !== 0n && f1 < 0n === fp1 < 0n) {
           const estShift = bigIntBitLength(fp1) - bigIntBitLength(f1) - 4;
-          if (estShift > shift + 8 && estShift < EXACT_CUBIC_MAX_SHIFT) {
-            const jumpLo = (1n << BigInt(estShift)) - 1n;
-            const fJump = evalIntPolyAtDyadic(poly, jumpLo, estShift);
-            if (fJump === 0n) return { n: jumpLo, shift: estShift };
+          const jumpShift = Math.min(estShift, EXACT_CUBIC_MAX_SHIFT - 1);
+          if (jumpShift > shift + 8) {
+            const jumpLo = (1n << BigInt(jumpShift)) - 1n;
+            const fJump = evalIntPolyAtDyadic(poly, jumpLo, jumpShift);
+            if (fJump === 0n) return { n: jumpLo, shift: jumpShift };
             if (fJump < 0n === negAtLo) {
               lo = jumpLo;
-              hi = 1n << BigInt(estShift);
-              shift = estShift;
+              hi = 1n << BigInt(jumpShift);
+              shift = jumpShift;
               advanced = true;
             }
           }
@@ -1113,7 +1118,9 @@ function refineCubicStationaryRoot(
       }
     }
 
-    if (!advanced && hi - lo <= 2n && shift >= 16) {
+    if (!advanced && newtonCooldown > 0) {
+      newtonCooldown -= 1;
+    } else if (!advanced && hi - lo <= 2n && shift >= 16) {
       let workLo = lo;
       let workHi = hi;
       let workShift = shift;
@@ -1127,7 +1134,7 @@ function refineCubicStationaryRoot(
       if (fMid === 0n) return { n: mid, shift: workShift };
       const fpMid = evalIntPolyAtDyadic(polyDeriv, mid, workShift);
       if (fpMid !== 0n) {
-        const nextShift = Math.min(workShift * 2, EXACT_CUBIC_MAX_SHIFT);
+        const nextShift = Math.min(workShift + Math.min(workShift, newtonStepCap), EXACT_CUBIC_MAX_SHIFT);
         const stepBits = BigInt(nextShift - workShift);
         const delta = (fMid << stepBits) / fpMid;
         const cand = (mid << stepBits) - delta;
@@ -1157,14 +1164,27 @@ function refineCubicStationaryRoot(
           const spanBits = bigIntBitLength(bHi - bLo);
           const drop = Math.max(0, spanBits - 1);
           const trimmedShift = nextShift - drop;
-          if (trimmedShift > shift) {
+          const gain = trimmedShift - shift;
+          if (gain > 0) {
             const dropBig = BigInt(drop);
             const mask = (1n << dropBig) - 1n;
             lo = bLo >> dropBig;
             hi = (bHi + mask) >> dropBig;
             shift = trimmedShift;
             advanced = true;
+            if (gain >= Math.max(4, Math.floor((nextShift - workShift) / 2))) {
+              newtonStepCap = Math.min(newtonStepCap * 2, EXACT_CUBIC_MAX_SHIFT);
+            } else if (gain <= 2) {
+              newtonStepCap = 16;
+              newtonCooldown = 8;
+            }
+          } else {
+            newtonStepCap = 16;
+            newtonCooldown = 8;
           }
+        } else {
+          newtonStepCap = 16;
+          newtonCooldown = 4;
         }
       }
     }
@@ -1233,7 +1253,19 @@ function exactDistanceToCubic(point: EdgeRoutePoint, segment: EdgeRouteCubicSegm
         ? [c1.x, scaleIntDyadic(c2.x, 2n), scaleIntDyadic(c3.x, 3n)]
         : [c1.y, scaleIntDyadic(c2.y, 2n), scaleIntDyadic(c3.y, 3n)],
     );
-    const extremaRoots = exactQuadraticUnitRoots(axisDerivPoly);
+    const c2Norm = dyadicNorm(c2.x, c2.y);
+    const c3Norm = dyadicNorm(c3.x, c3.y);
+    const maxCurvExp = Math.max(
+      c2Norm === null ? Number.NEGATIVE_INFINITY : dyadicMsbExp(c2Norm) + 1,
+      c3Norm === null ? Number.NEGATIVE_INFINITY : dyadicMsbExp(c3Norm) + 3,
+    );
+    // At an extremum B'(t*) = 0, position error is O(||B''|| * dt^2), so choose precisionBits
+    // to keep extremum position error below the -1130 subnormal floor across all finite scales.
+    const precisionBits = Math.max(
+      EXACT_COLLINEAR_EXTRA_BITS,
+      Number.isFinite(maxCurvExp) ? Math.ceil((maxCurvExp + 1140) / 2) : EXACT_COLLINEAR_EXTRA_BITS,
+    );
+    const extremaRoots = exactQuadraticUnitRoots(axisDerivPoly, precisionBits);
     if (extremaRoots.length === 0) {
       return exactDistanceToDyadicSegment(q.x, q.y, p0.x, p0.y, p3.x, p3.y);
     }
