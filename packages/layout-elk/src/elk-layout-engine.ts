@@ -21,7 +21,7 @@ import type {
   ElkPortLike,
 } from './contracts';
 import { resolveElkLayoutAlgorithm, resolveElkLayoutConfig, type EffectiveElkLayoutConfig } from './elk-config';
-import { createCachedElkLoader, getElk, runElkLayout, runElkWithWorker } from './elk-runtime';
+import { awaitWithAbort, createCachedElkLoader, getElk, runElkLayout, runElkWithWorker } from './elk-runtime';
 
 const ROOT_ELK_ID = '__root__';
 const STRESS_SAFE_COORDINATE_MAGNITUDE = 1e145;
@@ -92,7 +92,7 @@ export function createElkLayoutEngine(options?: ElkLayoutEngineOptions): LayoutE
       const result =
         workerFactory !== undefined
           ? await runElkWithWorker(workerFactory, built.graph, context.signal)
-          : await runElkLayout(await loadElk(), built.graph, context.signal);
+          : await runElkLayout(await awaitWithAbort(loadElk(), context.signal), built.graph, context.signal);
       context.signal.throwIfAborted();
       return extractProposal(input, effectiveConfig, built, result);
     },
@@ -209,6 +209,34 @@ function buildElkGraph(input: LayoutInput, config: EffectiveElkLayoutConfig): Bu
     });
   }
 
+  const effectiveHierarchyHandling =
+    hasNesting || config.hierarchyHandling !== undefined ? (config.hierarchyHandling ?? 'INCLUDE_CHILDREN') : undefined;
+  const hierarchicalBoundaryCrossedCompounds = new Set<NodeId>();
+  if (config.algorithm === 'layered' && effectiveHierarchyHandling === 'INCLUDE_CHILDREN' && hasNesting) {
+    const collectStrictAncestors = (nodeId: NodeId): NodeId[] => {
+      const ancestors: NodeId[] = [];
+      let parentId = nodesById.get(nodeId)?.parentId;
+      while (parentId !== undefined) {
+        ancestors.push(parentId);
+        parentId = nodesById.get(parentId)?.parentId;
+      }
+      return ancestors;
+    };
+    for (const edge of input.edges) {
+      const sourceAncestors = collectStrictAncestors(edge.sourceNodeId);
+      const targetAncestors = collectStrictAncestors(edge.targetNodeId);
+      if (sourceAncestors.length === 0 && targetAncestors.length === 0) continue;
+      const sourceSet = new Set(sourceAncestors);
+      const targetSet = new Set(targetAncestors);
+      for (const ancestor of sourceAncestors) {
+        if (!targetSet.has(ancestor)) hierarchicalBoundaryCrossedCompounds.add(ancestor);
+      }
+      for (const ancestor of targetAncestors) {
+        if (!sourceSet.has(ancestor)) hierarchicalBoundaryCrossedCompounds.add(ancestor);
+      }
+    }
+  }
+
   const cp = config.containerPadding;
   const containerPaddingValue = `[top=${cp.top},left=${cp.left},bottom=${cp.bottom},right=${cp.right}]`;
 
@@ -249,7 +277,13 @@ function buildElkGraph(input: LayoutInput, config: EffectiveElkLayoutConfig): Bu
         : hasAnySide
           ? 'FIXED_ORDER'
           : 'FREE';
-      layoutOptions['elk.portConstraints'] = config.portConstraints ?? defaultPortConstraints;
+      const requestedPortConstraints = config.portConstraints ?? defaultPortConstraints;
+      // elkjs HierarchicalPortProcessor dereferences a null parent size under FIXED_RATIO
+      // whenever a layered hierarchical edge crosses a compound node boundary.
+      layoutOptions['elk.portConstraints'] =
+        requestedPortConstraints === 'FIXED_RATIO' && isCompound && hierarchicalBoundaryCrossedCompounds.has(node.id)
+          ? 'FIXED_ORDER'
+          : requestedPortConstraints;
       const sideCursor: Record<LayoutPortSide, number> = { top: 0, right: 0, bottom: 0, left: 0 };
       elkPorts = node.ports.map((port) => {
         const portLayoutOptions: Record<string, string> = {};
@@ -302,8 +336,8 @@ function buildElkGraph(input: LayoutInput, config: EffectiveElkLayoutConfig): Bu
   if (config.algorithm === 'stress' && exceedsStressEnergySafeRange(input, config, isInteractive)) {
     rootLayoutOptions['org.eclipse.elk.stress.iterationLimit'] = String(STRESS_OVERFLOW_ITERATION_LIMIT);
   }
-  if (hasNesting || config.hierarchyHandling !== undefined) {
-    rootLayoutOptions['elk.hierarchyHandling'] = config.hierarchyHandling ?? 'INCLUDE_CHILDREN';
+  if (effectiveHierarchyHandling !== undefined) {
+    rootLayoutOptions['elk.hierarchyHandling'] = effectiveHierarchyHandling;
   }
   if (config.edgeRouting !== undefined) {
     rootLayoutOptions['elk.edgeRouting'] = config.edgeRouting;
@@ -630,16 +664,14 @@ function fixedComponentTranslation(
   });
   for (const node of fixedNodes) {
     const position = positions.get(node.id);
+    const layoutX = position?.x ?? Number.NaN;
+    const layoutY = position?.y ?? Number.NaN;
+    const scaleX = Math.max(Math.abs(layoutX), Math.abs(translation.origX), Math.abs(translation.layoutX));
+    const scaleY = Math.max(Math.abs(layoutY), Math.abs(translation.origY), Math.abs(translation.layoutY));
     if (
       !position ||
-      !nearlyEqual(
-        applyCoordTranslation(position.x ?? Number.NaN, translation.origX, translation.layoutX),
-        node.position.x,
-      ) ||
-      !nearlyEqual(
-        applyCoordTranslation(position.y ?? Number.NaN, translation.origY, translation.layoutY),
-        node.position.y,
-      )
+      !nearlyEqual(applyCoordTranslation(layoutX, translation.origX, translation.layoutX), node.position.x, scaleX) ||
+      !nearlyEqual(applyCoordTranslation(layoutY, translation.origY, translation.layoutY), node.position.y, scaleY)
     ) {
       throw new LayoutError(
         'INVALID_PROPOSAL',
@@ -729,6 +761,9 @@ function translate(
   };
 }
 
-function nearlyEqual(left: number, right: number): boolean {
-  return Number.isFinite(left) && Math.abs(left - right) <= 1e-7;
+function nearlyEqual(left: number, right: number, scale = 0): boolean {
+  if (!Number.isFinite(left) || !Number.isFinite(right) || !Number.isFinite(scale)) return false;
+  const magnitude = Math.max(Math.abs(left), Math.abs(right), Math.abs(scale));
+  const tolerance = Math.max(1e-7, magnitude * (16 * Number.EPSILON));
+  return Math.abs(left - right) <= tolerance;
 }
