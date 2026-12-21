@@ -40,7 +40,7 @@ function normalizeVector(dx: number, dy: number): EdgeRouteNormal | null {
   return freezePoint(sx / norm, sy / norm);
 }
 
-function normalizeSegmentDirection(from: EdgeRoutePoint, to: EdgeRoutePoint): EdgeRouteNormal | null {
+export function normalizeSegmentDirection(from: EdgeRoutePoint, to: EdgeRoutePoint): EdgeRouteNormal | null {
   let dx = to.x - from.x;
   let dy = to.y - from.y;
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
@@ -422,91 +422,55 @@ export function distanceToEdgeRoute(point: EdgeRoutePoint, route: Pick<EdgeRoute
   return distance;
 }
 
-function crossSign(ux: number, uy: number, vx: number, vy: number): -1 | 0 | 1 {
-  const p1Zero = ux === 0 || vy === 0;
-  const p2Zero = uy === 0 || vx === 0;
-  if (p1Zero && p2Zero) return 0;
-  if (p1Zero) return uy > 0 === vx > 0 ? -1 : 1;
-  if (p2Zero) return ux > 0 === vy > 0 ? 1 : -1;
+const ORIENT_FAST_ERROR_FACTOR = 1e-13;
+const ORIENT_FAST_MIN_DET = 1e-300;
 
-  const s1: -1 | 1 = ux > 0 === vy > 0 ? 1 : -1;
-  const s2: -1 | 1 = uy > 0 === vx > 0 ? 1 : -1;
-  if (s1 !== s2) return s1;
+function exactOrientSign(p: EdgeRoutePoint, q: EdgeRoutePoint, r: EdgeRoutePoint): -1 | 0 | 1 {
+  const px = numberToDyadic(p.x);
+  const py = numberToDyadic(p.y);
+  const ux = subDyadic(numberToDyadic(q.x), px);
+  const uy = subDyadic(numberToDyadic(q.y), py);
+  const vx = subDyadic(numberToDyadic(r.x), px);
+  const vy = subDyadic(numberToDyadic(r.y), py);
+  const det = subDyadic(mulDyadic(ux, vy), mulDyadic(uy, vx));
+  return det.mantissa > 0n ? 1 : det.mantissa < 0n ? -1 : 0;
+}
 
-  // Normalize each nonzero factor by a clamped power of 2 (exact exponent shift, zero mantissa rounding).
-  const eux = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(Math.abs(ux)))));
-  const evy = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(Math.abs(vy)))));
-  const euy = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(Math.abs(uy)))));
-  const evx = Math.min(1023, Math.max(-1074, Math.floor(Math.log2(Math.abs(vx)))));
-  const diff = eux + evy - (euy + evx);
-  if (diff > 2) return s1;
-  if (diff < -2) return s1 === 1 ? -1 : 1;
-
-  const m1 = (Math.abs(ux) / 2 ** eux) * (Math.abs(vy) / 2 ** evy);
-  const m2 = (Math.abs(uy) / 2 ** euy) * (Math.abs(vx) / 2 ** evx);
-  const scaled1 = diff > 0 ? m1 * 2 ** diff : m1;
-  const scaled2 = diff < 0 ? m2 * 2 ** -diff : m2;
-  if (scaled1 === scaled2) return 0;
-  return scaled1 > scaled2 ? s1 : s1 === 1 ? -1 : 1;
+function orientSign(p: EdgeRoutePoint, q: EdgeRoutePoint, r: EdgeRoutePoint): -1 | 0 | 1 {
+  const ux = q.x - p.x;
+  const uy = q.y - p.y;
+  const vx = r.x - p.x;
+  const vy = r.y - p.y;
+  if (Number.isFinite(ux) && Number.isFinite(uy) && Number.isFinite(vx) && Number.isFinite(vy)) {
+    const det = ux * vy - uy * vx;
+    const errBound =
+      ((Math.abs(q.x) + Math.abs(p.x)) * (Math.abs(r.y) + Math.abs(p.y)) +
+        (Math.abs(q.y) + Math.abs(p.y)) * (Math.abs(r.x) + Math.abs(p.x))) *
+      ORIENT_FAST_ERROR_FACTOR;
+    if (Number.isFinite(det) && Number.isFinite(errBound) && Math.abs(det) > Math.max(errBound, ORIENT_FAST_MIN_DET)) {
+      return det > 0 ? 1 : -1;
+    }
+  }
+  return exactOrientSign(p, q, r);
 }
 
 export function distanceToTriangle(point: EdgeRoutePoint, arrow: EdgeRouteArrow): number {
   const { tip: a, left: b, right: c } = arrow;
-  let bx = b.x - a.x;
-  let by = b.y - a.y;
-  let cx = c.x - a.x;
-  let cy = c.y - a.y;
-  let px = point.x - a.x;
-  let py = point.y - a.y;
-  let bcx = c.x - b.x;
-  let bcy = c.y - b.y;
-  let bpx = point.x - b.x;
-  let bpy = point.y - b.y;
   if (
-    !Number.isFinite(bx) ||
-    !Number.isFinite(by) ||
-    !Number.isFinite(cx) ||
-    !Number.isFinite(cy) ||
-    !Number.isFinite(px) ||
-    !Number.isFinite(py) ||
-    !Number.isFinite(bcx) ||
-    !Number.isFinite(bcy) ||
-    !Number.isFinite(bpx) ||
-    !Number.isFinite(bpy)
+    isPointFinite(point) &&
+    isPointFinite(a) &&
+    isPointFinite(b) &&
+    isPointFinite(c) &&
+    point.x >= Math.min(a.x, b.x, c.x) &&
+    point.x <= Math.max(a.x, b.x, c.x) &&
+    point.y >= Math.min(a.y, b.y, c.y) &&
+    point.y <= Math.max(a.y, b.y, c.y)
   ) {
-    // Half-scaling stays finite for any pair of finite IEEE 754 coordinates.
-    bx = b.x / 2 - a.x / 2;
-    by = b.y / 2 - a.y / 2;
-    cx = c.x / 2 - a.x / 2;
-    cy = c.y / 2 - a.y / 2;
-    px = point.x / 2 - a.x / 2;
-    py = point.y / 2 - a.y / 2;
-    bcx = c.x / 2 - b.x / 2;
-    bcy = c.y / 2 - b.y / 2;
-    bpx = point.x / 2 - b.x / 2;
-    bpy = point.y / 2 - b.y / 2;
-  }
-  if (
-    Number.isFinite(bx) &&
-    Number.isFinite(by) &&
-    Number.isFinite(cx) &&
-    Number.isFinite(cy) &&
-    Number.isFinite(px) &&
-    Number.isFinite(py) &&
-    Number.isFinite(bcx) &&
-    Number.isFinite(bcy) &&
-    Number.isFinite(bpx) &&
-    Number.isFinite(bpy) &&
-    px >= Math.min(0, bx, cx) &&
-    px <= Math.max(0, bx, cx) &&
-    py >= Math.min(0, by, cy) &&
-    py <= Math.max(0, by, cy)
-  ) {
-    const areaSign = crossSign(bx, by, cx, cy);
+    const areaSign = orientSign(a, b, c);
     if (areaSign !== 0) {
-      const s1 = crossSign(bx, by, px, py);
-      const s2 = crossSign(bcx, bcy, bpx, bpy);
-      const s3 = crossSign(px, py, cx, cy);
+      const s1 = orientSign(a, b, point);
+      const s2 = orientSign(b, c, point);
+      const s3 = orientSign(c, a, point);
       if ((areaSign > 0 && s1 >= 0 && s2 >= 0 && s3 >= 0) || (areaSign < 0 && s1 <= 0 && s2 <= 0 && s3 <= 0)) {
         return 0;
       }

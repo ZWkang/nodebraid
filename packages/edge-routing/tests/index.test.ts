@@ -1169,4 +1169,240 @@ describe('@nodebraid/edge-routing', () => {
     });
     expect(distanceToEdgeRoute({ x: -1e16, y: 0 }, maxBoundary)).toBe(Number.MAX_VALUE);
   });
+
+  it('avoids distanceToTriangle cross-sign absorption and finite overflow in orthogonal-avoid and route-edge directions', () => {
+    // 1. Exact dyadic orientation sign rejects points strictly outside arrow triangles even when float64 products tie,
+    //    and classifies strictly interior points accurately on spanning+subnormal triangles without half-scaling underflow.
+    for (const scale of [2 ** 108, 2 ** 200]) {
+      const tip = { x: 0, y: 0 };
+      const left = { x: scale * (1 + 2 ** -51), y: scale * (1 + 2 ** -52) };
+      const right = { x: 0, y: scale * 2 };
+      const outside = { x: scale * (1 + 2 ** -52), y: scale };
+      const expected = scale * 2 ** -104 * Math.SQRT1_2;
+      const dist = distanceToEdgeRoute(outside, { segments: [], arrow: { tip, left, right } });
+      expect(dist).toBeGreaterThan(0);
+      expect(Math.abs(dist - expected) / expected).toBeLessThan(1e-12);
+    }
+    const spanningSubnormalArrow = {
+      tip: { x: -1e308, y: 0 },
+      left: { x: 1e308, y: 0 },
+      right: { x: 0, y: 2e-323 },
+    };
+    expect(distanceToEdgeRoute({ x: 0, y: 5e-324 }, { segments: [], arrow: spanningSubnormalArrow })).toBe(0);
+    expect(distanceToEdgeRoute({ x: 0, y: -5e-324 }, { segments: [], arrow: spanningSubnormalArrow })).toBe(5e-324);
+    expect(
+      distanceToEdgeRoute(
+        { x: Number.NaN, y: 0 },
+        { segments: [], arrow: { tip: { x: 0, y: 0 }, left: { x: 10, y: 10 }, right: { x: 0, y: 10 } } },
+      ),
+    ).toBe(Number.POSITIVE_INFINITY);
+
+    // 2. orthogonal-avoid normalizes A* costs and turn-penalty floor across both intermediate (1e20) and extreme (1e308)
+    //    scales so detours avoid obstacles without 180-degree backtracking.
+    const tallObstacle = { x: 4e307, y: -6e307, width: 2e307, height: 1.2e308 };
+    const tallDetour = routeEdge({
+      strategy: 'orthogonal-avoid',
+      source: { x: 0, y: 0 },
+      target: { x: 1e308, y: 0 },
+      sourceNormal: { x: 1, y: 0 },
+      targetNormal: { x: -1, y: 0 },
+      obstacles: [tallObstacle],
+    });
+    expect(tallDetour.segments.length).toBeGreaterThan(1);
+    for (const segment of tallDetour.segments) {
+      expect(segment.kind).toBe('line');
+      if (segment.kind === 'line') {
+        expect(segment.start.y === 0 && segment.end.y === 0 && segment.start.x < 4e307 && segment.end.x > 6e307).toBe(
+          false,
+        );
+      }
+    }
+    expect(tallDetour.segments[0]).toEqual({ kind: 'line', start: { x: 0, y: 0 }, end: { x: 24, y: 0 } });
+    expect(tallDetour.segments[1]).toEqual({ kind: 'line', start: { x: 24, y: 0 }, end: { x: 24, y: -6e307 } });
+
+    const intermediateDetour = routeEdge({
+      strategy: 'orthogonal-avoid',
+      source: { x: 0, y: 0 },
+      target: { x: 1e20, y: 0 },
+      sourceNormal: { x: 1, y: 0 },
+      targetNormal: { x: -1, y: 0 },
+      obstacles: [{ x: 4e19, y: -6e19, width: 2e19, height: 1.2e20 }],
+    });
+    expect(intermediateDetour.segments[0]).toEqual({ kind: 'line', start: { x: 0, y: 0 }, end: { x: 24, y: 0 } });
+    expect(intermediateDetour.segments[1]).toEqual({ kind: 'line', start: { x: 24, y: 0 }, end: { x: 24, y: -6e19 } });
+
+    // 3. orthogonal-avoid preserves infinite overflow bounds for blocking while omitting non-finite grid lines,
+    //    routing around the unobstructed finite side and sorting >36 distant spanning obstacles without NaN.
+    const nearBoundaryObstacle = { x: 1.6e308, y: -5e306, width: 1.9e307, height: 1e307 };
+    const paddedOverflowRoute = routeEdge({
+      strategy: 'orthogonal-avoid',
+      source: { x: 1.78e308, y: -3e307 },
+      target: { x: 1.78e308, y: 3e307 },
+      sourceNormal: { x: 0, y: 1 },
+      targetNormal: { x: 0, y: -1 },
+      obstacles: [nearBoundaryObstacle],
+      obstaclePadding: 2e307,
+    });
+    expect(paddedOverflowRoute.segments.length).toBeGreaterThan(1);
+    let crossedObstacleBandAtX: number | undefined;
+    for (const segment of paddedOverflowRoute.segments) {
+      expect(segment.kind).toBe('line');
+      if (segment.kind === 'line') {
+        expect(Number.isFinite(segment.start.x) && Number.isFinite(segment.end.x)).toBe(true);
+        const minY = Math.min(segment.start.y, segment.end.y);
+        const maxY = Math.max(segment.start.y, segment.end.y);
+        if (segment.start.x === segment.end.x && minY < 2.5e307 && maxY > -2.5e307) {
+          crossedObstacleBandAtX = segment.start.x;
+        }
+      }
+    }
+    expect(crossedObstacleBandAtX).toBeDefined();
+    expect(crossedObstacleBandAtX!).toBeLessThanOrEqual(1.4e308);
+
+    // Obstacle whose raw right edge itself overflows Number.MAX_VALUE must still block the right side and detour left.
+    const rawOverflowRoute = routeEdge({
+      strategy: 'orthogonal-avoid',
+      source: { x: 1.78e308, y: -3e307 },
+      target: { x: 1.78e308, y: 3e307 },
+      sourceNormal: { x: 0, y: 1 },
+      targetNormal: { x: 0, y: -1 },
+      obstacles: [{ x: 1.7e308, y: -5e306, width: 2e307, height: 1e307 }],
+      obstaclePadding: 0,
+    });
+    let rawOverflowCrossX: number | undefined;
+    for (const segment of rawOverflowRoute.segments) {
+      expect(segment.kind).toBe('line');
+      if (segment.kind === 'line') {
+        const minY = Math.min(segment.start.y, segment.end.y);
+        const maxY = Math.max(segment.start.y, segment.end.y);
+        if (segment.start.x === segment.end.x && minY < 5e306 && maxY > -5e306) {
+          rawOverflowCrossX = segment.start.x;
+        }
+      }
+    }
+    expect(rawOverflowCrossX).toBeDefined();
+    expect(rawOverflowCrossX!).toBeLessThanOrEqual(1.7e308);
+
+    // Multi-leg detour near +MAX_VALUE keeps bounds finite by routing left instead of clamping to +MAX_VALUE.
+    const multiLegNearBoundary = routeEdge({
+      strategy: 'orthogonal-avoid',
+      source: { x: 1.78e308, y: -3e307 },
+      waypoints: [{ x: 1.78e308, y: 3e307 }],
+      target: { x: -1e306, y: 3e307 },
+      sourceNormal: { x: 0, y: 1 },
+      targetNormal: { x: -1, y: 0 },
+      obstacles: [nearBoundaryObstacle],
+      obstaclePadding: 2e307,
+    });
+    expect(Number.isFinite(multiLegNearBoundary.bounds.width)).toBe(true);
+    expect(Number.isFinite(multiLegNearBoundary.bounds.height)).toBe(true);
+
+    const blockingLocalObstacle = { x: -1e308 + 5e306, y: -1e306, width: 1e306, height: 2e306 };
+    const manyObstacles = [
+      ...Array.from({ length: 38 }, (_, index) => ({ x: 1e308, y: index * 100, width: 10, height: 10 })),
+      blockingLocalObstacle,
+    ];
+    const sortedObstacleRoute = routeEdge({
+      strategy: 'orthogonal-avoid',
+      source: { x: -1e308, y: 0 },
+      target: { x: -1e308 + 1e307, y: 0 },
+      sourceNormal: { x: 1, y: 0 },
+      targetNormal: { x: -1, y: 0 },
+      obstacles: manyObstacles,
+    });
+    expect(sortedObstacleRoute.segments.length).toBeGreaterThan(1);
+    for (const segment of sortedObstacleRoute.segments) {
+      expect(segment.kind).toBe('line');
+      if (segment.kind === 'line') {
+        const minX = Math.min(segment.start.x, segment.end.x);
+        const maxX = Math.max(segment.start.x, segment.end.x);
+        const minY = Math.min(segment.start.y, segment.end.y);
+        const maxY = Math.max(segment.start.y, segment.end.y);
+        const cutsLocal =
+          maxX > blockingLocalObstacle.x &&
+          minX < blockingLocalObstacle.x + blockingLocalObstacle.width &&
+          maxY > blockingLocalObstacle.y &&
+          minY < blockingLocalObstacle.y + blockingLocalObstacle.height;
+        expect(cutsLocal).toBe(false);
+      }
+    }
+
+    // 4. Parallel straight lanes, non-cardinal parallel bezier lanes, bezier waypoints, and large diagonal self-loops
+    //    avoid hypot overflow on extreme coordinates.
+    const straightLane0 = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1.5e308, y: 1.5e308 },
+      parallel: { index: 0, count: 2, spacing: 1e300 },
+    });
+    const straightLane1 = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1.5e308, y: 1.5e308 },
+      parallel: { index: 1, count: 2, spacing: 1e300 },
+    });
+    expect(straightLane0.labelPoint.x).toBeGreaterThan(7.5e307);
+    expect(straightLane0.labelPoint.y).toBeLessThan(7.5e307);
+    expect(straightLane1.labelPoint.x).toBeLessThan(7.5e307);
+    expect(straightLane1.labelPoint.y).toBeGreaterThan(7.5e307);
+
+    const bezierLane0 = routeEdge({
+      strategy: 'bezier',
+      source: { x: 0, y: 0 },
+      target: { x: 1.5e308, y: 1.5e308 },
+      sourceNormal: { x: 1, y: 1 },
+      targetNormal: { x: -1, y: -1 },
+      parallel: { index: 0, count: 2, spacing: 1e300 },
+    });
+    const bezierLane1 = routeEdge({
+      strategy: 'bezier',
+      source: { x: 0, y: 0 },
+      target: { x: 1.5e308, y: 1.5e308 },
+      sourceNormal: { x: 1, y: 1 },
+      targetNormal: { x: -1, y: -1 },
+      parallel: { index: 1, count: 2, spacing: 1e300 },
+    });
+    expect(bezierLane0.segments[0]?.kind).toBe('cubic');
+    expect(bezierLane1.segments[0]?.kind).toBe('cubic');
+    if (bezierLane0.segments[0]?.kind === 'cubic' && bezierLane1.segments[0]?.kind === 'cubic') {
+      expect(bezierLane0.segments[0].control1.x).toBeGreaterThan(bezierLane1.segments[0].control1.x);
+      expect(bezierLane0.segments[0].control1.y).toBeLessThan(bezierLane1.segments[0].control1.y);
+    }
+
+    const bezierWaypoints = routeEdge({
+      strategy: 'bezier',
+      source: { x: 0, y: 0 },
+      target: { x: 1.5e308, y: 1.5e308 },
+      waypoints: [{ x: 7.5e307, y: 7.5e307 }],
+    });
+    expect(bezierWaypoints.segments).toHaveLength(2);
+    const firstCubic = bezierWaypoints.segments[0];
+    const secondCubic = bezierWaypoints.segments[1];
+    expect(firstCubic?.kind).toBe('cubic');
+    expect(secondCubic?.kind).toBe('cubic');
+    if (firstCubic?.kind === 'cubic' && secondCubic?.kind === 'cubic') {
+      expect(firstCubic.control2.x).toBeLessThan(firstCubic.end.x);
+      expect(firstCubic.control2.y).toBeLessThan(firstCubic.end.y);
+      expect(secondCubic.control1.x).toBeGreaterThan(secondCubic.start.x);
+      expect(secondCubic.control1.y).toBeGreaterThan(secondCubic.start.y);
+    }
+
+    const largeSelfLoop = routeEdge({
+      strategy: 'bezier',
+      source: { x: 0, y: 0 },
+      target: { x: 0, y: 1.3e308 },
+      sourceNormal: { x: -1, y: 0 },
+      targetNormal: { x: 0, y: 1 },
+      isSelfLoop: true,
+      sourceBounds: { x: 0, y: 0, width: 1.3e308, height: 1.3e308 },
+    });
+    expect(largeSelfLoop.segments).toHaveLength(2);
+    for (const segment of largeSelfLoop.segments) {
+      expect(segment.kind).toBe('cubic');
+      if (segment.kind === 'cubic') {
+        expect(Number.isFinite(segment.control1.x) && Number.isFinite(segment.control1.y)).toBe(true);
+        expect(Number.isFinite(segment.control2.x) && Number.isFinite(segment.control2.y)).toBe(true);
+      }
+    }
+  });
 });

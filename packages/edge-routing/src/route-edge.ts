@@ -19,6 +19,7 @@ import {
   isPointFinite,
   midpoint,
   normalizeNormal,
+  normalizeSegmentDirection,
   pointsEqual,
 } from './geometry';
 import {
@@ -363,11 +364,9 @@ function routeStraight(input: NormalizedInput): { segments: EdgeRouteSegment[]; 
   if (laneCount > 1) {
     const laneOffset = (laneIndex - (laneCount - 1) / 2) * laneSpacing;
     if (laneOffset !== 0) {
-      const dx = target.x - source.x;
-      const dy = target.y - source.y;
-      const length = Math.hypot(dx, dy);
-      const px = length > 0 ? -dy / length : 0;
-      const py = length > 0 ? dx / length : -1;
+      const direction = normalizeSegmentDirection(source, target);
+      const px = direction ? -direction.y : 0;
+      const py = direction ? direction.x : -1;
       const mid = freezePoint(
         source.x / 2 + target.x / 2 + px * laneOffset,
         source.y / 2 + target.y / 2 + py * laneOffset,
@@ -753,11 +752,11 @@ function routeBezier(input: NormalizedInput): { segments: EdgeRouteSegment[]; pr
   }
 
   if (waypoints.length === 0) {
-    const distance = Math.hypot(target.x - source.x, target.y - source.y);
-    const bend = Math.max(stubLength * 1.5, distance * 0.4);
+    const bend = Math.max(stubLength * 1.5, scaledSegmentDistance(source, target, 0.4));
     const laneShift = (laneIndex - (laneCount - 1) / 2) * laneSpacing;
-    const perpX = lengthSafePerpX(source, target);
-    const perpY = lengthSafePerpY(source, target);
+    const direction = normalizeSegmentDirection(source, target);
+    const perpX = direction ? -direction.y : 0;
+    const perpY = direction ? direction.x : -1;
     const c1 = freezePoint(
       source.x + sourceNormal.x * bend + perpX * laneShift,
       source.y + sourceNormal.y * bend + perpY * laneShift,
@@ -782,19 +781,16 @@ function routeBezier(input: NormalizedInput): { segments: EdgeRouteSegment[]; pr
   for (let index = 0; index < pts.length - 1; index += 1) {
     const p0 = pts[index]!;
     const p1 = pts[index + 1]!;
-    const chord = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-    const handleLength = Math.max(stubLength * 0.5, chord * 0.35);
+    const handleLength = Math.max(stubLength * 0.5, scaledSegmentDistance(p0, p1, 0.35));
 
     let c1: EdgeRoutePoint;
     if (index === 0) {
       c1 = freezePoint(p0.x + sourceNormal.x * handleLength, p0.y + sourceNormal.y * handleLength);
     } else {
       const prev = pts[index - 1]!;
-      const tx = p1.x - prev.x;
-      const ty = p1.y - prev.y;
-      const tLen = Math.hypot(tx, ty);
-      if (tLen > 0) {
-        c1 = freezePoint(p0.x + (tx / tLen) * handleLength, p0.y + (ty / tLen) * handleLength);
+      const tangent = normalizeSegmentDirection(prev, p1);
+      if (tangent !== null) {
+        c1 = freezePoint(p0.x + tangent.x * handleLength, p0.y + tangent.y * handleLength);
       } else {
         c1 = midpoint(p0, p1);
       }
@@ -805,11 +801,9 @@ function routeBezier(input: NormalizedInput): { segments: EdgeRouteSegment[]; pr
       c2 = freezePoint(p1.x + targetNormal.x * handleLength, p1.y + targetNormal.y * handleLength);
     } else {
       const next = pts[index + 2]!;
-      const tx = next.x - p0.x;
-      const ty = next.y - p0.y;
-      const tLen = Math.hypot(tx, ty);
-      if (tLen > 0) {
-        c2 = freezePoint(p1.x - (tx / tLen) * handleLength, p1.y - (ty / tLen) * handleLength);
+      const tangent = normalizeSegmentDirection(p0, next);
+      if (tangent !== null) {
+        c2 = freezePoint(p1.x - tangent.x * handleLength, p1.y - tangent.y * handleLength);
       } else {
         c2 = midpoint(p0, p1);
       }
@@ -1174,12 +1168,10 @@ function routeSelfLoopWithoutWaypoints(input: NormalizedInput): {
   }
 
   if (strategy === 'bezier') {
-    const dirX = bezierTangentTo.x - bezierTangentFrom.x;
-    const dirY = bezierTangentTo.y - bezierTangentFrom.y;
-    const dirLen = Math.hypot(dirX, dirY);
-    const span = Math.max(exitDist, dirLen * 0.35);
-    const tx = dirLen > 0 ? dirX / dirLen : -1;
-    const ty = dirLen > 0 ? dirY / dirLen : 0;
+    const span = Math.max(exitDist, scaledSegmentDistance(bezierTangentFrom, bezierTangentTo, 0.35));
+    const tangent = normalizeSegmentDirection(bezierTangentFrom, bezierTangentTo);
+    const tx = tangent ? tangent.x : -1;
+    const ty = tangent ? tangent.y : 0;
     const outDist = Math.max(exitDist * 1.4, 36);
     const c1a = freezePoint(source.x + sourceNormal.x * outDist, source.y + sourceNormal.y * outDist);
     const c2a = freezePoint(apex.x - tx * span, apex.y - ty * span);
@@ -1199,18 +1191,14 @@ function routeSelfLoopWithoutWaypoints(input: NormalizedInput): {
   };
 }
 
-function lengthSafePerpX(source: EdgeRoutePoint, target: EdgeRoutePoint): number {
-  const dx = target.x - source.x;
-  const dy = target.y - source.y;
-  const len = Math.hypot(dx, dy);
-  return len > 0 ? -dy / len : 0;
-}
-
-function lengthSafePerpY(source: EdgeRoutePoint, target: EdgeRoutePoint): number {
-  const dx = target.x - source.x;
-  const dy = target.y - source.y;
-  const len = Math.hypot(dx, dy);
-  return len > 0 ? dx / len : -1;
+function scaledSegmentDistance(from: EdgeRoutePoint, to: EdgeRoutePoint, factor: number): number {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Number.isFinite(dx) && Number.isFinite(dy)) {
+    const distance = Math.hypot(dx, dy);
+    if (Number.isFinite(distance)) return distance * factor;
+  }
+  return Math.hypot(to.x / 4 - from.x / 4, to.y / 4 - from.y / 4) * (factor * 4);
 }
 
 function validateFiniteResult(

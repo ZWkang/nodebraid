@@ -22,8 +22,12 @@ function cardinalDirFromSegment(
   fallbackX: number,
   fallbackY: number,
 ): CardinalDir {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
+  let dx = to.x - from.x;
+  let dy = to.y - from.y;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    dx = to.x / 2 - from.x / 2;
+    dy = to.y / 2 - from.y / 2;
+  }
   if (dx !== 0 || dy !== 0) {
     if (Math.abs(dx) >= Math.abs(dy)) return { dx: dx > 0 ? 1 : -1, dy: 0 };
     return { dx: 0, dy: dy > 0 ? 1 : -1 };
@@ -100,8 +104,8 @@ function routeSingleLeg(
 
   // Fast path: straight horizontal/vertical line unobstructed and not reversing into an endpoint stub.
   if ((from.x === to.x || from.y === to.y) && !segmentBlocked(from.x, from.y, to.x, to.y, activeRects)) {
-    const stepDx = Math.sign(to.x - from.x);
-    const stepDy = Math.sign(to.y - from.y);
+    const stepDx = to.x > from.x ? 1 : to.x < from.x ? -1 : 0;
+    const stepDy = to.y > from.y ? 1 : to.y < from.y ? -1 : 0;
     if (!isReverseStep(stepDx, stepDy, preferredStartDir) && !isReverseStep(stepDx, stepDy, preferredEndDir)) {
       return [from, to];
     }
@@ -137,6 +141,15 @@ function routeSingleLeg(
   return simplifyOrthogonalPolyline([from, elbow, to]);
 }
 
+function clampFiniteCoordinate(value: number): number {
+  if (Number.isFinite(value)) return value;
+  return value > 0 ? Number.MAX_VALUE : -Number.MAX_VALUE;
+}
+
+function compareNumbers(left: number, right: number): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function selectActiveRects(
   from: EdgeRoutePoint,
   to: EdgeRoutePoint,
@@ -166,18 +179,18 @@ function selectActiveRects(
       bottom: raw.bottom + padding,
     };
     const rect = strictlyInside(from, padded) || strictlyInside(to, padded) ? raw : padded;
-    const cx = rect.left / 2 + rect.right / 2;
-    const cy = rect.top / 2 + rect.bottom / 2;
-    candidates.push({ rect, distance: Math.hypot(cx - midX, cy - midY) });
+    const cx = clampFiniteCoordinate(rect.left) / 2 + clampFiniteCoordinate(rect.right) / 2;
+    const cy = clampFiniteCoordinate(rect.top) / 2 + clampFiniteCoordinate(rect.bottom) / 2;
+    candidates.push({ rect, distance: Math.hypot(cx / 4 - midX / 4, cy / 4 - midY / 4) });
   }
 
   if (candidates.length > MAX_ACTIVE_OBSTACLES) {
     candidates.sort((a, b) => {
-      if (a.distance !== b.distance) return a.distance - b.distance;
-      if (a.rect.left !== b.rect.left) return a.rect.left - b.rect.left;
-      if (a.rect.top !== b.rect.top) return a.rect.top - b.rect.top;
-      if (a.rect.right !== b.rect.right) return a.rect.right - b.rect.right;
-      return a.rect.bottom - b.rect.bottom;
+      if (a.distance !== b.distance) return compareNumbers(a.distance, b.distance);
+      if (a.rect.left !== b.rect.left) return compareNumbers(a.rect.left, b.rect.left);
+      if (a.rect.top !== b.rect.top) return compareNumbers(a.rect.top, b.rect.top);
+      if (a.rect.right !== b.rect.right) return compareNumbers(a.rect.right, b.rect.right);
+      return compareNumbers(a.rect.bottom, b.rect.bottom);
     });
     candidates.length = MAX_ACTIVE_OBSTACLES;
   }
@@ -200,24 +213,36 @@ function buildVisibilityGrid(
   let maxY = Math.max(from.y, to.y);
 
   for (const rect of rects) {
-    xSet.add(rect.left);
-    xSet.add(rect.right);
-    ySet.add(rect.top);
-    ySet.add(rect.bottom);
-    if (rect.left < minX) minX = rect.left;
-    if (rect.right > maxX) maxX = rect.right;
-    if (rect.top < minY) minY = rect.top;
-    if (rect.bottom > maxY) maxY = rect.bottom;
+    if (Number.isFinite(rect.left)) {
+      xSet.add(rect.left);
+      if (rect.left < minX) minX = rect.left;
+    }
+    if (Number.isFinite(rect.right)) {
+      xSet.add(rect.right);
+      if (rect.right > maxX) maxX = rect.right;
+    }
+    if (Number.isFinite(rect.top)) {
+      ySet.add(rect.top);
+      if (rect.top < minY) minY = rect.top;
+    }
+    if (Number.isFinite(rect.bottom)) {
+      ySet.add(rect.bottom);
+      if (rect.bottom > maxY) maxY = rect.bottom;
+    }
   }
 
   const hullMargin = Math.max(padding, 24);
-  xSet.add(minX - hullMargin);
-  xSet.add(maxX + hullMargin);
-  ySet.add(minY - hullMargin);
-  ySet.add(maxY + hullMargin);
+  const leftHull = minX - hullMargin;
+  const rightHull = maxX + hullMargin;
+  const topHull = minY - hullMargin;
+  const bottomHull = maxY + hullMargin;
+  if (Number.isFinite(leftHull)) xSet.add(leftHull);
+  if (Number.isFinite(rightHull)) xSet.add(rightHull);
+  if (Number.isFinite(topHull)) ySet.add(topHull);
+  if (Number.isFinite(bottomHull)) ySet.add(bottomHull);
 
-  const xs = [...xSet].sort((a, b) => a - b);
-  const ys = [...ySet].sort((a, b) => a - b);
+  const xs = [...xSet].sort(compareNumbers);
+  const ys = [...ySet].sort(compareNumbers);
   return { xs, ys };
 }
 
@@ -348,11 +373,21 @@ function aStarOrthogonal(
     return top;
   };
 
+  const spanX = xs[width - 1]! / 4 - xs[0]! / 4;
+  const spanY = ys[height - 1]! / 4 - ys[0]! / 4;
+  const maxSpan = Math.max(spanX, spanY);
+  const costScale = maxSpan <= 1e100 && turnPenalty <= 1e100 ? 1 : Math.max(maxSpan, turnPenalty / 4);
+  const scaledSpan = costScale === 1 ? maxSpan : maxSpan / costScale;
+  const scaledTurnPenalty =
+    turnPenalty > 0 ? Math.max(costScale === 1 ? turnPenalty : turnPenalty / costScale, scaledSpan * 1e-9) : 0;
+  const scaledAxisDistance = (left: number, right: number): number =>
+    costScale === 1 ? Math.abs(left - right) : Math.abs(left / costScale - right / costScale);
+
   const heuristic = (x: number, y: number, dir: number): number => {
-    const manhattan = Math.abs(x - goalX) + Math.abs(y - goalY);
-    if (x !== goalX && y !== goalY) return manhattan + turnPenalty;
-    if (dir === 1 && y !== goalY) return manhattan + turnPenalty;
-    if (dir === 2 && x !== goalX) return manhattan + turnPenalty;
+    const manhattan = scaledAxisDistance(x, goalX) + scaledAxisDistance(y, goalY);
+    if (x !== goalX && y !== goalY) return manhattan + scaledTurnPenalty;
+    if (dir === 1 && y !== goalY) return manhattan + scaledTurnPenalty;
+    if (dir === 2 && x !== goalX) return manhattan + scaledTurnPenalty;
     return manhattan;
   };
 
@@ -397,21 +432,21 @@ function aStarOrthogonal(
       const nextState = stateId(nix, niy, nextDir);
       if (closed[nextState] === 1) continue;
 
-      let stepCost = Math.abs(nx - cx) + Math.abs(ny - cy);
+      let stepCost = scaledAxisDistance(nx, cx) + scaledAxisDistance(ny, cy);
       if (current.dir !== 0 && current.dir !== nextDir) {
-        stepCost += turnPenalty;
+        stepCost += scaledTurnPenalty;
       } else if (current.dir === 0 && preferredStartDir !== null) {
         if (isReverseStep(dx, dy, preferredStartDir)) {
-          stepCost += turnPenalty * 4;
+          stepCost += scaledTurnPenalty * 4;
         } else if (!isAlignedStep(dx, dy, preferredStartDir)) {
-          stepCost += turnPenalty * 0.25;
+          stepCost += scaledTurnPenalty * 0.25;
         }
       }
       if (nix === goalIx && niy === goalIy && preferredEndDir !== null) {
         if (isReverseStep(dx, dy, preferredEndDir)) {
-          stepCost += turnPenalty * 4;
+          stepCost += scaledTurnPenalty * 4;
         } else if (!isAlignedStep(dx, dy, preferredEndDir)) {
-          stepCost += turnPenalty * 0.25;
+          stepCost += scaledTurnPenalty * 0.25;
         }
       }
 
@@ -447,8 +482,8 @@ function aStarOrthogonal(
 }
 
 function compareHeapNode(a: HeapNode, b: HeapNode): number {
-  if (a.f !== b.f) return a.f - b.f;
-  if (a.g !== b.g) return a.g - b.g;
+  if (a.f !== b.f) return compareNumbers(a.f, b.f);
+  if (a.g !== b.g) return compareNumbers(a.g, b.g);
   if (a.iy !== b.iy) return a.iy - b.iy;
   if (a.ix !== b.ix) return a.ix - b.ix;
   return a.dir - b.dir;
@@ -474,6 +509,10 @@ export function isOrthogonalSegmentObstructed(
   return segmentBlocked(from.x, from.y, to.x, to.y, rects);
 }
 
+function sameAxisDirection(prev: number, curr: number, next: number): boolean {
+  return (curr >= prev && next >= curr) || (curr <= prev && next <= curr);
+}
+
 export function simplifyOrthogonalPolyline(points: readonly EdgeRoutePoint[]): readonly EdgeRoutePoint[] {
   const deduped: EdgeRoutePoint[] = [];
   for (const pt of points) {
@@ -488,8 +527,8 @@ export function simplifyOrthogonalPolyline(points: readonly EdgeRoutePoint[]): r
     const prev = simplified[simplified.length - 1]!;
     const curr = deduped[index]!;
     const next = deduped[index + 1]!;
-    const collinearX = prev.x === curr.x && curr.x === next.x && (curr.y - prev.y) * (next.y - curr.y) >= 0;
-    const collinearY = prev.y === curr.y && curr.y === next.y && (curr.x - prev.x) * (next.x - curr.x) >= 0;
+    const collinearX = prev.x === curr.x && curr.x === next.x && sameAxisDirection(prev.y, curr.y, next.y);
+    const collinearY = prev.y === curr.y && curr.y === next.y && sameAxisDirection(prev.x, curr.x, next.x);
     if (collinearX || collinearY) continue;
     simplified.push(curr);
   }
