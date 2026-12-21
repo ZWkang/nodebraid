@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
-import { edgeId } from '@nodebraid/kernel';
+import { edgeId, nodeId } from '@nodebraid/kernel';
 import { validateConfig } from '../src/svg-config';
+import { translateEdgeForDrag } from '../src/svg-projection';
 import { SvgRendererError } from '../src/svg-renderer-error';
 import {
   computeCullingWorldBounds,
@@ -227,5 +228,82 @@ describe('culling world bounds math', () => {
     expect(lookup.has(e2)).toBeTrue();
     expect(lookup.has(e3)).toBeTrue();
     expect(lookup.toSortedIds()).toEqual([e2, e3]);
+  });
+
+  test('avoids tiny-zoom NaN collapse and huge-zoom subnormal 1/zoom precision drift', () => {
+    expect(computeCullingWorldBounds({ x: -100, y: -100, zoom: 1e-307 }, { width: 800, height: 600 }, 120)).toEqual({
+      minX: -Number.MAX_VALUE,
+      minY: -Number.MAX_VALUE,
+      maxX: Number.MAX_VALUE,
+      maxY: Number.MAX_VALUE,
+    });
+    expect(computeCullingWorldBounds({ x: 1000, y: 1000, zoom: 1e-307 }, { width: 800, height: 600 }, 120)).toEqual({
+      minX: -Number.MAX_VALUE,
+      minY: -Number.MAX_VALUE,
+      maxX: -Number.MAX_VALUE,
+      maxY: -Number.MAX_VALUE,
+    });
+    expect(
+      computeCullingWorldBounds(
+        { x: -Number.MAX_VALUE, y: -Number.MAX_VALUE, zoom: Number.MAX_VALUE },
+        { width: 800, height: 600 },
+        0,
+      ),
+    ).toEqual({ minX: 1, minY: 1, maxX: 1, maxY: 1 });
+    expect(
+      computeCullingWorldBounds({ x: -1.5e308, y: 1.5e308, zoom: 2 }, { width: 1.5e308, height: 0 }, 1e308),
+    ).toEqual({
+      minX: 2.5e307,
+      minY: -1.25e308,
+      maxX: Number.MAX_VALUE,
+      maxY: -2.5e307,
+    });
+  });
+
+  test('translateEdgeForDrag handles spanning endpoint drags and clamps overflowing waypoints', () => {
+    const a = nodeId('a');
+    const b = nodeId('b');
+    const edge = {
+      id: edgeId('e1'),
+      type: 'flow',
+      source: { nodeId: a },
+      target: { nodeId: b },
+      waypoints: [
+        { x: -1e308, y: -1e308 },
+        { x: 0, y: 1e308 },
+      ],
+      data: null,
+    };
+
+    const spanningCandidates = new Map([
+      [a, { basePosition: { x: -1e308, y: -1e308 }, position: { x: 1e308, y: 1e308 } }],
+      [b, { basePosition: { x: -1e308, y: -1e308 }, position: { x: 1e308, y: 1e308 } }],
+    ]);
+    expect(translateEdgeForDrag(edge, spanningCandidates).waypoints).toEqual([
+      { x: 1e308, y: 1e308 },
+      { x: Number.MAX_VALUE, y: Number.MAX_VALUE },
+    ]);
+
+    const cancelingCandidates = new Map([
+      [a, { basePosition: { x: -1e308, y: 1e308 }, position: { x: 1e308, y: -1e308 } }],
+      [b, { basePosition: { x: 1e308, y: -1e308 }, position: { x: -1e308, y: 1e308 } }],
+    ]);
+    expect(translateEdgeForDrag(edge, cancelingCandidates)).toBe(edge);
+
+    const finiteOverflowCandidates = new Map([
+      [a, { basePosition: { x: 0, y: 0 }, position: { x: 1e308, y: -1e308 } }],
+      [b, { basePosition: { x: 0, y: 0 }, position: { x: 1e308, y: -1e308 } }],
+    ]);
+    expect(
+      translateEdgeForDrag({ ...edge, waypoints: [{ x: 1e308, y: -1e308 }] }, finiteOverflowCandidates).waypoints,
+    ).toEqual([{ x: Number.MAX_VALUE, y: -Number.MAX_VALUE }]);
+
+    const asymmetricCandidates = new Map([
+      [a, { basePosition: { x: -1.5e308, y: 0 }, position: { x: 1.5e308, y: 0 } }],
+      [b, { basePosition: { x: 0, y: 0 }, position: { x: 0, y: 0 } }],
+    ]);
+    const asymmetric = translateEdgeForDrag({ ...edge, waypoints: [{ x: -1e308, y: -0 }] }, asymmetricCandidates);
+    expect(asymmetric.waypoints).toEqual([{ x: 5e307, y: 0 }]);
+    expect(Object.is(asymmetric.waypoints![0]!.y, 0)).toBeTrue();
   });
 });

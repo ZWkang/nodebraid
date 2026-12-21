@@ -8,8 +8,10 @@ import type { Viewport } from '@nodebraid/session-api';
 import {
   buildProjectionSnapshot,
   captureOverlayAnchorTarget,
+  computeCullingWorldBounds,
   resolveOverlayGeometryValue,
 } from '../src/overlay-geometry';
+import { translateEdgeForDrag } from '../src/renderer-state';
 
 function createOverlayFixture(viewport: Viewport) {
   const kernel = createCanvasKernel();
@@ -264,5 +266,105 @@ describe('Canvas2D resolveOverlayGeometryValue overflow safety', () => {
     expect(() => captureOverlayAnchorTarget(null as never)).toThrow(RendererError);
     expect(() => captureOverlayAnchorTarget({ type: 'node', nodeId: '' as never })).toThrow(RendererError);
     expect(() => captureOverlayAnchorTarget({ type: 'unknown' } as never)).toThrow(RendererError);
+  });
+});
+
+describe('Canvas2D computeCullingWorldBounds and translateEdgeForDrag overflow safety', () => {
+  test('avoids Infinity-Infinity NaN collapse at tiny zoom and preserves exact huge-zoom bounds', () => {
+    // 1. Tiny zoom where both -viewport/zoom and overscan/zoom overflow +Infinity must not collapse minX/minY to 0.
+    expect(computeCullingWorldBounds({ x: -100, y: -100, zoom: 1e-307 }, { width: 800, height: 600 }, 120)).toEqual({
+      minX: -Number.MAX_VALUE,
+      minY: -Number.MAX_VALUE,
+      maxX: Number.MAX_VALUE,
+      maxY: Number.MAX_VALUE,
+    });
+
+    // 2. Symmetrically, positive offset exceeding targetSize + overscan at tiny zoom must clamp maxX/maxY to -MAX_VALUE.
+    expect(computeCullingWorldBounds({ x: 1000, y: 1000, zoom: 1e-307 }, { width: 800, height: 600 }, 120)).toEqual({
+      minX: -Number.MAX_VALUE,
+      minY: -Number.MAX_VALUE,
+      maxX: -Number.MAX_VALUE,
+      maxY: -Number.MAX_VALUE,
+    });
+
+    // 3. Huge zoom divides directly without 1/zoom subnormal precision loss.
+    expect(
+      computeCullingWorldBounds(
+        { x: -Number.MAX_VALUE, y: -Number.MAX_VALUE, zoom: Number.MAX_VALUE },
+        { width: 800, height: 600 },
+        0,
+      ),
+    ).toEqual({ minX: 1, minY: 1, maxX: 1, maxY: 1 });
+
+    // 4. Overflowing screen numerator with zoom > 1 recovers exact finite world bounds via split division.
+    expect(
+      computeCullingWorldBounds({ x: -1.5e308, y: 1.5e308, zoom: 2 }, { width: 1.5e308, height: 0 }, 1e308),
+    ).toEqual({
+      minX: 2.5e307,
+      minY: -1.25e308,
+      maxX: Number.MAX_VALUE,
+      maxY: -2.5e307,
+    });
+
+    // 5. Normal-range culling bounds and +0 normalization remain exact.
+    const normal = computeCullingWorldBounds({ x: -200, y: 100, zoom: 0.5 }, { width: 400, height: 300 }, 120);
+    expect(normal).toEqual({ minX: 160, minY: -440, maxX: 1440, maxY: 640 });
+    const zero = computeCullingWorldBounds({ x: 0, y: 0, zoom: 1 }, { width: 400, height: 300 }, 0);
+    expect(Object.is(zero.minX, 0)).toBeTrue();
+    expect(Object.is(zero.minY, 0)).toBeTrue();
+  });
+
+  test('translates edge waypoints across spanning drags and clamps genuinely overflowing waypoints', () => {
+    const a = nodeId('a');
+    const b = nodeId('b');
+    const edge = {
+      id: edgeId('e1'),
+      type: 'flow',
+      source: { nodeId: a },
+      target: { nodeId: b },
+      waypoints: [
+        { x: -1e308, y: -1e308 },
+        { x: 0, y: 1e308 },
+      ],
+      data: null,
+    };
+
+    // 1. Spanning drag (-1e308 -> +1e308, true delta = +2e308): finite waypoint recovers +1e308; overflowing clamps to +MAX_VALUE.
+    const spanningCandidates = new Map([
+      [a, { basePosition: { x: -1e308, y: -1e308 }, position: { x: 1e308, y: 1e308 } }],
+      [b, { basePosition: { x: -1e308, y: -1e308 }, position: { x: 1e308, y: 1e308 } }],
+    ]);
+    const spanningTranslated = translateEdgeForDrag(edge, spanningCandidates);
+    expect(spanningTranslated.waypoints).toEqual([
+      { x: 1e308, y: 1e308 },
+      { x: Number.MAX_VALUE, y: Number.MAX_VALUE },
+    ]);
+
+    // 2. Opposite spanning endpoint drags cancel to exact net-zero without producing NaN.
+    const cancelingCandidates = new Map([
+      [a, { basePosition: { x: -1e308, y: 1e308 }, position: { x: 1e308, y: -1e308 } }],
+      [b, { basePosition: { x: 1e308, y: -1e308 }, position: { x: -1e308, y: 1e308 } }],
+    ]);
+    expect(translateEdgeForDrag(edge, cancelingCandidates)).toBe(edge);
+
+    // 3. Finite delta that overflows waypoint sum clamps cleanly to ±Number.MAX_VALUE.
+    const finiteOverflowCandidates = new Map([
+      [a, { basePosition: { x: 0, y: 0 }, position: { x: 1e308, y: -1e308 } }],
+      [b, { basePosition: { x: 0, y: 0 }, position: { x: 1e308, y: -1e308 } }],
+    ]);
+    const finiteOverflow = translateEdgeForDrag(
+      { ...edge, waypoints: [{ x: 1e308, y: -1e308 }] },
+      finiteOverflowCandidates,
+    );
+    expect(finiteOverflow.waypoints).toEqual([{ x: Number.MAX_VALUE, y: -Number.MAX_VALUE }]);
+
+    // 4. Asymmetric spanning drag (one endpoint moves +3e308, other stays fixed -> finite average delta +1.5e308).
+    const asymmetricCandidates = new Map([
+      [a, { basePosition: { x: -1.5e308, y: 0 }, position: { x: 1.5e308, y: 0 } }],
+      [b, { basePosition: { x: 0, y: 0 }, position: { x: 0, y: 0 } }],
+    ]);
+    const asymmetric = translateEdgeForDrag({ ...edge, waypoints: [{ x: -1e308, y: -0 }] }, asymmetricCandidates);
+    expect(asymmetric.waypoints).toEqual([{ x: 5e307, y: 0 }]);
+    expect(Object.is(asymmetric.waypoints![0]!.y, 0)).toBeTrue();
   });
 });
