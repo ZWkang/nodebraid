@@ -122,12 +122,12 @@ import {
 
 Provider deactivation 与 `host.dispose()` 对残留 registration 执行同样的清理。若 handler 忽略 signal 且永不 settle，Host 清理会保持 pending；实现没有 timeout、强制成功或吞错 fallback。
 
-| Code                         | 触发条件                                                     |
-| ---------------------------- | ------------------------------------------------------------ |
-| `INVALID_COMMAND`            | ID 为空、ID 类型无效，或 token 不是由 `defineCommand()` 创建 |
-| `COMMAND_ALREADY_REGISTERED` | token 或诊断 ID 仍被当前 Activation 保留                     |
-| `COMMAND_NOT_FOUND`          | 精确 token 未注册，或 registration 正在释放                  |
-| `SERVICE_DISPOSED`           | 旧 Command Service 所属 Activation 已结束                    |
+| Code                         | 触发条件                                                                         |
+| ---------------------------- | -------------------------------------------------------------------------------- |
+| `INVALID_COMMAND`            | ID 为空、ID 类型无效、token 不是由 `defineCommand()` 创建，或 `handler` 不是函数 |
+| `COMMAND_ALREADY_REGISTERED` | token 或诊断 ID 仍被当前 Activation 保留                                         |
+| `COMMAND_NOT_FOUND`          | 精确 token 未注册，或 registration 正在释放                                      |
+| `SERVICE_DISPOSED`           | 旧 Command Service 所属 Activation 已结束                                        |
 
 定义和注册失败同步 throw；执行失败 reject Promise。handler 自己的错误不会改写成 `CommandError`。
 

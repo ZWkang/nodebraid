@@ -86,8 +86,8 @@ These imports show the repository's current public exports; they do not mean tha
 
 - Session state is not Document, History, Persistence, or Collaboration state.
 - The Kernel does not own Selection, Viewport, Renderer, Command, or Plugin lifecycle.
-- Graph State does not provide database storage, remote synchronization, CRDTs, schema migration, or interpretation of business data.
-- Selection does not express a primary item or selection order; Viewport does not include product-level zoom limits.
+- Graph State does not provide database storage, remote synchronization, CRDTs, or interpretation of business data (`@nodebraid/document` provides explicit `migrations` for document schema upgrades, while business data interpretation remains owned by the application Data Codec).
+- Selection does not express a primary item or selection order; Viewport enforces no default product-level zoom limits unless configured via `SessionConfig`.
 - Node and Edge `data` are opaque to the Kernel; domain layers must preserve immutable usage themselves.
 - The Renderer contract, Runtime adapter, and SVG Provider are delivered. Graph State itself still neither owns nor draws a visible canvas.
 

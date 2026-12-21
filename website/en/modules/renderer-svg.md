@@ -22,7 +22,7 @@ It provides generic rectangular Nodes, default straight Edges, and opt-in orthog
 - Your application will define product visuals and editing behavior through CSS and higher-level Interaction;
 - You want to use a named Factory directly or connect it to the Runtime through [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer).
 
-If the product needs HTML/React component Nodes, arbitrary Port shapes/positions, obstacle routing, interactive labels, component mounting, or complete editor interaction, this package is not a substitute for those capabilities.
+If the product needs HTML/React component Nodes, arbitrary Port shapes/positions, interactive labels, component mounting, or complete editor interaction, this package is not a substitute for those capabilities (orthogonal obstacle-avoiding routing is available via `'orthogonal-avoid'` in `edges.resolve` / `previewPath`).
 
 ## What it provides
 

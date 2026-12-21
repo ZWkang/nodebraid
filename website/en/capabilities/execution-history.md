@@ -55,13 +55,14 @@ History records Change Sets, not Commands. A Commit without Command metadata can
 
 The Runtime composition of `commandPlugin` depends only on the NodeBraid Plugin Host seam and uses Diagnostics for structured errors. It provides `CommandService` and does not depend on Kernel, Session, History, or `@nodebraid/core`.
 
-`historyPlugin` statically requires `KernelService` and `CommandService`, and provides `HistoryService` and `HistoryGroupService`. If either Required Service is missing, its Plugin Installation remains pending. `whenActive()` finishes waiting only after the dependencies are available and the Commands have been registered.
+`historyPlugin` statically requires `KernelService` and `CommandService`, and provides `HistoryService`, `HistoryGroupService`, and `HistorySavepointService`. If either Required Service is missing, its Plugin Installation remains pending. `whenActive()` finishes waiting only after the dependencies are available and the Commands have been registered.
 
 An application's Feature Plugin obtains the Runtime Services it needs through `requires` and uses them inside the Command handler closure. The Command Service does not look up dependencies dynamically.
 
 ## Public entry points
 
 - [`@nodebraid/plugin-node-editing`](/en/modules/plugin-node-editing): atomic Node creation and source-guarded Node/Edge data updates;
+- [`@nodebraid/plugin-grouping`](/en/modules/plugin-grouping): atomic Node grouping, ungrouping, reparenting, and world bounds helper;
 - [`@nodebraid/plugin-command`](/en/modules/plugin-command): define and host any strongly typed action;
 - [`@nodebraid/plugin-history`](/en/modules/plugin-history): provide Document Undo/Redo for Kernel Commits;
 - `@nodebraid/core`: re-exports the public seams of these packages, while internal packages still depend directly on the capability they own.

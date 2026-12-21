@@ -30,18 +30,21 @@ Renderers and applications need to read Selection and Viewport and perform world
 
 Value contracts:
 
-| Type                 | Semantics                                                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SelectionSnapshot`  | Sets of currently selected NodeIds and EdgeIds; array order is deterministic only and expresses neither a primary item nor selection order |
-| `Viewport`           | A logical `{ x, y, zoom }` view transform; browser Providers interpret x/y as CSS pixels                                                   |
-| `SessionSnapshot`    | Immutable local view state composed of one Selection Snapshot and one Viewport                                                             |
-| `ScreenPoint`        | Logical screen coordinates `{ x, y }` without device pixel ratio or backing-store scaling                                                  |
-| `WorldRect`          | Direction-independent world-space rectangle `{ x, y, width, height }`                                                                      |
-| `ZoomLimits`         | Optional caller-owned `{ minZoom?: number; maxZoom?: number }` bounds                                                                      |
-| `FitViewportOptions` | `ZoomLimits & { padding?: number }` with `padding` defaulting to `0`                                                                       |
+| Type                      | Semantics                                                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SelectionSnapshot`       | Sets of currently selected NodeIds and EdgeIds; array order is deterministic only and expresses neither a primary item nor selection order |
+| `Viewport`                | A logical `{ x, y, zoom }` view transform; browser Providers interpret x/y as CSS pixels                                                   |
+| `SessionSnapshot`         | Immutable local view state composed of one Selection Snapshot and one Viewport                                                             |
+| `ScreenPoint`             | Logical screen coordinates `{ x, y }` without device pixel ratio or backing-store scaling                                                  |
+| `WorldRect`               | Direction-independent world-space rectangle `{ x, y, width, height }`                                                                      |
+| `ZoomLimits`              | Optional caller-owned `{ minZoom?: number; maxZoom?: number }` bounds                                                                      |
+| `ViewportTranslateExtent` | Bounds `{ minX, minY, maxX, maxY }` for logical screen translation offsets (`Viewport.x` and `Viewport.y`)                                 |
+| `ViewportConstraints`     | Combines optional `zoomLimits?: ZoomLimits` and `translateExtent?: ViewportTranslateExtent`                                                |
+| `FitViewportOptions`      | `ZoomLimits & { padding?: number }` with `padding` defaulting to `0`                                                                       |
 
 Pure geometry and Viewport helpers (each returns a frozen value and normalizes `-0` to `0`):
 
+- `clampViewport(viewport, constraints?)`: validates and clamps a `Viewport` against `ViewportConstraints` (`zoomLimits` and `translateExtent`);
 - `createWorldRect(start, end)`: builds a direction-independent `WorldRect` from two world points;
 - `worldToScreen(point, viewport)` / `screenToWorld(point, viewport)`: converts between world and logical screen space under ADR-0018 `screen = world * zoom + offset`;
 - `getVisibleWorldRect(viewport, targetSize)`: computes the visible world rectangle for a logical target size;

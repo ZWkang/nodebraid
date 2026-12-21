@@ -122,12 +122,12 @@ Every `commandPlugin` Activation creates an empty `CommandService`. An Installat
 
 Provider deactivation and `host.dispose()` perform the same cleanup for remaining registrations. If a handler ignores its signal and never settles, Host cleanup remains pending; the implementation has no timeout, forced success, or error-swallowing fallback.
 
-| Code                         | Trigger                                                                                   |
-| ---------------------------- | ----------------------------------------------------------------------------------------- |
-| `INVALID_COMMAND`            | The ID is empty or has an invalid type, or the token was not created by `defineCommand()` |
-| `COMMAND_ALREADY_REGISTERED` | The token or diagnostic ID is still reserved by the current Activation                    |
-| `COMMAND_NOT_FOUND`          | The exact token is unregistered, or its registration is being disposed                    |
-| `SERVICE_DISPOSED`           | The Activation that owned the old Command Service has ended                               |
+| Code                         | Trigger                                                                                                                |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_COMMAND`            | The ID is empty or has an invalid type, the token was not created by `defineCommand()`, or `handler` is not a function |
+| `COMMAND_ALREADY_REGISTERED` | The token or diagnostic ID is still reserved by the current Activation                                                 |
+| `COMMAND_NOT_FOUND`          | The exact token is unregistered, or its registration is being disposed                                                 |
+| `SERVICE_DISPOSED`           | The Activation that owned the old Command Service has ended                                                            |
 
 Definition and registration failures throw synchronously; execution failures reject the Promise. Errors from the handler itself are not rewritten as `CommandError`.
 
