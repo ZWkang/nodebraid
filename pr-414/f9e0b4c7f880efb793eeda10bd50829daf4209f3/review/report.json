@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "655a38f45e10ef712a43b27cd86a4110e0d58aca",
+    "expectedParent": "655a38f45e10ef712a43b27cd86a4110e0d58aca",
+    "head": "f9e0b4c7f880efb793eeda10bd50829daf4209f3",
+    "tree": "ab12d293f6e0e340c18beefaebff42ec56234b2a",
+    "patch": "5c39d0d44774e1d1ab4f2938518f05d9290bc2ba5e9ecad33e925f08f8a3ae1c",
+    "localHead": "f9e0b4c7f880efb793eeda10bd50829daf4209f3"
+  },
+  "task": {
+    "run": "issue-413-r1-20261221",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 413
+    },
+    "request": "Issue #413: fix(plugins): harden boundary input validation across plugin-port, plugin-node-editing, and plugin-clipboard",
+    "plan": [
+      {
+        "id": "harden-port-node-editing-clipboard-boundaries",
+        "blockedBy": [],
+        "acceptance": "Reject Array inputs in plugin-port captureCanvasSnapshot/acceptContribution, require safe integer revision and canonical unique nodeId order, short-circuit malformed target.portId without calling contributions; reject Array/function in plugin-node-editing assertInput and validate input.node in createNodeCommand; reject Array transport/codec in plugin-clipboard acceptOptions while keeping offset:null default."
+      },
+      {
+        "id": "add-boundary-regression-tests",
+        "blockedBy": [
+          "harden-port-node-editing-clipboard-boundaries"
+        ],
+        "acceptance": "Add regression tests in packages/plugin-port/tests/, packages/plugin-node-editing/tests/, and packages/plugin-clipboard/tests/ and pass affected + full checks."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "f9e0b4c7f880efb793eeda10bd50829daf4209f3",
+      "tree": "ab12d293f6e0e340c18beefaebff42ec56234b2a",
+      "patch": "5c39d0d44774e1d1ab4f2938518f05d9290bc2ba5e9ecad33e925f08f8a3ae1c",
+      "report": "## Independent Standards + Ponytail + PR-Risk Review (Issue #413)\n\n- **Reviewed revision:** `655a38f45e10ef712a43b27cd86a4110e0d58aca..f9e0b4c7f880efb793eeda10bd50829daf4209f3`\n- **Verdict:** `PASSED`\n- **Risk:** `medium` (route: `quick-human`)\n\n### Summary\nAll production changes across `@nodebraid/plugin-port`, `@nodebraid/plugin-node-editing`, and `@nodebraid/plugin-clipboard` are minimal, logically sound, preserve single-read boundary capture and documented contracts (including `offset: null` fallback in `plugin-clipboard` and `createNodeCommand` abort rollback in `plugin-node-editing`), and follow repository coding standards and domain vocabulary.\n\n### Verified Checks\n- `packages/plugin-port/src/port-runtime.ts`: `isConnectionTargetDefined` preserves single-read capture and `assertActive()` ordering while short-circuiting malformed non-undefined `portId` before `resolveNodePorts`; `acceptContribution` rejects arrays before property/getter reads; `captureCanvasSnapshot` rejects array documents/nodes, enforces `Number.isSafeInteger(revision)`, and checks strict ascending canonical `nodeId` order uniformly across cached and uncached nodes.\n- `packages/plugin-node-editing/src/node-editing-plugin.ts`: `assertInput` rejects arrays and functions while leaving opaque `data` untouched; `createNodeCommand` validates `input.node` via `assertInput` before `kernel.transact` while preserving single-read capture, abort rollback, and Kernel object validation errors.\n- `packages/plugin-clipboard/src/clipboard-plugin.ts`: `acceptOptions` rejects arrays for `transport` and `codec` before reading subsequent fields while preserving `offset: null` default `{ x: 24, y: 24 }`.\n\n### Non-blocking Note\n- `packages/plugin-node-editing/tests/index.test.ts:L528-554`: `badUpdateNode` and `badUpdateEdge` pass bare `[]`/`() => {}` (while `badCreate` already covers populated `Object.assign([], { node })` and `Object.assign(() => {}, { node })` against the shared `assertInput`). Non-blocking should-fix.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework boundary validation in three runtime plugin packages (packages/plugin-port/src, packages/plugin-node-editing/src, packages/plugin-clipboard/src), tightening runtime input checks for arrays, functions, unsafe integer revisions, non-canonical CanvasSnapshot node ordering, and malformed portId values. All changes enforce existing documented contracts without changing valid-path signatures or breaking healthy callers, and preserve offset: null fallback in plugin-clipboard and createNodeCommand abort rollback in plugin-node-editing.",
+        "evidence": "Inspected full diff 655a38f45e10ef712a43b27cd86a4110e0d58aca..f9e0b4c7f880efb793eeda10bd50829daf4209f3 (clean working tree, git diff --check passed), connected implementations, repo-wide callers, and all three test suites. Full bun run check is executed by managed agents:run verify.",
+        "rollback": "Single-commit git revert of f9e0b4c7f880efb793eeda10bd50829daf4209f3. Pure synchronous boundary guards and additive unit tests with no persisted state, schema, dependency, or API-surface changes; zero irreversible effects."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "f9e0b4c7f880efb793eeda10bd50829daf4209f3",
+      "tree": "ab12d293f6e0e340c18beefaebff42ec56234b2a",
+      "patch": "5c39d0d44774e1d1ab4f2938518f05d9290bc2ba5e9ecad33e925f08f8a3ae1c",
+      "report": "## Independent Spec + PR-Risk Review (Issue #413)\n\n- **Reviewed revision:** `655a38f45e10ef712a43b27cd86a4110e0d58aca..f9e0b4c7f880efb793eeda10bd50829daf4209f3`\n- **Verdict:** `PASSED`\n- **Risk:** `medium` (route: `quick-human`)\n\n### Acceptance Criteria Checklist\n- **AC1 (`@nodebraid/plugin-port`):** MET. `acceptContribution` rejects arrays before getter reads; `captureCanvasSnapshot` rejects array documents/nodes, enforces `Number.isSafeInteger(revision)`, and enforces strict ascending unique `nodeId` order across cached and uncached nodes (`PortError('INVALID_CONTRIBUTION')`); `isConnectionTargetDefined` short-circuits malformed non-undefined `portId` without invoking contributions.\n- **AC2 (`@nodebraid/plugin-node-editing`):** MET. `assertInput` rejects arrays and functions with `NodeEditingError('INVALID_INPUT')`; `createNodeCommand` validates `input.node` before `transaction.nodes.add(node)`.\n- **AC3 (`@nodebraid/plugin-clipboard`):** MET. `acceptOptions` rejects array `transport` and `codec` with `ClipboardError('INVALID_CONFIG')` while preserving `offset: null` -> `{ x: 24, y: 24 }`.\n- **AC4 (Tests & Verification):** MET (pending managed full `bun run check`). Additive regression tests added across all three packages; observed 177/177 direct+boundary tests, 748/748 downstream package tests, and exact Issue #413 reproduction script passing. Zero scope creep.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework runtime boundary-input validation across three packages (packages/plugin-port/src/port-runtime.ts, packages/plugin-node-editing/src/node-editing-plugin.ts, packages/plugin-clipboard/src/clipboard-plugin.ts), triggering the packages/*/src/ medium path floor under pr-risk. All changes tighten malformed-input rejection to match documented contracts while preserving compatible behavior.",
+        "evidence": "Inspected full diff (6 files, +237/-14), Issue #413 spec, and connected callers. Observed 177/177 direct+boundary tests, 748/748 downstream package tests, and exact Issue #413 reproduction script passing at head f9e0b4c7f880efb793eeda10bd50829daf4209f3. Full bun run check remains gated on managed agents:run verify.",
+        "rollback": "Single isolated commit git revert f9e0b4c7f880efb793eeda10bd50829daf4209f3. Pure synchronous in-memory validation guards and unit tests with no persisted state, schema, or external side effects."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/plugin-clipboard/src/clipboard-plugin.ts",
+    "packages/plugin-clipboard/tests/factory.test.ts",
+    "packages/plugin-node-editing/src/node-editing-plugin.ts",
+    "packages/plugin-node-editing/tests/index.test.ts",
+    "packages/plugin-port/src/port-runtime.ts",
+    "packages/plugin-port/tests/index.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public framework boundary validation in three runtime plugin packages (packages/plugin-port/src, packages/plugin-node-editing/src, packages/plugin-clipboard/src), tightening runtime input checks for arrays, functions, unsafe integer revisions, non-canonical CanvasSnapshot node ordering, and malformed portId values. All changes enforce existing documented contracts without changing valid-path signatures or breaking healthy callers, and preserve offset: null fallback in plugin-clipboard and createNodeCommand abort rollback in plugin-node-editing.",
+      "spec: medium — Modifies public framework runtime boundary-input validation across three packages (packages/plugin-port/src/port-runtime.ts, packages/plugin-node-editing/src/node-editing-plugin.ts, packages/plugin-clipboard/src/clipboard-plugin.ts), triggering the packages/*/src/ medium path floor under pr-risk. All changes tighten malformed-input rejection to match documented contracts while preserving compatible behavior.",
+      "packages/plugin-clipboard/src/clipboard-plugin.ts: minimum medium risk.",
+      "packages/plugin-node-editing/src/node-editing-plugin.ts: minimum medium risk.",
+      "packages/plugin-port/src/port-runtime.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": null,
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "f8eae8f56216fafa2f482e9c8bd32bd7183725a2d4606c2e42d5cb6589cfb5ca"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "afde3b09f1c4872bb35d371dd84a1f5d1c6c463e61e40cb8084c06c042670525"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "2fe15ec4abb670ba040d866505fe79a6bb02964c505c65a59af0116d62b3887b"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "170fffa08f2f01446f8a51634350a4056484a5be94065b4a1f151aca71502b92"
+    }
+  ]
+}
