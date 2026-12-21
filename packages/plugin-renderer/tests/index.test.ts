@@ -2013,7 +2013,35 @@ describe('@nodebraid/plugin-renderer', () => {
       // Both n1 (rev 1) and reentrant n2 (rev 2) plus ports generation 1 are converged in the renderer.
       expect(events).toContain('doc:reset:2:ports=1');
 
-      // 2. If recovery itself fails (SYNC_FAILED) after a reentrant decoration update, subscribers are NOT notified.
+      // 2. Without ports.invalidate(): reentrant layer.update inside recovery updateDocument(reset) delivers the new
+      // revision ONCE (no duplicate delivery from queued { type: 'decorations' }) and notifies subscribers after delivery.
+      events.length = 0;
+      renderer.rejectNextCommitWith = new Error('transient commit failure for dedup');
+      onReset = () => {
+        layer.update({ nodes: [{ nodeId: nodeId('n2'), status: 'during-reset-dedup' }] });
+      };
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n3'), type: 'task', position: { x: 200, y: 0 }, data: null });
+      });
+      expect(events.filter((e) => e === 'dec:3')).toEqual(['dec:3']);
+      expect(events.indexOf('dec-sub:3')).toBeGreaterThan(events.indexOf('dec:3'));
+      expect(events.filter((e) => e === 'dec-sub:3')).toHaveLength(1);
+
+      // 3. Without ports.invalidate(): reentrant layer.update inside recovery updateDecorations drains via
+      // deliverNextUpdate({ type: 'decorations' }) so rev 3 then rev 4 are both delivered before subscribers fire.
+      events.length = 0;
+      renderer.rejectNextCommitWith = new Error('transient commit failure for redelivery');
+      onDecoration = () => {
+        layer.update({ nodes: [{ nodeId: nodeId('n3'), status: 'during-update-decorations' }] });
+      };
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n4'), type: 'task', position: { x: 300, y: 0 }, data: null });
+      });
+      expect(events.filter((e) => e.startsWith('dec:'))).toEqual(['dec:3', 'dec:4']);
+      expect(events.indexOf('dec-sub:4')).toBeGreaterThan(events.indexOf('dec:4'));
+      expect(events.filter((e) => e.startsWith('dec-sub:'))).toEqual(['dec-sub:4']);
+
+      // 4. If recovery itself fails (SYNC_FAILED) after a reentrant decoration update, subscribers are NOT notified.
       events.length = 0;
       renderer.rejectNextSessionWith = new Error('fatal session delivery');
       renderer.rejectNextDecorationWith = new Error('fatal recovery decoration');
@@ -2111,6 +2139,7 @@ describe('@nodebraid/plugin-renderer', () => {
       expect(faults).toHaveLength(2);
       expect(renderer.deliveries).toEqual(['document:reset:2', 'session:0:80:1']);
       expect(renderer.decorations.map((snap) => snap.revision)).toEqual([2]);
+      expect(notifiedRevisions).toEqual([]);
     } finally {
       await host.dispose();
     }

@@ -500,7 +500,6 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
           draining = false;
         }
         if (pendingUpdates.length > 0) drainUpdates();
-        flushDecorationNotifications();
       }
 
       const service: RendererService = Object.freeze({
