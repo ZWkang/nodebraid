@@ -1136,3 +1136,120 @@ test('isConnectionTargetDefined rejects malformed objects and empty or missing n
     await host.dispose();
   }
 });
+
+test('PortService rejects array inputs, unsafe revisions, unsorted/duplicate nodeIds, and short-circuits malformed portId', async () => {
+  const host = createPluginHost();
+  host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+
+  try {
+    // 1. Array contributions are rejected before reading own/getter properties.
+    let getterReads = 0;
+    const arrayContribution: unknown[] = [];
+    Object.defineProperties(arrayContribution, {
+      id: {
+        enumerable: true,
+        get() {
+          getterReads += 1;
+          return 'arr-contrib';
+        },
+      },
+      definePorts: {
+        enumerable: true,
+        get() {
+          getterReads += 1;
+          return () => [];
+        },
+      },
+    });
+    for (const badContribution of [[], arrayContribution]) {
+      expect(() => ports.register(badContribution as never)).toThrow(
+        expect.objectContaining({ domain: 'plugin.port', code: 'INVALID_CONTRIBUTION' }),
+      );
+    }
+    expect(getterReads).toBe(0);
+
+    let defineCalls = 0;
+    ports.register({
+      id: 'spy',
+      definePorts() {
+        defineCalls += 1;
+        return [{ id: 'out', role: 'source' }];
+      },
+    });
+
+    const nodeA = { id: nodeId('a'), type: 'task', position: { x: 0, y: 0 }, data: null };
+    const nodeZ = { id: nodeId('z'), type: 'task', position: { x: 10, y: 0 }, data: null };
+    const frozenA = Object.freeze({
+      id: nodeId('a'),
+      type: 'task',
+      position: Object.freeze({ x: 0, y: 0 }),
+      data: null,
+    });
+    // Prime verifiedImmutableNodes cache for frozenA.
+    expect(ports.snapshot({ revision: 0, nodes: [frozenA], edges: [] }).nodes).toHaveLength(1);
+    defineCalls = 0;
+
+    // 2. Array document & array node rejected before invoking contributions.
+    const arrayNode = Object.assign([], { id: nodeId('arr'), type: 'task', position: { x: 0, y: 0 }, data: null });
+    const arrayDoc = Object.assign([], { revision: 1, nodes: [nodeA], edges: [] });
+    for (const badDoc of [
+      [],
+      arrayDoc,
+      { revision: 1, nodes: [[]], edges: [] },
+      { revision: 1, nodes: [arrayNode], edges: [] },
+    ]) {
+      expect(() => ports.snapshot(badDoc as never)).toThrow(
+        expect.objectContaining({ domain: 'plugin.port', code: 'INVALID_CONTRIBUTION' }),
+      );
+    }
+
+    // 3. Unsafe float64 integer revisions rejected; MAX_SAFE_INTEGER accepted.
+    for (const unsafeRev of [Number.MAX_VALUE, Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER + 2]) {
+      expect(() => ports.snapshot({ revision: unsafeRev, nodes: [], edges: [] } as never)).toThrow(
+        expect.objectContaining({ domain: 'plugin.port', code: 'INVALID_CONTRIBUTION' }),
+      );
+    }
+    expect(ports.snapshot({ revision: Number.MAX_SAFE_INTEGER, nodes: [], edges: [] }).documentRevision).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
+
+    // 4. Unsorted and duplicate nodeId entries (both uncached and cached immutable nodes) rejected.
+    for (const nonCanonicalDoc of [
+      { revision: 2, nodes: [nodeZ, nodeA], edges: [] },
+      { revision: 2, nodes: [nodeA, { ...nodeA, position: { x: 1, y: 0 } }], edges: [] },
+      { revision: 2, nodes: [frozenA, frozenA], edges: [] },
+      { revision: 2, nodes: [nodeZ, frozenA], edges: [] },
+    ]) {
+      expect(() => ports.snapshot(nonCanonicalDoc as never)).toThrow(
+        expect.objectContaining({ domain: 'plugin.port', code: 'INVALID_CONTRIBUTION' }),
+      );
+    }
+    expect(defineCalls).toBe(0);
+
+    // 5. Malformed non-undefined target.portId short-circuits without invoking contributions.
+    for (const badPortId of ['', 123, null, {}, []]) {
+      expect(
+        ports.isConnectionTargetDefined(nodeA, {
+          nodeId: nodeA.id,
+          portId: badPortId as never,
+          role: 'source',
+        }),
+      ).toBeFalse();
+    }
+    expect(defineCalls).toBe(0);
+    expect(ports.isConnectionTargetDefined(nodeA, { nodeId: nodeA.id, portId: 'out', role: 'source' })).toBeTrue();
+    expect(defineCalls).toBe(1);
+  } finally {
+    await host.dispose();
+  }
+});

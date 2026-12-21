@@ -251,6 +251,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       const role = target.role;
       assertActive();
       if (role !== 'source' && role !== 'target') return false;
+      if (portId !== undefined && (typeof portId !== 'string' || portId.length === 0)) return false;
       const definitions = entries.size > 0 ? resolveNodePorts(node, getSortedContributions()) : [];
       if (portId === undefined) return definitions.length === 0;
       const definition = definitions.find((candidate) => candidate.id === portId);
@@ -293,7 +294,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
 }
 
 function acceptContribution(value: PortContribution): PortContribution {
-  if (typeof value !== 'object' || value === null) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new PortError('INVALID_CONTRIBUTION', 'Port Contribution is malformed.');
   }
   const id = value.id;
@@ -404,9 +405,9 @@ interface CapturedCanvasSnapshot {
 }
 
 function captureCanvasSnapshot(value: CanvasSnapshot): CapturedCanvasSnapshot | null {
-  if (typeof value !== 'object' || value === null) return null;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const revision = value.revision;
-  if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) return null;
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) return null;
   const rawNodes = value.nodes;
   if (!Array.isArray(rawNodes)) return null;
   const rawEdges = value.edges;
@@ -418,21 +419,27 @@ function captureCanvasSnapshot(value: CanvasSnapshot): CapturedCanvasSnapshot | 
   const nodes: CanvasNode[] = [];
   const nodeIds: NodeId[] = [];
   const unknownImmutableIndices: number[] = [];
+  let previousNodeId: NodeId | undefined;
   for (let index = 0; index < nodeCount; index += 1) {
     if (!Object.hasOwn(rawNodes, index)) return null;
     const node = rawNodes[index] as unknown;
-    if (typeof node !== 'object' || node === null) return null;
+    if (typeof node !== 'object' || node === null || Array.isArray(node)) return null;
     const knownId = verifiedImmutableNodes.get(node as CanvasNode);
+    let id: NodeId;
     if (knownId !== undefined) {
-      nodes.push(node as CanvasNode);
-      nodeIds.push(knownId);
-      continue;
+      id = knownId;
+    } else {
+      const rawId = Reflect.get(node, 'id');
+      if (typeof rawId !== 'string' || rawId.length === 0) return null;
+      id = rawId as NodeId;
+      unknownImmutableIndices.push(index);
     }
-    const id = Reflect.get(node, 'id');
-    if (typeof id !== 'string' || id.length === 0) return null;
+    if (previousNodeId !== undefined && compareIds(previousNodeId, id) >= 0) {
+      return null;
+    }
+    previousNodeId = id;
     nodes.push(node as CanvasNode);
-    nodeIds.push(id as NodeId);
-    unknownImmutableIndices.push(index);
+    nodeIds.push(id);
   }
   return {
     revision: revision === 0 ? 0 : revision,

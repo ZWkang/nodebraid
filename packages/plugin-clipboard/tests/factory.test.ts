@@ -198,6 +198,38 @@ test('factory rejects array offset values', () => {
   }
 });
 
+test('factory rejects array transport and codec values before reading subsequent fields', () => {
+  const base = createOptions();
+  for (const invalidTransport of [[], Object.assign([], base.transport)]) {
+    const options = createOptions();
+    Reflect.set(options, 'transport', invalidTransport);
+    Object.defineProperty(options, 'codec', {
+      get(): never {
+        throw new Error('must not read codec');
+      },
+    });
+    expect(factoryError(options)).toMatchObject({
+      domain: 'plugin.clipboard',
+      code: 'INVALID_CONFIG',
+      message: 'Clipboard transport is malformed.',
+    });
+  }
+  for (const invalidCodec of [[], Object.assign([], base.codec)]) {
+    const options = createOptions();
+    Reflect.set(options, 'codec', invalidCodec);
+    Object.defineProperty(options, 'materializeIds', {
+      get(): never {
+        throw new Error('must not read materializeIds');
+      },
+    });
+    expect(factoryError(options)).toMatchObject({
+      domain: 'plugin.clipboard',
+      code: 'INVALID_CONFIG',
+      message: 'Clipboard codec is malformed.',
+    });
+  }
+});
+
 test('factory invokes transport and codec methods without consulting function.bind', async () => {
   const options = createOptions();
   for (const fn of [

@@ -26,6 +26,7 @@ export const nodeEditingPlugin = definePlugin({
       execution.signal.throwIfAborted();
       assertInput(input);
       const node = input.node;
+      assertInput(node);
       execution.signal.throwIfAborted();
       const commit = kernel.transact(
         (transaction) => {
@@ -99,7 +100,7 @@ export const nodeEditingPlugin = definePlugin({
 });
 
 function assertInput(value: unknown): asserts value is object {
-  if ((typeof value !== 'object' || value === null) && typeof value !== 'function') {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new NodeEditingError('INVALID_INPUT', 'Node editing requires an input object.');
   }
 }
