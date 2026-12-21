@@ -448,3 +448,96 @@ test('ELK avoids finite coordinate overflow across subset, incremental, and fixe
   ]);
   expect(wpProposal.edgeWaypoints).toEqual([{ id: edgeId('e1'), waypoints: [{ x: -1e308, y: 60 }] }]);
 });
+
+test('ELK Stress bounds iterationLimit when large coordinates or sizes overflow ELK stress energy', async () => {
+  const a = nodeId('stress-a');
+  const b = nodeId('stress-b');
+  const c = nodeId('stress-c');
+
+  // 1. Fixed nodes separated by 2e154 (dist^2 overflows Infinity) complete promptly with finite deterministic positions.
+  const farFixedKernel = createCanvasKernel();
+  farFixedKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 2e154, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: c, type: 'task', position: { x: 1e154, y: 100 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: c }, data: null });
+    tx.edges.add({ id: edgeId('e2'), type: 'flow', source: { nodeId: c }, target: { nodeId: b }, data: null });
+  });
+  const farFixedProposal = await elkLayoutEngine.compute(
+    createLayoutInput(farFixedKernel.read(), { mode: 'full', fixedNodeIds: [a, b] }),
+    { algorithm: 'stress', randomSeed: 1 },
+    { signal: new AbortController().signal },
+  );
+  const farFixedPositions = new Map(farFixedProposal.positions.map((entry) => [entry.id, entry.position]));
+  expect(farFixedPositions.get(a)).toEqual({ x: 0, y: 0 });
+  expect(farFixedPositions.get(b)).toEqual({ x: 2e154, y: 0 });
+  const cPos = farFixedPositions.get(c)!;
+  expect(Number.isFinite(cPos.x) && Number.isFinite(cPos.y)).toBeTrue();
+  expect(Math.abs(cPos.x - 1e154) / 1e154).toBeLessThan(1e-12);
+  expect(cPos.y).toBe(0);
+
+  // 2. Fixed nodes with huge node size (center separation > 1.34e154) also complete promptly instead of spinning.
+  const hugeSizeKernel = createCanvasKernel();
+  hugeSizeKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: { width: 4e154, height: 50 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: c, type: 'task', position: { x: 0, y: 100 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: c }, data: null });
+    tx.edges.add({ id: edgeId('e2'), type: 'flow', source: { nodeId: c }, target: { nodeId: b }, data: null });
+  });
+  const hugeSizeProposal = await elkLayoutEngine.compute(
+    createLayoutInput(hugeSizeKernel.read(), { mode: 'full', fixedNodeIds: [a, b] }),
+    { algorithm: 'stress', randomSeed: 1 },
+    { signal: new AbortController().signal },
+  );
+  expect(hugeSizeProposal.positions).toHaveLength(3);
+  for (const entry of hugeSizeProposal.positions) {
+    expect(Number.isFinite(entry.position.x) && Number.isFinite(entry.position.y)).toBeTrue();
+  }
+
+  // 3. Spanning ±1e308 fixed nodes complete promptly with structured LayoutError('INVALID_PROPOSAL') rather than hanging.
+  const spanningFixedKernel = createCanvasKernel();
+  spanningFixedKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: -1e308, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 1e308, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: c, type: 'task', position: { x: 0, y: 100 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: c }, data: null });
+    tx.edges.add({ id: edgeId('e2'), type: 'flow', source: { nodeId: c }, target: { nodeId: b }, data: null });
+  });
+  let spanningError: unknown;
+  try {
+    await elkLayoutEngine.compute(
+      createLayoutInput(spanningFixedKernel.read(), { mode: 'full', fixedNodeIds: [a, b] }),
+      { algorithm: 'stress', randomSeed: 1 },
+      { signal: new AbortController().signal },
+    );
+  } catch (error) {
+    spanningError = error;
+  }
+  expect(spanningError).toBeDefined();
+  expect((spanningError as LayoutError).code).toBe('INVALID_PROPOSAL');
+
+  // 4. Normal-range stress inputs do not inject iterationLimit, preserving full ELK convergence behavior.
+  const capturedOptions: Array<Record<string, string> | undefined> = [];
+  const spyEngine = createElkLayoutEngine({
+    id: 'elk-stress-options-spy',
+    elkFactory: async () => ({
+      async layout(graph: ElkGraphLike): Promise<ElkGraphLike> {
+        capturedOptions.push(graph.layoutOptions);
+        return graph;
+      },
+    }),
+  });
+  const normalKernel = createCanvasKernel();
+  normalKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: { width: 80, height: 40 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 200, y: 0 }, size: { width: 80, height: 40 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+  });
+  await spyEngine.compute(
+    createLayoutInput(normalKernel.read(), { mode: 'incremental', fixedNodeIds: [] }),
+    { algorithm: 'stress', randomSeed: 1 },
+    { signal: new AbortController().signal },
+  );
+  expect(capturedOptions[0]?.['org.eclipse.elk.stress.iterationLimit']).toBeUndefined();
+});

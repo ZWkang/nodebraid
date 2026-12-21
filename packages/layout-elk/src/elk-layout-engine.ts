@@ -24,6 +24,8 @@ import { resolveElkLayoutAlgorithm, resolveElkLayoutConfig, type EffectiveElkLay
 import { createCachedElkLoader, getElk, runElkLayout, runElkWithWorker } from './elk-runtime';
 
 const ROOT_ELK_ID = '__root__';
+const STRESS_SAFE_COORDINATE_MAGNITUDE = 1e145;
+const STRESS_OVERFLOW_ITERATION_LIMIT = 300;
 
 const LAYERED_CAPABILITIES: LayoutCapabilities = Object.freeze({
   incremental: false,
@@ -287,15 +289,19 @@ function buildElkGraph(input: LayoutInput, config: EffectiveElkLayoutConfig): Bu
     };
   };
 
+  const isInteractive = input.mode === 'incremental' || input.nodes.some((node) => node.fixed);
   const rootLayoutOptions: Record<string, string> = {
     'elk.algorithm': config.algorithm,
     'elk.direction': config.direction,
-    'org.eclipse.elk.interactive': String(input.mode === 'incremental' || input.nodes.some((node) => node.fixed)),
+    'org.eclipse.elk.interactive': String(isInteractive),
     'elk.spacing.nodeNode': String(config.nodeSpacing),
     'elk.layered.spacing.nodeNodeBetweenLayers': String(config.layerSpacing),
     'elk.padding': `[top=${config.padding},left=${config.padding},bottom=${config.padding},right=${config.padding}]`,
     'elk.randomSeed': String(config.randomSeed),
   };
+  if (config.algorithm === 'stress' && exceedsStressEnergySafeRange(input, config, isInteractive)) {
+    rootLayoutOptions['org.eclipse.elk.stress.iterationLimit'] = String(STRESS_OVERFLOW_ITERATION_LIMIT);
+  }
   if (hasNesting || config.hierarchyHandling !== undefined) {
     rootLayoutOptions['elk.hierarchyHandling'] = config.hierarchyHandling ?? 'INCLUDE_CHILDREN';
   }
@@ -312,6 +318,24 @@ function buildElkGraph(input: LayoutInput, config: EffectiveElkLayoutConfig): Bu
   };
 
   return { graph, elkKeyToNodeId, elkKeyToEdgeId, compoundNodeIds };
+}
+
+function exceedsStressEnergySafeRange(
+  input: LayoutInput,
+  config: EffectiveElkLayoutConfig,
+  isInteractive: boolean,
+): boolean {
+  if (config.nodeSpacing > STRESS_SAFE_COORDINATE_MAGNITUDE || config.padding > STRESS_SAFE_COORDINATE_MAGNITUDE) {
+    return true;
+  }
+  return input.nodes.some(
+    (node) =>
+      node.size.width > STRESS_SAFE_COORDINATE_MAGNITUDE ||
+      node.size.height > STRESS_SAFE_COORDINATE_MAGNITUDE ||
+      (isInteractive &&
+        (Math.abs(node.position.x) > STRESS_SAFE_COORDINATE_MAGNITUDE ||
+          Math.abs(node.position.y) > STRESS_SAFE_COORDINATE_MAGNITUDE)),
+  );
 }
 
 function resolveEdgeContainer(
