@@ -132,7 +132,7 @@ function validateAndNormalizeInput(input: EdgeRouteInput): NormalizedInput {
     const count = Reflect.get(rawParallel, 'count');
     const spacing = Reflect.get(rawParallel, 'spacing');
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) {
-      throw new EdgeRoutingError('INVALID_ROUTE_INPUT', 'Parallel lane count must be an integer >= 1.');
+      throw new EdgeRoutingError('INVALID_ROUTE_INPUT', 'Parallel lane count must be a safe integer >= 1.');
     }
     if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= count) {
       throw new EdgeRoutingError('INVALID_ROUTE_INPUT', 'Parallel lane index must be in [0, count - 1].');
