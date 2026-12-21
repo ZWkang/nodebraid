@@ -129,16 +129,20 @@ function coerceArrayLength(rawLength: unknown): number {
   return +(primitive as number);
 }
 
+function isObjectLike(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
 function toNumericPrimitive(value: unknown): unknown {
-  if ((typeof value !== 'object' || value === null) && typeof value !== 'function') return value;
+  if (!isObjectLike(value)) return value;
   const record = value as Record<PropertyKey, unknown>;
   const exotic = record[Symbol.toPrimitive];
-  if (exotic !== undefined) {
+  if (exotic !== undefined && exotic !== null) {
     if (typeof exotic !== 'function') {
       throwInvalidMaterialization('Duplicate ID Materialization array length is invalid.');
     }
     const result = Reflect.apply(exotic, value, ['number']);
-    if ((typeof result === 'object' && result !== null) || typeof result === 'function') {
+    if (isObjectLike(result)) {
       throwInvalidMaterialization('Duplicate ID Materialization array length is invalid.');
     }
     return result;
@@ -147,7 +151,7 @@ function toNumericPrimitive(value: unknown): unknown {
     const method = record[methodName];
     if (typeof method === 'function') {
       const result = Reflect.apply(method, value, []);
-      if ((typeof result !== 'object' || result === null) && typeof result !== 'function') {
+      if (!isObjectLike(result)) {
         return result;
       }
     }
@@ -200,11 +204,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isThenable(value: unknown): boolean {
-  return (
-    (typeof value === 'object' || typeof value === 'function') &&
-    value !== null &&
-    typeof Reflect.get(value, 'then') === 'function'
-  );
+  return isObjectLike(value) && typeof Reflect.get(value, 'then') === 'function';
 }
 
 function throwInvalidMaterialization(message: string): never {
