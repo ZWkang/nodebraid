@@ -598,6 +598,103 @@ test('handles changing service, selector, and isEqual references without stale c
   expect(serviceB.listeners.size).toBe(0);
 });
 
+test('does not leak previous service committed slice into new service isEqual on kernel or service swaps', async () => {
+  const kernelA = createKernelTestService({ n1: 'Doc A' });
+  const kernelB = createKernelTestService({ n1: 'Doc B' });
+  let kernelComparatorCalls = 0;
+  const observedSlices: Array<Readonly<{ revision: number; label: string }>> = [];
+
+  function KernelSliceConsumer({ kernel, tick }: Readonly<{ kernel: KernelService; tick: number }>) {
+    const slice = useKernelView(
+      kernel,
+      (view) => {
+        const node = view.query.getNode(nodeId('n1'));
+        const label = ((node?.data as Readonly<{ label?: string }> | undefined)?.label ?? '') as string;
+        return { revision: view.snapshot.revision, label };
+      },
+      (previous, next) => {
+        kernelComparatorCalls += 1;
+        return previous.revision === next.revision;
+      },
+    );
+    observedSlices.push(slice);
+    return <span>{`${slice.revision}:${slice.label}:${tick}`}</span>;
+  }
+
+  await withReactMount(async (harness) => {
+    await harness.render(<KernelSliceConsumer kernel={kernelA.service} tick={0} />);
+    expect(harness.text()).toBe('1:Doc A:0');
+    expect(kernelComparatorCalls).toBe(0);
+
+    // Same kernel re-render with inline selector/isEqual preserves slice reference via isEqual.
+    await harness.render(<KernelSliceConsumer kernel={kernelA.service} tick={1} />);
+    expect(harness.text()).toBe('1:Doc A:1');
+    expect(kernelComparatorCalls).toBe(1);
+    expect(observedSlices[1]).toBe(observedSlices[0]);
+
+    // Swapping to kernelB at the same revision must NOT compare against kernelA's committed slice.
+    const callsBeforeSwap = kernelComparatorCalls;
+    await harness.render(<KernelSliceConsumer kernel={kernelB.service} tick={2} />);
+    expect(harness.text()).toBe('1:Doc B:2');
+    expect(kernelComparatorCalls).toBe(callsBeforeSwap);
+    expect(observedSlices[2]).not.toBe(observedSlices[1]);
+
+    // Subsequent inline re-render on kernelB preserves kernelB's slice reference cleanly.
+    await harness.render(<KernelSliceConsumer kernel={kernelB.service} tick={3} />);
+    expect(harness.text()).toBe('1:Doc B:3');
+    expect(kernelComparatorCalls).toBe(callsBeforeSwap + 1);
+    expect(observedSlices[3]).toBe(observedSlices[2]);
+  });
+
+  expect(kernelA.listeners.size).toBe(0);
+  expect(kernelB.listeners.size).toBe(0);
+
+  // Generic useServiceSnapshot swapping between differently-shaped services must not throw in isEqual.
+  type ViewportOnly = Readonly<{ viewport: Readonly<{ zoom: number }> }>;
+  type SelectionOnly = Readonly<{ selection: Readonly<{ nodeIds: readonly string[] }> }>;
+  const serviceA = createFakeService<ViewportOnly>(Object.freeze({ viewport: Object.freeze({ zoom: 1 }) }));
+  const serviceB = createFakeService<SelectionOnly>(
+    Object.freeze({ selection: Object.freeze({ nodeIds: Object.freeze(['n1']) }) }),
+  );
+
+  interface GenericConsumerProps<S, T> {
+    readonly service: SubscribableSnapshotService<S>;
+    readonly selector: (snapshot: S) => T;
+    readonly isEqual: (previous: T, next: T) => boolean;
+    readonly format: (value: T) => string;
+  }
+
+  function GenericConsumer<S, T>({ service, selector, isEqual, format }: GenericConsumerProps<S, T>) {
+    const selected = useServiceSnapshot(service, selector, isEqual);
+    return <span>{format(selected)}</span>;
+  }
+
+  await withReactMount(async (harness) => {
+    await harness.render(
+      <GenericConsumer
+        service={serviceA.service}
+        selector={(snapshot) => ({ zoom: snapshot.viewport.zoom })}
+        isEqual={(previous, next) => previous.zoom === next.zoom}
+        format={(value) => `zoom=${value.zoom}`}
+      />,
+    );
+    expect(harness.text()).toBe('zoom=1');
+
+    await harness.render(
+      <GenericConsumer
+        service={serviceB.service}
+        selector={(snapshot) => ({ nodeIds: snapshot.selection.nodeIds })}
+        isEqual={(previous, next) => previous.nodeIds.length === next.nodeIds.length}
+        format={(value) => `sel=${value.nodeIds.length}`}
+      />,
+    );
+    expect(harness.text()).toBe('sel=1');
+  });
+
+  expect(serviceA.listeners.size).toBe(0);
+  expect(serviceB.listeners.size).toBe(0);
+});
+
 class TestErrorBoundary extends Component<
   Readonly<{ children: ReactNode }>,
   Readonly<{ errorMessage: string | null }>
