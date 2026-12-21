@@ -579,40 +579,40 @@ function roundBigIntToNumber(mantissa: bigint, exp: number): number {
   return significand === 0n ? 0 : scaleByPowerOfTwo(Number(significand), targetExp);
 }
 
-function exactDistanceToSegment(point: EdgeRoutePoint, start: EdgeRoutePoint, end: EdgeRoutePoint): number {
-  const sx = numberToDyadic(start.x);
-  const sy = numberToDyadic(start.y);
-  const ex = numberToDyadic(end.x);
-  const ey = numberToDyadic(end.y);
-  const px = numberToDyadic(point.x);
-  const py = numberToDyadic(point.y);
+function dyadicNormNumber(x: Dyadic, y: Dyadic): number {
+  const norm = dyadicNorm(x, y);
+  return norm === null ? 0 : roundBigIntToNumber(norm.mantissa, norm.exp);
+}
 
+function exactDistanceToDyadicSegment(px: Dyadic, py: Dyadic, sx: Dyadic, sy: Dyadic, ex: Dyadic, ey: Dyadic): number {
   const ux = subDyadic(ex, sx);
   const uy = subDyadic(ey, sy);
   const vx = subDyadic(px, sx);
   const vy = subDyadic(py, sy);
 
   const uNorm = dyadicNorm(ux, uy);
-  if (uNorm === null) {
-    const vNorm = dyadicNorm(vx, vy);
-    return vNorm === null ? 0 : roundBigIntToNumber(vNorm.mantissa, vNorm.exp);
-  }
+  if (uNorm === null) return dyadicNormNumber(vx, vy);
   const dotStart = addDyadic(mulDyadic(vx, ux), mulDyadic(vy, uy));
-  if (dotStart.mantissa <= 0n) {
-    const vNorm = dyadicNorm(vx, vy);
-    return vNorm === null ? 0 : roundBigIntToNumber(vNorm.mantissa, vNorm.exp);
-  }
+  if (dotStart.mantissa <= 0n) return dyadicNormNumber(vx, vy);
   const wx = subDyadic(px, ex);
   const wy = subDyadic(py, ey);
   const dotEnd = addDyadic(mulDyadic(wx, ux), mulDyadic(wy, uy));
-  if (dotEnd.mantissa >= 0n) {
-    const wNorm = dyadicNorm(wx, wy);
-    return wNorm === null ? 0 : roundBigIntToNumber(wNorm.mantissa, wNorm.exp);
-  }
+  if (dotEnd.mantissa >= 0n) return dyadicNormNumber(wx, wy);
   const det = subDyadic(mulDyadic(ux, vy), mulDyadic(uy, vx));
   const detScaled = scaleDyadicMagnitude(det, EXACT_PRECISION_BITS * 2);
   if (detScaled === null) return 0;
   return roundBigIntToNumber(detScaled.mantissa / uNorm.mantissa, detScaled.exp - uNorm.exp);
+}
+
+function exactDistanceToSegment(point: EdgeRoutePoint, start: EdgeRoutePoint, end: EdgeRoutePoint): number {
+  return exactDistanceToDyadicSegment(
+    numberToDyadic(point.x),
+    numberToDyadic(point.y),
+    numberToDyadic(start.x),
+    numberToDyadic(start.y),
+    numberToDyadic(end.x),
+    numberToDyadic(end.y),
+  );
 }
 
 export function distanceToSegment(point: EdgeRoutePoint, start: EdgeRoutePoint, end: EdgeRoutePoint): number {
@@ -654,55 +654,438 @@ export function distanceToSegment(point: EdgeRoutePoint, start: EdgeRoutePoint, 
   return exactDistanceToSegment(point, start, end);
 }
 
-function distanceToCubic(point: EdgeRoutePoint, segment: EdgeRouteCubicSegment): number {
-  const controls = [segment.start, segment.control1, segment.control2, segment.end];
-  let factor = 1;
-  let translated = controls.map((control) => ({ x: control.x - point.x, y: control.y - point.y }));
-  let scale = Math.max(...translated.flatMap((control) => [Math.abs(control.x), Math.abs(control.y)]));
-  if (!Number.isFinite(scale)) {
-    // Half-scaling stays finite for any pair of finite IEEE 754 coordinates.
-    factor = 2;
-    translated = controls.map((control) => ({ x: control.x / 2 - point.x / 2, y: control.y / 2 - point.y / 2 }));
-    scale = Math.max(...translated.flatMap((control) => [Math.abs(control.x), Math.abs(control.y)]));
-    if (!Number.isFinite(scale)) return Number.POSITIVE_INFINITY;
+interface DyadicPoint {
+  readonly x: Dyadic;
+  readonly y: Dyadic;
+}
+
+interface DyadicRational {
+  readonly n: bigint;
+  readonly shift: number;
+}
+
+const EXACT_CUBIC_MAX_SHIFT = 2200;
+const EXACT_DERIVATIVE_ROOT_SHIFT = 64;
+
+function scaleIntDyadic(value: Dyadic, factor: bigint): Dyadic {
+  if (value.mantissa === 0n || factor === 0n) return { mantissa: 0n, exp: 0 };
+  return { mantissa: value.mantissa * factor, exp: value.exp };
+}
+
+function subDyadicPoint(left: DyadicPoint, right: DyadicPoint): DyadicPoint {
+  return { x: subDyadic(left.x, right.x), y: subDyadic(left.y, right.y) };
+}
+
+function dotDyadic(left: DyadicPoint, right: DyadicPoint): Dyadic {
+  return addDyadic(mulDyadic(left.x, right.x), mulDyadic(left.y, right.y));
+}
+
+function crossDyadic(left: DyadicPoint, right: DyadicPoint): Dyadic {
+  return subDyadic(mulDyadic(left.x, right.y), mulDyadic(left.y, right.x));
+}
+
+function dyadicPolynomialToInt(coeffs: readonly Dyadic[]): bigint[] {
+  let degree = coeffs.length - 1;
+  while (degree > 0 && coeffs[degree]!.mantissa === 0n) degree -= 1;
+  let minExp = Number.POSITIVE_INFINITY;
+  for (let i = 0; i <= degree; i += 1) {
+    if (coeffs[i]!.mantissa !== 0n && coeffs[i]!.exp < minExp) {
+      minExp = coeffs[i]!.exp;
+    }
   }
-  if (scale === 0) return 0;
-  const [p0, p1, p2, p3] = translated.map((control) => ({ x: control.x / scale, y: control.y / scale })) as [
-    EdgeRoutePoint,
-    EdgeRoutePoint,
-    EdgeRoutePoint,
-    EdgeRoutePoint,
-  ];
-  const subtract = (a: EdgeRoutePoint, b: EdgeRoutePoint) => ({ x: a.x - b.x, y: a.y - b.y });
-  const d0 = subtract(p1, p0);
-  const d1 = subtract(p2, p1);
-  const d2 = subtract(p3, p2);
-  const a = { x: d2.x - 2 * d1.x + d0.x, y: d2.y - 2 * d1.y + d0.y };
-  const b = { x: 3 * (d1.x - d0.x), y: 3 * (d1.y - d0.y) };
-  const c = { x: 3 * d0.x, y: 3 * d0.y };
-  const dot = (left: EdgeRoutePoint, right: EdgeRoutePoint) => left.x * right.x + left.y * right.y;
-  // Stationary squared-distance points: (B(t) - point) · B'(t) = 0.
-  const polynomial = [
-    dot(p0, c),
-    dot(c, c) + 2 * dot(p0, b),
-    3 * dot(p0, a) + 3 * dot(c, b),
-    4 * dot(c, a) + 2 * dot(b, b),
-    5 * dot(a, b),
-    3 * dot(a, a),
-  ];
-  const scaledSegment: EdgeRouteCubicSegment = {
-    kind: 'cubic',
-    start: p0,
-    control1: p1,
-    control2: p2,
-    end: p3,
+  if (!Number.isFinite(minExp)) return [0n];
+  const result: bigint[] = [];
+  for (let i = 0; i <= degree; i += 1) {
+    const c = coeffs[i]!;
+    result.push(c.mantissa === 0n ? 0n : c.mantissa << BigInt(c.exp - minExp));
+  }
+  return result;
+}
+
+function evalIntPolyAtDyadic(coeffs: readonly bigint[], n: bigint, shift: number): bigint {
+  const deg = coeffs.length - 1;
+  let acc = coeffs[deg]!;
+  for (let k = deg - 1; k >= 0; k -= 1) {
+    acc = acc * n + (coeffs[k]! << BigInt((deg - k) * shift));
+  }
+  return acc;
+}
+
+function intPolyDerivative(coeffs: readonly bigint[]): bigint[] {
+  if (coeffs.length <= 1) return [0n];
+  const deriv: bigint[] = [];
+  for (let i = 1; i < coeffs.length; i += 1) {
+    deriv.push(coeffs[i]! * BigInt(i));
+  }
+  while (deriv.length > 1 && deriv[deriv.length - 1] === 0n) deriv.pop();
+  return deriv;
+}
+
+function alignRationals(left: DyadicRational, right: DyadicRational): { lo: bigint; hi: bigint; shift: number } {
+  const shift = Math.max(left.shift, right.shift);
+  return {
+    lo: left.n << BigInt(shift - left.shift),
+    hi: right.n << BigInt(shift - right.shift),
+    shift,
   };
-  let distance = Number.POSITIVE_INFINITY;
-  for (const t of [0, 1, ...polynomialRoots(polynomial)]) {
-    const value = cubicPoint(scaledSegment, t);
-    distance = Math.min(distance, Math.hypot(value.x, value.y) * scale * factor);
+}
+
+function compareDyadic(left: Dyadic, right: Dyadic): number {
+  const diff = subDyadic(left, right);
+  return diff.mantissa < 0n ? -1 : diff.mantissa > 0n ? 1 : 0;
+}
+
+function evalDyadicCubic1D(c0: Dyadic, c1: Dyadic, c2: Dyadic, c3: Dyadic, t: DyadicRational): Dyadic {
+  const tDyadic: Dyadic = { mantissa: t.n, exp: -t.shift };
+  let acc = c3;
+  acc = addDyadic(mulDyadic(acc, tDyadic), c2);
+  acc = addDyadic(mulDyadic(acc, tDyadic), c1);
+  acc = addDyadic(mulDyadic(acc, tDyadic), c0);
+  return acc;
+}
+
+function evalDyadicCubicDeriv1D(c1: Dyadic, c2: Dyadic, c3: Dyadic, t: DyadicRational): Dyadic {
+  const tDyadic: Dyadic = { mantissa: t.n, exp: -t.shift };
+  let acc = scaleIntDyadic(c3, 3n);
+  acc = addDyadic(mulDyadic(acc, tDyadic), scaleIntDyadic(c2, 2n));
+  acc = addDyadic(mulDyadic(acc, tDyadic), c1);
+  return acc;
+}
+
+function bisectIntPolyRoot(
+  coeffs: readonly bigint[],
+  left: DyadicRational,
+  right: DyadicRational,
+  targetShift: number,
+): DyadicRational | null {
+  let { lo, hi, shift } = alignRationals(left, right);
+  const fLo = evalIntPolyAtDyadic(coeffs, lo, shift);
+  const fHi = evalIntPolyAtDyadic(coeffs, hi, shift);
+  if (fLo === 0n) return left.n > 0n && left.n < 1n << BigInt(left.shift) ? left : null;
+  if (fHi === 0n) return right.n > 0n && right.n < 1n << BigInt(right.shift) ? right : null;
+  if (fLo > 0n === fHi > 0n) return null;
+  let negAtLo = fLo < 0n;
+  while (
+    shift < targetShift ||
+    hi - lo > 1n ||
+    ((lo === 0n || hi === 1n << BigInt(shift)) && shift < EXACT_CUBIC_MAX_SHIFT)
+  ) {
+    if (hi - lo <= 1n) {
+      lo <<= 1n;
+      hi <<= 1n;
+      shift += 1;
+    }
+    const mid = (lo + hi) >> 1n;
+    const fMid = evalIntPolyAtDyadic(coeffs, mid, shift);
+    if (fMid === 0n) return { n: mid, shift };
+    if (fMid < 0n === negAtLo) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+    if (shift >= targetShift && hi - lo <= 1n && lo > 0n && hi < 1n << BigInt(shift)) break;
+  }
+  const mid = (lo + hi) >> 1n;
+  return mid > 0n && mid < 1n << BigInt(shift) ? { n: mid, shift } : null;
+}
+
+function exactPolynomialRoots(coeffs: readonly bigint[], targetShift: number): DyadicRational[] {
+  let degree = coeffs.length - 1;
+  while (degree > 0 && coeffs[degree] === 0n) degree -= 1;
+  if (degree === 0) return [];
+  const trimmed = degree === coeffs.length - 1 ? coeffs : coeffs.slice(0, degree + 1);
+  if (degree === 1) {
+    const c0 = trimmed[0]!;
+    const c1 = trimmed[1]!;
+    const num = c1 > 0n ? -c0 : c0;
+    const den = c1 > 0n ? c1 : -c1;
+    if (num <= 0n || num >= den) return [];
+    // Ensure tiny roots near 0 retain targetShift significant bits instead of underflowing to 0.
+    const extraBits = Math.max(0, den.toString(2).length - num.toString(2).length);
+    const rootShift = Math.min(targetShift + extraBits, EXACT_CUBIC_MAX_SHIFT);
+    const n = (num << BigInt(rootShift)) / den;
+    return n > 0n && n < 1n << BigInt(rootShift) ? [{ n, shift: rootShift }] : [];
+  }
+  const derivative = intPolyDerivative(trimmed);
+  const crit = exactPolynomialRoots(derivative, targetShift);
+  const boundaries: DyadicRational[] = [{ n: 0n, shift: 0 }, ...crit, { n: 1n, shift: 0 }];
+  const roots: DyadicRational[] = [];
+  for (let i = 1; i < boundaries.length; i += 1) {
+    const left = boundaries[i - 1]!;
+    const right = boundaries[i]!;
+    const root = bisectIntPolyRoot(trimmed, left, right, targetShift);
+    if (root !== null) roots.push(root);
+  }
+  return roots;
+}
+
+function dyadicMsbExp(value: ScaledMagnitude): number {
+  return value.exp + value.mantissa.toString(2).length - 1;
+}
+
+function refineCubicStationaryRoot(
+  poly: readonly bigint[],
+  polyDeriv: readonly bigint[],
+  c0: DyadicPoint,
+  c1: DyadicPoint,
+  c2: DyadicPoint,
+  c3: DyadicPoint,
+  left: DyadicRational,
+  right: DyadicRational,
+): DyadicRational | null {
+  let { lo, hi, shift } = alignRationals(left, right);
+  const fLo = evalIntPolyAtDyadic(poly, lo, shift);
+  const fHi = evalIntPolyAtDyadic(poly, hi, shift);
+  if (fLo === 0n) return left.n > 0n && left.n < 1n << BigInt(left.shift) ? left : null;
+  if (fHi === 0n) return right.n > 0n && right.n < 1n << BigInt(right.shift) ? right : null;
+  if (fLo > 0n === fHi > 0n) return null;
+  const negAtLo = fLo < 0n;
+
+  const isTightEnough = (loVal: bigint, hiVal: bigint, currentShift: number): boolean => {
+    if (currentShift >= EXACT_CUBIC_MAX_SHIFT) return true;
+    const mid: DyadicRational = { n: (loVal + hiVal) >> 1n, shift: currentShift };
+    const vx = evalDyadicCubicDeriv1D(c1.x, c2.x, c3.x, mid);
+    const vy = evalDyadicCubicDeriv1D(c1.y, c2.y, c3.y, mid);
+    const vNorm = dyadicNorm(vx, vy);
+    if (vNorm === null) return true;
+    const widthBits = (hiVal - loVal).toString(2).length;
+    const errExp = dyadicMsbExp(vNorm) + widthBits - currentShift;
+    if (errExp < -1075) return true;
+    const dx = evalDyadicCubic1D(c0.x, c1.x, c2.x, c3.x, mid);
+    const dy = evalDyadicCubic1D(c0.y, c1.y, c2.y, c3.y, mid);
+    const dNorm = dyadicNorm(dx, dy);
+    if (dNorm === null) return errExp < -1075;
+    return errExp <= dyadicMsbExp(dNorm) - 36;
+  };
+
+  // First tighten to at least 48 bits via plain bisection so safeguarded Newton starts inside the quadratic basin.
+  while (shift < 48 || hi - lo > 1n) {
+    if (hi - lo <= 1n) {
+      lo <<= 1n;
+      hi <<= 1n;
+      shift += 1;
+    }
+    const mid = (lo + hi) >> 1n;
+    const fMid = evalIntPolyAtDyadic(poly, mid, shift);
+    if (fMid === 0n) return { n: mid, shift };
+    if (fMid < 0n === negAtLo) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+    if (shift >= 48 && hi - lo <= 1n) break;
+  }
+
+  while (!isTightEnough(lo, hi, shift)) {
+    const mid = (lo + hi) >> 1n;
+    const fMid = evalIntPolyAtDyadic(poly, mid, shift);
+    if (fMid === 0n) return { n: mid, shift };
+    const fpMid = evalIntPolyAtDyadic(polyDeriv, mid, shift);
+    let advanced = false;
+    if (fpMid !== 0n && hi - lo <= 2n) {
+      const nextShift = Math.min(shift * 2, EXACT_CUBIC_MAX_SHIFT);
+      const stepBits = BigInt(nextShift - shift);
+      const delta = (fMid << stepBits) / fpMid;
+      const cand = (mid << stepBits) - delta;
+      const loScaled = lo << stepBits;
+      const hiScaled = hi << stepBits;
+      const probeLo = cand - 4n > loScaled ? cand - 4n : loScaled;
+      const probeHi = cand + 4n < hiScaled ? cand + 4n : hiScaled;
+      if (probeLo < probeHi) {
+        const fProbeLo = evalIntPolyAtDyadic(poly, probeLo, nextShift);
+        if (fProbeLo === 0n) return { n: probeLo, shift: nextShift };
+        const fProbeHi = evalIntPolyAtDyadic(poly, probeHi, nextShift);
+        if (fProbeHi === 0n) return { n: probeHi, shift: nextShift };
+        if (fProbeLo < 0n === negAtLo && fProbeHi < 0n !== negAtLo) {
+          lo = probeLo;
+          hi = probeHi;
+          shift = nextShift;
+          while (hi - lo > 1n) {
+            const subMid = (lo + hi) >> 1n;
+            const fSub = evalIntPolyAtDyadic(poly, subMid, shift);
+            if (fSub === 0n) return { n: subMid, shift };
+            if (fSub < 0n === negAtLo) lo = subMid;
+            else hi = subMid;
+          }
+          advanced = true;
+        }
+      }
+    }
+    if (!advanced) {
+      lo <<= 1n;
+      hi <<= 1n;
+      shift += 1;
+      const nextMid = (lo + hi) >> 1n;
+      const fNextMid = evalIntPolyAtDyadic(poly, nextMid, shift);
+      if (fNextMid === 0n) return { n: nextMid, shift };
+      if (fNextMid < 0n === negAtLo) lo = nextMid;
+      else hi = nextMid;
+    }
+  }
+  return { n: (lo + hi) >> 1n, shift };
+}
+
+function exactDistanceToCubic(point: EdgeRoutePoint, segment: EdgeRouteCubicSegment): number {
+  const q: DyadicPoint = { x: numberToDyadic(point.x), y: numberToDyadic(point.y) };
+  const p0: DyadicPoint = { x: numberToDyadic(segment.start.x), y: numberToDyadic(segment.start.y) };
+  const p1: DyadicPoint = { x: numberToDyadic(segment.control1.x), y: numberToDyadic(segment.control1.y) };
+  const p2: DyadicPoint = { x: numberToDyadic(segment.control2.x), y: numberToDyadic(segment.control2.y) };
+  const p3: DyadicPoint = { x: numberToDyadic(segment.end.x), y: numberToDyadic(segment.end.y) };
+
+  const r0 = subDyadicPoint(p0, q);
+  const r3 = subDyadicPoint(p3, q);
+  const u1 = subDyadicPoint(p1, p0);
+  const u2 = subDyadicPoint(p2, p0);
+  const u3 = subDyadicPoint(p3, p0);
+
+  if (
+    u1.x.mantissa === 0n &&
+    u1.y.mantissa === 0n &&
+    u2.x.mantissa === 0n &&
+    u2.y.mantissa === 0n &&
+    u3.x.mantissa === 0n &&
+    u3.y.mantissa === 0n
+  ) {
+    return dyadicNormNumber(r0.x, r0.y);
+  }
+
+  const d0 = u1;
+  const d1 = subDyadicPoint(p2, p1);
+  const d2 = subDyadicPoint(p3, p2);
+  const c1: DyadicPoint = { x: scaleIntDyadic(d0.x, 3n), y: scaleIntDyadic(d0.y, 3n) };
+  const c2: DyadicPoint = {
+    x: scaleIntDyadic(subDyadic(d1.x, d0.x), 3n),
+    y: scaleIntDyadic(subDyadic(d1.y, d0.y), 3n),
+  };
+  const c3: DyadicPoint = {
+    x: addDyadic(subDyadic(d2.x, scaleIntDyadic(d1.x, 2n)), d0.x),
+    y: addDyadic(subDyadic(d2.y, scaleIntDyadic(d1.y, 2n)), d0.y),
+  };
+
+  // Collinear cubic: image is an exact 1D line segment between extreme points along the line.
+  if (
+    crossDyadic(u1, u3).mantissa === 0n &&
+    crossDyadic(u2, u3).mantissa === 0n &&
+    crossDyadic(u1, u2).mantissa === 0n
+  ) {
+    const useX = u1.x.mantissa !== 0n || u2.x.mantissa !== 0n || u3.x.mantissa !== 0n;
+    const axisDerivPoly = dyadicPolynomialToInt(
+      useX
+        ? [c1.x, scaleIntDyadic(c2.x, 2n), scaleIntDyadic(c3.x, 3n)]
+        : [c1.y, scaleIntDyadic(c2.y, 2n), scaleIntDyadic(c3.y, 3n)],
+    );
+    const extremaRoots = exactPolynomialRoots(axisDerivPoly, 128);
+    if (extremaRoots.length === 0) {
+      return exactDistanceToDyadicSegment(q.x, q.y, p0.x, p0.y, p3.x, p3.y);
+    }
+    const candidates: DyadicPoint[] = [p0, p3];
+    for (const root of extremaRoots) {
+      candidates.push({
+        x: evalDyadicCubic1D(p0.x, c1.x, c2.x, c3.x, root),
+        y: evalDyadicCubic1D(p0.y, c1.y, c2.y, c3.y, root),
+      });
+    }
+    let minPt = candidates[0]!;
+    let maxPt = candidates[0]!;
+    for (let i = 1; i < candidates.length; i += 1) {
+      const candidate = candidates[i]!;
+      if (compareDyadic(useX ? candidate.x : candidate.y, useX ? minPt.x : minPt.y) < 0) minPt = candidate;
+      if (compareDyadic(useX ? candidate.x : candidate.y, useX ? maxPt.x : maxPt.y) > 0) maxPt = candidate;
+    }
+    return exactDistanceToDyadicSegment(q.x, q.y, minPt.x, minPt.y, maxPt.x, maxPt.y);
+  }
+
+  // Stationary squared-distance equation: (B(t) - Q) · B'(t) = 0 in exact dyadic arithmetic.
+  const c0 = r0;
+  const poly = dyadicPolynomialToInt([
+    dotDyadic(c0, c1),
+    addDyadic(dotDyadic(c1, c1), scaleIntDyadic(dotDyadic(c0, c2), 2n)),
+    addDyadic(scaleIntDyadic(dotDyadic(c0, c3), 3n), scaleIntDyadic(dotDyadic(c1, c2), 3n)),
+    addDyadic(scaleIntDyadic(dotDyadic(c1, c3), 4n), scaleIntDyadic(dotDyadic(c2, c2), 2n)),
+    scaleIntDyadic(dotDyadic(c2, c3), 5n),
+    scaleIntDyadic(dotDyadic(c3, c3), 3n),
+  ]);
+
+  let distance = Math.min(dyadicNormNumber(r0.x, r0.y), dyadicNormNumber(r3.x, r3.y));
+  if (poly.length <= 1) return distance;
+
+  const polyDeriv = intPolyDerivative(poly);
+  const criticalPoints = exactPolynomialRoots(polyDeriv, EXACT_DERIVATIVE_ROOT_SHIFT);
+  const boundaries: DyadicRational[] = [{ n: 0n, shift: 0 }, ...criticalPoints, { n: 1n, shift: 0 }];
+
+  for (let i = 1; i < boundaries.length; i += 1) {
+    const root = refineCubicStationaryRoot(poly, polyDeriv, c0, c1, c2, c3, boundaries[i - 1]!, boundaries[i]!);
+    if (root === null) continue;
+    const dx = evalDyadicCubic1D(c0.x, c1.x, c2.x, c3.x, root);
+    const dy = evalDyadicCubic1D(c0.y, c1.y, c2.y, c3.y, root);
+    const candidateDistance = dyadicNormNumber(dx, dy);
+    if (candidateDistance < distance) distance = candidateDistance;
   }
   return distance;
+}
+
+function distanceToCubic(point: EdgeRoutePoint, segment: EdgeRouteCubicSegment): number {
+  if (
+    !isPointFinite(point) ||
+    !isPointFinite(segment.start) ||
+    !isPointFinite(segment.control1) ||
+    !isPointFinite(segment.control2) ||
+    !isPointFinite(segment.end)
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const controls = [segment.start, segment.control1, segment.control2, segment.end];
+  const maxCoord = Math.max(
+    Math.abs(point.x),
+    Math.abs(point.y),
+    ...controls.flatMap((control) => [Math.abs(control.x), Math.abs(control.y)]),
+  );
+  if (maxCoord <= 1e5) {
+    const translated = controls.map((control) => ({ x: control.x - point.x, y: control.y - point.y }));
+    const scale = Math.max(...translated.flatMap((control) => [Math.abs(control.x), Math.abs(control.y)]));
+    if (scale === 0) return 0;
+    if (scale >= 1e-6) {
+      const [p0, p1, p2, p3] = translated.map((control) => ({ x: control.x / scale, y: control.y / scale })) as [
+        EdgeRoutePoint,
+        EdgeRoutePoint,
+        EdgeRoutePoint,
+        EdgeRoutePoint,
+      ];
+      const subtract = (a: EdgeRoutePoint, b: EdgeRoutePoint) => ({ x: a.x - b.x, y: a.y - b.y });
+      const d0 = subtract(p1, p0);
+      const d1 = subtract(p2, p1);
+      const d2 = subtract(p3, p2);
+      const a = { x: d2.x - 2 * d1.x + d0.x, y: d2.y - 2 * d1.y + d0.y };
+      const b = { x: 3 * (d1.x - d0.x), y: 3 * (d1.y - d0.y) };
+      const c = { x: 3 * d0.x, y: 3 * d0.y };
+      const dot = (left: EdgeRoutePoint, right: EdgeRoutePoint) => left.x * right.x + left.y * right.y;
+      // Stationary squared-distance points: (B(t) - point) · B'(t) = 0.
+      const polynomial = [
+        dot(p0, c),
+        dot(c, c) + 2 * dot(p0, b),
+        3 * dot(p0, a) + 3 * dot(c, b),
+        4 * dot(c, a) + 2 * dot(b, b),
+        5 * dot(a, b),
+        3 * dot(a, a),
+      ];
+      const scaledSegment: EdgeRouteCubicSegment = {
+        kind: 'cubic',
+        start: p0,
+        control1: p1,
+        control2: p2,
+        end: p3,
+      };
+      let distance = Number.POSITIVE_INFINITY;
+      for (const t of [0, 1, ...polynomialRoots(polynomial)]) {
+        const value = cubicPoint(scaledSegment, t);
+        distance = Math.min(distance, Math.hypot(value.x, value.y) * scale);
+      }
+      if (distance >= maxCoord * 1e-3 && distance > 0) {
+        return distance;
+      }
+    }
+  }
+  return exactDistanceToCubic(point, segment);
 }
 
 function polynomialRoots(coefficients: readonly number[]): number[] {

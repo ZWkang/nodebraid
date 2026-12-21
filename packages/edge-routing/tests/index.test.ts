@@ -1405,4 +1405,132 @@ describe('@nodebraid/edge-routing', () => {
       }
     }
   });
+
+  it('distanceToEdgeRoute preserves accuracy on spanning, collinear, anchored, and curved extreme cubic Bezier routes', () => {
+    // 1. Spanning ±4e307 diagonal Bezier must not absorb large perpendicular offsets to 0.
+    const diagMax = routeEdge({
+      strategy: 'bezier',
+      source: { x: -4e307, y: -4e307 },
+      target: { x: 4e307, y: 4e307 },
+      sourceNormal: { x: 1, y: 1 },
+      targetNormal: { x: -1, y: -1 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    const diagMaxDist = distanceToEdgeRoute({ x: 0, y: 1e290 }, diagMax);
+    const diagMaxExpected = 1e290 / Math.SQRT2;
+    expect(Math.abs(diagMaxDist - diagMaxExpected) / diagMaxExpected).toBeLessThan(1e-12);
+
+    // 2. Spanning ±1e18 diagonal Bezier must not suffer float64 subtraction absorption or asymmetric ULP distortion.
+    const diag1e18 = routeEdge({
+      strategy: 'bezier',
+      source: { x: -1e18, y: -1e18 },
+      target: { x: 1e18, y: 1e18 },
+      sourceNormal: { x: 1, y: 1 },
+      targetNormal: { x: -1, y: -1 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    expect(distanceToEdgeRoute({ x: 0, y: 10 }, diag1e18)).toBeCloseTo(10 / Math.SQRT2, 10);
+    expect(distanceToEdgeRoute({ x: 0, y: 50 }, diag1e18)).toBeCloseTo(50 / Math.SQRT2, 10);
+
+    // 3. Exact on-curve points on a collinear horizontal ±1e17 Bezier report exact 0 (no power-basis cancellation).
+    const horiz1e17 = routeEdge({
+      strategy: 'bezier',
+      source: { x: -1e17, y: 0 },
+      target: { x: 1e17, y: 0 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    expect(distanceToEdgeRoute({ x: 3e16, y: 0 }, horiz1e17)).toBe(0);
+
+    // 4. Endpoint-anchored 1e308 cubic preserves tiny perpendicular offsets without scale underflow.
+    const anchored = {
+      segments: [
+        {
+          kind: 'cubic' as const,
+          start: { x: -1e308, y: 0 },
+          control1: { x: -1e308, y: 0 },
+          control2: { x: 0, y: 0 },
+          end: { x: 0, y: 0 },
+        },
+      ],
+      arrow: { tip: { x: 0, y: 0 }, left: { x: 0, y: 0 }, right: { x: 0, y: 0 } },
+    };
+    expect(distanceToEdgeRoute({ x: 0, y: 1e-20 }, anchored)).toBe(1e-20);
+    expect(distanceToEdgeRoute({ x: 0, y: 5e-324 }, anchored)).toBe(5e-324);
+
+    // 5. Non-monotonic collinear fold-back cubic tracks full folded range accurately.
+    const folded = {
+      segments: [
+        {
+          kind: 'cubic' as const,
+          start: { x: 0, y: 0 },
+          control1: { x: 1e18, y: 0 },
+          control2: { x: -1e18, y: 0 },
+          end: { x: 0, y: 0 },
+        },
+      ],
+      arrow: { tip: { x: 0, y: 0 }, left: { x: 0, y: 0 }, right: { x: 0, y: 0 } },
+    };
+    expect(distanceToEdgeRoute({ x: 2e17, y: 0 }, folded)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 2e17, y: 10 }, folded)).toBe(10);
+
+    // 6. General (non-collinear) curved spanning cubics at ±1e18 and ±1e307 avoid absorption and scaling underflow.
+    const sCurve = {
+      segments: [
+        {
+          kind: 'cubic' as const,
+          start: { x: -1e18, y: 0 },
+          control1: { x: -1e18, y: 1e18 },
+          control2: { x: 1e18, y: -1e18 },
+          end: { x: 1e18, y: 0 },
+        },
+      ],
+      arrow: { tip: { x: 1e18, y: 0 }, left: { x: 1e18, y: 0 }, right: { x: 1e18, y: 0 } },
+    };
+    expect(distanceToEdgeRoute({ x: 0, y: 0 }, sCurve)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 10, y: 20 }, sCurve)).toBeCloseTo(Math.hypot(10, 20), 10);
+
+    const sCurveHuge = {
+      segments: [
+        {
+          kind: 'cubic' as const,
+          start: { x: -1e307, y: 0 },
+          control1: { x: -1e307, y: 1e307 },
+          control2: { x: 1e307, y: -1e307 },
+          end: { x: 1e307, y: 0 },
+        },
+      ],
+      arrow: { tip: { x: 1e307, y: 0 }, left: { x: 1e307, y: 0 }, right: { x: 1e307, y: 0 } },
+    };
+    const hugeNormalDist = distanceToEdgeRoute({ x: 1e-10, y: 2e-10 }, sCurveHuge);
+    const hugeNormalExpected = Math.hypot(1e-10, 2e-10);
+    expect(Math.abs(hugeNormalDist - hugeNormalExpected) / hugeNormalExpected).toBeLessThan(1e-12);
+    expect(distanceToEdgeRoute({ x: Number.NaN, y: 0 }, sCurveHuge)).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it('routeEdge rejects unsafe integers for parallel.count and parallel.index regardless of spacing', () => {
+    for (const parallel of [
+      { index: 0, count: 1e308, spacing: 0 },
+      { index: 0, count: 1e308, spacing: 24 },
+      { index: 0, count: Number.MAX_SAFE_INTEGER + 1, spacing: 0 },
+      { index: 0, count: Number.MAX_SAFE_INTEGER + 3, spacing: 24 },
+      { index: Number.MAX_SAFE_INTEGER + 1, count: Number.MAX_SAFE_INTEGER + 2, spacing: 0 },
+    ]) {
+      let caught: unknown;
+      try {
+        routeEdge({
+          strategy: 'straight',
+          source: { x: 0, y: 0 },
+          target: { x: 100, y: 0 },
+          parallel,
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(EdgeRoutingError);
+      expect(caught).toMatchObject({ code: 'INVALID_ROUTE_INPUT' });
+    }
+  });
 });
