@@ -8,34 +8,8 @@ export function captureCanvasFragment(view: CanvasView, selection: CanvasFragmen
   if (typeof selection !== 'object' || selection === null || Array.isArray(selection)) {
     throwInvalidSelection('Canvas Fragment Selection is malformed.');
   }
-  const rawNodeIds = selection.nodeIds;
-  if (!Array.isArray(rawNodeIds)) {
-    throwInvalidSelection('Canvas Fragment Selection Node IDs must be an array.');
-  }
-  const capturedNodeIds = mapArrayValues(
-    rawNodeIds,
-    (id) => {
-      if (typeof id !== 'string' || id.length === 0) {
-        throwInvalidSelection('Canvas Fragment Selection Node ID is invalid.');
-      }
-      return id as NodeId;
-    },
-    () => throwInvalidSelection('Canvas Fragment Selection Node IDs length is invalid.'),
-  );
-  const rawEdgeIds = selection.edgeIds;
-  if (!Array.isArray(rawEdgeIds)) {
-    throwInvalidSelection('Canvas Fragment Selection Edge IDs must be an array.');
-  }
-  const capturedEdgeIds = mapArrayValues(
-    rawEdgeIds,
-    (id) => {
-      if (typeof id !== 'string' || id.length === 0) {
-        throwInvalidSelection('Canvas Fragment Selection Edge ID is invalid.');
-      }
-      return id as EdgeId;
-    },
-    () => throwInvalidSelection('Canvas Fragment Selection Edge IDs length is invalid.'),
-  );
+  const capturedNodeIds = captureSelectionIds<NodeId>(selection.nodeIds, 'Node');
+  const capturedEdgeIds = captureSelectionIds<EdgeId>(selection.edgeIds, 'Edge');
   const nodeIdSet = new Set(capturedNodeIds);
   if (nodeIdSet.size === 0) return null;
   const query = view.query;
@@ -56,6 +30,22 @@ export function captureCanvasFragment(view: CanvasView, selection: CanvasFragmen
     edges: Object.freeze(edges),
     selection: Object.freeze({ nodeIds: Object.freeze(nodeIds), edgeIds: Object.freeze(selectedEdgeIds) }),
   });
+}
+
+function captureSelectionIds<Id extends string>(value: unknown, entity: 'Node' | 'Edge'): Id[] {
+  if (!Array.isArray(value)) {
+    throwInvalidSelection(`Canvas Fragment Selection ${entity} IDs must be an array.`);
+  }
+  return mapArrayValues(
+    value,
+    (id) => {
+      if (typeof id !== 'string' || id.length === 0) {
+        throwInvalidSelection(`Canvas Fragment Selection ${entity} ID is invalid.`);
+      }
+      return id as Id;
+    },
+    () => throwInvalidSelection(`Canvas Fragment Selection ${entity} IDs length is invalid.`),
+  );
 }
 
 function requireNode(query: CanvasQuery, id: NodeId): CanvasNode {

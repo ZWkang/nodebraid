@@ -238,11 +238,13 @@ test.each([Number.POSITIVE_INFINITY, 4_294_967_296])(
   },
 );
 
-test('rejects BigInt, Symbol, and non-primitive Proxy array lengths with structured CanvasFragmentError', () => {
+test('rejects BigInt, Symbol, and non-primitive Proxy array lengths with structured CanvasFragmentError while preserving ECMA ToPrimitive', () => {
   const badLengths: unknown[] = [
     1n,
     Symbol('len'),
     Object.create(null),
+    { [Symbol.toPrimitive]: 123 },
+    { [Symbol.toPrimitive]: () => ({}) },
     { [Symbol.toPrimitive]: () => 1n },
     { valueOf: () => Symbol('val') },
   ];
@@ -276,30 +278,52 @@ test('rejects BigInt, Symbol, and non-primitive Proxy array lengths with structu
     );
   }
 
-  // Caller-thrown valueOf error on a Proxy length object is preserved unchanged.
-  const callerError = new TypeError('caller length coercion failure');
-  const throwingLengthProxy = new Proxy([], {
-    get(target, key, receiver) {
-      if (key === 'length') {
-        return {
-          valueOf() {
-            throw callerError;
-          },
-        };
-      }
-      return Reflect.get(target, key, receiver);
-    },
-  });
-  let caught: unknown;
-  try {
-    acceptCanvasFragment({
-      type: 'nodebraid.canvas-fragment',
-      nodes: throwingLengthProxy,
-      edges: [],
-      selection: { nodeIds: [], edgeIds: [] },
+  // ECMA-262 GetMethod treats [Symbol.toPrimitive]: null as absent and falls back to valueOf / toString.
+  for (const validCoercedLength of [
+    { [Symbol.toPrimitive]: null, valueOf: () => 1 },
+    { valueOf: () => ({}), toString: () => '1' },
+  ]) {
+    const input = fragmentInput();
+    input.nodes = new Proxy(input.nodes, {
+      get(target, key, receiver) {
+        return key === 'length' ? validCoercedLength : Reflect.get(target, key, receiver);
+      },
     });
-  } catch (error) {
-    caught = error;
+    expect(acceptCanvasFragment(input).nodes.map((node) => node.id)).toEqual([nodeId('source')]);
   }
-  expect(caught).toBe(callerError);
+
+  // Caller-thrown valueOf error (including when [Symbol.toPrimitive]: null) is preserved unchanged.
+  const callerError = new TypeError('caller length coercion failure');
+  for (const throwingLength of [
+    {
+      valueOf() {
+        throw callerError;
+      },
+    },
+    {
+      [Symbol.toPrimitive]: null,
+      valueOf() {
+        throw callerError;
+      },
+    },
+  ]) {
+    const throwingLengthProxy = new Proxy([], {
+      get(target, key, receiver) {
+        if (key === 'length') return throwingLength;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    let caught: unknown;
+    try {
+      acceptCanvasFragment({
+        type: 'nodebraid.canvas-fragment',
+        nodes: throwingLengthProxy,
+        edges: [],
+        selection: { nodeIds: [], edgeIds: [] },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(callerError);
+  }
 });

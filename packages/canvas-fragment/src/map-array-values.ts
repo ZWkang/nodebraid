@@ -20,14 +20,18 @@ function coerceArrayLength(rawLength: unknown, onInvalidLength: () => never): nu
   return +(primitive as number);
 }
 
+function isObjectLike(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
 function toNumericPrimitive(value: unknown, onInvalidLength: () => never): unknown {
-  if ((typeof value !== 'object' || value === null) && typeof value !== 'function') return value;
+  if (!isObjectLike(value)) return value;
   const record = value as Record<PropertyKey, unknown>;
   const exotic = record[Symbol.toPrimitive];
-  if (exotic !== undefined) {
+  if (exotic !== undefined && exotic !== null) {
     if (typeof exotic !== 'function') onInvalidLength();
     const result = Reflect.apply(exotic, value, ['number']);
-    if ((typeof result === 'object' && result !== null) || typeof result === 'function') {
+    if (isObjectLike(result)) {
       onInvalidLength();
     }
     return result;
@@ -36,7 +40,7 @@ function toNumericPrimitive(value: unknown, onInvalidLength: () => never): unkno
     const method = record[methodName];
     if (typeof method === 'function') {
       const result = Reflect.apply(method, value, []);
-      if ((typeof result !== 'object' || result === null) && typeof result !== 'function') {
+      if (!isObjectLike(result)) {
         return result;
       }
     }

@@ -270,6 +270,15 @@ test('captureCanvasFragment validates selection, avoids Symbol.iterator hooks, a
     { nodeIds: [], edgeIds: null },
     { nodeIds: [42], edgeIds: [] },
     { nodeIds: [a], edgeIds: [''] },
+    { nodeIds: new Array(1), edgeIds: [] },
+    {
+      nodeIds: new Proxy([], {
+        get(target, key, receiver) {
+          return key === 'length' ? 1n : Reflect.get(target, key, receiver);
+        },
+      }),
+      edgeIds: [],
+    },
   ]) {
     expect(() => captureCanvasFragment(view, badSelection as never)).toThrow(
       expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_FRAGMENT' }),
