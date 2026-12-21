@@ -1045,4 +1045,128 @@ describe('@nodebraid/edge-routing', () => {
     expect(Math.abs(largeSpanningDiag.sourceHandle.x - (-8e307 + Math.SQRT1_2 * 1e307))).toBeLessThan(1e294);
     expect(Math.abs(largeSpanningDiag.targetHandle.x - (8e307 - Math.SQRT1_2 * 1e307))).toBeLessThan(1e294);
   });
+
+  it('distanceToEdgeRoute avoids float64 absorption on spanning, endpoint-anchored, large-offset, and subnormal line segments', () => {
+    // 1. Spanning diagonal (-4e307, -8e307) -> (4e307, 8e307) must not collapse far-off points to 0.
+    const diag = routeEdge({
+      strategy: 'straight',
+      source: { x: -4e307, y: -8e307 },
+      target: { x: 4e307, y: 8e307 },
+    });
+    expect(distanceToEdgeRoute({ x: 50, y: 100 }, diag)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 100, y: 50 }, diag)).toBeCloseTo(150 / Math.sqrt(5), 10);
+    const farDist = distanceToEdgeRoute({ x: 1e100, y: -1e100 }, diag);
+    expect(Math.abs(farDist - 3e100 / Math.sqrt(5)) / (3e100 / Math.sqrt(5))).toBeLessThan(1e-12);
+
+    // 2. Endpoint-anchored extreme diagonal (-1e308, -1e308) -> (0, 0) preserves exact on-segment and off-segment distances.
+    const anchored = routeEdge({
+      strategy: 'straight',
+      source: { x: -1e308, y: -1e308 },
+      target: { x: 0, y: 0 },
+    });
+    expect(distanceToEdgeRoute({ x: -100, y: -100 }, anchored)).toBe(0);
+    expect(distanceToEdgeRoute({ x: -200, y: -60 }, anchored)).toBeCloseTo(140 / Math.SQRT2, 10);
+    expect(distanceToEdgeRoute({ x: 10, y: 10 }, anchored)).toBeCloseTo(10 * Math.SQRT2, 10);
+
+    // 3. Large-offset and spanning diagonal segments preserve exact perpendicular distance.
+    const offset = routeEdge({
+      strategy: 'straight',
+      source: { x: 1e12, y: 0 },
+      target: { x: 1e12, y: 100 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    expect(distanceToEdgeRoute({ x: 1e12, y: 50 }, offset)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 1e12 + 0.25, y: 50 }, offset)).toBe(0.25);
+    expect(distanceToEdgeRoute({ x: 1e12 - 0.5, y: 50 }, offset)).toBe(0.5);
+
+    const spanning1e16 = routeEdge({
+      strategy: 'straight',
+      source: { x: -1e16, y: -1e16 },
+      target: { x: 1e16, y: 1e16 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    expect(distanceToEdgeRoute({ x: 0, y: 4 }, spanning1e16)).toBeCloseTo(4 / Math.SQRT2, 10);
+
+    // 4. Normal-range (<= 1e5) spanning/endpoint-anchored diagonals resist float64 absorption,
+    // false misses on exact collinear points, and endpoint-order asymmetry.
+    const fastSpanning = routeEdge({
+      strategy: 'straight',
+      source: { x: -1e5, y: -1e5 },
+      target: { x: 1e5, y: 1e5 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    const tinyOffsetDist = distanceToEdgeRoute({ x: 1e-12, y: -1e-12 }, fastSpanning);
+    expect(Math.abs(tinyOffsetDist - Math.SQRT2 * 1e-12) / (Math.SQRT2 * 1e-12)).toBeLessThan(1e-12);
+
+    const fastAnchored = routeEdge({
+      strategy: 'straight',
+      source: { x: -1e5, y: -1e5 },
+      target: { x: 0, y: 0 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    const pastEndpointDist = distanceToEdgeRoute({ x: 1e-12, y: 1e-12 }, fastAnchored);
+    expect(Math.abs(pastEndpointDist - Math.SQRT2 * 1e-12) / (Math.SQRT2 * 1e-12)).toBeLessThan(1e-12);
+
+    const fastCollinear = routeEdge({
+      strategy: 'straight',
+      source: { x: -5e4, y: -1e5 },
+      target: { x: 0, y: 0 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    expect(distanceToEdgeRoute({ x: -5e-11, y: -1e-10 }, fastCollinear)).toBe(0);
+
+    const smallFwd = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1e-6, y: 1e-6 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    const smallRev = routeEdge({
+      strategy: 'straight',
+      source: { x: 1e-6, y: 1e-6 },
+      target: { x: 0, y: 0 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    const dFwd = distanceToEdgeRoute({ x: 1e-23, y: -1e-23 }, smallFwd);
+    const dRev = distanceToEdgeRoute({ x: 1e-23, y: -1e-23 }, smallRev);
+    expect(dRev).toBe(dFwd);
+    expect(Math.abs(dFwd - Math.SQRT2 * 1e-23) / (Math.SQRT2 * 1e-23)).toBeLessThan(1e-12);
+
+    // 5. Subnormal, zero-length degenerate, and non-finite inputs behave accurately.
+    const subnormal = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 2e-320, y: 0 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    expect(distanceToEdgeRoute({ x: 1e-320, y: 1e-320 }, subnormal)).toBe(1e-320);
+
+    const zeroLen = routeEdge({
+      strategy: 'straight',
+      source: { x: 1e200, y: -1e200 },
+      target: { x: 1e200, y: -1e200 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    expect(distanceToEdgeRoute({ x: 1e200, y: -1e200 }, zeroLen)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 1e200, y: 0 }, zeroLen)).toBe(1e200);
+    expect(distanceToEdgeRoute({ x: Number.NaN, y: 0 }, zeroLen)).toBe(Number.POSITIVE_INFINITY);
+
+    const maxBoundary = routeEdge({
+      strategy: 'straight',
+      source: { x: -1e307, y: -Number.MAX_VALUE },
+      target: { x: 1e308, y: -Number.MAX_VALUE },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    expect(distanceToEdgeRoute({ x: -1e16, y: 0 }, maxBoundary)).toBe(Number.MAX_VALUE);
+  });
 });
