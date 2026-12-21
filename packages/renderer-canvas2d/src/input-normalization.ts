@@ -98,15 +98,16 @@ export function normalizeContextMenuInput(
   });
 }
 
+const WHEEL_DOM_DELTA_LINE = 1;
+const WHEEL_DOM_DELTA_PAGE = 2;
+
 /** @internal */
 export function normalizeWheelInput(event: WheelEvent, target: HTMLElement, session: SessionSnapshot): WheelInput {
   const { bounds, screenPoint, worldPoint } = normalizePointPair(event, target, session);
-  const factor =
-    event.deltaMode === WheelEvent.DOM_DELTA_LINE
-      ? 16
-      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-        ? bounds.height
-        : 1;
+  const wheelEventCtor = target.ownerDocument?.defaultView?.WheelEvent;
+  const deltaLine = wheelEventCtor?.DOM_DELTA_LINE ?? WHEEL_DOM_DELTA_LINE;
+  const deltaPage = wheelEventCtor?.DOM_DELTA_PAGE ?? WHEEL_DOM_DELTA_PAGE;
+  const factor = event.deltaMode === deltaLine ? 16 : event.deltaMode === deltaPage ? bounds.height : 1;
   return Object.freeze({
     type: 'wheel',
     screenPoint,

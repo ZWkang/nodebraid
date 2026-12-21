@@ -345,7 +345,7 @@ function acceptTransientPathOverlay(value: Record<string, unknown>): TransientPa
   const paths: TransientOverlayPath[] = captureIndexedArray(
     rawPaths,
     (candidate, index) => {
-      if (!isRecord(candidate) || Array.isArray(candidate)) throwInvalidProjectionStructure(`paths[${index}]`);
+      if (!isRecord(candidate)) throwInvalidProjectionStructure(`paths[${index}]`);
       const kind = candidate.kind;
       if (typeof kind !== 'string' || kind.length === 0) throwInvalidProjectionStructure(`paths[${index}].kind`);
       const closed = candidate.closed;
@@ -356,7 +356,7 @@ function acceptTransientPathOverlay(value: Record<string, unknown>): TransientPa
       const points = captureIndexedArray(
         rawPoints,
         (rawPoint, pointIndex) => {
-          if (!isRecord(rawPoint) || Array.isArray(rawPoint)) {
+          if (!isRecord(rawPoint)) {
             throwInvalidProjectionStructure(`paths[${index}].points[${pointIndex}]`);
           }
           return Object.freeze(capturePoint(`paths[${index}].points[${pointIndex}]`, rawPoint as unknown as Point));
@@ -464,7 +464,7 @@ function throwInvalidProjectionStructure(field: string): never {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function viewportsEqual(left: SessionSnapshot['viewport'], right: SessionSnapshot['viewport']): boolean {

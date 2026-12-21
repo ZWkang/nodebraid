@@ -74,7 +74,7 @@ export interface Canvas2dPaintScene {
 /** @internal */
 export interface Canvas2dSurfaceMetrics {
   readonly targetSize: Size;
-  readonly canvasCssSize: Size;
+  readonly backingSize: Size;
   readonly offsetX: number;
   readonly offsetY: number;
   readonly dpr: number;
@@ -87,18 +87,19 @@ export function paintCanvas2dScene(
   surface: Canvas2dSurfaceMetrics,
   overscan: number,
 ): void {
-  const { dpr, offsetX, offsetY, targetSize, canvasCssSize } = surface;
+  const { dpr, offsetX, offsetY, targetSize, backingSize } = surface;
   const effectiveViewport =
     scene.interaction?.type === 'viewport-pan' ? scene.interaction.viewport : scene.session.viewport;
 
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, canvasCssSize.width, canvasCssSize.height);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, backingSize.width, backingSize.height);
 
   ctx.save();
   try {
-    ctx.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr);
-    ctx.translate(effectiveViewport.x, effectiveViewport.y);
-    ctx.scale(effectiveViewport.zoom, effectiveViewport.zoom);
+    const scale = composeFinitePositiveProduct(dpr, effectiveViewport.zoom);
+    const translateX = composeFiniteScaledSum(offsetX, effectiveViewport.x, dpr);
+    const translateY = composeFiniteScaledSum(offsetY, effectiveViewport.y, dpr);
+    ctx.setTransform(scale, 0, 0, scale, translateX, translateY);
 
     const cullingBounds = computeCullingWorldBounds(effectiveViewport, targetSize, overscan);
     const visibleEdgeIds = scene.queryVisibleEdges(cullingBounds);
@@ -140,7 +141,7 @@ function paintEdgesLayer(
   ctx.lineCap = simplifiedEdges ? 'butt' : 'round';
   ctx.lineJoin = simplifiedEdges ? 'miter' : 'round';
   ctx.strokeStyle = COLOR_EDGE_STROKE;
-  ctx.lineWidth = simplifiedEdges ? Math.max(2, 0.75 / zoom) : 2;
+  ctx.lineWidth = simplifiedEdges ? Math.max(2, finiteInverseScale(0.75, zoom)) : 2;
   ctx.beginPath();
   let hasBatchedStroke = false;
 
@@ -533,7 +534,7 @@ function paintInteractionLayer(
       ctx.save();
       ctx.fillStyle = COLOR_BOX_FILL;
       ctx.strokeStyle = COLOR_BOX_STROKE;
-      ctx.lineWidth = 1.5 / zoom;
+      ctx.lineWidth = finiteInverseScale(1.5, zoom);
       ctx.fillRect(interaction.rect.x, interaction.rect.y, interaction.rect.width, interaction.rect.height);
       ctx.strokeRect(interaction.rect.x, interaction.rect.y, interaction.rect.width, interaction.rect.height);
       ctx.restore();
@@ -542,8 +543,8 @@ function paintInteractionLayer(
     case 'transient-overlay': {
       ctx.save();
       ctx.strokeStyle = COLOR_TRANSIENT_STROKE;
-      ctx.lineWidth = 2 / zoom;
-      ctx.setLineDash([6 / zoom, 4 / zoom]);
+      ctx.lineWidth = finiteInverseScale(2, zoom);
+      ctx.setLineDash([finiteInverseScale(6, zoom), finiteInverseScale(4, zoom)]);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       for (const path of interaction.paths) {
@@ -649,6 +650,33 @@ function traceArrow(ctx: CanvasRenderingContext2D, arrow: EdgeRouteArrow): void 
   ctx.lineTo(arrow.left.x, arrow.left.y);
   ctx.lineTo(arrow.right.x, arrow.right.y);
   ctx.closePath();
+}
+
+function composeFinitePositiveProduct(left: number, right: number): number {
+  const product = left * right;
+  if (Number.isFinite(product)) return product > 0 ? product : Number.MIN_VALUE;
+  return Number.MAX_VALUE;
+}
+
+function composeFiniteScaledSum(left: number, right: number, scale: number): number {
+  const sum = left + right;
+  if (Number.isFinite(sum)) {
+    const product = sum * scale;
+    if (Number.isFinite(product)) return product === 0 ? 0 : product;
+    return product < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE;
+  }
+  const scaled = (left / 2 + right / 2) * scale;
+  if (Number.isFinite(scaled)) {
+    const doubled = scaled * 2;
+    if (Number.isFinite(doubled)) return doubled === 0 ? 0 : doubled;
+    return doubled < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE;
+  }
+  return sum < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE;
+}
+
+function finiteInverseScale(cssPixels: number, zoom: number): number {
+  const scaled = cssPixels / zoom;
+  return Number.isFinite(scaled) ? scaled : Number.MAX_VALUE;
 }
 
 function traceRoundedRect(

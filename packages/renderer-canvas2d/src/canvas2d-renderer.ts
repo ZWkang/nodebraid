@@ -261,8 +261,8 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     const offsetX = hasCanvasLayout ? targetBounds.left - canvasBounds.left : 0;
     const offsetY = hasCanvasLayout ? targetBounds.top - canvasBounds.top : 0;
     const dpr = resolveEffectiveDpr(window, configuredDpr, maxDevicePixelRatio);
-    const backingWidth = Math.max(1, Math.round(canvasCssWidth * dpr));
-    const backingHeight = Math.max(1, Math.round(canvasCssHeight * dpr));
+    const backingWidth = computeBackingDimension(canvasCssWidth, dpr);
+    const backingHeight = computeBackingDimension(canvasCssHeight, dpr);
 
     let surfaceChanged = false;
     if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
@@ -291,7 +291,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     return {
       surface: {
         targetSize: Object.freeze({ width: targetBounds.width, height: targetBounds.height }),
-        canvasCssSize: { width: canvasCssWidth, height: canvasCssHeight },
+        backingSize: { width: backingWidth, height: backingHeight },
         offsetX,
         offsetY,
         dpr,
@@ -410,8 +410,8 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
           );
         }
       } else {
-        activeCtx.setTransform(surface.dpr, 0, 0, surface.dpr, 0, 0);
-        activeCtx.clearRect(0, 0, surface.canvasCssSize.width, surface.canvasCssSize.height);
+        activeCtx.setTransform(1, 0, 0, 1, 0, 0);
+        activeCtx.clearRect(0, 0, surface.backingSize.width, surface.backingSize.height);
       }
       throw error;
     }
@@ -1701,6 +1701,14 @@ function readTargetContentSize(window: Window, target: HTMLElement, bounds: DOMR
 function parseCssPixels(value: string): number {
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+const MAX_CANVAS_BACKING_DIMENSION = 0x7fffffff;
+
+function computeBackingDimension(cssSize: number, dpr: number): number {
+  const raw = cssSize * dpr;
+  if (!Number.isFinite(raw)) return MAX_CANVAS_BACKING_DIMENSION;
+  return Math.min(MAX_CANVAS_BACKING_DIMENSION, Math.max(1, Math.round(raw)));
 }
 
 function resolveEffectiveDpr(
