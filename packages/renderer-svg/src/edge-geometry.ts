@@ -484,34 +484,49 @@ export function computeStartArrow(
   arrowLength: number,
   arrowHalfWidth: number,
 ): EdgeRouteArrow | null {
-  let ux = -sourceNormal.x;
-  let uy = -sourceNormal.y;
+  let ux = 0;
+  let uy = 0;
+  let hasDirection = false;
 
-  const tryDirection = (dx: number, dy: number): boolean => {
-    const length = Math.hypot(dx, dy);
+  const tryVector = (dx: number, dy: number): boolean => {
+    const scale = Math.max(Math.abs(dx), Math.abs(dy));
+    if (!Number.isFinite(scale) || scale === 0) return false;
+    const nx = dx / scale;
+    const ny = dy / scale;
+    const length = Math.hypot(nx, ny);
     if (!Number.isFinite(length) || length === 0) return false;
-    ux = dx / length;
-    uy = dy / length;
+    ux = nx / length;
+    uy = ny / length;
+    hasDirection = true;
     return true;
+  };
+
+  const tryDirection = (from: EdgeRoutePoint, to: EdgeRoutePoint): boolean => {
+    let dx = from.x - to.x;
+    let dy = from.y - to.y;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+      dx = from.x / 2 - to.x / 2;
+      dy = from.y / 2 - to.y / 2;
+    }
+    return tryVector(dx, dy);
   };
 
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]!;
     if (segment.kind === 'line') {
-      if (tryDirection(segment.start.x - segment.end.x, segment.start.y - segment.end.y)) break;
+      if (tryDirection(segment.start, segment.end)) break;
     } else {
       if (
-        tryDirection(segment.start.x - segment.control1.x, segment.start.y - segment.control1.y) ||
-        tryDirection(segment.start.x - segment.control2.x, segment.start.y - segment.control2.y) ||
-        tryDirection(segment.start.x - segment.end.x, segment.start.y - segment.end.y)
+        tryDirection(segment.start, segment.control1) ||
+        tryDirection(segment.start, segment.control2) ||
+        tryDirection(segment.start, segment.end)
       ) {
         break;
       }
     }
   }
 
-  const normalLen = Math.hypot(ux, uy);
-  if (!Number.isFinite(normalLen) || normalLen === 0) {
+  if (!hasDirection && !tryVector(-sourceNormal.x, -sourceNormal.y)) {
     ux = -1;
     uy = 0;
   }
