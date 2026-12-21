@@ -62,8 +62,8 @@ export function hitTestProjection(point: ScreenPoint, targetSize: Size, scene: H
   } = scene;
   const viewport = sessionSnapshot.viewport;
   const worldPoint = {
-    x: (capturedPoint.x - viewport.x) / viewport.zoom,
-    y: (capturedPoint.y - viewport.y) / viewport.zoom,
+    x: screenToWorldAxis(capturedPoint.x, viewport.x, viewport.zoom),
+    y: screenToWorldAxis(capturedPoint.y, viewport.y, viewport.zoom),
   };
 
   let bestHandleHit: HitResult | undefined;
@@ -78,8 +78,8 @@ export function hitTestProjection(point: ScreenPoint, targetSize: Size, scene: H
       const geometry = portGeometries[portIndex];
       if (!geometry) continue;
       const portScreenPoint = {
-        x: geometry.worldPoint.x * viewport.zoom + viewport.x,
-        y: geometry.worldPoint.y * viewport.zoom + viewport.y,
+        x: worldToScreenAxis(geometry.worldPoint.x, viewport.zoom, viewport.x),
+        y: worldToScreenAxis(geometry.worldPoint.y, viewport.zoom, viewport.y),
       };
       const distance = Math.hypot(capturedPoint.x - portScreenPoint.x, capturedPoint.y - portScreenPoint.y);
       if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
@@ -100,8 +100,8 @@ export function hitTestProjection(point: ScreenPoint, targetSize: Size, scene: H
         y: node.position.y + node.size.height / 2,
       };
       const anchorScreenPoint = {
-        x: anchorWorldPoint.x * viewport.zoom + viewport.x,
-        y: anchorWorldPoint.y * viewport.zoom + viewport.y,
+        x: worldToScreenAxis(anchorWorldPoint.x, viewport.zoom, viewport.x),
+        y: worldToScreenAxis(anchorWorldPoint.y, viewport.zoom, viewport.y),
       };
       const distance = Math.hypot(capturedPoint.x - anchorScreenPoint.x, capturedPoint.y - anchorScreenPoint.y);
       if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
@@ -129,8 +129,8 @@ export function hitTestProjection(point: ScreenPoint, targetSize: Size, scene: H
       for (const endpoint of ['target', 'source'] as const) {
         const handlePoint = endpoint === 'source' ? handles.source : handles.target;
         const handleScreenPoint = {
-          x: handlePoint.x * viewport.zoom + viewport.x,
-          y: handlePoint.y * viewport.zoom + viewport.y,
+          x: worldToScreenAxis(handlePoint.x, viewport.zoom, viewport.x),
+          y: worldToScreenAxis(handlePoint.y, viewport.zoom, viewport.y),
         };
         const distance = Math.hypot(capturedPoint.x - handleScreenPoint.x, capturedPoint.y - handleScreenPoint.y);
         if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
@@ -447,6 +447,24 @@ function distanceToProjectedSegment(
     }
   }
   return exactProjectedDistanceToSegment(point, start, end, viewport);
+}
+
+/** @internal */
+export function screenToWorldAxis(screen: number, offset: number, zoom: number): number {
+  const diff = screen - offset;
+  if (Number.isFinite(diff) || !Number.isFinite(screen) || !Number.isFinite(offset)) {
+    return diff / zoom;
+  }
+  return screen / zoom - offset / zoom;
+}
+
+function worldToScreenAxis(world: number, zoom: number, offset: number): number {
+  const product = world * zoom;
+  if (Number.isFinite(product) || !Number.isFinite(world) || !Number.isFinite(zoom) || !Number.isFinite(offset)) {
+    return product + offset;
+  }
+  const halfProduct = Math.abs(world) >= zoom ? (world / 2) * zoom : world * (zoom / 2);
+  return (halfProduct + offset / 2) * 2;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
