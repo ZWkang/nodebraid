@@ -481,15 +481,12 @@ export const historyPlugin = definePlugin({
           }
           applyPendingSavepoint(observedRevision);
           queueMicrotask(() => {
-            if (operation.state.phase === 'abandoned') {
-              if (pendingOperation === operation) pendingOperation = undefined;
-              return;
-            }
+            if (pendingOperation === operation) pendingOperation = undefined;
+            if (operation.state.phase === 'abandoned') return;
             if (
               operation.state.phase !== 'observed' ||
               operation.state.expectedCommit !== operation.state.observedCommit
             ) {
-              if (pendingOperation === operation) pendingOperation = undefined;
               operation.fail(
                 new HistoryError(
                   'CONTRACT_VIOLATION',
@@ -499,7 +496,6 @@ export const historyPlugin = definePlugin({
               );
               return;
             }
-            if (pendingOperation === operation) pendingOperation = undefined;
             operation.complete(commit);
           });
         } else {

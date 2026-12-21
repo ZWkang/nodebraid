@@ -208,25 +208,7 @@ test('throws structured HistoryError CONTRACT_VIOLATION when Kernel violates com
     },
   };
 
-  let commands!: CommandService;
-  const host = createPluginHost();
-  const kernelProvider = host.install(
-    definePlugin({
-      provides: { kernel: kernelService },
-      setup: () => ({ kernel: stubKernel }),
-    }),
-  );
-  const commandProvider = host.install(commandPlugin);
-  const historyInst = host.install(historyPlugin);
-  const consumer = host.install(
-    definePlugin({
-      requires: { commands: commandService },
-      setup(context) {
-        commands = context.services.commands;
-      },
-    }),
-  );
-  await Promise.all([kernelProvider, commandProvider, historyInst, consumer].map((inst) => inst.whenActive()));
+  const { commands, host } = await activateHistoryWithKernel(stubKernel);
 
   try {
     stubKernel.transact((tx) => tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null }));
@@ -261,12 +243,6 @@ test('throws structured HistoryError CONTRACT_VIOLATION when Kernel violates com
 });
 
 test('does not leak unhandledRejection when kernel.transact observes synchronously before returning null or throwing', async () => {
-  const unhandled: unknown[] = [];
-  const onUnhandled = (reason: unknown): void => {
-    unhandled.push(reason);
-  };
-  process.on('unhandledRejection', onUnhandled);
-
   const realKernel = createCanvasKernel();
   let observer: ((commit: CanvasCommit) => void) | undefined;
   let mode: 'normal' | 'null-after-observe' | 'throw-after-observe' = 'normal';
@@ -288,25 +264,12 @@ test('does not leak unhandledRejection when kernel.transact observes synchronous
     },
   };
 
-  let commands!: CommandService;
-  const host = createPluginHost();
-  const kernelProvider = host.install(
-    definePlugin({
-      provides: { kernel: kernelService },
-      setup: () => ({ kernel: stubKernel }),
-    }),
-  );
-  const commandProvider = host.install(commandPlugin);
-  const historyInst = host.install(historyPlugin);
-  const consumer = host.install(
-    definePlugin({
-      requires: { commands: commandService },
-      setup(context) {
-        commands = context.services.commands;
-      },
-    }),
-  );
-  await Promise.all([kernelProvider, commandProvider, historyInst, consumer].map((inst) => inst.whenActive()));
+  const { commands, history, host } = await activateHistoryWithKernel(stubKernel);
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
 
   try {
     stubKernel.transact((tx) => tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null }));
@@ -341,15 +304,38 @@ test('does not leak unhandledRejection when kernel.transact observes synchronous
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(unhandled).toEqual([]);
 
-    // 4. Baseline observes synchronously then transact returns null -> CONTRACT_VIOLATION, zero unhandledRejection.
+    // 4. Baseline observes synchronously then transact returns null -> throws CONTRACT_VIOLATION with
+    //    observed-before-return details and does not enter the net-zero branch to wipe reentrant post-baseline commits.
+    mode = 'normal';
+    stubKernel.transact((tx) => tx.nodes.add({ id: nodeId('n5'), type: 'task', position: { x: 0, y: 0 }, data: null }));
+    expect(history.getSnapshot().undoCount).toBe(1);
+    let injectedReentrantCommit = false;
+    const stopSub = history.subscribe(() => {
+      if (!injectedReentrantCommit && history.getSnapshot().undoCount === 0) {
+        injectedReentrantCommit = true;
+        stubKernel.transact((tx) =>
+          tx.nodes.add({ id: nodeId('n-reentrant'), type: 'task', position: { x: 10, y: 0 }, data: null }),
+        );
+      }
+    });
     mode = 'null-after-observe';
     const nullBaselineError = await commands
       .execute(establishHistoryBaselineCommand, (tx) =>
-        tx.nodes.add({ id: nodeId('n5'), type: 'task', position: { x: 0, y: 0 }, data: null }),
+        tx.nodes.add({ id: nodeId('n6'), type: 'task', position: { x: 0, y: 0 }, data: null }),
       )
       .catch((error: unknown) => error);
+    stopSub();
     expect(nullBaselineError).toBeInstanceOf(HistoryError);
-    expect(nullBaselineError).toMatchObject({ domain: 'plugin.history', code: 'CONTRACT_VIOLATION' });
+    expect(nullBaselineError).toMatchObject({
+      domain: 'plugin.history',
+      code: 'CONTRACT_VIOLATION',
+      details: {
+        commandId: establishHistoryBaselineCommand.id,
+        phase: 'observed-before-return',
+      },
+    });
+    expect(injectedReentrantCommit).toBe(true);
+    expect(history.getSnapshot().undoCount).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(unhandled).toEqual([]);
   } finally {
@@ -357,6 +343,31 @@ test('does not leak unhandledRejection when kernel.transact observes synchronous
     await host.dispose();
   }
 });
+
+async function activateHistoryWithKernel(stubKernel: KernelService) {
+  let commands!: CommandService;
+  let history!: HistoryService;
+  const host = createPluginHost();
+  const kernelProvider = host.install(
+    definePlugin({
+      provides: { kernel: kernelService },
+      setup: () => ({ kernel: stubKernel }),
+    }),
+  );
+  const commandProvider = host.install(commandPlugin);
+  const historyInst = host.install(historyPlugin);
+  const consumer = host.install(
+    definePlugin({
+      requires: { commands: commandService, history: historyService },
+      setup(context) {
+        commands = context.services.commands;
+        history = context.services.history;
+      },
+    }),
+  );
+  await Promise.all([kernelProvider, commandProvider, historyInst, consumer].map((inst) => inst.whenActive()));
+  return { commands, history, host };
+}
 
 test.each(['shouldCoalesce', 'now', 'shouldRecord'] as const)(
   'historyGroup.seal() inside %s after a reentrant commit anchors to the newer revision without splitting earlier commits',
