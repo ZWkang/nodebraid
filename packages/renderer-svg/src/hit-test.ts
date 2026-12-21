@@ -228,15 +228,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
       false,
       portsByNode,
     );
-    const sourceScreen = {
-      x: source.x * viewport.zoom + viewport.x,
-      y: source.y * viewport.zoom + viewport.y,
-    };
-    const destinationScreen = {
-      x: destination.x * viewport.zoom + viewport.x,
-      y: destination.y * viewport.zoom + viewport.y,
-    };
-    if (distanceToSegment(capturedPoint, sourceScreen, destinationScreen) <= edgeHitTolerance) {
+    if (distanceToProjectedSegment(capturedPoint, source, destination, viewport) <= edgeHitTolerance) {
       return { type: 'edge', edgeId: edge.id, worldPoint };
     }
   }
@@ -290,17 +282,191 @@ function captureScreenPoint(point: ScreenPoint): Readonly<{ x: number; y: number
   return { x, y };
 }
 
-function distanceToSegment(
+interface Dyadic {
+  readonly mantissa: bigint;
+  readonly exp: number;
+}
+
+interface NormalizedDyadic {
+  readonly mant: number;
+  readonly msbExp: number;
+}
+
+const f64Scratch = new Float64Array(1);
+const u64Scratch = new BigUint64Array(f64Scratch.buffer);
+
+function numberToDyadic(value: number): Dyadic {
+  if (value === 0) return { mantissa: 0n, exp: 0 };
+  f64Scratch[0] = value;
+  const bits = u64Scratch[0]!;
+  const negative = bits >> 63n !== 0n;
+  const rawExp = Number((bits >> 52n) & 0x7ffn);
+  const rawFrac = bits & 0xfffffffffffffn;
+  const magnitude = rawExp === 0 ? rawFrac : rawFrac | (1n << 52n);
+  const exp = rawExp === 0 ? -1074 : rawExp - 1075;
+  return { mantissa: negative ? -magnitude : magnitude, exp };
+}
+
+function subDyadic(left: Dyadic, right: Dyadic): Dyadic {
+  if (right.mantissa === 0n) return left;
+  if (left.mantissa === 0n) return { mantissa: -right.mantissa, exp: right.exp };
+  if (left.exp >= right.exp) {
+    return { mantissa: (left.mantissa << BigInt(left.exp - right.exp)) - right.mantissa, exp: right.exp };
+  }
+  return { mantissa: left.mantissa - (right.mantissa << BigInt(right.exp - left.exp)), exp: left.exp };
+}
+
+function addDyadic(left: Dyadic, right: Dyadic): Dyadic {
+  return subDyadic(left, { mantissa: -right.mantissa, exp: right.exp });
+}
+
+function mulDyadic(left: Dyadic, right: Dyadic): Dyadic {
+  if (left.mantissa === 0n || right.mantissa === 0n) return { mantissa: 0n, exp: 0 };
+  return { mantissa: left.mantissa * right.mantissa, exp: left.exp + right.exp };
+}
+
+function dyadicMagnitude(value: Dyadic): NormalizedDyadic | null {
+  if (value.mantissa === 0n) return null;
+  const abs = value.mantissa < 0n ? -value.mantissa : value.mantissa;
+  const bitLen = abs.toString(2).length;
+  const shift = bitLen - 53;
+  if (shift <= 0) {
+    return { mant: Number(abs) / 2 ** (bitLen - 1), msbExp: value.exp + bitLen - 1 };
+  }
+  const rounded = (abs >> BigInt(shift)) + ((abs >> BigInt(shift - 1)) & 1n);
+  if (rounded === 1n << 53n) {
+    return { mant: 1, msbExp: value.exp + bitLen };
+  }
+  return { mant: Number(rounded) / 2 ** 52, msbExp: value.exp + bitLen - 1 };
+}
+
+function dyadicNorm(x: Dyadic, y: Dyadic): NormalizedDyadic | null {
+  const nx = dyadicMagnitude(x);
+  const ny = dyadicMagnitude(y);
+  if (nx === null) return ny;
+  if (ny === null) return nx;
+  const [hi, lo] = nx.msbExp >= ny.msbExp ? [nx, ny] : [ny, nx];
+  const diff = hi.msbExp - lo.msbExp;
+  const scaledLo = diff > 60 ? 0 : lo.mant * 2 ** -diff;
+  return { mant: Math.hypot(hi.mant, scaledLo), msbExp: hi.msbExp };
+}
+
+function scaleByPowerOfTwo(value: number, exp: number): number {
+  let result = value;
+  let remaining = exp;
+  while (remaining > 512) {
+    result *= 2 ** 512;
+    if (!Number.isFinite(result)) return result;
+    remaining -= 512;
+  }
+  while (remaining < -512) {
+    result *= 2 ** -512;
+    if (result === 0) return 0;
+    remaining += 512;
+  }
+  return result * 2 ** remaining;
+}
+
+function exactProjectedDistanceToSegment(
   point: Readonly<{ x: number; y: number }>,
   start: Readonly<{ x: number; y: number }>,
   end: Readonly<{ x: number; y: number }>,
+  viewport: Readonly<{ x: number; y: number; zoom: number }>,
 ): number {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const squaredLength = dx * dx + dy * dy;
-  if (squaredLength === 0) return Math.hypot(point.x - start.x, point.y - start.y);
-  const projection = Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / squaredLength));
-  return Math.hypot(point.x - (start.x + projection * dx), point.y - (start.y + projection * dy));
+  const z = numberToDyadic(viewport.zoom);
+  const vx0 = numberToDyadic(viewport.x);
+  const vy0 = numberToDyadic(viewport.y);
+  const sx = numberToDyadic(start.x);
+  const sy = numberToDyadic(start.y);
+  const ex = numberToDyadic(end.x);
+  const ey = numberToDyadic(end.y);
+
+  const ax = addDyadic(mulDyadic(sx, z), vx0);
+  const ay = addDyadic(mulDyadic(sy, z), vy0);
+  const bx = addDyadic(mulDyadic(ex, z), vx0);
+  const by = addDyadic(mulDyadic(ey, z), vy0);
+  const px0 = numberToDyadic(point.x);
+  const py0 = numberToDyadic(point.y);
+
+  const ux = mulDyadic(subDyadic(ex, sx), z);
+  const uy = mulDyadic(subDyadic(ey, sy), z);
+  const vx = subDyadic(px0, ax);
+  const vy = subDyadic(py0, ay);
+
+  const uNorm = dyadicNorm(ux, uy);
+  if (uNorm === null) {
+    const vNorm = dyadicNorm(vx, vy);
+    return vNorm === null ? 0 : scaleByPowerOfTwo(vNorm.mant, vNorm.msbExp);
+  }
+  const dotStart = addDyadic(mulDyadic(vx, ux), mulDyadic(vy, uy));
+  if (dotStart.mantissa <= 0n) {
+    const vNorm = dyadicNorm(vx, vy);
+    return vNorm === null ? 0 : scaleByPowerOfTwo(vNorm.mant, vNorm.msbExp);
+  }
+  const wx = subDyadic(px0, bx);
+  const wy = subDyadic(py0, by);
+  const dotEnd = addDyadic(mulDyadic(wx, ux), mulDyadic(wy, uy));
+  if (dotEnd.mantissa >= 0n) {
+    const wNorm = dyadicNorm(wx, wy);
+    return wNorm === null ? 0 : scaleByPowerOfTwo(wNorm.mant, wNorm.msbExp);
+  }
+  const det = subDyadic(mulDyadic(ux, vy), mulDyadic(uy, vx));
+  const detNorm = dyadicMagnitude(det);
+  if (detNorm === null) return 0;
+  return scaleByPowerOfTwo(detNorm.mant / uNorm.mant, detNorm.msbExp - uNorm.msbExp);
+}
+
+function distanceToProjectedSegment(
+  point: Readonly<{ x: number; y: number }>,
+  start: Readonly<{ x: number; y: number }>,
+  end: Readonly<{ x: number; y: number }>,
+  viewport: Readonly<{ x: number; y: number; zoom: number }>,
+): number {
+  if (
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    !Number.isFinite(start.x) ||
+    !Number.isFinite(start.y) ||
+    !Number.isFinite(end.x) ||
+    !Number.isFinite(end.y) ||
+    !Number.isFinite(viewport.x) ||
+    !Number.isFinite(viewport.y) ||
+    !Number.isFinite(viewport.zoom) ||
+    viewport.zoom <= 0
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
+  // Guarded float64 fast path for ordinary screen/world coordinates where pan absorption and overflow cannot occur.
+  if (
+    Math.max(
+      Math.abs(point.x),
+      Math.abs(point.y),
+      Math.abs(start.x),
+      Math.abs(start.y),
+      Math.abs(end.x),
+      Math.abs(end.y),
+      Math.abs(viewport.x),
+      Math.abs(viewport.y),
+    ) <= 1e5 &&
+    viewport.zoom >= 1e-2 &&
+    viewport.zoom <= 1e2
+  ) {
+    const ax = start.x * viewport.zoom + viewport.x;
+    const ay = start.y * viewport.zoom + viewport.y;
+    const bx = end.x * viewport.zoom + viewport.x;
+    const by = end.y * viewport.zoom + viewport.y;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const squaredLength = dx * dx + dy * dy;
+    if (start.x === end.x && start.y === end.y) {
+      return Math.hypot(point.x - ax, point.y - ay);
+    }
+    if (squaredLength >= 1e-12) {
+      const projection = Math.max(0, Math.min(1, ((point.x - ax) * dx + (point.y - ay) * dy) / squaredLength));
+      return Math.hypot(point.x - (ax + projection * dx), point.y - (ay + projection * dy));
+    }
+  }
+  return exactProjectedDistanceToSegment(point, start, end, viewport);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
