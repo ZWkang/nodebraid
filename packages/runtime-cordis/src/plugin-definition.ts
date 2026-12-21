@@ -16,7 +16,7 @@ export function definePlugin<
   Requires extends ServiceBindings = {},
   Provides extends ServiceBindings = {},
 >(definition: PluginDefinition<Config, Requires, Provides>): Plugin<Config, Requires, Provides> {
-  if (!definition || typeof definition !== 'object') {
+  if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
     throw new PluginHostError('INVALID_DEFINITION', 'Plugin definition must be an object with a setup function.');
   }
   // User-defined getters may be stateful. Capture every top-level field once

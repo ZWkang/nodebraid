@@ -37,6 +37,12 @@ export class HostDiagnostics {
   readonly #diagnosedErrors = new WeakSet<object>();
 
   constructor(options: PluginHostDiagnosticsOptions = {}) {
+    if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+      throw new DiagnosticsError('INVALID_DIAGNOSTIC_VALUE', 'Plugin Host diagnostics options must be an object.', {
+        field: 'diagnostics',
+        receivedType: describeReceivedType(options),
+      });
+    }
     const hostId = options.hostId;
     if (hostId !== undefined && (typeof hostId !== 'string' || hostId.length === 0)) {
       throw new DiagnosticsError(
@@ -100,6 +106,11 @@ export class HostDiagnostics {
       reportFault: (error: unknown, input: Omit<DiagnosticEventInput, 'level' | 'error'>) => {
         let name: DiagnosticEventInput['name'] | undefined;
         try {
+          if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+            throw new DiagnosticsError('INVALID_EVENT', 'Diagnostic Event input must be an object.', {
+              receivedType: describeReceivedType(input),
+            });
+          }
           name = input.name;
           const event = this.#emit(scope, { name, attributes: input.attributes, level: 'error', error }, true)!;
           this.#reportFault(Object.freeze({ event, error }));
@@ -114,7 +125,7 @@ export class HostDiagnostics {
                 : {
                     attemptedEventType: name === null ? 'null' : typeof name,
                   }),
-              contractCode: contractError instanceof DiagnosticsError ? contractError.code : 'UNKNOWN_CONTRACT_FAILURE',
+              contractCode: readContractCode(contractError),
             },
             error: reportedError,
           });
@@ -125,6 +136,11 @@ export class HostDiagnostics {
   }
 
   #emit(scope: DiagnosticScope, input: DiagnosticEventInput, required: boolean): DiagnosticEvent | undefined {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+      throw new DiagnosticsError('INVALID_EVENT', 'Diagnostic Event input must be an object.', {
+        receivedType: describeReceivedType(input),
+      });
+    }
     const name = input.name;
     if (typeof name !== 'string' || name.length === 0) {
       throw new DiagnosticsError(
@@ -347,4 +363,20 @@ function observeThenable(
 
 function isReference(value: unknown): value is object {
   return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
+function describeReceivedType(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+function readContractCode(contractError: unknown): string {
+  if (!(contractError instanceof DiagnosticsError)) return 'UNKNOWN_CONTRACT_FAILURE';
+  try {
+    const code = (contractError as { readonly code?: unknown }).code;
+    return typeof code === 'string' ? code : 'UNKNOWN_CONTRACT_FAILURE';
+  } catch {
+    return 'UNKNOWN_CONTRACT_FAILURE';
+  }
 }

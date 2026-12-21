@@ -761,3 +761,316 @@ test('whenActive(signal) reads signal.reason at most once for pre-aborted and li
     await host.dispose();
   }
 });
+
+test('whenActive(signal) validates signal upfront and isolates throwing removeEventListener on activation and disposal', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    // 1. Malformed signals reject upfront with PluginHostError('CONTRACT_VIOLATION') without corrupting #waiters or disposal.
+    const tokA = defineService<number>('signal-guard.A');
+    let siblingDisposed = false;
+    const hostA = createPluginHost();
+    const pendingInst = hostA.install(definePlugin({ name: 'pending', requires: { a: tokA }, setup() {} }));
+    const siblingInst = hostA.install(
+      definePlugin({
+        name: 'sibling',
+        setup(context) {
+          context.own(() => {
+            siblingDisposed = true;
+          });
+        },
+      }),
+    );
+    await siblingInst.whenActive();
+
+    for (const invalidSignal of [null, 42, 'bad', [], { aborted: false, addEventListener() {} }]) {
+      const err = await pendingInst.whenActive(invalidSignal as unknown as AbortSignal).catch((e: unknown) => e);
+      expect(err).toMatchObject({ domain: 'runtime.plugin-host', code: 'CONTRACT_VIOLATION' });
+    }
+    await hostA.dispose();
+    expect(siblingDisposed).toBe(true);
+    expect(pendingInst.getSnapshot().status).toBe('disposed');
+    await expect(pendingInst.dispose()).resolves.toBeUndefined();
+
+    // 2. Signal with throwing removeEventListener on disposal still settles sibling waiters, disposes fibers, and avoids deadlock.
+    const tokB = defineService<number>('signal-throw-dispose.B');
+    let siblingBDisposed = false;
+    const hostB = createPluginHost();
+    const instB = hostB.install(definePlugin({ name: 'pending-b', requires: { b: tokB }, setup() {} }));
+    const sibB = hostB.install(
+      definePlugin({
+        name: 'sibling-b',
+        setup(context) {
+          context.own(() => {
+            siblingBDisposed = true;
+          });
+        },
+      }),
+    );
+    await sibB.whenActive();
+    const throwingDisposeSignal = {
+      aborted: false,
+      addEventListener() {},
+      removeEventListener() {
+        throw new Error('removeEventListener failed on dispose');
+      },
+    } as unknown as AbortSignal;
+    const wB1 = instB.whenActive(throwingDisposeSignal);
+    const wB2 = instB.whenActive();
+    await hostB.dispose();
+    await expect(wB1).rejects.toMatchObject({ code: 'INSTALLATION_DISPOSED' });
+    await expect(wB2).rejects.toMatchObject({ code: 'INSTALLATION_DISPOSED' });
+    expect(siblingBDisposed).toBe(true);
+    expect(instB.getSnapshot().status).toBe('disposed');
+    await expect(instB.dispose()).resolves.toBeUndefined();
+
+    // 3. Signal with throwing removeEventListener on activation still resolves sibling waiters, keeps active status, and leaks no unhandledRejection.
+    const tokC = defineService<number>('signal-throw-activate.C');
+    const tokOut = defineService<string>('signal-throw-activate.Out');
+    const hostC = createPluginHost({ diagnostics: { faultReporter: () => {} } });
+    try {
+      const instC = hostC.install(
+        definePlugin({
+          name: 'consumer-c',
+          requires: { c: tokC },
+          provides: { out: tokOut },
+          setup() {
+            return { out: 'LIVE' };
+          },
+        }),
+      );
+      const throwingActivateSignal = {
+        aborted: false,
+        addEventListener() {},
+        removeEventListener() {
+          throw new Error('removeEventListener failed on activate');
+        },
+      } as unknown as AbortSignal;
+      const wC1 = instC.whenActive(throwingActivateSignal);
+      const wC2 = instC.whenActive();
+      const provC = hostC.install(definePlugin({ name: 'prov-c', provides: { c: tokC }, setup: () => ({ c: 1 }) }));
+      await provC.whenActive();
+      await expect(wC1).resolves.toBeUndefined();
+      await expect(wC2).resolves.toBeUndefined();
+      expect(instC.getSnapshot().status).toBe('active');
+    } finally {
+      await hostC.dispose();
+    }
+
+    // 4. Signal whose addEventListener throws or triggers synchronous abort/disposal cleans up cleanly without leaking listeners.
+    const hostD = createPluginHost();
+    try {
+      const tokD = defineService<number>('signal-add-reentrant.D');
+      const instD = hostD.install(definePlugin({ name: 'pending-d', requires: { d: tokD }, setup() {} }));
+      const addErr = new Error('addEventListener threw');
+      const throwingAddSignal = {
+        aborted: false,
+        addEventListener() {
+          throw addErr;
+        },
+        removeEventListener() {},
+      } as unknown as AbortSignal;
+      await expect(instD.whenActive(throwingAddSignal)).rejects.toBe(addErr);
+
+      let removedReentrant = 0;
+      const reentrantDisposeSignal = {
+        aborted: false,
+        addEventListener() {
+          void instD.dispose();
+        },
+        removeEventListener() {
+          removedReentrant += 1;
+        },
+      } as unknown as AbortSignal;
+      await expect(instD.whenActive(reentrantDisposeSignal)).rejects.toMatchObject({ code: 'INSTALLATION_DISPOSED' });
+      expect(removedReentrant).toBe(1);
+    } finally {
+      await hostD.dispose();
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('PluginInstallation.subscribe uses per-registration identity and delivers reentrant transitions breadth-first without duplicate snapshots', async () => {
+  const host = createPluginHost();
+  try {
+    const tokA = defineService<number>('sub-id.A');
+    const tokB = defineService<number>('sub-id.B');
+    const tokC = defineService<number>('sub-id.C');
+    const pA = host.install(definePlugin({ name: 'pA', provides: { a: tokA }, setup: () => ({ a: 1 }) }));
+    await pA.whenActive();
+    const consumer = host.install(
+      definePlugin({ name: 'consumer', requires: { a: tokA, b: tokB, c: tokC }, setup() {} }),
+    );
+
+    let fnCalls = 0;
+    const sharedListener = () => {
+      fnCalls += 1;
+    };
+    const u1 = consumer.subscribe(sharedListener);
+    const u2 = consumer.subscribe(sharedListener);
+    u1();
+    const u3 = consumer.subscribe(sharedListener);
+    // Calling stale u1() a second time must NOT cancel u2 or u3.
+    u1();
+
+    const l2Snapshots: string[] = [];
+    let triggeredReentrantDispose = false;
+    consumer.subscribe(() => {
+      const snap = consumer.getSnapshot();
+      if (!triggeredReentrantDispose && snap.status === 'pending' && snap.missing.length === 1) {
+        triggeredReentrantDispose = true;
+        void pA.dispose();
+      }
+    });
+    consumer.subscribe(() => {
+      const snap = consumer.getSnapshot();
+      l2Snapshots.push(snap.status === 'pending' ? snap.missing.map((m) => m.name).join(',') : snap.status);
+    });
+
+    const pB = host.install(definePlugin({ name: 'pB', provides: { b: tokB }, setup: () => ({ b: 2 }) }));
+    await pB.whenActive();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // Both u2 and u3 stayed registered and received the transition(s).
+    expect(fnCalls).toBeGreaterThanOrEqual(2);
+    // Downstream listener l2 must not receive the identical final snapshot twice.
+    expect(l2Snapshots).toEqual(['sub-id.A,sub-id.C']);
+
+    u2();
+    u3();
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('PluginDiagnostics.reportFault isolates poisoned DiagnosticsError.code and runtime-cordis rejects null/primitive/array boundaries', async () => {
+  // 1. createPluginHost rejects null, primitives, and Array instances with PluginHostError('INVALID_DEFINITION').
+  for (const invalidOptions of [null, 123, 'bad', []]) {
+    let caught: unknown;
+    try {
+      createPluginHost(invalidOptions as never);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ domain: 'runtime.plugin-host', code: 'INVALID_DEFINITION' });
+  }
+
+  // 2. createPluginHost({ diagnostics }) rejects null, primitives, and Array instances with DiagnosticsError('INVALID_DIAGNOSTIC_VALUE').
+  for (const [invalidDiagnostics, receivedType] of [
+    [null, 'null'],
+    [42, 'number'],
+    ['bad', 'string'],
+    [Object.assign([], { hostId: 'h' }), 'array'],
+  ] as const) {
+    let caught: unknown;
+    try {
+      createPluginHost({ diagnostics: invalidDiagnostics as never });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(DiagnosticsError);
+    expect(caught).toMatchObject({
+      code: 'INVALID_DIAGNOSTIC_VALUE',
+      details: { field: 'diagnostics', receivedType },
+    });
+  }
+
+  // 3. definePlugin rejects Array instances with expando setup.
+  let pluginErr: unknown;
+  try {
+    definePlugin(Object.assign([], { setup() {} }) as never);
+  } catch (error) {
+    pluginErr = error;
+  }
+  expect(pluginErr).toMatchObject({ domain: 'runtime.plugin-host', code: 'INVALID_DEFINITION' });
+
+  // 4. emit() and reportFault() reject null/primitive/Array inputs, and reportFault() isolates poisoned DiagnosticsError.code.
+  const faults: Array<{
+    readonly event: { readonly name: string; readonly attributes: Record<string, unknown> };
+    readonly error: unknown;
+  }> = [];
+  let diagnostics!: PluginDiagnostics;
+  const host = createPluginHost({
+    diagnostics: {
+      sink: () => {},
+      faultReporter: (fault) => {
+        faults.push(fault);
+      },
+    },
+  });
+  try {
+    await host
+      .install(
+        definePlugin({
+          name: 'boundary-diag-tester',
+          setup(context) {
+            diagnostics = context.diagnostics;
+          },
+        }),
+      )
+      .whenActive();
+
+    for (const [invalidInput, receivedType] of [
+      [null, 'null'],
+      [undefined, 'undefined'],
+      [123, 'number'],
+      [Object.assign([], { name: 'arr.event', level: 'info' }), 'array'],
+    ] as const) {
+      let emitErr: unknown;
+      try {
+        diagnostics.emit(invalidInput as never);
+      } catch (error) {
+        emitErr = error;
+      }
+      expect(emitErr).toBeInstanceOf(DiagnosticsError);
+      expect(emitErr).toMatchObject({ code: 'INVALID_EVENT', details: { receivedType } });
+    }
+
+    diagnostics.reportFault(new Error('orig-array'), Object.assign([], { name: 'arr.fault' }) as never);
+    expect(faults).toHaveLength(1);
+    expect(faults[0]?.event.attributes).toMatchObject({ contractCode: 'INVALID_EVENT' });
+
+    const symbolCodeError = new DiagnosticsError('INVALID_EVENT', 'symbol code');
+    Object.defineProperty(symbolCodeError, 'code', { value: Symbol('bad') });
+    diagnostics.reportFault(new Error('orig-symbol'), {
+      name: 'fault.symbol-code',
+      get attributes(): never {
+        throw symbolCodeError;
+      },
+    });
+    expect(faults).toHaveLength(2);
+    expect(faults[1]?.event.attributes).toEqual({
+      attemptedEventName: 'fault.symbol-code',
+      contractCode: 'UNKNOWN_CONTRACT_FAILURE',
+    });
+
+    const throwingCodeError = new DiagnosticsError('INVALID_EVENT', 'throwing code');
+    Object.defineProperty(throwingCodeError, 'code', {
+      get() {
+        throw new Error('code getter exploded');
+      },
+    });
+    diagnostics.reportFault(new Error('orig-throwing-code'), {
+      name: 'fault.throwing-code',
+      get attributes(): never {
+        throw throwingCodeError;
+      },
+    });
+    expect(faults).toHaveLength(3);
+    expect(faults[2]?.event.attributes).toEqual({
+      attemptedEventName: 'fault.throwing-code',
+      contractCode: 'UNKNOWN_CONTRACT_FAILURE',
+    });
+  } finally {
+    await host.dispose();
+  }
+});
