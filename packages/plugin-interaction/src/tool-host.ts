@@ -571,24 +571,29 @@ function normalizeToolDisposition(
 }
 
 function tagToolAttributes(attributes: unknown, toolId: string): DiagnosticAttributes {
-  if (attributes === undefined || attributes === null) return Object.freeze({ toolId });
-  if (typeof attributes !== 'object' || Array.isArray(attributes)) {
-    const details: DiagnosticAttributes = Array.isArray(attributes)
-      ? { path: 'attributes', issue: 'NON_PLAIN_OBJECT', receivedClass: 'Array' }
-      : { path: 'attributes', issue: 'NON_PLAIN_OBJECT', receivedType: typeof attributes };
-    throw new DiagnosticsError('INVALID_DIAGNOSTIC_VALUE', 'Diagnostic Event attributes must be JSON-safe.', details);
-  }
+  if (attributes === undefined) return Object.freeze({ toolId });
   try {
     const normalized = normalizeDiagnosticAttributes(attributes as DiagnosticAttributes);
     return Object.freeze({ ...normalized, toolId });
   } catch (error) {
     if (error instanceof DiagnosticValueError) {
-      throw new DiagnosticsError(
-        'INVALID_DIAGNOSTIC_VALUE',
-        'Diagnostic Event attributes must be JSON-safe.',
-        error.details,
-        { cause: error },
-      );
+      let wrapped: DiagnosticsError;
+      try {
+        wrapped = new DiagnosticsError(
+          'INVALID_DIAGNOSTIC_VALUE',
+          'Diagnostic Event attributes must be JSON-safe.',
+          error.details,
+          { cause: error },
+        );
+      } catch {
+        wrapped = new DiagnosticsError(
+          'INVALID_DIAGNOSTIC_VALUE',
+          'Diagnostic Event attributes must be JSON-safe.',
+          { path: 'attributes', issue: 'INVALID_DIAGNOSTIC_VALUE' },
+          { cause: error },
+        );
+      }
+      throw wrapped;
     }
     throw error;
   }
