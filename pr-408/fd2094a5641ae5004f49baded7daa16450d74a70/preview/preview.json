@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b",
+    "head": "fd2094a5641ae5004f49baded7daa16450d74a70",
+    "tree": "82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf",
+    "patch": "6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8"
+  },
+  "status": "not-applicable",
+  "limitations": [
+    "Documentation Site changes are outside these Examples Application scenes; run docs:check separately."
+  ],
+  "scenes": [],
+  "artifacts": [],
+  "reason": "No changed Examples Application or Canvas runtime source selects a visible scene."
+}
