@@ -721,4 +721,194 @@ describe('@nodebraid/edge-routing', () => {
     expect(parallelReads).toBe(1);
     expect(result.segments.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('encloses cubic extrema and detects arrow triangle interiors across extreme large and small finite scales', () => {
+    const assertBoundsEncloses = (route: EdgeRouteResult, point: EdgeRoutePoint) => {
+      expect(point.x).toBeGreaterThanOrEqual(route.bounds.x);
+      expect(point.x).toBeLessThanOrEqual(route.bounds.x + route.bounds.width);
+      expect(point.y).toBeGreaterThanOrEqual(route.bounds.y);
+      expect(point.y).toBeLessThanOrEqual(route.bounds.y + route.bounds.height);
+    };
+
+    // Large-scale cubic Bézier (discriminant b^2 - 4ac overflows without normalization)
+    const largeBezier = routeEdge({
+      strategy: 'bezier',
+      source: { x: 0, y: 0 },
+      target: { x: 1e156, y: 1e155 },
+      sourceNormal: { x: 0, y: 1 },
+      targetNormal: { x: 0, y: 1 },
+      stubLength: 1e156,
+    });
+    assertBoundsEncloses(largeBezier, largeBezier.labelPoint);
+    expect(largeBezier.bounds.height).toBeGreaterThan(1.5e156);
+
+    // Near-MAX_VALUE cubic Bézier (raw quadratic discriminant overflows without normalization)
+    const nearMaxBezier = routeEdge({
+      strategy: 'bezier',
+      source: { x: 0, y: 0 },
+      target: { x: 1e307, y: 0 },
+      sourceNormal: { x: 0, y: 1 },
+      targetNormal: { x: 1, y: 0 },
+    });
+    assertBoundsEncloses(nearMaxBezier, nearMaxBezier.labelPoint);
+    expect(nearMaxBezier.bounds.height).toBeGreaterThan(1e306);
+
+    // Spanning near-MAX_VALUE cubic Bézier (raw control differences overflow MAX_VALUE and require half-scaling)
+    const halfScaledBezier = routeEdge({
+      strategy: 'bezier',
+      source: { x: -1e308, y: 0 },
+      target: { x: -1e308, y: 1e307 },
+      sourceNormal: { x: 1, y: 0 },
+      targetNormal: { x: 1, y: 0 },
+      stubLength: 1e308,
+      parallel: { index: 0, count: 3, spacing: 5e307 },
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    assertBoundsEncloses(halfScaledBezier, halfScaledBezier.labelPoint);
+    expect(halfScaledBezier.bounds.width).toBeGreaterThan(1e308);
+
+    // Small-scale cubic Bézier (unscaled 1e-12 thresholds drop extrema without normalization)
+    const smallBezier = routeEdge({
+      strategy: 'bezier',
+      source: { x: 0, y: 0 },
+      target: { x: 1e-14, y: 5e-15 },
+      sourceNormal: { x: 0, y: 1 },
+      targetNormal: { x: 0, y: 1 },
+      stubLength: 1e-14,
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    assertBoundsEncloses(smallBezier, smallBezier.labelPoint);
+    expect(smallBezier.bounds.height).toBeGreaterThan(1.9e-14);
+
+    // Large-offset translated cubic Bézier (raw -p0 + 3*p1 - 3*p2 + p3 loses precision relative to small deltas)
+    const offset = 1e14;
+    const translatedBezier = routeEdge({
+      strategy: 'bezier',
+      source: { x: offset, y: offset },
+      target: { x: offset + 0.1, y: offset },
+      sourceNormal: { x: 0, y: 1 },
+      targetNormal: { x: 1, y: 0 },
+      stubLength: 0.05,
+      arrowLength: 0,
+      arrowHalfWidth: 0,
+    });
+    assertBoundsEncloses(translatedBezier, translatedBezier.labelPoint);
+
+    // Large-scale arrow triangle interior and exterior hit-testing
+    const largeArrowRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1e160, y: 0 },
+      arrowLength: 1e160,
+      arrowHalfWidth: 5e159,
+    });
+    expect(distanceToEdgeRoute({ x: 5e159, y: 1e159 }, largeArrowRoute)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 1.5e160, y: 0 }, largeArrowRoute)).toBeCloseTo(5e159, -150);
+
+    // Spanning near-MAX_VALUE arrow triangle interior hit-testing (requires half-scaling)
+    const spanningArrowRoute = {
+      segments: [{ kind: 'line' as const, start: { x: -1e308, y: 0 }, end: { x: 1e308, y: 0 } }],
+      arrow: {
+        tip: { x: 1e308, y: 0 },
+        left: { x: -1e308, y: -1e308 },
+        right: { x: -1e308, y: 1e308 },
+      },
+    };
+    expect(distanceToEdgeRoute({ x: 0, y: 2e307 }, spanningArrowRoute)).toBe(0);
+    expect(distanceToEdgeRoute({ x: -1e308, y: 1.5e308 }, spanningArrowRoute)).toBeGreaterThan(0);
+
+    // Small-scale arrow triangle interior and exterior hit-testing (area underflows without normalization)
+    const smallArrowRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1e-170, y: 0 },
+      arrowLength: 1e-170,
+      arrowHalfWidth: 5e-171,
+    });
+    expect(distanceToEdgeRoute({ x: 5e-171, y: 1e-171 }, smallArrowRoute)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 2e-170, y: 0 }, smallArrowRoute)).toBeGreaterThan(0);
+
+    // Degenerate zero-area arrow triangles fall back to finite edge-segment distance (axis-aligned & diagonal collinear)
+    const degenerateArrowRoute = {
+      segments: [{ kind: 'line' as const, start: { x: 0, y: 0 }, end: { x: 100, y: 0 } }],
+      arrow: {
+        tip: { x: 100, y: 0 },
+        left: { x: 90, y: 0 },
+        right: { x: 80, y: 0 },
+      },
+    };
+    expect(distanceToEdgeRoute({ x: 95, y: 0 }, degenerateArrowRoute)).toBe(0);
+    expect(distanceToEdgeRoute({ x: 95, y: 7 }, degenerateArrowRoute)).toBeCloseTo(7, 6);
+    expect(distanceToEdgeRoute({ x: 105, y: 0 }, degenerateArrowRoute)).toBeCloseTo(5, 6);
+
+    const diagonalDegenerateArrowRoute = {
+      segments: [{ kind: 'line' as const, start: { x: 95, y: 475 }, end: { x: 100, y: 500 } }],
+      arrow: {
+        tip: { x: 100, y: 500 },
+        left: { x: 99, y: 495 },
+        right: { x: 95, y: 475 },
+      },
+    };
+    expect(distanceToEdgeRoute({ x: 97, y: 485 }, diagonalDegenerateArrowRoute)).toBeCloseTo(0, 12);
+    expect(distanceToEdgeRoute({ x: 104, y: 520 }, diagonalDegenerateArrowRoute)).toBeCloseTo(Math.hypot(4, 20), 6);
+
+    const straddlingDiagonalDegenerateArrowRoute = {
+      segments: [{ kind: 'line' as const, start: { x: -5, y: -25 }, end: { x: 1, y: 5 } }],
+      arrow: {
+        tip: { x: 0, y: 0 },
+        left: { x: -5, y: -25 },
+        right: { x: 1, y: 5 },
+      },
+    };
+    expect(distanceToEdgeRoute({ x: 2, y: 10 }, straddlingDiagonalDegenerateArrowRoute)).toBeCloseTo(
+      Math.hypot(1, 5),
+      6,
+    );
+
+    const largeDiagonalDegenerateArrowRoute = {
+      segments: [{ kind: 'line' as const, start: { x: 0, y: 0 }, end: { x: 5e160, y: 2.5e161 } }],
+      arrow: {
+        tip: { x: 0, y: 0 },
+        left: { x: 1e160, y: 5e160 },
+        right: { x: 5e160, y: 2.5e161 },
+      },
+    };
+    expect(distanceToEdgeRoute({ x: -4e160, y: -2e161 }, largeDiagonalDegenerateArrowRoute)).toBeCloseTo(
+      Math.hypot(4e160, 2e161),
+      -150,
+    );
+
+    // High-aspect-ratio arrows and extreme vertex-ratio collinear triangles (avoids isotropic subnormal flushing)
+    const slenderInteriorRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1e307, y: 0 },
+      arrowLength: 1e307,
+      arrowHalfWidth: 1e-17,
+    });
+    expect(distanceToEdgeRoute({ x: 5e306, y: 1e-18 }, slenderInteriorRoute)).toBe(0);
+
+    const slenderExteriorRoute = routeEdge({
+      strategy: 'straight',
+      source: { x: 0, y: 0 },
+      target: { x: 1e308, y: 0 },
+      arrowLength: 1e308,
+      arrowHalfWidth: 1e-15,
+    });
+    expect(distanceToEdgeRoute({ x: 5e307, y: 6e-16 }, slenderExteriorRoute)).toBeGreaterThan(0);
+
+    const extremeRatioCollinearRoute = {
+      segments: [{ kind: 'line' as const, start: { x: 0, y: 0 }, end: { x: 3 * 2 ** 995, y: 2 ** 995 } }],
+      arrow: {
+        tip: { x: 0, y: 0 },
+        left: { x: 3 * 2 ** 995, y: 2 ** 995 },
+        right: { x: 3 * 2 ** -80, y: 2 ** -80 },
+      },
+    };
+    expect(
+      distanceToEdgeRoute({ x: 3 * 2 ** 500, y: 2 ** 500 + 2 ** 490 }, extremeRatioCollinearRoute),
+    ).toBeGreaterThan(0);
+  });
 });
