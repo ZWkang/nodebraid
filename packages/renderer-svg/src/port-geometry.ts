@@ -86,8 +86,11 @@ export function getNodePortGeometries(
     const index = sideCursor[side];
     sideCursor[side] = index + 1;
     const count = sideCounts[side];
-    const along = (extent: number): number =>
-      definition.offset !== undefined ? extent * definition.offset : (extent * (index + 1)) / (count + 1);
+    const along = (extent: number): number => {
+      if (definition.offset !== undefined) return extent * definition.offset;
+      const scaled = extent * (index + 1);
+      return Number.isFinite(scaled) ? scaled / (count + 1) : extent * ((index + 1) / (count + 1));
+    };
     let worldPoint: Point;
     switch (side) {
       case 'top':

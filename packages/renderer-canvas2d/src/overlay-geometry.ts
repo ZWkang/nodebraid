@@ -11,6 +11,7 @@ import {
 import {
   getVisibleWorldRect,
   worldToScreen,
+  type ScreenPoint,
   type SessionSnapshot,
   type Viewport,
   type WorldRect,
@@ -96,10 +97,41 @@ function clampFinite(value: number): number {
   return value < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE;
 }
 
+function clampNonNegativeFinite(value: number): number {
+  if (Number.isFinite(value)) return value <= 0 ? 0 : value;
+  return value > 0 ? Number.MAX_VALUE : 0;
+}
+
 function clampPositiveFinite(value: number): number {
   if (Number.isFinite(value) && value > 0) return value;
   if (value === Number.POSITIVE_INFINITY) return Number.MAX_VALUE;
   return Number.MIN_VALUE;
+}
+
+function projectAxisToScreen(coord: number, zoom: number, offset: number): number {
+  const scaled = coord * zoom;
+  if (Number.isFinite(scaled)) {
+    const direct = scaled + offset;
+    if (Number.isFinite(direct)) return normalizeZero(direct);
+    return clampFinite((scaled / 2 + offset / 2) * 2);
+  }
+  const halfScaled = (coord / 2) * zoom;
+  if (Number.isFinite(halfScaled)) {
+    return clampFinite((halfScaled + offset / 2) * 2);
+  }
+  return coord < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE;
+}
+
+function projectWorldToScreen(point: Point, viewport: Viewport): ScreenPoint {
+  const rawX = point.x * viewport.zoom + viewport.x;
+  const rawY = point.y * viewport.zoom + viewport.y;
+  if (Number.isFinite(rawX) && Number.isFinite(rawY)) {
+    return worldToScreen(point, viewport);
+  }
+  return Object.freeze({
+    x: projectAxisToScreen(point.x, viewport.zoom, viewport.x),
+    y: projectAxisToScreen(point.y, viewport.zoom, viewport.y),
+  });
 }
 
 /** @internal */
@@ -211,17 +243,17 @@ export function resolveOverlayGeometryValue(
     const height = normalizeZero(node.size?.height ?? 0);
     const worldRect: WorldRect = Object.freeze({ x, y, width, height });
     const worldPoint: Point = Object.freeze({
-      x: normalizeZero(x + width / 2),
-      y: normalizeZero(y + height / 2),
+      x: clampFinite(x + width / 2),
+      y: clampFinite(y + height / 2),
     });
-    const topLeft = worldToScreen({ x, y }, projection.viewport);
+    const topLeft = projectWorldToScreen({ x, y }, projection.viewport);
     const screenRect: ScreenRect = Object.freeze({
       x: topLeft.x,
       y: topLeft.y,
-      width: normalizeZero(width * projection.viewport.zoom),
-      height: normalizeZero(height * projection.viewport.zoom),
+      width: clampNonNegativeFinite(width * projection.viewport.zoom),
+      height: clampNonNegativeFinite(height * projection.viewport.zoom),
     });
-    const screenPoint = worldToScreen(worldPoint, projection.viewport);
+    const screenPoint = projectWorldToScreen(worldPoint, projection.viewport);
     return Object.freeze({
       worldRect,
       screenRect,
@@ -265,8 +297,8 @@ export function resolveOverlayGeometryValue(
         lookup.portsByNode,
       );
       labelPoint = {
-        x: source.x / 2 + destination.x / 2,
-        y: source.y / 2 + destination.y / 2,
+        x: clampFinite(source.x) / 2 + clampFinite(destination.x) / 2,
+        y: clampFinite(source.y) / 2 + clampFinite(destination.y) / 2,
       };
     }
     return createPointOverlayGeometry(labelPoint, projection);
@@ -283,11 +315,11 @@ export function resolveOverlayGeometryValue(
 
 function createPointOverlayGeometry(point: Point, projection: RendererProjectionSnapshot): OverlayGeometry {
   const worldPoint: Point = Object.freeze({
-    x: normalizeZero(point.x),
-    y: normalizeZero(point.y),
+    x: clampFinite(point.x),
+    y: clampFinite(point.y),
   });
   const worldRect: WorldRect = Object.freeze({ x: worldPoint.x, y: worldPoint.y, width: 0, height: 0 });
-  const screenPoint = worldToScreen(worldPoint, projection.viewport);
+  const screenPoint = projectWorldToScreen(worldPoint, projection.viewport);
   const screenRect: ScreenRect = Object.freeze({ x: screenPoint.x, y: screenPoint.y, width: 0, height: 0 });
   return Object.freeze({
     worldRect,
