@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "655a38f45e10ef712a43b27cd86a4110e0d58aca",
+    "expectedParent": "f5da32a5838c7b6a9e8b63c8687d4de568e5d5b1",
+    "head": "32c4282d78ed1b3aa781b0faca0463514f48c82f",
+    "tree": "e2f3b454083686e27488c70f53816db61080ff24",
+    "patch": "c387a41279fe5bfeedc35a117d128cdcaee1c9f3f82abc46db8f71f25140e2b4",
+    "localHead": "32c4282d78ed1b3aa781b0faca0463514f48c82f"
+  },
+  "task": {
+    "run": "issue-417-r2-20261221",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 417
+    },
+    "request": "fix(runtime-cordis): harden whenActive(signal), subscribe() BFS reentrancy, reportFault() isolation, and boundary validation",
+    "plan": [
+      {
+        "id": "when-active-and-subscribe",
+        "title": "Harden whenActive and subscribe",
+        "acceptance": "whenActive validates signals upfront, reads signal.aborted once after waiter registration, isolates removeEventListener errors; subscribe tracks per-registration identity and delivers reentrant transitions breadth-first",
+        "blockedBy": []
+      },
+      {
+        "id": "diagnostics-and-boundaries",
+        "title": "Harden reportFault and boundary validation",
+        "acceptance": "reportFault isolates poisoned/Proxy contractError objects; createPluginHost, HostDiagnostics, definePlugin, emit, and reportFault reject null, primitives, and Array inputs",
+        "blockedBy": []
+      },
+      {
+        "id": "regression-tests",
+        "title": "Add lifecycle hardening regression tests",
+        "acceptance": "All runtime-cordis unit tests and managed full check pass",
+        "blockedBy": [
+          "when-active-and-subscribe",
+          "diagnostics-and-boundaries"
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "32c4282d78ed1b3aa781b0faca0463514f48c82f",
+      "tree": "e2f3b454083686e27488c70f53816db61080ff24",
+      "patch": "c387a41279fe5bfeedc35a117d128cdcaee1c9f3f82abc46db8f71f25140e2b4",
+      "report": "## Standards Code Review R2 — Issue #417 (`@nodebraid/runtime-cordis`)\n\n### Review Identity\n- **Base**: `655a38f45e10ef712a43b27cd86a4110e0d58aca`\n- **Head**: `32c4282d78ed1b3aa781b0faca0463514f48c82f`\n- **Tree**: `e2f3b454083686e27488c70f53816db61080ff24`\n- **Binary Patch SHA-256**: `22ab922d873ec6306b69b3a378caa474ed803a4f87324350a216b72c37659875`\n- **Changed Files**:\n  - `packages/runtime-cordis/src/cordis-plugin-host.ts`\n  - `packages/runtime-cordis/src/host-diagnostics.ts`\n  - `packages/runtime-cordis/src/plugin-definition.ts`\n  - `packages/runtime-cordis/src/plugin-installation.ts`\n  - `packages/runtime-cordis/tests/lifecycle-hardening.test.ts`\n\n### Verdict\n**PASSED** (`ponytail-review`: **Verdict: Ship.**)\n\n### What this change does\nHardens `@nodebraid/runtime-cordis` lifecycle and boundary contracts: `PluginInstallation.whenActive(signal)` validates signals upfront, reads `signal.aborted` once after waiter registration, and isolates `removeEventListener` cleanup; `PluginInstallation.subscribe()` tracks per-registration identity and linearizes reentrant snapshot transitions breadth-first; `createPluginHost`, `HostDiagnostics`, `definePlugin`, `emit`, and `reportFault` reject `null`/primitive/`Array` inputs and isolate poisoned `contractError` objects.\n\n### R1 Findings Verification\nAll R1 Standards + Spec items are cleanly resolved at `32c4282d78ed1b3aa781b0faca0463514f48c82f`:\n1. **`whenActive(signal)` single-read + reentrancy hardening** (`packages/runtime-cordis/src/plugin-installation.ts:91-238`):\n   - Rejects non-object/`null`/`Array` signals upfront regardless of installation state (`:95-98` precedes `:130-136`).\n   - Short-circuits `addEventListener` validation before reading `removeEventListener` (`:99-126`).\n   - Adds `waiter` to `#waiters` (`:193`) before `Reflect.apply(addEventListener, ...)` (`:195`), reads `signal.aborted` strictly once afterwards (`:213`), and guards post-`addEventListener` (`:205-208`), `catch` (`:214-222`), and post-`aborted` (`:223-226`) paths with `settled` checks—preventing TOCTOU hangs, listener leaks, double detachments, and post-settlement `signal.reason` reads.\n   - Isolates throwing `removeEventListener` in `detach()` (`:158-166`).\n2. **Breadth-first `#setSnapshot()` guard + per-registration identity** (`packages/runtime-cordis/src/plugin-installation.ts:22-26, 77-89, 501-538`):\n   - Sets `#notifying = true` (outer) or `#notifyPending = true` (inner) before `beforeNotify?.()` (`:512`) and `#emitStatusChanged(...)` (`:513`), preventing depth-first subscriber delivery from `removeEventListener` or `sink`-triggered reentrant transitions while preserving waiter-settlement ordering before diagnostics.\n   - Drains `#notifyPending` breadth-first without duplicate snapshot delivery, matching the repository convention in `packages/plugin-history/src/history-plugin.ts` and `packages/plugin-validation/src/validation-runtime.ts`.\n3. **Proxy-safe `readContractCode()` and deduplicated event input check** (`packages/runtime-cordis/src/host-diagnostics.ts:39-45, 106-135, 360-382`; `cordis-plugin-host.ts:68-70`; `plugin-definition.ts:19`):\n   - `readContractCode()` wraps `instanceof DiagnosticsError` and `.code` access inside `try/catch` (`:374-382`).\n   - `assertEventInputObject()` (`:366-372`) deduplicates the event input guard across `reportFault` (`:109`) and `#emit` (`:135`).\n4. **Strengthened behavioral regression tests** (`packages/runtime-cordis/tests/lifecycle-hardening.test.ts:765-1288`):\n   - Verifies short-circuit `removeReadsOnMissingAdd === 0`, malformed signals across active/failed/disposed states, sync `onAbort` fire vs silent `aborted` flip, single-read getter counts, reentrant dispose inside `signal.aborted` (`false` and `true`) with zero `reason` reads, exact `fnCalls === 4` / `5`, exact BFS `callLog`, sink-triggered reentrancy ordering, and `reportFault` `null`/primitive/`Array`/`Symbol` code/throwing getter/`Proxy` `getPrototypeOf` isolation.\n\n### Blocking Findings\nNone. No documented standard violations (`AGENTS.md`, `CONTRIBUTING.md`, `CONTEXT.md`, ADR-0022, ADR-0028, ADR-0029), no correctness/reentrancy bugs, and no material Fowler smells.\n\n### Non-Blocking Findings (Nice to have)\n1. **Tighten `lastSinkExit` sentinel check in sink BFS test** (`packages/runtime-cordis/tests/lifecycle-hardening.test.ts:1139-1141`)\n   - **What this is:** Checks that subscriber notifications run after `sink-exit:sink-bfs.C`.\n   - **Problem:** `lastIndexOf('sink-exit:sink-bfs.C')` returns `-1` if that marker were ever missing, which would still satisfy `firstSub > -1`. In the current test the marker is present and breaking the BFS guard causes the test to fail, so this is only defensive hardening.\n   - **Fix:** Add `expect(lastSinkExit).toBeGreaterThanOrEqual(0);` above `expect(firstSub).toBeGreaterThan(lastSinkExit);` (or assert the expected `sinkOrder` array directly).\n   - **If we skip it:** No current regression; only slightly weaker protection against a future broken test setup that stopped emitting that event.\n\n### Verification Observed (Read-Only at `32c4282d78ed1b3aa781b0faca0463514f48c82f`)\n- Assumed load: single Canvas Runtime host with tens of plugins/subscribers and synchronous reentrant lifecycle transitions.\n- `bun test packages/runtime-cordis/tests`: **331 pass, 0 fail** (2654 assertions).\n- `bun run --filter '@nodebraid/runtime-cordis' typecheck:self`: **pass**.\n- `prettier --check` on all 5 changed files: **pass**.\n- `oxlint packages/runtime-cordis/`: **0 errors, 0 warnings** in all 5 changed files.\n- `git diff --check`: **clean**.\n- **Not checked:** Full monorepo `bun run check`, downstream workspace builds, browser suites, and docs checks (owned by `agents:run verify`).\n\n### Risk Assessment (`pr-risk`)\n```json\n{\n  \"risk\": {\n    \"level\": \"medium\",\n    \"rationale\": \"Modifies public runtime lifecycle, AbortSignal waiter settlement, reentrant subscriber notification, and input boundary validation in packages/runtime-cordis/src/ (medium path floor). Changes preserve compatible public contracts and isolate hostile/reentrant callers cleanly, with no breaking API, credential, build, or agent-policy impact.\",\n    \"evidence\": \"Cumulative patch 655a38f45e10ef712a43b27cd86a4110e0d58aca..32c4282d78ed1b3aa781b0faca0463514f48c82f (tree e2f3b454083686e27488c70f53816db61080ff24, sha256 22ab922d873ec6306b69b3a378caa474ed803a4f87324350a216b72c37659875) audited across all 5 changed files and production callers; verified at HEAD with 331/331 @nodebraid/runtime-cordis tests passing, typecheck:self clean, prettier clean, and 0 oxlint issues in changed files. Route: quick-human.\",\n    \"rollback\": \"Revert commits 32c4282d78ed1b3aa781b0faca0463514f48c82f and f5da32a5 (or revert the merge commit). Pure in-memory runtime code and unit tests with no persisted state, schema, or external migration side effects.\"\n  }\n}\n```",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public runtime lifecycle, AbortSignal waiter settlement, reentrant subscriber notification, and input boundary validation in packages/runtime-cordis/src/ (medium path floor). Changes preserve compatible public contracts and isolate hostile/reentrant callers cleanly, with no breaking API, credential, build, or agent-policy impact.",
+        "evidence": "Cumulative patch 655a38f45e10ef712a43b27cd86a4110e0d58aca..32c4282d78ed1b3aa781b0faca0463514f48c82f (tree e2f3b454083686e27488c70f53816db61080ff24, sha256 22ab922d873ec6306b69b3a378caa474ed803a4f87324350a216b72c37659875) audited across all 5 changed files and production callers; verified at HEAD with 331/331 @nodebraid/runtime-cordis tests passing, typecheck:self clean, prettier clean, and 0 oxlint issues in changed files. Route: quick-human.",
+        "rollback": "Revert commits 32c4282d78ed1b3aa781b0faca0463514f48c82f and f5da32a5838c7b6a9e8b63c8687d4de568e5d5b1 (or revert the merge commit). Pure in-memory runtime code and unit tests with no persisted state, schema, or external migration side effects."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "32c4282d78ed1b3aa781b0faca0463514f48c82f",
+      "tree": "e2f3b454083686e27488c70f53816db61080ff24",
+      "patch": "c387a41279fe5bfeedc35a117d128cdcaee1c9f3f82abc46db8f71f25140e2b4",
+      "report": "## Spec Compliance Review R2 — Issue #417\n\n### Review Identity\n- **Base:** `655a38f45e10ef712a43b27cd86a4110e0d58aca`\n- **Head:** `32c4282d78ed1b3aa781b0faca0463514f48c82f`\n- **Tree:** `e2f3b454083686e27488c70f53816db61080ff24`\n- **Binary Patch SHA-256:** `22ab922d873ec6306b69b3a378caa474ed803a4f87324350a216b72c37659875`\n- **Commits Reviewed:**\n  - `f5da32a5` `fix(runtime-cordis): harden whenActive, subscribe, reportFault, and boundary validation`\n  - `32c4282d` `fix(runtime-cordis): single-read signal.aborted, BFS snapshot guard, and proxy-safe reportFault`\n- **Changed Files (5):**\n  - `packages/runtime-cordis/src/cordis-plugin-host.ts`\n  - `packages/runtime-cordis/src/host-diagnostics.ts`\n  - `packages/runtime-cordis/src/plugin-definition.ts`\n  - `packages/runtime-cordis/src/plugin-installation.ts`\n  - `packages/runtime-cordis/tests/lifecycle-hardening.test.ts`\n\n### Verdict\n**PASSED**\n\n### Spec Findings\n- **(a) Missing or partial requirements:** None. All four defect fixes, all R1 follow-up fixes, and regression test coverage match Issue #417 and ADRs 0003/0004/0005/0007/0028/0029.\n- **(b) Scope creep:** None. Every hunk in the 5 changed files maps directly to Acceptance Criteria 1–5.\n- **(c) Incorrect implementations:** None.\n\n### Acceptance-Criteria Checklist & ADR Verification\n1. **AC1 — `whenActive(signal)` validation, single-read capture, safe registration, and isolated waiter drain (`packages/runtime-cordis/src/plugin-installation.ts`, ADR-0004, ADR-0005, ADR-0007, ADR-0029): PASS**\n   - Rejects non-object, `null`, `Array`, or non-function `addEventListener`/`removeEventListener` upfront (including on active/failed/disposed installations) with `PluginHostError('CONTRACT_VIOLATION')`, failing fast on missing `addEventListener` before reading `removeEventListener` and propagating external getter throws verbatim.\n   - Registers the waiter before attaching `'abort'`, captures `addEventListener`, `removeEventListener`, `aborted`, and `reason` at most once each (R1 fix verified: removed duplicate pre-registration `signal.aborted` read and handled reentrant disposal/settlement inside `addEventListener` and `signal.aborted` without reading `signal.reason` or leaking listeners).\n   - `#resolveWaiters()` and `#rejectWaiters()` snapshot and clear `#waiters` upfront and wrap `removeEventListener` in `try/catch` via `detach()`, preventing activation-to-failed corruption, hung sibling waiters, unhandled rejections, or `installation.dispose()` / `host.dispose()` deadlocks.\n2. **AC2 — Per-registration `subscribe()` identity & BFS non-duplicate `#setSnapshot()` (`packages/runtime-cordis/src/plugin-installation.ts`, ADR-0003, ADR-0007): PASS**\n   - Stores `{ listener, active, notifiedSnapshot }` registration objects in `#listeners` so duplicate listener functions remain independent and unsubscribe handles are idempotent per registration.\n   - Guards `#notifying` / `#notifyPending` BEFORE `beforeNotify?.()` and `#emitStatusChanged(...)` (R1 fix verified: diagnostics `sink` or `beforeNotify` reentrancy cannot dispatch subscribers depth-first) and drains breadth-first while skipping registrations whose `notifiedSnapshot === deliveredSnapshot`, matching `plugin-history`, `plugin-port`, and `plugin-validation`.\n3. **AC3 — Poisoned `DiagnosticsError.code` & proxy-safe `PluginDiagnostics.reportFault()` (`packages/runtime-cordis/src/host-diagnostics.ts`, ADR-0028, ADR-0029): PASS**\n   - `readContractCode()` wraps both `contractError instanceof DiagnosticsError` (R1 fix verified: protects against Proxies with throwing `getPrototypeOf` traps) and `.code` access inside `try/catch`, returning `'UNKNOWN_CONTRACT_FAILURE'` on throw or non-string code so `reportFault()` always emits `nodebraid.diagnostics.fault-reporting.fault` without throwing synchronously.\n4. **AC4 — Boundary validation for `null`, primitives, and `Array` inputs (`cordis-plugin-host.ts`, `host-diagnostics.ts`, `plugin-definition.ts`, ADR-0007, ADR-0028, ADR-0029): PASS**\n   - `createPluginHost(options)` rejects `null`, primitives, and `Array` with `PluginHostError('INVALID_DEFINITION')`.\n   - `HostDiagnostics(options)` rejects `null`, primitives, and `Array` with `DiagnosticsError('INVALID_DIAGNOSTIC_VALUE', ..., { field: 'diagnostics', receivedType })`.\n   - `definePlugin(definition)` rejects `Array` (in addition to `null`/primitives) with `PluginHostError('INVALID_DEFINITION')`.\n   - `PluginDiagnostics.emit(input)` and `PluginDiagnostics.reportFault(error, input)` enforce `assertEventInputObject(input)`, yielding `DiagnosticsError('INVALID_EVENT', ..., { receivedType })` on `emit()` and `faultReportingFault` with `contractCode: 'INVALID_EVENT'` on `reportFault()`.\n5. **AC5 — Regression tests & verification (`packages/runtime-cordis/tests/lifecycle-hardening.test.ts`): PASS (unit + package typecheck verified; full `bun run check` owned by managed `verify`)**\n   - New regression tests cover every defect path in AC1–AC4 and all three R1 follow-up edge cases (fail-fast missing `addEventListener`, single-read `signal.aborted` + reentrant disposal inside `aborted` getter, sink-triggered reentrant BFS order, and throwing-`getPrototypeOf` Proxy in `reportFault`).\n   - Observed at `32c4282d`: `bun test packages/runtime-cordis/tests/` passed (`331 pass, 0 fail`, 2654 assertions across 11 files) and `bun run --filter '@nodebraid/runtime-cordis' typecheck:self` passed. Full repository `bun run check` remains for the managed `agents:run verify` gate.\n\n### PR Risk Classification (`pr-risk`)\n- **Level:** `medium`\n- **Route:** `quick-human`\n- **Factors:**\n  - Changed-path floor: `packages/runtime-cordis/src/*` is public framework implementation (`medium` floor); no `high`-floor paths (workflows, skills, docs/agents, scripts, build/dependency/validation/publication config) were touched.\n  - Behavioral scope: Core runtime lifecycle hardening (`whenActive` signal handling, waiter drain, subscriber identity/BFS reentrancy, diagnostics fault isolation, and boundary input rejection) in `@nodebraid/runtime-cordis`, which is re-exported by `@nodebraid/core` and underpins all `@nodebraid/plugin-*` packages.\n  - Contract compatibility: Strict boundary checks enforce documented typed contracts (ADR-0003, ADR-0004, ADR-0005, ADR-0007, ADR-0028, ADR-0029) without breaking valid callers; connected callers across `packages/` and `examples/` use valid options, definitions, and standard `AbortSignal`s.\n- **Justification / Rationale:** Hardens core runtime lifecycle, waiter settlement, subscriber reentrancy, and boundary validation inside `@nodebraid/runtime-cordis/src/`. Impact is well-bounded and contract-compatible with no sensitive permission, credential, workflow/policy, or destructive state changes, warranting focused human review of the affected runtime lifecycle boundaries (`medium` / `quick-human`).\n- **Evidence:** Cumulative diff `655a38f4..32c4282d` across all 5 files, connected callers checked across `packages/*/src/` and `examples/`, ADR-0003/0004/0005/0007/0028/0029 verification, `bun test packages/runtime-cordis/tests/` (`331 pass, 0 fail`), and `bun run --filter '@nodebraid/runtime-cordis' typecheck:self` (exit 0) at `head=32c4282d` / `tree=e2f3b454`. Full repo `bun run check` pending managed `verify`.\n- **Rollback:** Straightforward `git revert` of commits `32c4282d` and `f5da32a5`; pure in-memory runtime code and unit tests with no persistent data, schema, or irreversible side effects.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Hardens core runtime lifecycle, waiter settlement, subscriber reentrancy, and boundary validation inside packages/runtime-cordis/src/. Impact is well-bounded and contract-compatible with no sensitive permission, credential, workflow/policy, or destructive state changes, warranting focused human review (medium / quick-human).",
+        "evidence": "Cumulative diff 655a38f45e10ef712a43b27cd86a4110e0d58aca..32c4282d78ed1b3aa781b0faca0463514f48c82f across all 5 files, connected callers checked across packages/*/src/ and examples/, ADR-0003/0004/0005/0007/0028/0029 verification, bun test packages/runtime-cordis/tests/ (331 pass, 0 fail), and typecheck:self (exit 0) at head=32c4282d78ed1b3aa781b0faca0463514f48c82f / tree=e2f3b454083686e27488c70f53816db61080ff24.",
+        "rollback": "Straightforward git revert of commits 32c4282d78ed1b3aa781b0faca0463514f48c82f and f5da32a5838c7b6a9e8b63c8687d4de568e5d5b1; pure in-memory runtime code and unit tests with no persistent data, schema, or irreversible side effects."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/runtime-cordis/src/cordis-plugin-host.ts",
+    "packages/runtime-cordis/src/host-diagnostics.ts",
+    "packages/runtime-cordis/src/plugin-definition.ts",
+    "packages/runtime-cordis/src/plugin-installation.ts",
+    "packages/runtime-cordis/tests/lifecycle-hardening.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public runtime lifecycle, AbortSignal waiter settlement, reentrant subscriber notification, and input boundary validation in packages/runtime-cordis/src/ (medium path floor). Changes preserve compatible public contracts and isolate hostile/reentrant callers cleanly, with no breaking API, credential, build, or agent-policy impact.",
+      "spec: medium — Hardens core runtime lifecycle, waiter settlement, subscriber reentrancy, and boundary validation inside packages/runtime-cordis/src/. Impact is well-bounded and contract-compatible with no sensitive permission, credential, workflow/policy, or destructive state changes, warranting focused human review (medium / quick-human).",
+      "packages/runtime-cordis/src/cordis-plugin-host.ts: minimum medium risk.",
+      "packages/runtime-cordis/src/host-diagnostics.ts: minimum medium risk.",
+      "packages/runtime-cordis/src/plugin-definition.ts: minimum medium risk.",
+      "packages/runtime-cordis/src/plugin-installation.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": null,
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "59168648379c39c07dbea926c44404126d44d1d2130d82843423d8dffc9131eb"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "befc0ea92e2265c69ffc5c74ee93c203fa521c6d5008cefd8f7475f7e3495024"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "63d2f2239432ee82f6d44db6a47925d9df4a13b6a1d06ecf77400f4c3b4627c4"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "6943bef6a477b7e1043c646e16b658e0b23583b915f2a1abcfa8e5d8c1700ff8"
+    }
+  ]
+}
