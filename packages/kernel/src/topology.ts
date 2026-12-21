@@ -1,7 +1,7 @@
 import type { CanvasEdge, CanvasNode, CanvasView, TopologicalSortResult } from './contracts';
 import type { NodeId } from './identifiers';
 import { throwEntityNotFound } from './kernel-error';
-import { compareIds } from './ordering';
+import { compareIds, compareIdTuples } from './ordering';
 
 /** Returns the direct parent of an existing Node, or undefined if it is a root Node. */
 export function getNodeParent(view: CanvasView, id: NodeId): CanvasNode | undefined {
@@ -211,7 +211,7 @@ export function findDirectedCycles(view: CanvasView): readonly (readonly NodeId[
     enumerateComponentCycles(component, adjacency, sortedIds, cycles);
   }
 
-  cycles.sort(compareNodeIdTuples);
+  cycles.sort(compareIdTuples);
   return Object.freeze(cycles);
 }
 
@@ -511,13 +511,4 @@ function enumerateComponentCycles(
     }
     start = cycleStart;
   }
-}
-
-function compareNodeIdTuples(left: readonly NodeId[], right: readonly NodeId[]): number {
-  const limit = Math.min(left.length, right.length);
-  for (let index = 0; index < limit; index += 1) {
-    const comparison = compareIds(left[index]!, right[index]!);
-    if (comparison !== 0) return comparison;
-  }
-  return left.length - right.length;
 }

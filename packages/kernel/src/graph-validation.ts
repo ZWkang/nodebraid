@@ -4,7 +4,7 @@ import type { CanvasEdge, CanvasNode, GraphIssue, ParentCycleIssue } from './con
 import type { GraphIndex } from './graph-index';
 import type { EdgeId, NodeId } from './identifiers';
 import { describeValueType } from './kernel-error';
-import { compareIds } from './ordering';
+import { compareIds, compareIdTuples } from './ordering';
 
 /**
  * Validates only entities affected by this Transaction against the invariant that the
@@ -249,7 +249,7 @@ function compareGraphIssues(left: GraphIssue, right: GraphIssue): number {
       return compareIds(left.nodeId, right.nodeId);
     case 'PARENT_CYCLE':
       if (right.code !== left.code) return 0;
-      return compareIds(left.nodeIds.join('\u0000'), right.nodeIds.join('\u0000'));
+      return compareIdTuples(left.nodeIds, right.nodeIds);
     case 'INVALID_POSITION':
       if (right.code !== left.code) return 0;
       return compareIds(left.nodeId, right.nodeId) || compareIds(left.coordinate, right.coordinate);
