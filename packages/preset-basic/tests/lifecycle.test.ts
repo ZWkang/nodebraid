@@ -7,8 +7,8 @@ import { undoCommand } from '@nodebraid/plugin-history';
 import { moveNodesCommand } from '@nodebraid/plugin-interaction';
 import { kernelPlugin } from '@nodebraid/plugin-kernel';
 import { rendererService, type RendererService } from '@nodebraid/plugin-renderer';
-import { sessionPlugin } from '@nodebraid/plugin-session';
-import type { RendererInputListener } from '@nodebraid/renderer-api';
+import { sessionPlugin, type SessionSnapshot } from '@nodebraid/plugin-session';
+import type { CanvasRenderer, RendererDocumentUpdate, RendererInputListener } from '@nodebraid/renderer-api';
 import { createPluginHost, definePlugin, PluginHostError } from '@nodebraid/runtime-cordis';
 
 import { createBasicCanvasPlugin } from '../src';
@@ -182,6 +182,202 @@ test('Composition diagnostics expose the complete reverse Child cleanup order', 
   await host.dispose();
 });
 
+test('disposing Composition while an asynchronous Renderer is pending cancels without mounting the late Renderer', async () => {
+  const { events, host, waitForInteractionDisposed } = createCancellationTrackerHost();
+  const calls: string[] = [];
+  let resolveFactory: ((renderer: CanvasRenderer) => void) | undefined;
+  let factorySettled = false;
+  let renderer: RecordingDeferredDisposalRenderer | undefined;
+  let markFactoryStarted!: () => void;
+  const factoryStarted = new Promise<void>((resolve) => {
+    markFactoryStarted = resolve;
+  });
+
+  const composition = host.install(
+    createBasicCanvasPlugin(
+      (_config: Readonly<{ readonly targetId: string }>) => {
+        calls.push('factory:start');
+        markFactoryStarted();
+        return new Promise<CanvasRenderer>((resolve) => {
+          resolveFactory = resolve;
+        });
+      },
+      { historyShortcuts: true },
+    ),
+    { targetId: 'cancel-pending-composition' },
+  );
+
+  try {
+    await factoryStarted;
+    let disposalCompleted = false;
+    const disposal = composition.dispose().then(() => {
+      disposalCompleted = true;
+    });
+    expect(await waitForInteractionDisposed()).toBeTrue();
+    expect(disposalCompleted).toBeFalse();
+
+    renderer = new RecordingDeferredDisposalRenderer(calls);
+    factorySettled = true;
+    resolveFactory!(renderer);
+    await renderer.disposeStarted;
+    await Promise.resolve();
+    expect(disposalCompleted).toBeFalse();
+
+    renderer.finishDisposal();
+    await disposal;
+
+    expect(disposalCompleted).toBeTrue();
+    expect(calls).toEqual(['factory:start', 'dispose']);
+    expect(composition.getSnapshot()).toEqual({ status: 'disposed' });
+    expect(events.filter((event) => event.level === 'error')).toEqual([]);
+  } finally {
+    renderer?.finishDisposal();
+    if (!factorySettled && resolveFactory) {
+      factorySettled = true;
+      resolveFactory(new TestCanvasRenderer());
+    }
+    await host.dispose();
+  }
+});
+
+test('disposing Host while an asynchronous Renderer is pending cancels without mounting the late Renderer', async () => {
+  const { events, host, waitForInteractionDisposed } = createCancellationTrackerHost();
+  const calls: string[] = [];
+  let resolveFactory: ((renderer: CanvasRenderer) => void) | undefined;
+  let factorySettled = false;
+  let markFactoryStarted!: () => void;
+  const factoryStarted = new Promise<void>((resolve) => {
+    markFactoryStarted = resolve;
+  });
+
+  const composition = host.install(
+    createBasicCanvasPlugin((_config: Readonly<{ readonly targetId: string }>) => {
+      calls.push('factory:start');
+      markFactoryStarted();
+      return new Promise<CanvasRenderer>((resolve) => {
+        resolveFactory = resolve;
+      });
+    }),
+    { targetId: 'cancel-pending-host' },
+  );
+
+  try {
+    await factoryStarted;
+    const disposal = host.dispose();
+    expect(await waitForInteractionDisposed()).toBeTrue();
+
+    const renderer = new RecordingDeferredDisposalRenderer(calls);
+    renderer.finishDisposal();
+    factorySettled = true;
+    resolveFactory!(renderer);
+    await disposal;
+
+    expect(calls).toEqual(['factory:start', 'dispose']);
+    expect(composition.getSnapshot()).toEqual({ status: 'disposed' });
+    expect(events.filter((event) => event.level === 'error')).toEqual([]);
+  } finally {
+    if (!factorySettled && resolveFactory) {
+      factorySettled = true;
+      resolveFactory(new TestCanvasRenderer());
+    }
+    await host.dispose();
+  }
+});
+
+test('disposing Composition while an asynchronous Renderer is pending transitions cleanly to disposed on late factory rejection', async () => {
+  const { events, host, waitForInteractionDisposed } = createCancellationTrackerHost();
+  const statuses: string[] = [];
+  let rejectFactory: ((reason: unknown) => void) | undefined;
+  let factorySettled = false;
+  let markFactoryStarted!: () => void;
+  const factoryStarted = new Promise<void>((resolve) => {
+    markFactoryStarted = resolve;
+  });
+
+  const composition = host.install(
+    createBasicCanvasPlugin((_config: Readonly<{ readonly targetId: string }>) => {
+      markFactoryStarted();
+      return new Promise<CanvasRenderer>((_resolve, reject) => {
+        rejectFactory = reject;
+      });
+    }),
+    { targetId: 'cancel-pending-rejection' },
+  );
+  composition.subscribe(() => {
+    statuses.push(composition.getSnapshot().status);
+  });
+
+  try {
+    await factoryStarted;
+    const disposal = composition.dispose();
+    expect(await waitForInteractionDisposed()).toBeTrue();
+
+    factorySettled = true;
+    rejectFactory!(new Error('late renderer factory failure'));
+    await disposal;
+
+    expect(statuses).toEqual(['disposed']);
+    expect(composition.getSnapshot()).toEqual({ status: 'disposed' });
+    expect(
+      events.filter(
+        (event) =>
+          event.level === 'error' &&
+          event.name === 'nodebraid.runtime.installation.status.changed' &&
+          event.scope.pluginName === '@nodebraid/preset-basic',
+      ),
+    ).toEqual([]);
+  } finally {
+    if (!factorySettled && rejectFactory) {
+      factorySettled = true;
+      rejectFactory(new Error('test cleanup'));
+    }
+    await host.dispose();
+  }
+});
+
+function createCancellationTrackerHost() {
+  const events: DiagnosticEvent[] = [];
+  let interactionDisposed = false;
+  let markInteractionDisposed!: () => void;
+  const interactionDisposedPromise = new Promise<void>((resolve) => {
+    markInteractionDisposed = resolve;
+  });
+  const host = createPluginHost({
+    diagnostics: {
+      sink: (event) => {
+        events.push(event);
+        if (
+          event.name === 'nodebraid.runtime.installation.status.changed' &&
+          event.scope.pluginName === '@nodebraid/plugin-interaction' &&
+          event.attributes.to === 'disposed'
+        ) {
+          interactionDisposed = true;
+          markInteractionDisposed();
+        }
+      },
+    },
+  });
+  return {
+    events,
+    host,
+    async waitForInteractionDisposed(): Promise<boolean> {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          interactionDisposedPromise,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 100);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      await Promise.resolve();
+      return interactionDisposed;
+    },
+  };
+}
+
 class DeferredDisposalRenderer extends TestCanvasRenderer {
   readonly disposeStarted: Promise<void>;
   #startDisposal!: () => void;
@@ -205,6 +401,34 @@ class DeferredDisposalRenderer extends TestCanvasRenderer {
   override async dispose(): Promise<void> {
     this.#startDisposal();
     await this.#disposalFinished;
+    await super.dispose();
+  }
+}
+
+class RecordingDeferredDisposalRenderer extends DeferredDisposalRenderer {
+  constructor(private readonly calls: string[]) {
+    super();
+  }
+
+  override updateDocument(_update: RendererDocumentUpdate): void {
+    this.calls.push('updateDocument');
+  }
+
+  override updateSession(_snapshot: SessionSnapshot): void {
+    this.calls.push('updateSession');
+  }
+
+  override updateInteraction(_projection: InteractionProjection | null): void {
+    this.calls.push('updateInteraction');
+  }
+
+  override subscribeInput(_listener: RendererInputListener): () => void {
+    this.calls.push('subscribeInput');
+    return () => undefined;
+  }
+
+  override async dispose(): Promise<void> {
+    this.calls.push('dispose');
     await super.dispose();
   }
 }
