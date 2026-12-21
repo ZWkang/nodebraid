@@ -49,34 +49,35 @@ export const dagreLayoutEngine = defineLayoutEngine<DagreLayoutConfig>({
         },
       };
     });
-    let offsetX = 0;
-    let offsetY = 0;
+    let hasSubsetOffset = false;
+    let origMinX = 0;
+    let origMinY = 0;
+    let layoutMinX = 0;
+    let layoutMinY = 0;
     if (input.isSubset === true && rawPositions.length > 0) {
-      let origMinX = Number.POSITIVE_INFINITY;
-      let origMinY = Number.POSITIVE_INFINITY;
+      origMinX = Number.POSITIVE_INFINITY;
+      origMinY = Number.POSITIVE_INFINITY;
       for (const node of input.nodes) {
         if (node.position.x < origMinX) origMinX = node.position.x;
         if (node.position.y < origMinY) origMinY = node.position.y;
       }
-      let layoutMinX = Number.POSITIVE_INFINITY;
-      let layoutMinY = Number.POSITIVE_INFINITY;
+      layoutMinX = Number.POSITIVE_INFINITY;
+      layoutMinY = Number.POSITIVE_INFINITY;
       for (const entry of rawPositions) {
         if (entry.position.x < layoutMinX) layoutMinX = entry.position.x;
         if (entry.position.y < layoutMinY) layoutMinY = entry.position.y;
       }
-      offsetX = origMinX - layoutMinX;
-      offsetY = origMinY - layoutMinY;
+      hasSubsetOffset = origMinX !== layoutMinX || origMinY !== layoutMinY;
     }
-    const positions =
-      offsetX === 0 && offsetY === 0
-        ? rawPositions
-        : rawPositions.map((entry) => ({
-            id: entry.id,
-            position: {
-              x: entry.position.x + offsetX,
-              y: entry.position.y + offsetY,
-            },
-          }));
+    const positions = !hasSubsetOffset
+      ? rawPositions
+      : rawPositions.map((entry) => ({
+          id: entry.id,
+          position: {
+            x: shiftCoord(entry.position.x, origMinX, layoutMinX),
+            y: shiftCoord(entry.position.y, origMinY, layoutMinY),
+          },
+        }));
     let edgeWaypoints: LayoutEdgeWaypoints[] | undefined;
     if (effectiveConfig.emitWaypoints) {
       edgeWaypoints = input.edges.map((edge, index) => {
@@ -90,8 +91,8 @@ export const dagreLayoutEngine = defineLayoutEngine<DagreLayoutConfig>({
         if (points && points.length > 2) {
           for (let i = 1; i < points.length - 1; i += 1) {
             const point = points[i]!;
-            const x = point.x + offsetX;
-            const y = point.y + offsetY;
+            const x = hasSubsetOffset ? shiftCoord(point.x, origMinX, layoutMinX) : point.x;
+            const y = hasSubsetOffset ? shiftCoord(point.y, origMinY, layoutMinY) : point.y;
             const prev = interior[interior.length - 1];
             if (prev && prev.x === x && prev.y === y) continue;
             interior.push({ x, y });
@@ -118,7 +119,7 @@ function resolveDagreRankSpacing(input: LayoutInput, config: EffectiveDagreLayou
     totalRankExtent += rankExtent;
     if (rankExtent === 0) hasZeroRankNode = true;
   }
-  const rankScale = totalRankExtent + rankMargin;
+  const rankScale = Math.min(Number.MAX_VALUE, totalRankExtent + rankMargin);
   if (!hasZeroRankNode || rankScale + config.rankSpacing / 4 > rankScale) {
     return config.rankSpacing;
   }
@@ -135,4 +136,22 @@ function resolveDagreRankSpacing(input: LayoutInput, config: EffectiveDagreLayou
   if (!hasConnectedZeroRankNode) return config.rankSpacing;
   // Dagre's assignNodeIntersects crashes when ranksep collapses below float64 ULP at a connected zero-rank-extent node.
   return Math.max(1e-9, rankScale * 1e-12);
+}
+
+function shiftCoord(value: number, origOrigin: number, layoutOrigin: number): number {
+  const shifted = value - layoutOrigin;
+  const delta = origOrigin - layoutOrigin;
+  if (Number.isFinite(shifted) && (!Number.isFinite(delta) || Math.abs(shifted) <= Math.abs(delta))) {
+    const anchored = origOrigin + shifted;
+    if (Number.isFinite(anchored)) return anchored;
+  }
+  if (Number.isFinite(delta)) {
+    const direct = value + delta;
+    if (Number.isFinite(direct)) return direct;
+  }
+  if (Number.isFinite(shifted)) {
+    const anchored = origOrigin + shifted;
+    if (Number.isFinite(anchored)) return anchored;
+  }
+  return value + origOrigin - layoutOrigin;
 }

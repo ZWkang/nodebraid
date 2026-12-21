@@ -425,7 +425,7 @@ function extractProposal(
       // Omit missing nodes so validateLayoutProposal reports INVALID_PROPOSAL / MISSING_NODE.
       continue;
     }
-    const translation = translations.get(node.id) ?? { x: 0, y: 0 };
+    const translation = translations.get(node.id) ?? ZERO_TRANSLATION;
     positions.push({
       id: node.id,
       position: translate({ x: rawPosition.x ?? Number.NaN, y: rawPosition.y ?? Number.NaN }, translation),
@@ -454,21 +454,27 @@ function extractProposal(
               : container.id;
           const containerOrigin = worldOriginByElkId.get(containerKey) ?? { x: 0, y: 0 };
           const inputEdge = inputEdgesById.get(edgeId);
-          const edgeTranslation = (inputEdge ? translations.get(inputEdge.sourceNodeId) : undefined) ?? { x: 0, y: 0 };
-          const offsetX = containerOrigin.x + edgeTranslation.x;
-          const offsetY = containerOrigin.y + edgeTranslation.y;
+          const edgeTranslation =
+            (inputEdge ? translations.get(inputEdge.sourceNodeId) : undefined) ?? ZERO_TRANSLATION;
+          const translateEdgePoint = (point: Point): Point => ({
+            x: applyEdgeCoordTranslation(point.x, containerOrigin.x, edgeTranslation.origX, edgeTranslation.layoutX),
+            y: applyEdgeCoordTranslation(point.y, containerOrigin.y, edgeTranslation.origY, edgeTranslation.layoutY),
+          });
           const points: Point[] = [];
           const sections = elkEdge.sections ?? [];
           for (let si = 0; si < sections.length; si += 1) {
             const section = sections[si]!;
             if (si > 0) {
-              pushUniquePoint(points, section.startPoint.x + offsetX, section.startPoint.y + offsetY);
+              const start = translateEdgePoint(section.startPoint);
+              pushUniquePoint(points, start.x, start.y);
             }
             for (const bend of section.bendPoints ?? []) {
-              pushUniquePoint(points, bend.x + offsetX, bend.y + offsetY);
+              const translatedBend = translateEdgePoint(bend);
+              pushUniquePoint(points, translatedBend.x, translatedBend.y);
             }
             if (si < sections.length - 1) {
-              pushUniquePoint(points, section.endPoint.x + offsetX, section.endPoint.y + offsetY);
+              const end = translateEdgePoint(section.endPoint);
+              pushUniquePoint(points, end.x, end.y);
             }
           }
           waypointsByEdge.set(edgeId, points);
@@ -499,16 +505,25 @@ function pushUniquePoint(target: Point[], x: number, y: number): void {
   target.push({ x, y });
 }
 
+interface WorldTranslation {
+  readonly origX: number;
+  readonly origY: number;
+  readonly layoutX: number;
+  readonly layoutY: number;
+}
+
+const ZERO_TRANSLATION: WorldTranslation = Object.freeze({ origX: 0, origY: 0, layoutX: 0, layoutY: 0 });
+
 function getWorldTranslations(
   input: LayoutInput,
   positions: ReadonlyMap<NodeId, { readonly x?: number; readonly y?: number }>,
   algorithm: ElkLayoutAlgorithm,
-): ReadonlyMap<NodeId, { readonly x: number; readonly y: number }> {
+): ReadonlyMap<NodeId, WorldTranslation> {
   if (algorithm === 'layered') {
     const translation =
       input.isSubset === true && input.nodes.length > 0
         ? subsetBoundingBoxTranslation(input.nodes, positions)
-        : Object.freeze({ x: 0, y: 0 });
+        : ZERO_TRANSLATION;
     return new Map(input.nodes.map((node) => [node.id, translation]));
   }
   const nodes = new Map(input.nodes.map((node) => [node.id, node]));
@@ -517,7 +532,7 @@ function getWorldTranslations(
     adjacency.get(edge.sourceNodeId)?.add(edge.targetNodeId);
     adjacency.get(edge.targetNodeId)?.add(edge.sourceNodeId);
   }
-  const translations = new Map<NodeId, { readonly x: number; readonly y: number }>();
+  const translations = new Map<NodeId, WorldTranslation>();
   const visited = new Set<NodeId>();
   const subsetFallback =
     input.isSubset === true && input.mode === 'full' && input.nodes.length > 0
@@ -544,7 +559,7 @@ function getWorldTranslations(
         ? fixedComponentTranslation(fixedNodes, positions)
         : input.mode === 'incremental'
           ? incrementalComponentTranslation(component, positions, input.mode)
-          : (subsetFallback ?? Object.freeze({ x: 0, y: 0 }));
+          : (subsetFallback ?? ZERO_TRANSLATION);
     for (const node of component) translations.set(node.id, translation);
   }
   return translations;
@@ -553,7 +568,7 @@ function getWorldTranslations(
 function subsetBoundingBoxTranslation(
   nodes: readonly LayoutInputNode[],
   positions: ReadonlyMap<NodeId, { readonly x?: number; readonly y?: number }>,
-): { readonly x: number; readonly y: number } {
+): WorldTranslation {
   let origMinX = Number.POSITIVE_INFINITY;
   let origMinY = Number.POSITIVE_INFINITY;
   let layoutMinX = Number.POSITIVE_INFINITY;
@@ -565,32 +580,42 @@ function subsetBoundingBoxTranslation(
     const px = pos?.x ?? Number.NaN;
     const py = pos?.y ?? Number.NaN;
     if (!Number.isFinite(px) || !Number.isFinite(py)) {
-      return Object.freeze({ x: 0, y: 0 });
+      return ZERO_TRANSLATION;
     }
     if (px < layoutMinX) layoutMinX = px;
     if (py < layoutMinY) layoutMinY = py;
   }
   return Object.freeze({
-    x: origMinX - layoutMinX,
-    y: origMinY - layoutMinY,
+    origX: origMinX,
+    origY: origMinY,
+    layoutX: layoutMinX,
+    layoutY: layoutMinY,
   });
 }
 
 function fixedComponentTranslation(
   fixedNodes: readonly LayoutInputNode[],
   positions: ReadonlyMap<NodeId, { readonly x?: number; readonly y?: number }>,
-): { readonly x: number; readonly y: number } {
+): WorldTranslation {
   const firstPosition = positions.get(fixedNodes[0]!.id);
-  const translation = Object.freeze({
-    x: fixedNodes[0]!.position.x - (firstPosition?.x ?? Number.NaN),
-    y: fixedNodes[0]!.position.y - (firstPosition?.y ?? Number.NaN),
+  const translation: WorldTranslation = Object.freeze({
+    origX: fixedNodes[0]!.position.x,
+    origY: fixedNodes[0]!.position.y,
+    layoutX: firstPosition?.x ?? Number.NaN,
+    layoutY: firstPosition?.y ?? Number.NaN,
   });
   for (const node of fixedNodes) {
     const position = positions.get(node.id);
     if (
       !position ||
-      !nearlyEqual((position.x ?? Number.NaN) + translation.x, node.position.x) ||
-      !nearlyEqual((position.y ?? Number.NaN) + translation.y, node.position.y)
+      !nearlyEqual(
+        applyCoordTranslation(position.x ?? Number.NaN, translation.origX, translation.layoutX),
+        node.position.x,
+      ) ||
+      !nearlyEqual(
+        applyCoordTranslation(position.y ?? Number.NaN, translation.origY, translation.layoutY),
+        node.position.y,
+      )
     ) {
       throw new LayoutError(
         'INVALID_PROPOSAL',
@@ -602,30 +627,82 @@ function fixedComponentTranslation(
   return translation;
 }
 
+function incrementalAxisTranslation(
+  origValues: readonly number[],
+  layoutValues: readonly number[],
+): { readonly orig: number; readonly layout: number } {
+  return {
+    orig: overflowSafeMean(origValues),
+    layout: overflowSafeMean(layoutValues),
+  };
+}
+
+function overflowSafeMean(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  let mean = values[0]!;
+  for (let i = 1; i < values.length; i += 1) {
+    const value = values[i]!;
+    const diff = value - mean;
+    const count = i + 1;
+    mean += Number.isFinite(diff) ? diff / count : value / count - mean / count;
+  }
+  return mean;
+}
+
 function incrementalComponentTranslation(
   component: readonly LayoutInputNode[],
   positions: ReadonlyMap<NodeId, { readonly x?: number; readonly y?: number }>,
   mode: LayoutMode,
-): { readonly x: number; readonly y: number } {
-  if (mode !== 'incremental' || component.length === 0) return Object.freeze({ x: 0, y: 0 });
-  const total = component.reduce(
-    (sum, node) => {
-      const position = positions.get(node.id);
-      return {
-        x: sum.x + node.position.x - (position?.x ?? Number.NaN),
-        y: sum.y + node.position.y - (position?.y ?? Number.NaN),
-      };
-    },
-    { x: 0, y: 0 },
-  );
-  return Object.freeze({ x: total.x / component.length, y: total.y / component.length });
+): WorldTranslation {
+  if (mode !== 'incremental' || component.length === 0) return ZERO_TRANSLATION;
+  const origX = component.map((node) => node.position.x);
+  const origY = component.map((node) => node.position.y);
+  const layoutX = component.map((node) => positions.get(node.id)?.x ?? Number.NaN);
+  const layoutY = component.map((node) => positions.get(node.id)?.y ?? Number.NaN);
+  const x = incrementalAxisTranslation(origX, layoutX);
+  const y = incrementalAxisTranslation(origY, layoutY);
+  return Object.freeze({ origX: x.orig, origY: y.orig, layoutX: x.layout, layoutY: y.layout });
+}
+
+function applyCoordTranslation(value: number, orig: number, layout: number): number {
+  const shifted = value - layout;
+  const delta = orig - layout;
+  if (Number.isFinite(shifted) && (!Number.isFinite(delta) || Math.abs(shifted) <= Math.abs(delta))) {
+    const anchored = orig + shifted;
+    if (Number.isFinite(anchored)) return anchored;
+  }
+  if (Number.isFinite(delta)) {
+    const direct = value + delta;
+    if (Number.isFinite(direct)) return direct;
+  }
+  if (Number.isFinite(shifted)) {
+    const anchored = orig + shifted;
+    if (Number.isFinite(anchored)) return anchored;
+  }
+  return value + orig - layout;
+}
+
+function applyEdgeCoordTranslation(point: number, containerOrigin: number, orig: number, layout: number): number {
+  const containerDelta = containerOrigin - layout;
+  if (Number.isFinite(containerDelta)) {
+    const result = applyCoordTranslation(point, orig, -containerDelta);
+    if (Number.isFinite(result)) return result;
+  }
+  const world = point + containerOrigin;
+  if (Number.isFinite(world)) {
+    return applyCoordTranslation(world, orig, layout);
+  }
+  return (point / 2 + containerOrigin / 2 - layout / 2 + orig / 2) * 2;
 }
 
 function translate(
   position: { readonly x: number; readonly y: number },
-  translation: { readonly x: number; readonly y: number },
+  translation: WorldTranslation,
 ): { readonly x: number; readonly y: number } {
-  return { x: position.x + translation.x, y: position.y + translation.y };
+  return {
+    x: applyCoordTranslation(position.x, translation.origX, translation.layoutX),
+    y: applyCoordTranslation(position.y, translation.origY, translation.layoutY),
+  };
 }
 
 function nearlyEqual(left: number, right: number): boolean {

@@ -386,3 +386,122 @@ test('Dagre rejects nested graphs, port-aware inputs, and non-boolean emitWaypoi
     ).rejects.toBeInstanceOf(TypeError);
   }
 });
+
+test('Dagre avoids finite coordinate overflow in subset translation and resolveDagreRankSpacing', async () => {
+  // 1. Subset layout with opposite-sign large origMinX (-1e308) and marginX (1e308) stays finite.
+  const a = nodeId('sub-a');
+  const b = nodeId('sub-b');
+  const c = nodeId('sub-c');
+  const outside = nodeId('outside');
+  const subsetKernel = createCanvasKernel();
+  subsetKernel.transact((tx) => {
+    tx.nodes.add({
+      id: a,
+      type: 'task',
+      position: { x: -1e308, y: 0 },
+      size: { width: 100, height: 50 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: b,
+      type: 'task',
+      position: { x: -1e308, y: 100 },
+      size: { width: 100, height: 50 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: c,
+      type: 'task',
+      position: { x: -1e308, y: 200 },
+      size: { width: 100, height: 50 },
+      data: null,
+    });
+    tx.nodes.add({ id: outside, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('ab'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    tx.edges.add({ id: edgeId('bc'), type: 'flow', source: { nodeId: b }, target: { nodeId: c }, data: null });
+    tx.edges.add({ id: edgeId('ac'), type: 'flow', source: { nodeId: a }, target: { nodeId: c }, data: null });
+  });
+  const subsetProposal = await dagreLayoutEngine.compute(
+    createLayoutInput(subsetKernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [a, b, c] }),
+    { marginX: 1e308, emitWaypoints: true },
+    { signal: new AbortController().signal },
+  );
+  expect(
+    subsetProposal.positions.every(({ position }) => Number.isFinite(position.x) && Number.isFinite(position.y)),
+  ).toBeTrue();
+  expect(Math.min(...subsetProposal.positions.map((entry) => entry.position.x))).toBe(-1e308);
+  expect(subsetProposal.edgeWaypoints).toBeDefined();
+  expect(subsetProposal.edgeWaypoints!.some((edge) => edge.waypoints.length > 0)).toBeTrue();
+  for (const edge of subsetProposal.edgeWaypoints!) {
+    for (const pt of edge.waypoints) {
+      expect(Number.isFinite(pt.x)).toBeTrue();
+      expect(Number.isFinite(pt.y)).toBeTrue();
+    }
+  }
+
+  // 1b. Normal and finite opposite-sign subset anchors stay exact under large marginX instead of losing precision in origMin - layoutMin.
+  for (const anchorX of [100, -7e307]) {
+    const anchorKernel = createCanvasKernel();
+    anchorKernel.transact((tx) => {
+      tx.nodes.add({
+        id: a,
+        type: 'task',
+        position: { x: anchorX, y: 0 },
+        size: { width: 100, height: 50 },
+        data: null,
+      });
+      tx.nodes.add({
+        id: outside,
+        type: 'task',
+        position: { x: 0, y: 0 },
+        size: { width: 100, height: 50 },
+        data: null,
+      });
+    });
+    const anchorProposal = await dagreLayoutEngine.compute(
+      createLayoutInput(anchorKernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [a] }),
+      { marginX: 1e308 },
+      { signal: new AbortController().signal },
+    );
+    expect(anchorProposal.positions).toEqual([{ id: a, position: { x: anchorX, y: 0 } }]);
+  }
+
+  // 2. Two 1e308-tall nodes plus a connected zero-height node keep ranksep finite instead of passing Infinity to Dagre.
+  const tallA = nodeId('tall-a');
+  const tallB = nodeId('tall-b');
+  const zeroC = nodeId('zero-c');
+  const tallKernel = createCanvasKernel();
+  tallKernel.transact((tx) => {
+    tx.nodes.add({
+      id: tallA,
+      type: 'task',
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 1e308 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: tallB,
+      type: 'task',
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 1e308 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: zeroC,
+      type: 'task',
+      position: { x: 0, y: 0 },
+      size: { width: 100, height: 0 },
+      data: null,
+    });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: tallA }, target: { nodeId: zeroC }, data: null });
+  });
+  const tallProposal = await dagreLayoutEngine.compute(
+    createLayoutInput(tallKernel.read(), { mode: 'full', fixedNodeIds: [] }),
+    {},
+    { signal: new AbortController().signal },
+  );
+  expect(tallProposal.positions).toHaveLength(3);
+  expect(
+    tallProposal.positions.every(({ position }) => Number.isFinite(position.x) && Number.isFinite(position.y)),
+  ).toBeTrue();
+});
