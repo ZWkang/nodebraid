@@ -13,7 +13,13 @@ import type {
   ViewportTransitionOptions,
 } from './contracts';
 import { sessionDiagnosticEvents } from './diagnostic-events';
-import { captureSessionConfig, normalizeZero, resolveSessionConfig, viewportsEqual } from './session-config';
+import {
+  captureSessionConfig,
+  isPlainRecord,
+  normalizeZero,
+  resolveSessionConfig,
+  viewportsEqual,
+} from './session-config';
 import { SessionError } from './session-error';
 import {
   captureTransitionOptions,
@@ -104,10 +110,9 @@ export const sessionPlugin = definePlugin({
     };
     const resolveSelectionInput = (selection: SelectionInput): SelectionSnapshot => {
       assertActive();
-      const captured =
-        typeof selection === 'object' && selection !== null && !Array.isArray(selection)
-          ? { nodeIds: captureSelectionValues(selection.nodeIds), edgeIds: captureSelectionValues(selection.edgeIds) }
-          : selection;
+      const captured = isPlainRecord(selection)
+        ? { nodeIds: captureSelectionValues(selection.nodeIds), edgeIds: captureSelectionValues(selection.edgeIds) }
+        : selection;
       assertActive();
       validateSelectionInput(captured);
       const normalized = createSelectionSnapshot(captured);
@@ -138,10 +143,7 @@ export const sessionPlugin = definePlugin({
     };
     const resolveViewportInput = (viewport: Viewport): Viewport => {
       assertActive();
-      const captured =
-        typeof viewport === 'object' && viewport !== null && !Array.isArray(viewport)
-          ? { x: viewport.x, y: viewport.y, zoom: viewport.zoom }
-          : viewport;
+      const captured = isPlainRecord(viewport) ? { x: viewport.x, y: viewport.y, zoom: viewport.zoom } : viewport;
       assertActive();
       const issues = collectViewportIssues(captured);
       if (issues.length > 0) {
@@ -390,7 +392,7 @@ function compareIds(left: string, right: string): number {
 type ViewportIssue = DiagnosticAttributes;
 
 function collectViewportIssues(viewport: unknown): readonly ViewportIssue[] {
-  if (typeof viewport !== 'object' || viewport === null || Array.isArray(viewport)) {
+  if (!isPlainRecord(viewport)) {
     const issue: ViewportIssue = Object.freeze({
       field: 'viewport',
       code: 'EXPECTED_OBJECT',
@@ -429,7 +431,7 @@ type SelectionInputIssue = DiagnosticAttributes;
 
 function validateSelectionInput(selection: unknown): asserts selection is SelectionInput {
   const issues: SelectionInputIssue[] = [];
-  if (typeof selection !== 'object' || selection === null || Array.isArray(selection)) {
+  if (!isPlainRecord(selection)) {
     issues.push(
       Object.freeze({
         field: 'selection',

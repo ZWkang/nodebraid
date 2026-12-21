@@ -700,14 +700,14 @@ describe('@nodebraid/plugin-session lifecycle hardening', () => {
     }
 
     // 3. Throwing signal.aborted in queued durationMs: 0 and durationMs > 0 transitions isolates into completion rejection.
-    {
+    for (const durationMs of [0, 100]) {
       const { host, kernel, session } = await activateSession();
       try {
         const a = nodeId('a');
         kernel.transact((tx) => tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null }));
         session.setSelection({ nodeIds: [a], edgeIds: [] });
 
-        const abortReadBoom = new Error('aborted getter boom');
+        const abortReadBoom = new Error(`aborted getter boom (${durationMs})`);
         let reads = 0;
         const flakySignal = {
           get aborted() {
@@ -724,7 +724,10 @@ describe('@nodebraid/plugin-session lifecycle hardening', () => {
         session.subscribe(() => {
           if (fired) return;
           fired = true;
-          queued = session.transitionViewport({ x: 88, y: 0, zoom: 1 }, { durationMs: 0, signal: flakySignal });
+          queued = session.transitionViewport(
+            { x: 88, y: 0, zoom: 1 },
+            { durationMs, signal: flakySignal, now: () => 0, scheduleFrame: () => {} },
+          );
           kernel.transact((tx) => tx.nodes.remove(a));
         });
         expect(() => session.setViewport({ x: 10, y: 0, zoom: 1 })).not.toThrow();
@@ -733,6 +736,56 @@ describe('@nodebraid/plugin-session lifecycle hardening', () => {
           selection: { nodeIds: [], edgeIds: [] },
           viewport: { x: 10, y: 0, zoom: 1 },
         });
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 4. Reentrant supersession inside signal.addEventListener detaches the abort listener without leaking.
+    {
+      const { host, session } = await activateSession();
+      try {
+        const listeners = new Set<unknown>();
+        let removedCalls = 0;
+        const reentrantSignal = {
+          aborted: false,
+          addEventListener(_type: string, listener: unknown) {
+            listeners.add(listener);
+            session.setViewport({ x: 55, y: 0, zoom: 1 });
+          },
+          removeEventListener(_type: string, listener: unknown) {
+            removedCalls += 1;
+            listeners.delete(listener);
+          },
+        } as unknown as AbortSignal;
+
+        const p = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          { durationMs: 100, signal: reentrantSignal, now: () => 0, scheduleFrame: () => {} },
+        );
+        await expect(p).resolves.toBe(false);
+        expect(removedCalls).toBe(1);
+        expect(listeners.size).toBe(0);
+        expect(session.getSnapshot().viewport).toEqual({ x: 55, y: 0, zoom: 1 });
+
+        // If removeEventListener throws while detaching after reentrant supersession, completion rejects cleanly.
+        const removeBoom = new Error('remove after reentrant add boom');
+        const throwingDetachSignal = {
+          aborted: false,
+          addEventListener() {
+            session.setViewport({ x: 66, y: 0, zoom: 1 });
+          },
+          removeEventListener() {
+            throw removeBoom;
+          },
+        } as unknown as AbortSignal;
+
+        const pReject = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          { durationMs: 100, signal: throwingDetachSignal, now: () => 0, scheduleFrame: () => {} },
+        );
+        await expect(pReject).rejects.toBe(removeBoom);
+        expect(session.getSnapshot().viewport).toEqual({ x: 66, y: 0, zoom: 1 });
       } finally {
         await host.dispose();
       }
