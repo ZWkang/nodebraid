@@ -1159,6 +1159,52 @@ async function runFullRendererApiParityCases(): Promise<string[]> {
         readCanvasPixel(parityCanvas, (20 + 1660 * 0.2) * parityDpr, (20 + 1130 * 0.2) * parityDpr)[3] === 0,
         'Expected n-far erased from canvas after delete.',
       );
+
+      // Verify Document reset clears stale Node and Edge spatial entries with configured edges (Issue #353).
+      renderer.updateSession(makeSession({ viewport: { x: 0, y: 0, zoom: 1 } }));
+      const smallerKernel = createCanvasKernel();
+      smallerKernel.transact((tx) => {
+        tx.nodes.add({
+          id: nodeId('n-reset'),
+          type: 'step',
+          position: { x: 440, y: 260 },
+          size: { width: 100, height: 60 },
+          data: null,
+        });
+      });
+      renderer.updateDocument({
+        type: 'reset',
+        view: smallerKernel.read(),
+        ports: { documentRevision: smallerKernel.read().snapshot.revision, generation: 4, nodes: [] },
+      });
+      assert(
+        renderer.hitTest({ x: 230, y: 120 })?.type === 'canvas',
+        'Expected canvas hit over removed edge e1 after reset to smaller Document.',
+      );
+      assert(
+        renderer.hitTest({ x: 100, y: 120 })?.type === 'canvas',
+        'Expected canvas hit over removed node n1 after reset to smaller Document.',
+      );
+      const resetNodeHit = renderer.hitTest({ x: 490, y: 290 });
+      assert(
+        resetNodeHit?.type === 'node' && resetNodeHit.nodeId === nodeId('n-reset'),
+        'Expected hit on n-reset after reset to smaller Document.',
+      );
+
+      const emptyKernel = createCanvasKernel();
+      renderer.updateDocument({
+        type: 'reset',
+        view: emptyKernel.read(),
+        ports: { documentRevision: emptyKernel.read().snapshot.revision, generation: 5, nodes: [] },
+      });
+      assert(
+        renderer.hitTest({ x: 490, y: 290 })?.type === 'canvas',
+        'Expected canvas hit over removed n-reset after reset to empty Document.',
+      );
+      assert(
+        renderer.hitTest({ x: 230, y: 120 })?.type === 'canvas',
+        'Expected canvas hit over removed e1 after reset to empty Document.',
+      );
     } finally {
       await renderer.dispose();
     }
