@@ -157,7 +157,13 @@ export function createSpatialIndex<Id extends string = string>(): SpatialIndex<I
     insertRecord(existing);
   };
 
-  const searchBox = (minX: number, minY: number, maxX: number, maxY: number): readonly Id[] => {
+  const searchBox = (
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    exactPoint?: { readonly x: number; readonly y: number; readonly tolerance: number },
+  ): readonly Id[] => {
     if (entries.size === 0) return Object.freeze([]);
     if (root.maxX < minX || root.minX > maxX || root.maxY < minY || root.minY > maxY) {
       return Object.freeze([]);
@@ -167,47 +173,25 @@ export function createSpatialIndex<Id extends string = string>(): SpatialIndex<I
     while (stack.length > 0) {
       const node = stack.pop()!;
       if (node.leaf) {
-        for (const child of node.children) {
-          if (child.minX <= maxX && child.maxX >= minX && child.minY <= maxY && child.maxY >= minY) {
-            matches.push(child.id);
+        if (exactPoint === undefined) {
+          for (const child of node.children) {
+            if (child.minX <= maxX && child.maxX >= minX && child.minY <= maxY && child.maxY >= minY) {
+              matches.push(child.id);
+            }
           }
-        }
-      } else {
-        for (const child of node.children) {
-          if (child.minX <= maxX && child.maxX >= minX && child.minY <= maxY && child.maxY >= minY) {
-            stack.push(child);
-          }
-        }
-      }
-    }
-    matches.sort(compareIds);
-    return Object.freeze(matches);
-  };
-
-  const searchPoint = (x: number, y: number, tolerance: number): readonly Id[] => {
-    if (entries.size === 0) return Object.freeze([]);
-    const minX = x - tolerance;
-    const minY = y - tolerance;
-    const maxX = x + tolerance;
-    const maxY = y + tolerance;
-    if (root.maxX < minX || root.minX > maxX || root.maxY < minY || root.minY > maxY) {
-      return Object.freeze([]);
-    }
-    const matches: Id[] = [];
-    const stack: TreeNode<Id>[] = [root];
-    while (stack.length > 0) {
-      const node = stack.pop()!;
-      if (node.leaf) {
-        for (const child of node.children) {
-          if (
-            child.minX <= maxX &&
-            child.maxX >= minX &&
-            child.minY <= maxY &&
-            child.maxY >= minY &&
-            withinAxisTolerance(x, child.minX, child.maxX, tolerance) &&
-            withinAxisTolerance(y, child.minY, child.maxY, tolerance)
-          ) {
-            matches.push(child.id);
+        } else {
+          const { x, y, tolerance } = exactPoint;
+          for (const child of node.children) {
+            if (
+              child.minX <= maxX &&
+              child.maxX >= minX &&
+              child.minY <= maxY &&
+              child.maxY >= minY &&
+              withinAxisTolerance(x, child.minX, child.maxX, tolerance) &&
+              withinAxisTolerance(y, child.minY, child.maxY, tolerance)
+            ) {
+              matches.push(child.id);
+            }
           }
         }
       } else {
@@ -294,7 +278,14 @@ export function createSpatialIndex<Id extends string = string>(): SpatialIndex<I
       if (typeof tolerance !== 'number' || !Number.isFinite(tolerance) || tolerance < 0) {
         throw new RangeError('SpatialIndex queryPoint tolerance must be a finite non-negative number.');
       }
-      return searchPoint(captured.x, captured.y, tolerance);
+      if (tolerance === 0) {
+        return searchBox(captured.x, captured.y, captured.x, captured.y);
+      }
+      return searchBox(captured.x - tolerance, captured.y - tolerance, captured.x + tolerance, captured.y + tolerance, {
+        x: captured.x,
+        y: captured.y,
+        tolerance,
+      });
     },
     clear(): void {
       entries.clear();
