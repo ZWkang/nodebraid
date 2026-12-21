@@ -605,6 +605,23 @@ test('ELK stress fixedComponentTranslation uses scale-aware tolerance for large 
     y: 0,
   });
 
+  // 2b. Small non-zero fixed positions with huge node dimensions (ELK center round-trip rounding) also succeed.
+  const hugeSizeFixedKernel = createCanvasKernel();
+  hugeSizeFixedKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0.1, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 100.2, y: 0 }, size: { width: 1e10, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+  });
+  const hugeSizeFixedProposal = await elkLayoutEngine.compute(
+    createLayoutInput(hugeSizeFixedKernel.read(), { mode: 'incremental', fixedNodeIds: [a, b] }),
+    { algorithm: 'stress', randomSeed: 1 },
+    { signal: new AbortController().signal },
+  );
+  expect(new Map(hugeSizeFixedProposal.positions.map((entry) => [entry.id, entry.position])).get(b)).toEqual({
+    x: 100.2,
+    y: 0,
+  });
+
   // 3. Genuine relative drift between fixed nodes still fails with INCONSISTENT_FIXED_TRANSLATION.
   const driftingEngine = createElkLayoutEngine({
     id: 'elk-drifting-fixed-spy',

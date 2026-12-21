@@ -89,6 +89,7 @@ export function createElkLayoutEngine(options?: ElkLayoutEngineOptions): LayoutE
         );
       }
       const built = buildElkGraph(input, effectiveConfig);
+      context.signal.throwIfAborted();
       const result =
         workerFactory !== undefined
           ? await runElkWithWorker(workerFactory, built.graph, context.signal)
@@ -278,8 +279,8 @@ function buildElkGraph(input: LayoutInput, config: EffectiveElkLayoutConfig): Bu
           ? 'FIXED_ORDER'
           : 'FREE';
       const requestedPortConstraints = config.portConstraints ?? defaultPortConstraints;
-      // elkjs HierarchicalPortProcessor dereferences a null parent size under FIXED_RATIO
-      // whenever a layered hierarchical edge crosses a compound node boundary.
+      // elkjs CompoundGraphPreprocessor (LGraphUtil.createExternalPortDummy) dereferences
+      // a null parent size under FIXED_RATIO whenever a layered hierarchical edge crosses a compound node boundary.
       layoutOptions['elk.portConstraints'] =
         requestedPortConstraints === 'FIXED_RATIO' && isCompound && hierarchicalBoundaryCrossedCompounds.has(node.id)
           ? 'FIXED_ORDER'
@@ -662,12 +663,25 @@ function fixedComponentTranslation(
     layoutX: firstPosition?.x ?? Number.NaN,
     layoutY: firstPosition?.y ?? Number.NaN,
   });
+  const anchorSize = fixedNodes[0]!.size;
   for (const node of fixedNodes) {
     const position = positions.get(node.id);
     const layoutX = position?.x ?? Number.NaN;
     const layoutY = position?.y ?? Number.NaN;
-    const scaleX = Math.max(Math.abs(layoutX), Math.abs(translation.origX), Math.abs(translation.layoutX));
-    const scaleY = Math.max(Math.abs(layoutY), Math.abs(translation.origY), Math.abs(translation.layoutY));
+    const scaleX = Math.max(
+      Math.abs(layoutX),
+      Math.abs(translation.origX),
+      Math.abs(translation.layoutX),
+      Math.abs(anchorSize.width),
+      Math.abs(node.size.width),
+    );
+    const scaleY = Math.max(
+      Math.abs(layoutY),
+      Math.abs(translation.origY),
+      Math.abs(translation.layoutY),
+      Math.abs(anchorSize.height),
+      Math.abs(node.size.height),
+    );
     if (
       !position ||
       !nearlyEqual(applyCoordTranslation(layoutX, translation.origX, translation.layoutX), node.position.x, scaleX) ||

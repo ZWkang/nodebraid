@@ -54,6 +54,9 @@ function getElkApiConstructor(): Promise<ElkConstructor> {
 }
 
 export async function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  // Attach rejection handler before throwIfAborted() so a rejected promise passed alongside
+  // an already-aborted signal never leaks an unhandledRejection.
+  promise.catch(() => {});
   signal.throwIfAborted();
   let onAbort: (() => void) | undefined;
   try {
@@ -64,7 +67,6 @@ export async function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal
     });
     // Prevent unhandled rejections if the other race branch wins first.
     abortPromise.catch(() => {});
-    promise.catch(() => {});
     return await Promise.race([promise, abortPromise]);
   } finally {
     if (onAbort) {
