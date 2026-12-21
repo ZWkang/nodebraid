@@ -212,6 +212,147 @@ describe('node bounds and viewport transforms', () => {
     expect(() => zoomViewportAtCenter(current, { width: 0, height: 320 }, 1.2)).toThrow(RangeError);
     expect(() => zoomViewportAtCenter(current, { width: 400, height: -10 }, 1.2)).toThrow(RangeError);
   });
+
+  test('zoomViewportAtPoint and zoomViewportAtCenter avoid intermediate world-coordinate overflow and underflow', () => {
+    // 1. Small zoom (1e-308) with finite ratio avoids intermediate (anchor - current) / zoom overflow.
+    expect(zoomViewportAtPoint({ x: -100, y: 50, zoom: 1e-308 }, { x: 100, y: -50 }, 2)).toEqual({
+      x: -300,
+      y: 150,
+      zoom: 2e-308,
+    });
+    expect(zoomViewportAtCenter({ x: -100, y: 0, zoom: 1e-308 }, { width: 800, height: 600 }, 2)).toEqual({
+      x: -600,
+      y: -300,
+      zoom: 2e-308,
+    });
+
+    // 2. Opposite-sign anchor and offset avoid anchor - current overflow when the result is finite.
+    const canceledAtPoint = zoomViewportAtPoint({ x: -1e308, y: 1e308, zoom: 2 }, { x: 1e308, y: -1e308 }, 0.5);
+    expect(canceledAtPoint).toEqual({
+      x: 0,
+      y: 0,
+      zoom: 1,
+    });
+    expect(Object.isFrozen(canceledAtPoint)).toBe(true);
+    expect(Object.is(canceledAtPoint.x, 0)).toBe(true);
+    expect(Object.is(canceledAtPoint.y, 0)).toBe(true);
+    expect(zoomViewportAtPoint({ x: 0, y: 0, zoom: 1 }, { x: 1e308, y: -1e308 }, 2)).toEqual({
+      x: -1e308,
+      y: 1e308,
+      zoom: 2,
+    });
+    const centerOppositeSign = zoomViewportAtCenter(
+      { x: -1.5e308, y: -1.5e308, zoom: 2 },
+      { width: 1.5e308, height: 1.5e308 },
+      0.5,
+    );
+    expect(centerOppositeSign).toEqual({
+      x: -3.75e307,
+      y: -3.75e307,
+      zoom: 1,
+    });
+    expect(Object.isFrozen(centerOppositeSign)).toBe(true);
+
+    // 3. Large zoom avoids silent world-coordinate underflow to 0 on small offsets.
+    expect(zoomViewportAtPoint({ x: 0, y: 0, zoom: 1e308 }, { x: 1e-20, y: -1e-20 }, 0.5)).toEqual({
+      x: 5e-21,
+      y: -5e-21,
+      zoom: 5e307,
+    });
+    const centerLargeZoom = zoomViewportAtCenter({ x: 0, y: 0, zoom: 1e308 }, { width: 2e-20, height: 2e-20 }, 0.5);
+    expect(centerLargeZoom).toEqual({
+      x: 5e-21,
+      y: 5e-21,
+      zoom: 5e307,
+    });
+    expect(Object.isFrozen(centerLargeZoom)).toBe(true);
+
+    // 4. Extreme zoom ratio overflow/underflow (including subnormal ratio and subnormal zoom)
+    // still resolves accurate finite offsets and preserves anchor === current.
+    expect(zoomViewportAtPoint({ x: 1e-300, y: 0, zoom: 1e-200 }, { x: 0, y: 0 }, 1e308, { minZoom: 1e200 })).toEqual({
+      x: 1e100,
+      y: 0,
+      zoom: 1e200,
+    });
+    expect(zoomViewportAtPoint({ x: 1e300, y: 0, zoom: 1e200 }, { x: 0, y: 0 }, 1e-308, { maxZoom: 1e-200 })).toEqual({
+      x: 1e-100,
+      y: 0,
+      zoom: 1e-200,
+    });
+    // Subnormal nextZoom / currentZoom ratio must not lose precision on normal inputs.
+    const subnormalRatioA = zoomViewportAtPoint({ x: 1e308, y: 0, zoom: 1e200 }, { x: 0, y: 0 }, 1, {
+      maxZoom: 2.5e-124,
+    });
+    expect(Math.abs(subnormalRatioA.x - 2.5e-16) / 2.5e-16).toBeLessThan(1e-12);
+    expect(subnormalRatioA.y).toBe(0);
+    expect(subnormalRatioA.zoom).toBe(2.5e-124);
+    const subnormalRatioB = zoomViewportAtPoint({ x: 4e300, y: 0, zoom: 4e123 }, { x: 0, y: 0 }, 1e-308, {
+      maxZoom: 1e-200,
+    });
+    expect(Math.abs(subnormalRatioB.x - 1e-23) / 1e-23).toBeLessThan(1e-12);
+    expect(subnormalRatioB.y).toBe(0);
+    expect(subnormalRatioB.zoom).toBe(1e-200);
+    // Subnormal currentZoom with overflowing ratio and finite output must not throw RangeError.
+    const subnormalZoomA = zoomViewportAtPoint({ x: 1e-10, y: 0, zoom: Number.MIN_VALUE }, { x: 0, y: 0 }, 1, {
+      minZoom: 1e-10,
+    });
+    expect(Math.abs(subnormalZoomA.x - 1e-20 / Number.MIN_VALUE) / (1e-20 / Number.MIN_VALUE)).toBeLessThan(1e-12);
+    expect(subnormalZoomA.y).toBe(0);
+    expect(subnormalZoomA.zoom).toBe(1e-10);
+    const subnormalZoomB = zoomViewportAtPoint({ x: 0, y: 0, zoom: 1e-320 }, { x: 1e-11, y: 0 }, 1, {
+      minZoom: 1e-10,
+    });
+    const expectedSubnormalB = -((1e-11 * 1e-10) / 1e-320);
+    expect(Math.abs(subnormalZoomB.x - expectedSubnormalB) / Math.abs(expectedSubnormalB)).toBeLessThan(1e-12);
+    expect(subnormalZoomB.y).toBe(0);
+    expect(subnormalZoomB.zoom).toBe(1e-10);
+    const subnormalZoomCenter = zoomViewportAtCenter({ x: 0, y: 0, zoom: 1e-320 }, { width: 2e-11, height: 2e-11 }, 1, {
+      minZoom: 1e-10,
+    });
+    expect(Math.abs(subnormalZoomCenter.x - expectedSubnormalB) / Math.abs(expectedSubnormalB)).toBeLessThan(1e-12);
+    expect(Math.abs(subnormalZoomCenter.y - expectedSubnormalB) / Math.abs(expectedSubnormalB)).toBeLessThan(1e-12);
+    expect(subnormalZoomCenter.zoom).toBe(1e-10);
+    expect(Object.isFrozen(subnormalZoomCenter)).toBe(true);
+    // Subnormal intermediate world = (anchor - current) / currentZoom must not lose precision on normal outputs.
+    const subnormalWorldNormal = zoomViewportAtPoint(
+      { x: 2.225073858507202e-308, y: 0, zoom: 0.67 },
+      { x: 2.2250738585072014e-308, y: 0 },
+      1,
+      { minZoom: 1.7e308 },
+    );
+    const expectedSubnormalWorld = ((2.225073858507202e-308 - 2.2250738585072014e-308) * 1.7e308) / 0.67;
+    expect(Math.abs(subnormalWorldNormal.x - expectedSubnormalWorld) / Math.abs(expectedSubnormalWorld)).toBeLessThan(
+      1e-12,
+    );
+    expect(subnormalWorldNormal.y).toBe(0);
+    expect(subnormalWorldNormal.zoom).toBe(1.7e308);
+    const subnormalWorldCenter = zoomViewportAtCenter(
+      { x: 0, y: 0, zoom: 0.67 },
+      { width: 2 * Number.MIN_VALUE, height: 2 * Number.MIN_VALUE },
+      1,
+      { minZoom: 1.7e308 },
+    );
+    const expectedSubnormalCenter = -((Number.MIN_VALUE * 1.7e308) / 0.67);
+    expect(Math.abs(subnormalWorldCenter.x - expectedSubnormalCenter) / Math.abs(expectedSubnormalCenter)).toBeLessThan(
+      1e-12,
+    );
+    expect(Math.abs(subnormalWorldCenter.y - expectedSubnormalCenter) / Math.abs(expectedSubnormalCenter)).toBeLessThan(
+      1e-12,
+    );
+    expect(subnormalWorldCenter.zoom).toBe(1.7e308);
+    expect(Object.isFrozen(subnormalWorldCenter)).toBe(true);
+    expect(zoomViewportAtPoint({ x: 100, y: 50, zoom: 1e-200 }, { x: 100, y: 50 }, 1e308, { minZoom: 1e200 })).toEqual({
+      x: 100,
+      y: 50,
+      zoom: 1e200,
+    });
+
+    // 5. True output overflow still fails explicitly with RangeError.
+    expect(() => zoomViewportAtPoint({ x: -1e308, y: 0, zoom: 1 }, { x: 1e308, y: 0 }, 2)).toThrow(RangeError);
+    expect(() => zoomViewportAtCenter({ x: -1e308, y: 0, zoom: 1 }, { width: 1e308, height: 100 }, 2)).toThrow(
+      RangeError,
+    );
+  });
 });
 
 describe('fit viewport helpers', () => {

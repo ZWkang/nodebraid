@@ -185,6 +185,30 @@ function clampFinite(value: number, min: number, max: number): number {
   return normalizeZero(value);
 }
 
+const MIN_NORMAL_NUMBER = 2.2250738585072014e-308;
+
+function zoomAxisOffset(anchor: number, current: number, currentZoom: number, nextZoom: number): number {
+  if (anchor === current) return anchor;
+  const ratio = nextZoom / currentZoom;
+  const diff = anchor - current;
+  if (Number.isFinite(ratio) && ratio >= MIN_NORMAL_NUMBER) {
+    if (Number.isFinite(diff)) {
+      const scaled = diff * ratio;
+      if (Number.isFinite(scaled)) return anchor - scaled;
+      const halfScaled = (diff / 2) * ratio;
+      return Number.isFinite(halfScaled) ? (anchor / 2 - halfScaled) * 2 : Number.POSITIVE_INFINITY;
+    }
+    return anchor * (1 - ratio) + current * ratio;
+  }
+  if (!Number.isFinite(diff)) {
+    return ratio < MIN_NORMAL_NUMBER ? anchor : Number.POSITIVE_INFINITY;
+  }
+  const world = diff / currentZoom;
+  const scaled =
+    Number.isFinite(world) && Math.abs(world) >= MIN_NORMAL_NUMBER ? world * nextZoom : (diff * nextZoom) / currentZoom;
+  return Number.isFinite(scaled) ? anchor - scaled : Number.POSITIVE_INFINITY;
+}
+
 function computeZoomViewportAtPoint(
   current: Viewport,
   anchor: Point,
@@ -195,10 +219,8 @@ function computeZoomViewportAtPoint(
   if (nextZoom === current.zoom) {
     return Object.freeze({ x: current.x, y: current.y, zoom: current.zoom });
   }
-  const worldX = assertFinite((anchor.x - current.x) / current.zoom, 'Zoom anchor world.x');
-  const worldY = assertFinite((anchor.y - current.y) / current.zoom, 'Zoom anchor world.y');
-  const x = assertFinite(anchor.x - worldX * nextZoom, 'Viewport.x');
-  const y = assertFinite(anchor.y - worldY * nextZoom, 'Viewport.y');
+  const x = assertFinite(zoomAxisOffset(anchor.x, current.x, current.zoom, nextZoom), 'Viewport.x');
+  const y = assertFinite(zoomAxisOffset(anchor.y, current.y, current.zoom, nextZoom), 'Viewport.y');
   return Object.freeze({ x, y, zoom: nextZoom });
 }
 
