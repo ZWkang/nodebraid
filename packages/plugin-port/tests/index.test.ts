@@ -905,3 +905,234 @@ test('PortService reuses unchanged immutable node port entries across revisions 
     await host.dispose();
   }
 });
+
+test('resolveNodePorts enforces bounded own-index capture without invoking Symbol.iterator', async () => {
+  const host = createPluginHost();
+  host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+
+  const kernel = createCanvasKernel();
+  const taskId = nodeId('task-1');
+  kernel.transact((transaction) => {
+    transaction.nodes.add({
+      id: taskId,
+      type: 'task',
+      position: { x: 0, y: 0 },
+      data: null,
+    });
+  });
+  const doc = kernel.read().snapshot;
+  const taskNode = kernel.read().query.getNode(taskId)!;
+
+  try {
+    // 1. Overridden Symbol.iterator is never invoked; own indexed elements are read once.
+    let iteratorCalls = 0;
+    let indexReads = 0;
+    const customIterArray: unknown[] = [undefined];
+    delete customIterArray[0];
+    Object.defineProperty(customIterArray, 0, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        indexReads += 1;
+        return { id: `own-${indexReads}`, role: 'source' };
+      },
+    });
+    Object.defineProperty(customIterArray, Symbol.iterator, {
+      value() {
+        iteratorCalls += 1;
+        throw new Error('Symbol.iterator must not be invoked');
+      },
+    });
+    const iterReg = ports.register({
+      id: 'iter-check',
+      definePorts: () => customIterArray as never,
+    });
+    expect(ports.snapshot(doc).nodes).toEqual([
+      {
+        nodeId: taskId,
+        ports: [{ id: 'own-1', role: 'source' }],
+      },
+    ]);
+    expect({ iteratorCalls, indexReads }).toEqual({ iteratorCalls: 0, indexReads: 1 });
+    iterReg.dispose();
+
+    // 2. Sparse arrays (bare hole and prototype-backed inherited entry) reject with INVALID_PORT_DEFINITION.
+    const bareSparse: unknown[] = [undefined];
+    delete bareSparse[0];
+    const inheritedSparse: unknown[] = [undefined];
+    delete inheritedSparse[0];
+    Object.setPrototypeOf(
+      inheritedSparse,
+      Object.create(Array.prototype, {
+        0: { value: { id: 'inherited-port', role: 'source' }, enumerable: true },
+      }),
+    );
+
+    for (const badReturn of [bareSparse, inheritedSparse]) {
+      const reg = ports.register({
+        id: 'sparse-check',
+        definePorts: () => badReturn as never,
+      });
+      try {
+        expect(() => ports.snapshot(doc)).toThrow(
+          expect.objectContaining({
+            domain: 'plugin.port',
+            code: 'INVALID_PORT_DEFINITION',
+            details: { contributionId: 'sparse-check' },
+          }),
+        );
+        expect(() =>
+          ports.isConnectionTargetDefined(taskNode, {
+            nodeId: taskId,
+            portId: 'inherited-port',
+            role: 'source',
+          }),
+        ).toThrow(
+          expect.objectContaining({
+            domain: 'plugin.port',
+            code: 'INVALID_PORT_DEFINITION',
+            details: { contributionId: 'sparse-check' },
+          }),
+        );
+      } finally {
+        reg.dispose();
+      }
+    }
+
+    // 3. Sparse hole under global Array.prototype[0] pollution also rejects with INVALID_PORT_DEFINITION.
+    const hadOwnZero = Object.hasOwn(Array.prototype, 0);
+    const previousZeroDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, 0);
+    const globalSparse: unknown[] = [undefined];
+    delete globalSparse[0];
+    const globalReg = ports.register({
+      id: 'global-proto-check',
+      definePorts: () => globalSparse as never,
+    });
+    Object.defineProperty(Array.prototype, 0, {
+      configurable: true,
+      writable: true,
+      value: { id: 'polluted-port', role: 'source' },
+    });
+    try {
+      expect(() => ports.snapshot(doc)).toThrow(
+        expect.objectContaining({
+          domain: 'plugin.port',
+          code: 'INVALID_PORT_DEFINITION',
+          details: { contributionId: 'global-proto-check' },
+        }),
+      );
+    } finally {
+      if (hadOwnZero && previousZeroDescriptor) {
+        Object.defineProperty(Array.prototype, 0, previousZeroDescriptor);
+      } else {
+        delete (Array.prototype as unknown as Record<number, unknown>)[0];
+      }
+      globalReg.dispose();
+    }
+
+    // 4. Proxy-backed arrays with invalid or out-of-range lengths reject with INVALID_PORT_DEFINITION.
+    for (const invalidLength of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY, 0x1_0000_0000, '1']) {
+      const proxyArray = new Proxy([{ id: 'p1', role: 'source' }], {
+        get(target, property, receiver) {
+          if (property === 'length') return invalidLength;
+          return Reflect.get(target, property, receiver);
+        },
+      });
+      const reg = ports.register({
+        id: 'bad-length-check',
+        definePorts: () => proxyArray as never,
+      });
+      try {
+        expect(() => ports.snapshot(doc)).toThrow(
+          expect.objectContaining({
+            domain: 'plugin.port',
+            code: 'INVALID_PORT_DEFINITION',
+            details: { contributionId: 'bad-length-check' },
+          }),
+        );
+      } finally {
+        reg.dispose();
+      }
+    }
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('isConnectionTargetDefined rejects malformed objects and empty or missing node IDs without calling contributions', async () => {
+  const host = createPluginHost();
+  const provider = host.install(portPlugin);
+  let ports!: PortService;
+  const consumer = host.install(
+    definePlugin({
+      requires: { ports: portService },
+      setup(context) {
+        ports = context.services.ports;
+      },
+    }),
+  );
+  await consumer.whenActive();
+
+  let contributionCalls = 0;
+  ports.register({
+    id: 'spy-contribution',
+    definePorts() {
+      contributionCalls += 1;
+      return [];
+    },
+  });
+
+  const validNode = {
+    id: nodeId('valid-node'),
+    type: 'task',
+    position: { x: 0, y: 0 },
+    data: null,
+  };
+  const validTarget = { nodeId: nodeId('valid-node'), role: 'source' as const };
+
+  try {
+    for (const [node, target] of [
+      [null, validTarget],
+      [undefined, validTarget],
+      ['not-an-object', validTarget],
+      [[], validTarget],
+      [validNode, null],
+      [validNode, undefined],
+      [validNode, 'not-an-object'],
+      [validNode, []],
+      [{ id: '' }, { nodeId: '', role: 'source' }],
+      [{}, { role: 'source' }],
+      [{ id: 123 }, { nodeId: 123, role: 'source' }],
+      [validNode, { nodeId: '', role: 'source' }],
+      [{ id: '' }, validTarget],
+    ] as const) {
+      expect(ports.isConnectionTargetDefined(node as never, target as never)).toBeFalse();
+    }
+    expect(contributionCalls).toBe(0);
+
+    // Valid target still succeeds and invokes contributions.
+    expect(ports.isConnectionTargetDefined(validNode, validTarget)).toBeTrue();
+    expect(contributionCalls).toBe(1);
+
+    // Post-disposal calls still throw SERVICE_DISPOSED even for malformed inputs.
+    await provider.dispose();
+    expect(() => ports.isConnectionTargetDefined(null as never, null as never)).toThrow(
+      expect.objectContaining({ domain: 'plugin.port', code: 'SERVICE_DISPOSED' }),
+    );
+    expect(() => ports.isConnectionTargetDefined({ id: '' } as never, { nodeId: '', role: 'source' } as never)).toThrow(
+      expect.objectContaining({ domain: 'plugin.port', code: 'SERVICE_DISPOSED' }),
+    );
+  } finally {
+    await host.dispose();
+  }
+});
