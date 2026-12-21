@@ -48,7 +48,7 @@ interface ValidatedSvgConfig {
 
 /** @internal */
 export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSvgConfig {
-  if (typeof config !== 'object' || config === null) {
+  if (!isRecord(config)) {
     throw new SvgRendererError('INVALID_CONFIG', 'SVG Renderer config must be an object.');
   }
   assertKnownConfigKeys(
@@ -134,7 +134,7 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
 /** @internal */
 export function normalizeBackgroundConfig(value: unknown): NormalizedBackgroundConfig | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value) || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new SvgRendererError('INVALID_CONFIG', 'background must be an object.', { field: 'background' });
   }
   assertKnownConfigKeys(value, ['variant', 'gap', 'size', 'color', 'minScreenGap'], 'background');
@@ -182,7 +182,7 @@ export function normalizeBackgroundConfig(value: unknown): NormalizedBackgroundC
 
 function normalizeViewportCulling(value: unknown): NormalizedViewportCullingConfig {
   if (value === undefined) return Object.freeze({ enabled: false });
-  if (!isRecord(value) || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new SvgRendererError('INVALID_CONFIG', 'viewportCulling must be an object.', {
       field: 'viewportCulling',
     });
@@ -252,5 +252,5 @@ function assertKnownConfigKeys(value: object, allowedKeys: readonly string[], pr
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
