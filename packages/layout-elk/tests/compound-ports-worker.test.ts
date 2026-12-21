@@ -1475,7 +1475,7 @@ test('createElkLayoutEngine honors AbortSignal while awaiting elkFactory without
       ).rejects.toBe(syncAbortReason);
     }
 
-    // 4. Signal aborted during config capture must prevent invoking elkFactory at all.
+    // 4. Signal aborted during config capture (after resolveCapabilities) must prevent invoking elkFactory at all.
     let configAbortFactoryCalls = 0;
     const configAbortController = new AbortController();
     const configAbortReason = new Error('aborted during config read');
@@ -1487,9 +1487,10 @@ test('createElkLayoutEngine honors AbortSignal while awaiting elkFactory without
       },
     });
     const abortingConfig = {
-      get algorithm(): 'layered' {
+      algorithm: 'layered' as const,
+      get direction(): 'RIGHT' {
         configAbortController.abort(configAbortReason);
-        return 'layered';
+        return 'RIGHT';
       },
     };
     await expect(
