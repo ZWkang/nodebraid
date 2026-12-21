@@ -107,11 +107,16 @@ interface PinchPointer {
   screenPoint: Point;
 }
 
+interface ScaledDistance {
+  readonly value: number;
+  readonly scale: 1 | 4;
+}
+
 interface ViewportPinchGesture {
   readonly type: 'viewport-pinch';
   readonly baseViewport: Viewport;
-  readonly startWorldMidpoint: Point;
-  readonly startDistance: number;
+  readonly startMidpoint: Point;
+  readonly startDistance: ScaledDistance;
   readonly pointers: readonly [PinchPointer, PinchPointer];
   active: boolean;
   viewport?: Viewport;
@@ -222,8 +227,8 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
 
   const updateGestureAfterAutoPan = (gesture: AutoPanGesture, viewport: Viewport): void => {
     const worldPoint: Point = {
-      x: normalizeZero((gesture.currentScreenPoint.x - viewport.x) / viewport.zoom),
-      y: normalizeZero((gesture.currentScreenPoint.y - viewport.y) / viewport.zoom),
+      x: screenToWorldAxis(gesture.currentScreenPoint.x, viewport.x, viewport.zoom),
+      y: screenToWorldAxis(gesture.currentScreenPoint.y, viewport.y, viewport.zoom),
     };
     if (gesture.type === 'node-drag') {
       gesture.currentWorldPoint = worldPoint;
@@ -848,14 +853,16 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           });
           return;
         }
-        const zoom = Math.max(
+        const zoom = computeWheelZoom(
+          current.zoom,
+          -input.deltaY * config.wheelZoomSensitivity,
           config.minZoom,
-          Math.min(config.maxZoom, current.zoom * Math.exp(-input.deltaY * config.wheelZoomSensitivity)),
+          config.maxZoom,
         );
         if (zoom === current.zoom) return;
         session.setViewport({
-          x: input.screenPoint.x - input.worldPoint.x * zoom,
-          y: input.screenPoint.y - input.worldPoint.y * zoom,
+          x: normalizeZero(zoomAxisOffset(input.screenPoint.x, input.screenPoint.x, current.x, current.zoom, zoom)),
+          y: normalizeZero(zoomAxisOffset(input.screenPoint.y, input.screenPoint.y, current.y, current.zoom, zoom)),
           zoom,
         });
         return;
@@ -899,18 +906,11 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
               }
               const baseViewport = session.getSnapshot().viewport;
               const startMidpoint = midpointOf(firstScreenPoint, input.screenPoint);
-              const startWorldMidpoint = {
-                x: (startMidpoint.x - baseViewport.x) / baseViewport.zoom,
-                y: (startMidpoint.y - baseViewport.y) / baseViewport.zoom,
-              };
-              const startDistance = Math.hypot(
-                input.screenPoint.x - firstScreenPoint.x,
-                input.screenPoint.y - firstScreenPoint.y,
-              );
+              const startDistance = measurePointDistance(firstScreenPoint, input.screenPoint);
               activeGesture = {
                 type: 'viewport-pinch',
                 baseViewport,
-                startWorldMidpoint,
+                startMidpoint,
                 startDistance,
                 pointers: [
                   { id: firstPointerId, screenPoint: firstScreenPoint },
@@ -1240,21 +1240,34 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           moved.screenPoint = input.screenPoint;
           const [first, second] = gesture.pointers;
           const midpoint = midpointOf(first.screenPoint, second.screenPoint);
-          const distance = Math.hypot(
-            second.screenPoint.x - first.screenPoint.x,
-            second.screenPoint.y - first.screenPoint.y,
+          const distance = measurePointDistance(first.screenPoint, second.screenPoint);
+          const zoom = computePinchZoom(
+            gesture.baseViewport.zoom,
+            gesture.startDistance,
+            distance,
+            config.minZoom,
+            config.maxZoom,
           );
-          const zoom =
-            gesture.startDistance > 0
-              ? Math.max(
-                  config.minZoom,
-                  Math.min(config.maxZoom, gesture.baseViewport.zoom * (distance / gesture.startDistance)),
-                )
-              : gesture.baseViewport.zoom;
           gesture.active = true;
           gesture.viewport = {
-            x: normalizeZero(midpoint.x - gesture.startWorldMidpoint.x * zoom),
-            y: normalizeZero(midpoint.y - gesture.startWorldMidpoint.y * zoom),
+            x: normalizeZero(
+              zoomAxisOffset(
+                midpoint.x,
+                gesture.startMidpoint.x,
+                gesture.baseViewport.x,
+                gesture.baseViewport.zoom,
+                zoom,
+              ),
+            ),
+            y: normalizeZero(
+              zoomAxisOffset(
+                midpoint.y,
+                gesture.startMidpoint.y,
+                gesture.baseViewport.y,
+                gesture.baseViewport.zoom,
+                zoom,
+              ),
+            ),
             zoom,
           };
           reapplyGestureProjection(gesture);
@@ -1306,8 +1319,6 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           syncAutoPan();
         } else if (gesture.type === 'viewport-pan') {
           gesture.currentScreenPoint = input.screenPoint;
-          const deltaX = input.screenPoint.x - gesture.startScreenPoint.x;
-          const deltaY = input.screenPoint.y - gesture.startScreenPoint.y;
           if (
             !gesture.active &&
             isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
@@ -1316,8 +1327,8 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           }
           gesture.active = true;
           gesture.viewport = {
-            x: gesture.baseViewport.x + deltaX,
-            y: gesture.baseViewport.y + deltaY,
+            x: applyPointDeltaAxis(gesture.baseViewport.x, gesture.startScreenPoint.x, input.screenPoint.x),
+            y: applyPointDeltaAxis(gesture.baseViewport.y, gesture.startScreenPoint.y, input.screenPoint.y),
             zoom: gesture.baseViewport.zoom,
           };
           reapplyGestureProjection(gesture);
@@ -1700,28 +1711,28 @@ function isAutoPanGesture(gesture: ActiveGesture): gesture is AutoPanGesture {
 }
 
 function computeNodeDragMoves(gesture: NodeDragGesture, worldPoint: Point): readonly MoveNodeInput[] {
-  const rawDeltaX = worldPoint.x - gesture.startWorldPoint.x;
-  const rawDeltaY = worldPoint.y - gesture.startWorldPoint.y;
   let lockX = false;
   let lockY = false;
   if (gesture.shiftPressed) {
-    if (Math.abs(rawDeltaX) >= Math.abs(rawDeltaY)) {
+    if (isHorizontalDominantDelta(gesture.startWorldPoint, worldPoint)) {
       lockY = true;
     } else {
       lockX = true;
     }
   }
-  const worldDeltaX = lockX ? 0 : rawDeltaX;
-  const worldDeltaY = lockY ? 0 : rawDeltaY;
   if (gesture.gridSnap.enabled) {
     const snappedAnchorX = lockX
       ? gesture.anchorBasePosition.x
-      : snapCoordinate(gesture.anchorBasePosition.x + worldDeltaX, gesture.gridSnap.step);
+      : snapCoordinate(
+          applyPointDeltaAxis(gesture.anchorBasePosition.x, gesture.startWorldPoint.x, worldPoint.x),
+          gesture.gridSnap.step,
+        );
     const snappedAnchorY = lockY
       ? gesture.anchorBasePosition.y
-      : snapCoordinate(gesture.anchorBasePosition.y + worldDeltaY, gesture.gridSnap.step);
-    const snappedDeltaX = lockX ? 0 : snappedAnchorX - gesture.anchorBasePosition.x;
-    const snappedDeltaY = lockY ? 0 : snappedAnchorY - gesture.anchorBasePosition.y;
+      : snapCoordinate(
+          applyPointDeltaAxis(gesture.anchorBasePosition.y, gesture.startWorldPoint.y, worldPoint.y),
+          gesture.gridSnap.step,
+        );
     return gesture.nodes.map((node) => ({
       nodeId: node.nodeId,
       basePosition: node.basePosition,
@@ -1729,8 +1740,12 @@ function computeNodeDragMoves(gesture: NodeDragGesture, worldPoint: Point): read
         node.nodeId === gesture.anchorNodeId
           ? { x: snappedAnchorX, y: snappedAnchorY }
           : {
-              x: lockX ? node.basePosition.x : normalizeZero(node.basePosition.x + snappedDeltaX),
-              y: lockY ? node.basePosition.y : normalizeZero(node.basePosition.y + snappedDeltaY),
+              x: lockX
+                ? node.basePosition.x
+                : applyPointDeltaAxis(node.basePosition.x, gesture.anchorBasePosition.x, snappedAnchorX),
+              y: lockY
+                ? node.basePosition.y
+                : applyPointDeltaAxis(node.basePosition.y, gesture.anchorBasePosition.y, snappedAnchorY),
             },
     }));
   }
@@ -1738,8 +1753,12 @@ function computeNodeDragMoves(gesture: NodeDragGesture, worldPoint: Point): read
     nodeId: node.nodeId,
     basePosition: node.basePosition,
     position: {
-      x: lockX ? node.basePosition.x : normalizeZero(node.basePosition.x + worldDeltaX),
-      y: lockY ? node.basePosition.y : normalizeZero(node.basePosition.y + worldDeltaY),
+      x: lockX
+        ? node.basePosition.x
+        : applyPointDeltaAxis(node.basePosition.x, gesture.startWorldPoint.x, worldPoint.x),
+      y: lockY
+        ? node.basePosition.y
+        : applyPointDeltaAxis(node.basePosition.y, gesture.startWorldPoint.y, worldPoint.y),
     },
   }));
 }
@@ -1771,11 +1790,197 @@ function isSupportedConnectionPointer(pointerType: PointerType, touchGestures: b
   return pointerType === 'mouse' || (touchGestures && (pointerType === 'touch' || pointerType === 'pen'));
 }
 
+const MIN_NORMAL_NUMBER = 2.2250738585072014e-308;
+
+function midpointAxis(first: number, second: number): number {
+  const sum = first + second;
+  return Number.isFinite(sum) ? sum / 2 : first / 2 + second / 2;
+}
+
 function midpointOf(first: Point, second: Point): Point {
   return {
-    x: (first.x + second.x) / 2,
-    y: (first.y + second.y) / 2,
+    x: midpointAxis(first.x, second.x),
+    y: midpointAxis(first.y, second.y),
   };
+}
+
+function measurePointDistance(first: Point, second: Point): ScaledDistance {
+  const dx = second.x - first.x;
+  const dy = second.y - first.y;
+  if (Number.isFinite(dx) && Number.isFinite(dy)) {
+    const distance = Math.hypot(dx, dy);
+    if (Number.isFinite(distance)) {
+      return { value: distance, scale: 1 };
+    }
+  }
+  return {
+    value: Math.hypot(second.x / 4 - first.x / 4, second.y / 4 - first.y / 4),
+    scale: 4,
+  };
+}
+
+function normalizePositive(value: number): { readonly mantissa: number; readonly exp2: number } {
+  let mantissa = value;
+  let exp2 = 0;
+  if (mantissa < 2 ** -512) {
+    mantissa *= 2 ** 512;
+    exp2 -= 512;
+  } else if (mantissa > 2 ** 512) {
+    mantissa *= 2 ** -512;
+    exp2 += 512;
+  }
+  if (mantissa < 2 ** -256) {
+    mantissa *= 2 ** 256;
+    exp2 -= 256;
+  } else if (mantissa > 2 ** 256) {
+    mantissa *= 2 ** -256;
+    exp2 += 256;
+  }
+  if (mantissa < 2 ** -256) {
+    mantissa *= 2 ** 256;
+    exp2 -= 256;
+  }
+  return { mantissa, exp2 };
+}
+
+function scaleByPowerOfTwo(value: number, exp2: number): number {
+  if (value === 0 || !Number.isFinite(value)) return value;
+  const normalized = normalizePositive(Math.abs(value));
+  let result = value < 0 ? -normalized.mantissa : normalized.mantissa;
+  let remaining = exp2 + normalized.exp2;
+  while (remaining > 1023) {
+    result *= 2 ** 512;
+    remaining -= 512;
+    if (!Number.isFinite(result)) return result;
+  }
+  while (remaining < -1022) {
+    result *= 2 ** -512;
+    remaining += 512;
+    if (result === 0) return 0;
+  }
+  return result * 2 ** remaining;
+}
+
+function computeWheelZoom(currentZoom: number, exponent: number, minZoom: number, maxZoom: number): number {
+  if (!Number.isFinite(currentZoom) || currentZoom <= 0 || Number.isNaN(exponent)) {
+    return Number.NaN;
+  }
+  if (exponent === Number.POSITIVE_INFINITY) return maxZoom;
+  if (exponent === Number.NEGATIVE_INFINITY) return minZoom;
+  const factor = Math.exp(exponent);
+  const rawZoom =
+    Number.isFinite(factor) && factor >= MIN_NORMAL_NUMBER
+      ? currentZoom * factor
+      : Math.exp(Math.log(currentZoom) + exponent);
+  return Math.max(minZoom, Math.min(maxZoom, rawZoom));
+}
+
+function computePinchZoom(
+  baseZoom: number,
+  startDistance: ScaledDistance,
+  currentDistance: ScaledDistance,
+  minZoom: number,
+  maxZoom: number,
+): number {
+  if (!Number.isFinite(baseZoom) || !Number.isFinite(startDistance.value) || !Number.isFinite(currentDistance.value)) {
+    return Number.NaN;
+  }
+  if (startDistance.value <= 0) return baseZoom;
+  if (currentDistance.value === 0) return minZoom;
+  const scaleRatio = currentDistance.scale / startDistance.scale;
+  const rawRatio = currentDistance.value / startDistance.value;
+  const ratio = rawRatio * scaleRatio;
+  let rawZoom: number;
+  if (Number.isFinite(ratio) && rawRatio >= MIN_NORMAL_NUMBER && ratio >= MIN_NORMAL_NUMBER) {
+    rawZoom = baseZoom * ratio;
+  } else {
+    const z = normalizePositive(baseZoom);
+    const cur = normalizePositive(currentDistance.value);
+    const start = normalizePositive(startDistance.value);
+    const scaleShift = (currentDistance.scale === 4 ? 2 : 0) - (startDistance.scale === 4 ? 2 : 0);
+    rawZoom = scaleByPowerOfTwo(
+      (z.mantissa * cur.mantissa) / start.mantissa,
+      z.exp2 + cur.exp2 - start.exp2 + scaleShift,
+    );
+  }
+  return Math.max(minZoom, Math.min(maxZoom, rawZoom));
+}
+
+function applyPointDeltaAxis(base: number, start: number, current: number): number {
+  if (!Number.isFinite(base) || !Number.isFinite(start) || !Number.isFinite(current)) {
+    return Number.NaN;
+  }
+  if (base === start) {
+    return normalizeZero(current);
+  }
+  const delta = current - start;
+  if (Number.isFinite(delta)) {
+    return normalizeZero(base + delta);
+  }
+  const shifted = base - start;
+  return Number.isFinite(shifted) ? normalizeZero(shifted + current) : delta;
+}
+
+function isHorizontalDominantDelta(start: Point, current: Point): boolean {
+  const deltaX = current.x - start.x;
+  const deltaY = current.y - start.y;
+  if (Number.isFinite(deltaX) && Number.isFinite(deltaY)) {
+    return Math.abs(deltaX) >= Math.abs(deltaY);
+  }
+  return Math.abs(current.x / 2 - start.x / 2) >= Math.abs(current.y / 2 - start.y / 2);
+}
+
+function screenToWorldAxis(screen: number, offset: number, zoom: number): number {
+  const diff = screen - offset;
+  if (Number.isFinite(diff)) {
+    return normalizeZero(diff / zoom);
+  }
+  return normalizeZero(screen / zoom - offset / zoom);
+}
+
+function zoomAxisOffset(target: number, start: number, current: number, currentZoom: number, nextZoom: number): number {
+  if (
+    !Number.isFinite(target) ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(current) ||
+    !Number.isFinite(currentZoom) ||
+    !Number.isFinite(nextZoom) ||
+    currentZoom <= 0 ||
+    nextZoom <= 0
+  ) {
+    return Number.NaN;
+  }
+  if (start === current) {
+    return target;
+  }
+  if (nextZoom === currentZoom) {
+    return applyPointDeltaAxis(current, start, target);
+  }
+  const ratio = nextZoom / currentZoom;
+  const diff = start - current;
+  if (Number.isFinite(ratio) && ratio >= MIN_NORMAL_NUMBER && Number.isFinite(diff)) {
+    const scaled = diff * ratio;
+    if (Number.isFinite(scaled)) {
+      return target - scaled;
+    }
+  }
+  const diffExp2 = Number.isFinite(diff) ? 0 : 1;
+  const signedDiff = diffExp2 === 0 ? diff : start / 2 - current / 2;
+  const diffSign = signedDiff < 0 ? -1 : 1;
+  const d = normalizePositive(Math.abs(signedDiff));
+  const n = normalizePositive(nextZoom);
+  const c = normalizePositive(currentZoom);
+  const mantissa = (d.mantissa * n.mantissa) / c.mantissa;
+  const exp2 = d.exp2 + diffExp2 + n.exp2 - c.exp2;
+  const scaled = diffSign * scaleByPowerOfTwo(mantissa, exp2);
+  if (Number.isFinite(scaled)) {
+    return target - scaled;
+  }
+  const halfScaled = diffSign * scaleByPowerOfTwo(mantissa, exp2 - 1);
+  if (Number.isFinite(halfScaled)) {
+    return (target / 2 - halfScaled) * 2;
+  }
+  return diffSign > 0 ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
 }
 
 function selectionTargetEntity(hit: HitResult): SelectionTargetEntity | undefined {

@@ -66,16 +66,22 @@ export function createMoveNodesHandler(kernel: KernelService): CommandHandler<Mo
         for (const edge of [...affectedEdges.values()].sort((left, right) => (left.id < right.id ? -1 : 1))) {
           const sourceMove = movesById.get(edge.source.nodeId)!;
           const targetMove = movesById.get(edge.target.nodeId)!;
-          const sourceDx = sourceMove.position.x - sourceMove.basePosition.x;
-          const sourceDy = sourceMove.position.y - sourceMove.basePosition.y;
-          const targetDx = targetMove.position.x - targetMove.basePosition.x;
-          const targetDy = targetMove.position.y - targetMove.basePosition.y;
-          const dx = sourceDx === targetDx ? sourceDx : sourceDx / 2 + targetDx / 2;
-          const dy = sourceDy === targetDy ? sourceDy : sourceDy / 2 + targetDy / 2;
-          if (dx === 0 && dy === 0) continue;
+          const dx = computeWaypointAxisDelta(
+            sourceMove.basePosition.x,
+            sourceMove.position.x,
+            targetMove.basePosition.x,
+            targetMove.position.x,
+          );
+          const dy = computeWaypointAxisDelta(
+            sourceMove.basePosition.y,
+            sourceMove.position.y,
+            targetMove.basePosition.y,
+            targetMove.position.y,
+          );
+          if (dx.kind === 'single' && dx.delta === 0 && dy.kind === 'single' && dy.delta === 0) continue;
           const waypoints = edge.waypoints!.map((point) => {
-            const x = point.x + dx;
-            const y = point.y + dy;
+            const x = applyWaypointAxisDelta(point.x, dx);
+            const y = applyWaypointAxisDelta(point.y, dy);
             if (!Number.isFinite(x) || !Number.isFinite(y)) {
               throw new InteractionError('INVALID_MOVE', 'Move Nodes Command translated waypoints must be finite.');
             }
@@ -115,6 +121,36 @@ function captureMovePoint(value: unknown): Point {
   const y = value.y;
   if (typeof y !== 'number') throwInvalidMoveInput();
   return { x, y };
+}
+
+type WaypointAxisDelta =
+  | { readonly kind: 'single'; readonly delta: number }
+  | { readonly kind: 'split'; readonly first: number; readonly second: number };
+
+function computeWaypointAxisDelta(
+  sourceBase: number,
+  sourcePosition: number,
+  targetBase: number,
+  targetPosition: number,
+): WaypointAxisDelta {
+  const sourceDelta = sourcePosition - sourceBase;
+  const targetDelta = targetPosition - targetBase;
+  if (Number.isFinite(sourceDelta) && Number.isFinite(targetDelta)) {
+    const delta = sourceDelta === targetDelta ? sourceDelta : sourceDelta / 2 + targetDelta / 2;
+    return { kind: 'single', delta };
+  }
+  const halfSource = Number.isFinite(sourceDelta) ? sourceDelta / 2 : sourcePosition / 2 - sourceBase / 2;
+  const halfTarget = Number.isFinite(targetDelta) ? targetDelta / 2 : targetPosition / 2 - targetBase / 2;
+  const combined = halfSource + halfTarget;
+  if (Number.isFinite(combined)) {
+    return { kind: 'single', delta: combined };
+  }
+  return { kind: 'split', first: halfSource, second: halfTarget };
+}
+
+function applyWaypointAxisDelta(value: number, delta: WaypointAxisDelta): number {
+  const translated = delta.kind === 'single' ? value + delta.delta : value + delta.first + delta.second;
+  return translated === 0 ? 0 : translated;
 }
 
 function throwInvalidMoveInput(): never {
