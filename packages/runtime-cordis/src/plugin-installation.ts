@@ -97,14 +97,26 @@ export class CordisPluginInstallation implements PluginInstallation {
         return Promise.reject(new PluginHostError('CONTRACT_VIOLATION', 'whenActive signal must be an AbortSignal.'));
       }
       let rawAdd: unknown;
-      let rawRemove: unknown;
       try {
         rawAdd = Reflect.get(signal, 'addEventListener');
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      if (typeof rawAdd !== 'function') {
+        return Promise.reject(
+          new PluginHostError(
+            'CONTRACT_VIOLATION',
+            'whenActive signal must provide addEventListener and removeEventListener functions.',
+          ),
+        );
+      }
+      let rawRemove: unknown;
+      try {
         rawRemove = Reflect.get(signal, 'removeEventListener');
       } catch (error) {
         return Promise.reject(error);
       }
-      if (typeof rawAdd !== 'function' || typeof rawRemove !== 'function') {
+      if (typeof rawRemove !== 'function') {
         return Promise.reject(
           new PluginHostError(
             'CONTRACT_VIOLATION',
@@ -121,21 +133,6 @@ export class CordisPluginInstallation implements PluginInstallation {
     if (this.#snapshot.status === 'active') return Promise.resolve();
     if (this.#snapshot.status === 'failed') {
       return Promise.reject(this.#snapshot.error);
-    }
-    if (signal !== undefined) {
-      let preAborted: boolean;
-      try {
-        preAborted = Boolean(Reflect.get(signal, 'aborted'));
-      } catch (error) {
-        return Promise.reject(error);
-      }
-      if (preAborted) {
-        try {
-          return Promise.reject(getAbortReason(signal));
-        } catch (error) {
-          return Promise.reject(error);
-        }
-      }
     }
     return new Promise<void>((resolve, reject) => {
       if (signal === undefined || addEventListener === undefined || removeEventListener === undefined) {
@@ -209,17 +206,25 @@ export class CordisPluginInstallation implements PluginInstallation {
         detach();
         return;
       }
-      let abortedAfterListen = false;
+      // Single-read capture of signal.aborted after waiter registration eliminates TOCTOU hangs
+      // if signal.aborted synchronously disposes or activates the installation.
+      let aborted = false;
       try {
-        abortedAfterListen = Boolean(Reflect.get(signal, 'aborted'));
+        aborted = Boolean(Reflect.get(signal, 'aborted'));
       } catch (error) {
         this.#waiters.delete(waiter);
-        settled = true;
         detach();
-        reject(error);
+        if (!settled) {
+          settled = true;
+          reject(error);
+        }
         return;
       }
-      if (abortedAfterListen) {
+      if (settled) {
+        detach();
+        return;
+      }
+      if (aborted) {
         this.#waiters.delete(waiter);
         settled = true;
         detach();
@@ -497,14 +502,16 @@ export class CordisPluginInstallation implements PluginInstallation {
     if (this.#snapshot === snapshot) return;
     const previousStatus = this.#snapshot.status;
     this.#snapshot = snapshot;
-    beforeNotify?.();
-    this.#emitStatusChanged(previousStatus, snapshot, failurePhase);
-    if (this.#notifying) {
+    const isOuter = !this.#notifying;
+    if (isOuter) {
+      this.#notifying = true;
+    } else {
       this.#notifyPending = true;
-      return;
     }
-    this.#notifying = true;
     try {
+      beforeNotify?.();
+      this.#emitStatusChanged(previousStatus, snapshot, failurePhase);
+      if (!isOuter) return;
       do {
         this.#notifyPending = false;
         for (const registration of Array.from(this.#listeners)) {
@@ -523,8 +530,10 @@ export class CordisPluginInstallation implements PluginInstallation {
         }
       } while (this.#notifyPending);
     } finally {
-      this.#notifyPending = false;
-      this.#notifying = false;
+      if (isOuter) {
+        this.#notifyPending = false;
+        this.#notifying = false;
+      }
     }
   }
 

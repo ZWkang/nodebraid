@@ -106,11 +106,7 @@ export class HostDiagnostics {
       reportFault: (error: unknown, input: Omit<DiagnosticEventInput, 'level' | 'error'>) => {
         let name: DiagnosticEventInput['name'] | undefined;
         try {
-          if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-            throw new DiagnosticsError('INVALID_EVENT', 'Diagnostic Event input must be an object.', {
-              receivedType: describeReceivedType(input),
-            });
-          }
+          assertEventInputObject(input);
           name = input.name;
           const event = this.#emit(scope, { name, attributes: input.attributes, level: 'error', error }, true)!;
           this.#reportFault(Object.freeze({ event, error }));
@@ -136,11 +132,7 @@ export class HostDiagnostics {
   }
 
   #emit(scope: DiagnosticScope, input: DiagnosticEventInput, required: boolean): DiagnosticEvent | undefined {
-    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-      throw new DiagnosticsError('INVALID_EVENT', 'Diagnostic Event input must be an object.', {
-        receivedType: describeReceivedType(input),
-      });
-    }
+    assertEventInputObject(input);
     const name = input.name;
     if (typeof name !== 'string' || name.length === 0) {
       throw new DiagnosticsError(
@@ -371,9 +363,17 @@ function describeReceivedType(value: unknown): string {
   return typeof value;
 }
 
+function assertEventInputObject(input: unknown): asserts input is Record<string, unknown> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new DiagnosticsError('INVALID_EVENT', 'Diagnostic Event input must be an object.', {
+      receivedType: describeReceivedType(input),
+    });
+  }
+}
+
 function readContractCode(contractError: unknown): string {
-  if (!(contractError instanceof DiagnosticsError)) return 'UNKNOWN_CONTRACT_FAILURE';
   try {
+    if (!(contractError instanceof DiagnosticsError)) return 'UNKNOWN_CONTRACT_FAILURE';
     const code = (contractError as { readonly code?: unknown }).code;
     return typeof code === 'string' ? code : 'UNKNOWN_CONTRACT_FAILURE';
   } catch {
