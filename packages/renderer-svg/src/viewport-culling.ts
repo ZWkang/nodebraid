@@ -54,24 +54,22 @@ import {
 
 /** @internal */
 export function computeCullingWorldBounds(viewport: Viewport, targetSize: Size, overscan: number): WorldBounds {
-  if (viewport.zoom >= 1) {
-    const invZoom = 1 / viewport.zoom;
-    const vx = -viewport.x * invZoom;
-    const vy = -viewport.y * invZoom;
-    const ov = overscan * invZoom;
-    const w = targetSize.width * invZoom;
-    const h = targetSize.height * invZoom;
-    const minX = clampFiniteCoordinate(vx - ov);
-    const minY = clampFiniteCoordinate(vy - ov);
-    const maxX = Math.max(minX, clampFiniteCoordinate(vx + w + ov));
-    const maxY = Math.max(minY, clampFiniteCoordinate(vy + h + ov));
-    return { minX, minY, maxX, maxY };
-  }
-  const minX = clampFiniteCoordinate((-viewport.x - overscan) / viewport.zoom);
-  const minY = clampFiniteCoordinate((-viewport.y - overscan) / viewport.zoom);
-  const maxX = Math.max(minX, clampFiniteCoordinate((targetSize.width - viewport.x + overscan) / viewport.zoom));
-  const maxY = Math.max(minY, clampFiniteCoordinate((targetSize.height - viewport.y + overscan) / viewport.zoom));
+  const minX = cullingAxisCoordinate(0, viewport.x, -overscan, viewport.zoom);
+  const minY = cullingAxisCoordinate(0, viewport.y, -overscan, viewport.zoom);
+  const maxX = Math.max(minX, cullingAxisCoordinate(targetSize.width, viewport.x, overscan, viewport.zoom));
+  const maxY = Math.max(minY, cullingAxisCoordinate(targetSize.height, viewport.y, overscan, viewport.zoom));
   return { minX, minY, maxX, maxY };
+}
+
+function cullingAxisCoordinate(extent: number, offset: number, signedOverscan: number, zoom: number): number {
+  const numerator = extent - offset + signedOverscan;
+  if (Number.isFinite(numerator)) {
+    return clampFiniteCoordinate(numerator / zoom);
+  }
+  if (zoom > 1) {
+    return clampFiniteCoordinate(extent / zoom - offset / zoom + signedOverscan / zoom);
+  }
+  return clampFiniteCoordinate(numerator);
 }
 
 /** @internal */

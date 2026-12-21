@@ -582,6 +582,44 @@ function optionalEdgeEqual(left: CanvasEdge | null, right: CanvasEdge | null): b
   return (left === null && right === null) || (left !== null && right !== null && canvasEdgesEqual(left, right));
 }
 
+interface AxisDragDelta {
+  readonly delta: number;
+  readonly halfDelta: number;
+}
+
+function clampFiniteWaypointCoordinate(value: number): number {
+  if (Number.isFinite(value)) return value === 0 ? 0 : value;
+  if (value === Number.POSITIVE_INFINITY) return Number.MAX_VALUE;
+  if (value === Number.NEGATIVE_INFINITY) return -Number.MAX_VALUE;
+  return 0;
+}
+
+function computeAxisDragDelta(
+  sourceBase: number,
+  sourcePos: number,
+  targetBase: number,
+  targetPos: number,
+): AxisDragDelta {
+  const sourceDelta = sourcePos - sourceBase;
+  const targetDelta = targetPos - targetBase;
+  if (Number.isFinite(sourceDelta) && Number.isFinite(targetDelta)) {
+    const delta = sourceDelta === targetDelta ? sourceDelta : sourceDelta / 2 + targetDelta / 2;
+    return { delta, halfDelta: delta / 2 };
+  }
+  const halfSourceDelta = sourcePos / 2 - sourceBase / 2;
+  const halfTargetDelta = targetPos / 2 - targetBase / 2;
+  const halfDelta = halfSourceDelta === halfTargetDelta ? halfSourceDelta : halfSourceDelta / 2 + halfTargetDelta / 2;
+  return { delta: halfDelta * 2, halfDelta };
+}
+
+function translateWaypointAxis(coord: number, axisDelta: AxisDragDelta): number {
+  if (axisDelta.delta === 0) return coord === 0 ? 0 : coord;
+  if (Number.isFinite(axisDelta.delta)) {
+    return clampFiniteWaypointCoordinate(coord + axisDelta.delta);
+  }
+  return clampFiniteWaypointCoordinate((coord / 2 + axisDelta.halfDelta) * 2);
+}
+
 /** @internal */
 export function translateEdgeForDrag(
   edge: CanvasEdge,
@@ -591,16 +629,25 @@ export function translateEdgeForDrag(
   const sourceMove = candidates.get(edge.source.nodeId);
   const targetMove = candidates.get(edge.target.nodeId);
   if (!sourceMove || !targetMove) return edge;
-  const sourceDx = sourceMove.position.x - sourceMove.basePosition.x;
-  const sourceDy = sourceMove.position.y - sourceMove.basePosition.y;
-  const targetDx = targetMove.position.x - targetMove.basePosition.x;
-  const targetDy = targetMove.position.y - targetMove.basePosition.y;
-  const dx = sourceDx === targetDx ? sourceDx : sourceDx / 2 + targetDx / 2;
-  const dy = sourceDy === targetDy ? sourceDy : sourceDy / 2 + targetDy / 2;
-  if (dx === 0 && dy === 0) return edge;
+  const dx = computeAxisDragDelta(
+    sourceMove.basePosition.x,
+    sourceMove.position.x,
+    targetMove.basePosition.x,
+    targetMove.position.x,
+  );
+  const dy = computeAxisDragDelta(
+    sourceMove.basePosition.y,
+    sourceMove.position.y,
+    targetMove.basePosition.y,
+    targetMove.position.y,
+  );
+  if (dx.delta === 0 && dy.delta === 0) return edge;
   return {
     ...edge,
-    waypoints: edge.waypoints.map((point) => ({ x: point.x + dx, y: point.y + dy })),
+    waypoints: edge.waypoints.map((point) => ({
+      x: translateWaypointAxis(point.x, dx),
+      y: translateWaypointAxis(point.y, dy),
+    })),
   };
 }
 

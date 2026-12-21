@@ -59,12 +59,22 @@ export function buildProjectionSnapshot(
 
 /** @internal */
 export function computeCullingWorldBounds(viewport: Viewport, targetSize: Size, overscan: number): WorldBounds {
-  const margin = overscan / viewport.zoom;
-  const minX = clampFiniteCoordinate(-viewport.x / viewport.zoom - margin);
-  const minY = clampFiniteCoordinate(-viewport.y / viewport.zoom - margin);
-  const maxX = Math.max(minX, clampFiniteCoordinate((targetSize.width - viewport.x) / viewport.zoom + margin));
-  const maxY = Math.max(minY, clampFiniteCoordinate((targetSize.height - viewport.y) / viewport.zoom + margin));
+  const minX = cullingAxisCoordinate(0, viewport.x, -overscan, viewport.zoom);
+  const minY = cullingAxisCoordinate(0, viewport.y, -overscan, viewport.zoom);
+  const maxX = Math.max(minX, cullingAxisCoordinate(targetSize.width, viewport.x, overscan, viewport.zoom));
+  const maxY = Math.max(minY, cullingAxisCoordinate(targetSize.height, viewport.y, overscan, viewport.zoom));
   return { minX, minY, maxX, maxY };
+}
+
+function cullingAxisCoordinate(extent: number, offset: number, signedOverscan: number, zoom: number): number {
+  const numerator = extent - offset + signedOverscan;
+  if (Number.isFinite(numerator)) {
+    return clampFiniteCoordinate(numerator / zoom);
+  }
+  if (zoom > 1) {
+    return clampFiniteCoordinate(extent / zoom - offset / zoom + signedOverscan / zoom);
+  }
+  return clampFiniteCoordinate(numerator);
 }
 
 function computeVisibleWorldRect(viewport: Viewport, targetSize: Size): WorldRect {
