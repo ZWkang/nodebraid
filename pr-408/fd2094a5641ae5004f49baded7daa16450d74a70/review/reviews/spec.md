@@ -1,0 +1,45 @@
+## Round 2 Spec Compliance Review — Issue #402
+
+**Verdict: `PASSED`**
+
+### 1. Pinned Immutable Identity & Worktree Verification
+- **Working tree**: Clean on branch `feat/issue-402` (`git status --short --branch` shows no modified or untracked files).
+- **Base SHA / Merge-base**: `567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b` (verified exact match).
+- **Head SHA**: `fd2094a5641ae5004f49baded7daa16450d74a70` (verified exact match; single commit).
+- **Tree SHA**: `82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf` (verified exact match).
+- **Canonical Binary Patch SHA-256** (`git diff --binary --full-index` with canonical `scripts/local-agent-run.ts` flags): `6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8` (verified exact match).
+- **Changed files**: 33 files strictly under `website/` (`website/.vitepress/module-catalog.mts` plus 16 ZH/EN Markdown pairs; `+173 / -152`).
+
+### 2. Spec Compliance Findings (Issue #402 Items 1–5)
+- **(a) Missing or partial requirements**: None in the documentation scope. All 5 requirement groups match shipped package contracts at `567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b`:
+  1. **React Adapter & Framework Integration**: `website/modules/adapter-react.md` and `website/capabilities/framework-integration.md` (+ EN) accurately state React 18/19 support (`react: ">=18.0.0 <20.0.0"` per `packages/adapter-react/package.json`), `useServiceSnapshot`, optional `(service, selector, isEqual?)` selectors, and `getServerSnapshot` SSR support for `useKernelView`/`useSessionSnapshot`/`useHistorySnapshot`/`useServiceSnapshot` while keeping `useRendererProjection`/`useOverlayGeometry` client-only (`packages/adapter-react/src/{runtime-snapshots,renderer-projection}.ts`).
+  2. **Interaction Plugin, Capability, Status & Roadmap**: `website/modules/plugin-interaction.md` (+ EN) covers all 27 `InteractionErrorCode` values, all 7 provided services (`connectionFeedbackService`, `interactionShortcutService`, `nodePlacementService`, `gridSnapService`, `interactionHoverService`, `interactionModeService`, `interactionToolService`), all 11 `interactionDiagnosticEvents` keys, all 12 `InteractionConfig` fields including `wheelMode`, `touchGestures`, and `mode`, and removes stale mouse-only / unimplemented pinch-touch claims across `interaction.md`, `status.md`, and `roadmap.md` (+ EN), matching `packages/plugin-interaction/src/{interaction-error,interaction-plugin,diagnostic-events,contracts,interaction-config,interaction-mode,select-mode}.ts`.
+  3. **Session Plugin & Session API**: `website/modules/plugin-session.md` (+ EN) documents optional `SessionConfig` (`initialViewport`, `zoomLimits`, `translateExtent`), `addToSelection`, `removeFromSelection`, `toggleSelection`, `transitionViewport` (`ViewportTransitionOptions`), and all 7 `SessionErrorCode` values (`INVALID_CONFIG`, `INVALID_TRANSITION`, etc.); `website/modules/session-api.md` (+ EN) documents `ViewportTranslateExtent`, `ViewportConstraints`, and `clampViewport(viewport, constraints?)` (`packages/plugin-session/src/{contracts,session-config,session-error,session-plugin}.ts`, `packages/session-api/src/{contracts,geometry,index}.ts`).
+  4. **Status, Roadmap, Graph State, SVG Renderer & Module Catalog**: `status.md` (+ EN) and `website/.vitepress/module-catalog.mts` align Dagre (`full`/`subset`, `edgeRouting`) and ELK (`full`, `incremental`, `subset`, `nested`, `layered` `ports: true`, Fixed Node) with `packages/layout-dagre/src/dagre-layout-engine.ts` and `packages/layout-elk/src/elk-layout-engine.ts`; `roadmap.md` (+ EN) lists `@nodebraid/renderer-canvas2d` as shipped; `capabilities/graph-state.md` and `roadmap.md` (+ EN) reflect `@nodebraid/document` `migrations`; `modules/renderer-svg.md` (+ EN) resolves the obstacle-routing contradiction by citing `'orthogonal-avoid'` (`packages/renderer-svg/src/contracts.ts`).
+  5. **Taxonomy, Errors, Input Contracts & Re-exports**: `capabilities/index.md` (+ EN) includes all 33 workspace packages (adding the 6 omitted packages); `capabilities/execution-history.md` (+ EN) includes `HistorySavepointService` and `@nodebraid/plugin-grouping`; `modules/core.md` (+ EN) adds `@nodebraid/edge-routing` and verified exports (`packages/core/src/index.ts`, `packages/edge-routing/src/index.ts`); `modules/renderer-api.md` (+ EN) and `capabilities/rendering-contract.md` (+ EN) include all 14 `RendererErrorCode` values (with `INVALID_CURSOR`) and all 7 `RendererInput` variants (`PointerInput`, `PointerLeaveInput`, `DoubleClickInput`, `ContextMenuInput`, `WheelInput`, `KeyboardInput`, `FocusInput`); Clipboard Copy/Cut/Paste (`cutSelectionCommand`, `Ctrl/Cmd+X`) is updated across catalog, interaction, status, roadmap, and core (+ EN); `modules/plugin-command.md` (+ EN) documents non-function `handler` under `INVALID_COMMAND` (`packages/plugin-command/src/command-plugin.ts`).
+  - *Note on Acceptance Criterion 3*: Read-only checks passed (`bun run docs:verify`, `git diff --check`); full `bun run docs:check` and `bun run check` are intentionally deferred to the managed `verify` stage (`agents:run verify`).
+- **(b) Scope creep**: None. All 33 modified files directly correspond to Issue #402 items 1–5 and their paired ZH/EN counterparts; no runtime code, configs, tests, or unrelated docs were touched.
+- **(c) Wrong implementations**: None.
+
+### 3. Round 1 Findings Resolution
+1. **`website/capabilities/framework-integration.md` (+ EN)**: Resolved cleanly. Inline code spans are properly balanced (`` `react: ">=18.0.0 <20.0.0"` `` and `` `peerDependencies` ``), matching `packages/adapter-react/package.json`, with semantic parity between ZH and EN (ZH adds a brief parenthetical gloss `见 package \`peerDependencies\``, non-blocking).
+2. **`website/modules/plugin-interaction.md` (+ EN)**: Resolved cleanly. `InteractionMode` consistently uses `'edit' | 'read-only'` with default `'edit'` across both locales, matching `packages/plugin-interaction/src/interaction-mode.ts`.
+3. **`website/modules/session-api.md` (+ EN)**: Resolved cleanly. Signature reads `clampViewport(viewport, constraints?)` in both locales, matching `packages/session-api/src/geometry.ts`.
+4. **`website/.vitepress/module-catalog.mts` (`@nodebraid/layout-elk`)**: Resolved cleanly. Summary accurately scopes port-awareness to layered (`ELK full、subset、nested、Port-aware layered、incremental 与 Fixed Node Provider。` / `The ELK full, subset, nested, port-aware layered, incremental, and Fixed Node Provider.`), matching `LAYERED_CAPABILITIES` (`nested`, `subset`, `ports`, `edgeRouting`) and `STRESS_CAPABILITIES` (`incremental`, `fixedNodes`, `subset`) in `packages/layout-elk/src/elk-layout-engine.ts`.
+
+### 4. ZH/EN Parity & Read-Only Checks
+- Verified 1:1 heading hierarchy, fenced code block count, Markdown table row count, internal link parity (with `/en` prefix normalization), and balanced inline backticks across all 16 ZH/EN pairs with zero mismatches.
+- `bun run docs:verify`: passed (`documentation content verified (33 modules)`).
+- `git diff --check 567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b..HEAD`: passed (no whitespace or conflict marker issues).
+- Worktree remains clean after all checks.
+
+### 5. Independent PR Risk Assessment
+
+```json
+{
+  "level": "low",
+  "rationale": "The patch is strictly limited to bilingual documentation prose alignment across 16 ZH/EN Markdown pairs and 6 localized summary strings in website/.vitepress/module-catalog.mts to match already-shipped package contracts. It changes no runtime source code, public APIs, dependencies, build/validation configuration, CI workflows, or agent policies, and hits no medium/high changed-path floors.",
+  "evidence": "Verified exact pinned identity (base 567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b, head fd2094a5641ae5004f49baded7daa16450d74a70, tree 82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf, canonical binary patch SHA-256 6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8) across 33 changed files under website/. Cross-checked every factual claim and all 4 Round 1 fixes against shipped package sources (packages/adapter-react, packages/plugin-interaction, packages/plugin-session, packages/session-api, packages/layout-dagre, packages/layout-elk, packages/document, packages/renderer-svg, packages/renderer-api, packages/plugin-command, packages/plugin-history, packages/plugin-clipboard, packages/plugin-grouping, packages/edge-routing, packages/core). Executed bun run docs:verify (33 modules verified), git diff --check, and automated ZH/EN structural/link/backtick parity checks cleanly. Full bun run docs:check and bun run check remain gated by the managed verify step.",
+  "rollback": "Run `git revert fd2094a5641ae5004f49baded7daa16450d74a70` to restore all 33 website files cleanly with zero destructive effects, state migrations, or runtime impact."
+}
+```

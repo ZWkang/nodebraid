@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b",
+    "expectedParent": "567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b",
+    "head": "fd2094a5641ae5004f49baded7daa16450d74a70",
+    "tree": "82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf",
+    "patch": "6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8",
+    "localHead": "fd2094a5641ae5004f49baded7daa16450d74a70"
+  },
+  "task": {
+    "run": "issue-402-r1-20261221",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 402
+    },
+    "request": "Issue #402: docs(website): align bilingual module, capability, status, and roadmap docs with shipped package contracts",
+    "plan": [
+      {
+        "id": "align-react-interaction-session-docs",
+        "blockedBy": [],
+        "acceptance": "Update ZH/EN docs for adapter-react, framework-integration, plugin-interaction, interaction capability, plugin-session, and session-api so React 18/SSR/selectors/useServiceSnapshot, 27 error codes/7 services/11 events/wheelMode-touchGestures-mode, and SessionConfig/clampViewport/selection/transitionViewport match shipped code."
+      },
+      {
+        "id": "align-status-roadmap-taxonomy-and-catalog",
+        "blockedBy": [
+          "align-react-interaction-session-docs"
+        ],
+        "acceptance": "Update ZH/EN status, roadmap, graph-state, renderer-svg, capabilities/index, execution-history, core, renderer-api, rendering-contract, plugin-command, and module-catalog.mts to remove stale unimplemented claims and omitted exports/packages/error codes/inputs/clipboard cut while preserving 1:1 ZH/EN parity and passing bun run docs:check and bun run check."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "fd2094a5641ae5004f49baded7daa16450d74a70",
+      "tree": "82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf",
+      "patch": "6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8",
+      "report": "# Round 2 Independent Review — Standards + Ponytail + PR Risk (Issue #402)\n\n**Verdict: `PASSED`**\n\n## 1. Immutable Identity Verification\n\nIndependently verified on branch `feat/issue-402` with a strictly clean working tree (`git status --porcelain=v1` empty before and after all read-only checks):\n\n- **Base SHA (merge-base)**: `567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b` (matches)\n- **Head SHA**: `fd2094a5641ae5004f49baded7daa16450d74a70` (matches)\n- **Tree SHA**: `82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf` (matches)\n- **Complete Binary Patch SHA-256** (canonical `git diff --binary --full-index` per `scripts/local-agent-run.ts`): `6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8` (matches)\n- **Diff scope**: 33 modified files (`+173 / -152`), strictly limited to `website/.vitepress/module-catalog.mts` (3 module summary strings) and 16 bilingual Markdown pairs under `website/` and `website/en/`.\n\n## 2. Round 1 Blocking Findings Re-Verification\n\nAll Round 1 items and targeted Round 2 cross-checks are resolved and verified against source code:\n\n1. **`InteractionMode` literal & default (`'edit'`)**: Both `website/modules/plugin-interaction.md` (L19, L30) and `website/en/modules/plugin-interaction.md` (L19, L30) now specify `InteractionMode` as `'edit' | 'read-only'` with default `'edit'`, matching `packages/plugin-interaction/src/interaction-mode.ts` (`export type InteractionMode = 'edit' | 'read-only'`, `defaultInteractionMode = 'edit'`) and `CONTEXT.md` (L408-414). Zero stale `'interactive'` literals remain.\n2. **React `peerDependencies` code span formatting**: `website/capabilities/framework-integration.md` (L34) now formats `` `react: \">=18.0.0 <20.0.0\"` `` cleanly, matching `website/en/capabilities/framework-integration.md` (L36), `website/modules/adapter-react.md` (L81), `website/en/modules/adapter-react.md` (L82), and `packages/adapter-react/package.json` (`\"react\": \">=18.0.0 <20.0.0\"`).\n3. **`clampViewport(viewport, constraints?)` contract**: `website/modules/session-api.md` (L41-47) and `website/en/modules/session-api.md` (L41-47) match `packages/session-api/src/geometry.ts` (`clampViewport(viewport: Viewport, constraints?: ViewportConstraints): Viewport`) and `packages/session-api/src/contracts.ts` (`ViewportTranslateExtent`, `ViewportConstraints`).\n4. **`@nodebraid/layout-elk` catalog summary**: `website/.vitepress/module-catalog.mts` (L232-233) accurately scopes port-awareness to `layered` (`Port-aware layered` / `port-aware layered`) alongside `full`, `subset`, `nested`, `incremental`, and `Fixed Node`, matching `packages/layout-elk/src/elk-layout-engine.ts` (`LAYERED_CAPABILITIES`: `nested: true, subset: true, ports: true, edgeRouting: true`; `STRESS_CAPABILITIES`: `incremental: true, fixedNodes: true, subset: true, ports: false`).\n\n## 3. Standards & Ponytail Review\n\n**What this change does:** Aligns 16 bilingual documentation page pairs (`website/` and `website/en/`) and three module summaries in `website/.vitepress/module-catalog.mts` with the shipped package contracts on `main`. It corrects stale prose around React 18/19 SSR and selector hooks, Interaction services/errors/events/gestures, Session config and viewport clamping/transitions, Layout/Renderer/Document capabilities, and capability taxonomy tables without touching any runtime library or tooling code.\n\n**Looks good. Ship.**\n\n**What I checked:**\n- Read the complete 33-file diff and cross-checked every updated contract claim against live package source (`packages/adapter-react`, `packages/plugin-interaction`, `packages/plugin-session`, `packages/session-api`, `packages/layout-dagre`, `packages/layout-elk`, `packages/core`, `packages/renderer-api`, `packages/renderer-svg`, `packages/plugin-command`, `packages/plugin-history`, `packages/plugin-grouping`, `packages/plugin-clipboard`, `packages/document`, and `examples/app`).\n- Verified exact error-code coverage in both ZH and EN tables: 27/27 `InteractionErrorCode`, 14/14 `RendererErrorCode` (including `INVALID_CURSOR`), 7/7 `SessionErrorCode`, and 4/4 `CommandErrorCode` (including non-function `handler` under `INVALID_COMMAND`).\n- Verified all 7 `interactionPlugin` provided services, all 11 `interactionDiagnosticEvents`, all 7 `RendererInput` union variants, `@nodebraid/core` re-exports (`@nodebraid/edge-routing` helpers, `cutSelectionCommand`, etc.), and 1:1 coverage of all 33 workspace packages across the 8 capability families in `website/capabilities/index.md` and `website/en/capabilities/index.md`.\n- Verified 1:1 ZH/EN heading-structure parity across all 16 modified Markdown pairs and checked all added lines against `CONTEXT.md` terminology and `_Avoid_` rules (no domain vocabulary violations).\n- Confirmed changes are lean and scoped strictly to Issue #402 with zero extraneous edits or abstractions.\n- Executed targeted read-only verification checks at `fd2094a5641ae5004f49baded7daa16450d74a70`:\n  - `bun run docs:verify` — passed (`documentation content verified (33 modules)`)\n  - `bunx oxlint website/.vitepress/module-catalog.mts` — passed (`0 warnings and 0 errors`)\n  - `prettier --check` on all 33 changed files — passed (`All matched files use Prettier code style!`)\n  - `git diff --check 567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b..HEAD` — passed (no whitespace/conflict markers)\n  - `git status --porcelain=v1` — clean (empty)\n\n**Not checked:** Full `bun run check` and `bun run docs:build` were intentionally not run in this read-only review pass (reserved for `agents:run verify` and CI prior to publication; `bun run docs:check` was reported passing at this head).\n\n## 4. Independent PR Risk Classification\n\n```json\n{\n  \"level\": \"low\",\n  \"rationale\": \"Strictly documentation prose across 16 bilingual Markdown page pairs in website/ and 3 localized summary strings in website/.vitepress/module-catalog.mts aligning published docs with already-shipped package contracts. Touches no runtime implementation (src/ or packages/*/src/), no public contracts, no tests, no dependencies, and no high-risk workflow/build/validation/agent-instruction paths, so no elevated path floor applies.\",\n  \"evidence\": \"Verified exact commit identity (base 567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b, head fd2094a5641ae5004f49baded7daa16450d74a70, tree 82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf, binary patch sha256 6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8), cross-checked all 33 files against shipped package source contracts and CONTEXT.md terminology, confirmed 1:1 ZH/EN heading parity and 33/33 module catalog coverage, and observed passing read-only checks at head (bun run docs:verify, oxlint on website/.vitepress/module-catalog.mts, prettier --check on all 33 files, git diff --check); bun run docs:check passed at this head and full bun run check runs in agents:run verify before publication.\",\n  \"rollback\": \"Revert single commit fd2094a5641ae5004f49baded7daa16450d74a70 via git revert. No migrations, state changes, published artifacts, or destructive side effects exist.\"\n}\n```",
+      "risk": {
+        "level": "low",
+        "rationale": "Strictly documentation prose across 16 bilingual Markdown page pairs in website/ and 3 localized summary strings in website/.vitepress/module-catalog.mts aligning published docs with already-shipped package contracts. Touches no runtime implementation (src/ or packages/*/src/), no public contracts, no tests, no dependencies, and no high-risk workflow/build/validation/agent-instruction paths, so no elevated path floor applies.",
+        "evidence": "Verified exact commit identity (base 567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b, head fd2094a5641ae5004f49baded7daa16450d74a70, tree 82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf, binary patch sha256 6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8), cross-checked all 33 files against shipped package source contracts and CONTEXT.md terminology, confirmed 1:1 ZH/EN heading parity and 33/33 module catalog coverage, and observed passing read-only checks at head (bun run docs:verify, oxlint on website/.vitepress/module-catalog.mts, prettier --check on all 33 files, git diff --check); bun run docs:check passed at this head and full bun run check runs in agents:run verify before publication.",
+        "rollback": "Revert single commit fd2094a5641ae5004f49baded7daa16450d74a70 via git revert. No migrations, state changes, published artifacts, or destructive side effects exist."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "fd2094a5641ae5004f49baded7daa16450d74a70",
+      "tree": "82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf",
+      "patch": "6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8",
+      "report": "## Round 2 Spec Compliance Review — Issue #402\n\n**Verdict: `PASSED`**\n\n### 1. Pinned Immutable Identity & Worktree Verification\n- **Working tree**: Clean on branch `feat/issue-402` (`git status --short --branch` shows no modified or untracked files).\n- **Base SHA / Merge-base**: `567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b` (verified exact match).\n- **Head SHA**: `fd2094a5641ae5004f49baded7daa16450d74a70` (verified exact match; single commit).\n- **Tree SHA**: `82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf` (verified exact match).\n- **Canonical Binary Patch SHA-256** (`git diff --binary --full-index` with canonical `scripts/local-agent-run.ts` flags): `6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8` (verified exact match).\n- **Changed files**: 33 files strictly under `website/` (`website/.vitepress/module-catalog.mts` plus 16 ZH/EN Markdown pairs; `+173 / -152`).\n\n### 2. Spec Compliance Findings (Issue #402 Items 1–5)\n- **(a) Missing or partial requirements**: None in the documentation scope. All 5 requirement groups match shipped package contracts at `567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b`:\n  1. **React Adapter & Framework Integration**: `website/modules/adapter-react.md` and `website/capabilities/framework-integration.md` (+ EN) accurately state React 18/19 support (`react: \">=18.0.0 <20.0.0\"` per `packages/adapter-react/package.json`), `useServiceSnapshot`, optional `(service, selector, isEqual?)` selectors, and `getServerSnapshot` SSR support for `useKernelView`/`useSessionSnapshot`/`useHistorySnapshot`/`useServiceSnapshot` while keeping `useRendererProjection`/`useOverlayGeometry` client-only (`packages/adapter-react/src/{runtime-snapshots,renderer-projection}.ts`).\n  2. **Interaction Plugin, Capability, Status & Roadmap**: `website/modules/plugin-interaction.md` (+ EN) covers all 27 `InteractionErrorCode` values, all 7 provided services (`connectionFeedbackService`, `interactionShortcutService`, `nodePlacementService`, `gridSnapService`, `interactionHoverService`, `interactionModeService`, `interactionToolService`), all 11 `interactionDiagnosticEvents` keys, all 12 `InteractionConfig` fields including `wheelMode`, `touchGestures`, and `mode`, and removes stale mouse-only / unimplemented pinch-touch claims across `interaction.md`, `status.md`, and `roadmap.md` (+ EN), matching `packages/plugin-interaction/src/{interaction-error,interaction-plugin,diagnostic-events,contracts,interaction-config,interaction-mode,select-mode}.ts`.\n  3. **Session Plugin & Session API**: `website/modules/plugin-session.md` (+ EN) documents optional `SessionConfig` (`initialViewport`, `zoomLimits`, `translateExtent`), `addToSelection`, `removeFromSelection`, `toggleSelection`, `transitionViewport` (`ViewportTransitionOptions`), and all 7 `SessionErrorCode` values (`INVALID_CONFIG`, `INVALID_TRANSITION`, etc.); `website/modules/session-api.md` (+ EN) documents `ViewportTranslateExtent`, `ViewportConstraints`, and `clampViewport(viewport, constraints?)` (`packages/plugin-session/src/{contracts,session-config,session-error,session-plugin}.ts`, `packages/session-api/src/{contracts,geometry,index}.ts`).\n  4. **Status, Roadmap, Graph State, SVG Renderer & Module Catalog**: `status.md` (+ EN) and `website/.vitepress/module-catalog.mts` align Dagre (`full`/`subset`, `edgeRouting`) and ELK (`full`, `incremental`, `subset`, `nested`, `layered` `ports: true`, Fixed Node) with `packages/layout-dagre/src/dagre-layout-engine.ts` and `packages/layout-elk/src/elk-layout-engine.ts`; `roadmap.md` (+ EN) lists `@nodebraid/renderer-canvas2d` as shipped; `capabilities/graph-state.md` and `roadmap.md` (+ EN) reflect `@nodebraid/document` `migrations`; `modules/renderer-svg.md` (+ EN) resolves the obstacle-routing contradiction by citing `'orthogonal-avoid'` (`packages/renderer-svg/src/contracts.ts`).\n  5. **Taxonomy, Errors, Input Contracts & Re-exports**: `capabilities/index.md` (+ EN) includes all 33 workspace packages (adding the 6 omitted packages); `capabilities/execution-history.md` (+ EN) includes `HistorySavepointService` and `@nodebraid/plugin-grouping`; `modules/core.md` (+ EN) adds `@nodebraid/edge-routing` and verified exports (`packages/core/src/index.ts`, `packages/edge-routing/src/index.ts`); `modules/renderer-api.md` (+ EN) and `capabilities/rendering-contract.md` (+ EN) include all 14 `RendererErrorCode` values (with `INVALID_CURSOR`) and all 7 `RendererInput` variants (`PointerInput`, `PointerLeaveInput`, `DoubleClickInput`, `ContextMenuInput`, `WheelInput`, `KeyboardInput`, `FocusInput`); Clipboard Copy/Cut/Paste (`cutSelectionCommand`, `Ctrl/Cmd+X`) is updated across catalog, interaction, status, roadmap, and core (+ EN); `modules/plugin-command.md` (+ EN) documents non-function `handler` under `INVALID_COMMAND` (`packages/plugin-command/src/command-plugin.ts`).\n  - *Note on Acceptance Criterion 3*: Read-only checks passed (`bun run docs:verify`, `git diff --check`); full `bun run docs:check` and `bun run check` are intentionally deferred to the managed `verify` stage (`agents:run verify`).\n- **(b) Scope creep**: None. All 33 modified files directly correspond to Issue #402 items 1–5 and their paired ZH/EN counterparts; no runtime code, configs, tests, or unrelated docs were touched.\n- **(c) Wrong implementations**: None.\n\n### 3. Round 1 Findings Resolution\n1. **`website/capabilities/framework-integration.md` (+ EN)**: Resolved cleanly. Inline code spans are properly balanced (`` `react: \">=18.0.0 <20.0.0\"` `` and `` `peerDependencies` ``), matching `packages/adapter-react/package.json`, with semantic parity between ZH and EN (ZH adds a brief parenthetical gloss `见 package \\`peerDependencies\\``, non-blocking).\n2. **`website/modules/plugin-interaction.md` (+ EN)**: Resolved cleanly. `InteractionMode` consistently uses `'edit' | 'read-only'` with default `'edit'` across both locales, matching `packages/plugin-interaction/src/interaction-mode.ts`.\n3. **`website/modules/session-api.md` (+ EN)**: Resolved cleanly. Signature reads `clampViewport(viewport, constraints?)` in both locales, matching `packages/session-api/src/geometry.ts`.\n4. **`website/.vitepress/module-catalog.mts` (`@nodebraid/layout-elk`)**: Resolved cleanly. Summary accurately scopes port-awareness to layered (`ELK full、subset、nested、Port-aware layered、incremental 与 Fixed Node Provider。` / `The ELK full, subset, nested, port-aware layered, incremental, and Fixed Node Provider.`), matching `LAYERED_CAPABILITIES` (`nested`, `subset`, `ports`, `edgeRouting`) and `STRESS_CAPABILITIES` (`incremental`, `fixedNodes`, `subset`) in `packages/layout-elk/src/elk-layout-engine.ts`.\n\n### 4. ZH/EN Parity & Read-Only Checks\n- Verified 1:1 heading hierarchy, fenced code block count, Markdown table row count, internal link parity (with `/en` prefix normalization), and balanced inline backticks across all 16 ZH/EN pairs with zero mismatches.\n- `bun run docs:verify`: passed (`documentation content verified (33 modules)`).\n- `git diff --check 567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b..HEAD`: passed (no whitespace or conflict marker issues).\n- Worktree remains clean after all checks.\n\n### 5. Independent PR Risk Assessment\n\n```json\n{\n  \"level\": \"low\",\n  \"rationale\": \"The patch is strictly limited to bilingual documentation prose alignment across 16 ZH/EN Markdown pairs and 6 localized summary strings in website/.vitepress/module-catalog.mts to match already-shipped package contracts. It changes no runtime source code, public APIs, dependencies, build/validation configuration, CI workflows, or agent policies, and hits no medium/high changed-path floors.\",\n  \"evidence\": \"Verified exact pinned identity (base 567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b, head fd2094a5641ae5004f49baded7daa16450d74a70, tree 82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf, canonical binary patch SHA-256 6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8) across 33 changed files under website/. Cross-checked every factual claim and all 4 Round 1 fixes against shipped package sources (packages/adapter-react, packages/plugin-interaction, packages/plugin-session, packages/session-api, packages/layout-dagre, packages/layout-elk, packages/document, packages/renderer-svg, packages/renderer-api, packages/plugin-command, packages/plugin-history, packages/plugin-clipboard, packages/plugin-grouping, packages/edge-routing, packages/core). Executed bun run docs:verify (33 modules verified), git diff --check, and automated ZH/EN structural/link/backtick parity checks cleanly. Full bun run docs:check and bun run check remain gated by the managed verify step.\",\n  \"rollback\": \"Run `git revert fd2094a5641ae5004f49baded7daa16450d74a70` to restore all 33 website files cleanly with zero destructive effects, state migrations, or runtime impact.\"\n}\n```",
+      "risk": {
+        "level": "low",
+        "rationale": "The patch is strictly limited to bilingual documentation prose alignment across 16 ZH/EN Markdown pairs and 6 localized summary strings in website/.vitepress/module-catalog.mts to match already-shipped package contracts. It changes no runtime source code, public APIs, dependencies, build/validation configuration, CI workflows, or agent policies, and hits no medium/high changed-path floors.",
+        "evidence": "Verified exact pinned identity (base 567dc40fd8c463b1ffa0a8cfdd4f579e70ffd84b, head fd2094a5641ae5004f49baded7daa16450d74a70, tree 82a4d126bf55b99cec704c0f39a6dfa6c3cca0cf, canonical binary patch SHA-256 6b7f1a30773f18e3711452ce6892e9a611620df6914a7954eec3741e003406c8) across 33 changed files under website/. Cross-checked every factual claim and all 4 Round 1 fixes against shipped package sources (packages/adapter-react, packages/plugin-interaction, packages/plugin-session, packages/session-api, packages/layout-dagre, packages/layout-elk, packages/document, packages/renderer-svg, packages/renderer-api, packages/plugin-command, packages/plugin-history, packages/plugin-clipboard, packages/plugin-grouping, packages/edge-routing, packages/core). Executed bun run docs:verify (33 modules verified), git diff --check, and automated ZH/EN structural/link/backtick parity checks cleanly. Full bun run docs:check and bun run check remain gated by the managed verify step.",
+        "rollback": "Run `git revert fd2094a5641ae5004f49baded7daa16450d74a70` to restore all 33 website files cleanly with zero destructive effects, state migrations, or runtime impact."
+      }
+    }
+  },
+  "changedFiles": [
+    "website/.vitepress/module-catalog.mts",
+    "website/capabilities/execution-history.md",
+    "website/capabilities/framework-integration.md",
+    "website/capabilities/graph-state.md",
+    "website/capabilities/index.md",
+    "website/capabilities/interaction.md",
+    "website/capabilities/rendering-contract.md",
+    "website/en/capabilities/execution-history.md",
+    "website/en/capabilities/framework-integration.md",
+    "website/en/capabilities/graph-state.md",
+    "website/en/capabilities/index.md",
+    "website/en/capabilities/interaction.md",
+    "website/en/capabilities/rendering-contract.md",
+    "website/en/modules/adapter-react.md",
+    "website/en/modules/core.md",
+    "website/en/modules/plugin-command.md",
+    "website/en/modules/plugin-interaction.md",
+    "website/en/modules/plugin-session.md",
+    "website/en/modules/renderer-api.md",
+    "website/en/modules/renderer-svg.md",
+    "website/en/modules/session-api.md",
+    "website/en/roadmap.md",
+    "website/en/status.md",
+    "website/modules/adapter-react.md",
+    "website/modules/core.md",
+    "website/modules/plugin-command.md",
+    "website/modules/plugin-interaction.md",
+    "website/modules/plugin-session.md",
+    "website/modules/renderer-api.md",
+    "website/modules/renderer-svg.md",
+    "website/modules/session-api.md",
+    "website/roadmap.md",
+    "website/status.md"
+  ],
+  "risk": {
+    "level": "low",
+    "route": "automatic",
+    "reasons": [
+      "standards: low — Strictly documentation prose across 16 bilingual Markdown page pairs in website/ and 3 localized summary strings in website/.vitepress/module-catalog.mts aligning published docs with already-shipped package contracts. Touches no runtime implementation (src/ or packages/*/src/), no public contracts, no tests, no dependencies, and no high-risk workflow/build/validation/agent-instruction paths, so no elevated path floor applies.",
+      "spec: low — The patch is strictly limited to bilingual documentation prose alignment across 16 ZH/EN Markdown pairs and 6 localized summary strings in website/.vitepress/module-catalog.mts to match already-shipped package contracts. It changes no runtime source code, public APIs, dependencies, build/validation configuration, CI workflows, or agent policies, and hits no medium/high changed-path floors."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": null,
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "789af7c32b18cfaf2de5f67eeca4827dcb9957b4c9cc314d105f7f32e5afabef"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "23dce000a8ab5e225c13a7a60a4c45b276ac9db8a333c552239214428a82cc8b"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "b329a9dc3acb9ff9e1d2aab73ab9f353c60edb7630f29c0bd04df4c0105c39ac"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "c5e1e03cc8ebfb71844aacbb6a98d2e79bd4193fc77aee25fe8c72ca7a24ca2e"
+    }
+  ]
+}
