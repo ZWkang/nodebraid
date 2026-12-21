@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import vm from 'node:vm';
 import { edgeId, nodeId } from '@nodebraid/kernel';
 import { commandPlugin, commandService, type CommandService } from '@nodebraid/plugin-command';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
@@ -239,3 +240,96 @@ test.each(['nodes', 'edges'] as const)(
     }
   },
 );
+
+test('Duplicate suppresses rejected same-realm and cross-realm Promises without invoking non-Promise thenables', async () => {
+  const unhandledRejections: unknown[] = [];
+  const onUnhandledRejection = (reason: unknown) => {
+    unhandledRejections.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandledRejection);
+
+  try {
+    let customThenCalls = 0;
+    const factories: Array<() => unknown> = [
+      () => Promise.reject(new Error('same-realm rejected materializer')),
+      () => vm.runInNewContext('Promise.reject(new Error("cross-realm rejected materializer"))'),
+      () => ({
+        then() {
+          customThenCalls += 1;
+        },
+      }),
+    ];
+
+    for (const makeResult of factories) {
+      const h = await harness(() => makeResult() as never);
+      try {
+        const before = h.kernel.read().snapshot;
+        await expect(h.commands.execute(duplicateSelectionCommand, undefined)).rejects.toMatchObject({
+          domain: 'plugin.duplicate-selection',
+          code: 'INVALID_MATERIALIZATION',
+        });
+        expect(h.kernel.read().snapshot).toBe(before);
+      } finally {
+        await h.host.dispose();
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(customThenCalls).toBe(0);
+    expect(unhandledRejections).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onUnhandledRejection);
+  }
+});
+
+test('Duplicate rejects BigInt, Symbol, and non-primitive Proxy lengths with INVALID_MATERIALIZATION while preserving getter errors', async () => {
+  const badLengths: unknown[] = [
+    1n,
+    Symbol('len'),
+    Object.create(null),
+    { [Symbol.toPrimitive]: () => 1n },
+    { valueOf: () => Symbol('val') },
+  ];
+  for (const field of ['nodes', 'edges'] as const) {
+    for (const badLength of badLengths) {
+      const input = mappings();
+      input[field] = new Proxy([] as never, {
+        get(target, key, receiver) {
+          if (key === 'length') return badLength;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const h = await harness(() => input);
+      try {
+        await expect(h.commands.execute(duplicateSelectionCommand, undefined)).rejects.toMatchObject({
+          domain: 'plugin.duplicate-selection',
+          code: 'INVALID_MATERIALIZATION',
+        });
+      } finally {
+        await h.host.dispose();
+      }
+    }
+  }
+
+  // Caller-thrown valueOf error on a Proxy length object is preserved unchanged.
+  const callerError = new TypeError('caller length coercion failure');
+  const throwingInput = mappings();
+  throwingInput.nodes = new Proxy([] as never, {
+    get(target, key, receiver) {
+      if (key === 'length') {
+        return {
+          valueOf() {
+            throw callerError;
+          },
+        };
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const h = await harness(() => throwingInput);
+  try {
+    await expect(h.commands.execute(duplicateSelectionCommand, undefined)).rejects.toBe(callerError);
+  } finally {
+    await h.host.dispose();
+  }
+});

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import vm from 'node:vm';
 import type { DiagnosticFault } from '@nodebraid/diagnostics';
 import { edgeId, nodeId } from '@nodebraid/kernel';
 import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
@@ -385,6 +386,62 @@ test('findings array capture reads .length once, bounds mutating arrays, and rej
     }
     expect(valueOfCalls).toBe(0);
   } finally {
+    await host.dispose();
+  }
+});
+
+test('suppresses cross-realm rejected Promises and ignores throwing getPrototypeOf traps on async rules', async () => {
+  const { host, validation, faults } = await createHarness();
+  const unhandledRejections: unknown[] = [];
+  const onUnhandledRejection = (reason: unknown) => {
+    unhandledRejections.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandledRejection);
+
+  try {
+    const crossRealmRejected = vm.runInNewContext('Promise.reject(new Error("cross-realm async rule"))');
+    const crossRealmReg = validation.register({
+      id: 'async.cross-realm',
+      scope: 'graph',
+      validate: (() => crossRealmRejected) as unknown as Extract<
+        ValidationRuleContribution,
+        { scope: 'graph' }
+      >['validate'],
+    });
+    expect(faults).toHaveLength(1);
+    expect(faults[0]?.error).toMatchObject({ domain: 'plugin.validation', code: 'ASYNC_RULE_UNSUPPORTED' });
+    crossRealmReg.dispose();
+
+    let customThenCalls = 0;
+    const hostileThenableProxy = new Proxy(
+      {
+        then() {
+          customThenCalls += 1;
+        },
+      },
+      {
+        getPrototypeOf() {
+          throw new Error('blocked getPrototypeOf');
+        },
+      },
+    );
+    const hostileReg = validation.register({
+      id: 'async.hostile-proxy',
+      scope: 'graph',
+      validate: (() => hostileThenableProxy) as unknown as Extract<
+        ValidationRuleContribution,
+        { scope: 'graph' }
+      >['validate'],
+    });
+    expect(faults).toHaveLength(2);
+    expect(faults[1]?.error).toMatchObject({ domain: 'plugin.validation', code: 'ASYNC_RULE_UNSUPPORTED' });
+    expect(customThenCalls).toBe(0);
+    hostileReg.dispose();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(unhandledRejections).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onUnhandledRejection);
     await host.dispose();
   }
 });

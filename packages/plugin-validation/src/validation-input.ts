@@ -52,12 +52,10 @@ export function acceptRuleFindings(
   targetScope: FindingTargetScope,
 ): readonly ValidationIssue[] {
   if (isThenable(received)) {
-    if (received instanceof Promise) {
-      try {
-        void Promise.prototype.then.call(received, undefined, () => undefined);
-      } catch {
-        // Non-native Promise.prototype objects cannot be assimilated via Promise.prototype.then.
-      }
+    try {
+      void Promise.prototype.then.call(received, undefined, () => undefined);
+    } catch {
+      // Non-native Promise objects and hostile Proxies cannot be assimilated via Promise.prototype.then.
     }
     throw new ValidationError('ASYNC_RULE_UNSUPPORTED', 'Validation rules must execute synchronously.', {
       ruleId,
