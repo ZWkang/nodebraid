@@ -81,6 +81,33 @@ describe('background config validation and adaptive step math', () => {
     expect(computeAdaptiveBackgroundStep(20, 0.1, 8)).toBe(80);
     expect(computeAdaptiveBackgroundStep(20, 0.05, 8)).toBe(160);
     expect(computeAdaptiveBackgroundStep(20, 0.05, 8) * 0.05).toBeGreaterThanOrEqual(8);
+
+    // Finite target step when minScreenGap / (gap * zoom) or 2 ** exponent overflows
+    const tinyGapStep = computeAdaptiveBackgroundStep(1e-310, 1, 8);
+    expect(Number.isFinite(tinyGapStep)).toBe(true);
+    expect(tinyGapStep).toBeGreaterThanOrEqual(8);
+    expect(tinyGapStep / 2).toBeLessThan(8);
+
+    const subnormalGapStep = computeAdaptiveBackgroundStep(Number.MIN_VALUE, 1, 8);
+    expect(subnormalGapStep).toBe(8);
+
+    const tinyProductStep = computeAdaptiveBackgroundStep(1e-200, 1e-120, 8);
+    expect(Number.isFinite(tinyProductStep)).toBe(true);
+    expect(tinyProductStep * 1e-120).toBeGreaterThanOrEqual(8);
+    expect((tinyProductStep / 2) * 1e-120).toBeLessThan(8);
+
+    // Saturation to the largest finite power-of-2 multiple when no finite multiple reaches minScreenGap
+    const tinyZoomDefaultStep = computeAdaptiveBackgroundStep(20, 1e-308, 8);
+    expect(tinyZoomDefaultStep).toBe(20 * 2 ** 1019);
+    expect(Number.isFinite(tinyZoomDefaultStep * 2)).toBe(false);
+
+    const largeGapTinyZoomStep = computeAdaptiveBackgroundStep(1e300, 1e-308, 8);
+    expect(largeGapTinyZoomStep).toBe(1e300 * 2 ** 27);
+    expect(Number.isFinite(largeGapTinyZoomStep * 2)).toBe(false);
+
+    // Non-positive or non-finite minScreenGap returns gap unchanged
+    expect(computeAdaptiveBackgroundStep(20, 0.1, Number.NaN)).toBe(20);
+    expect(computeAdaptiveBackgroundStep(20, 0.1, 0)).toBe(20);
   });
 });
 
@@ -248,6 +275,46 @@ describe('extended edge start arrow geometry and multiline label splitting', () 
       left: { x: -5, y: 10 },
       right: { x: 5, y: 10 },
     });
+
+    // Large diagonal route where unscaled Math.hypot(dx, dy) overflows Infinity
+    const largeDiagonal = createEdgeGeometry(
+      { point: { x: 0, y: 0 }, side: 'right' },
+      { point: { x: 1.5e308, y: 1.5e308 }, side: 'left' },
+      { path: 'straight', arrow: 'both' },
+    );
+    const invSqrt2 = Math.SQRT1_2;
+    expect(largeDiagonal.startArrow).toBeDefined();
+    expect(largeDiagonal.startArrow!.tip).toEqual({ x: 0, y: 0 });
+    expect(largeDiagonal.startArrow!.left.x).toBeCloseTo(10 * invSqrt2 - 5 * invSqrt2, 10);
+    expect(largeDiagonal.startArrow!.left.y).toBeCloseTo(10 * invSqrt2 + 5 * invSqrt2, 10);
+    expect(largeDiagonal.startArrow!.right.x).toBeCloseTo(10 * invSqrt2 + 5 * invSqrt2, 10);
+    expect(largeDiagonal.startArrow!.right.y).toBeCloseTo(10 * invSqrt2 - 5 * invSqrt2, 10);
+
+    // Spanning diagonal segment where raw start - end difference overflows Infinity
+    const spanningDiagonal = computeStartArrow(
+      [{ kind: 'line', start: { x: -1e308, y: -1e308 }, end: { x: 1e308, y: 1e308 } }],
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      10,
+      5,
+    );
+    expect(spanningDiagonal).not.toBeNull();
+    expect(spanningDiagonal!.left.x).toBeCloseTo(10 * invSqrt2 - 5 * invSqrt2, 10);
+    expect(spanningDiagonal!.left.y).toBeCloseTo(10 * invSqrt2 + 5 * invSqrt2, 10);
+    expect(spanningDiagonal!.right.x).toBeCloseTo(10 * invSqrt2 + 5 * invSqrt2, 10);
+    expect(spanningDiagonal!.right.y).toBeCloseTo(10 * invSqrt2 - 5 * invSqrt2, 10);
+
+    // Subnormal diagonal segment preserves true diagonal direction
+    const subnormalDiagonal = computeStartArrow(
+      [{ kind: 'line', start: { x: 0, y: 0 }, end: { x: Number.MIN_VALUE, y: Number.MIN_VALUE } }],
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      10,
+      5,
+    );
+    expect(subnormalDiagonal).not.toBeNull();
+    expect(subnormalDiagonal!.left.x).toBeCloseTo(10 * invSqrt2 - 5 * invSqrt2, 10);
+    expect(subnormalDiagonal!.left.y).toBeCloseTo(10 * invSqrt2 + 5 * invSqrt2, 10);
   });
 
   test('splits CRLF/CR/LF labels and enforces maxLines truncation', () => {

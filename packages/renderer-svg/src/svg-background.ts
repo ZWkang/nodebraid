@@ -19,13 +19,42 @@ export interface SvgBackgroundLayerState {
 
 /** @internal Computes the smallest power-of-2 multiple of `gap` whose screen spacing is >= `minScreenGap`. */
 export function computeAdaptiveBackgroundStep(gap: number, zoom: number, minScreenGap: number): number {
-  if (!Number.isFinite(gap) || gap <= 0 || !Number.isFinite(zoom) || zoom <= 0) return gap;
-  const screenGap = gap * zoom;
-  if (screenGap >= minScreenGap) return gap;
-  const ratio = minScreenGap / screenGap;
-  const exponent = Math.max(0, Math.ceil(Math.log2(ratio)));
-  let step = gap * 2 ** exponent;
-  if (!Number.isFinite(step) || step <= 0) return gap;
+  if (
+    !Number.isFinite(gap) ||
+    gap <= 0 ||
+    !Number.isFinite(zoom) ||
+    zoom <= 0 ||
+    !Number.isFinite(minScreenGap) ||
+    minScreenGap <= 0
+  ) {
+    return gap;
+  }
+  if (gap * zoom >= minScreenGap) return gap;
+
+  let step = gap;
+  let remaining = Math.max(0, Math.floor(Math.log2(minScreenGap) - Math.log2(gap) - Math.log2(zoom)));
+  while (remaining > 0) {
+    const chunk = Math.min(remaining, 1023);
+    const next = step * 2 ** chunk;
+    if (Number.isFinite(next)) {
+      step = next;
+      remaining -= chunk;
+    } else {
+      const maxStepExp = Math.max(0, 1023 - Math.floor(Math.log2(step)));
+      if (maxStepExp > 0) {
+        const candidate = step * 2 ** maxStepExp;
+        if (Number.isFinite(candidate)) step = candidate;
+      }
+      while (Number.isFinite(step * 2)) {
+        step *= 2;
+      }
+      return step;
+    }
+  }
+
+  while (step > gap && (step / 2) * zoom >= minScreenGap) {
+    step /= 2;
+  }
   while (step * zoom < minScreenGap && Number.isFinite(step * 2)) {
     step *= 2;
   }
