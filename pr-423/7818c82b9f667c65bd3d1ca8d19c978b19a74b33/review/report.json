@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "655a38f45e10ef712a43b27cd86a4110e0d58aca",
+    "expectedParent": "f463765da96b619eb51bc2e560d1b858cb141d01",
+    "head": "7818c82b9f667c65bd3d1ca8d19c978b19a74b33",
+    "tree": "f181dd0be3f9a4640174d1f45a06f6acd576f03e",
+    "patch": "8e811f50990c4ad971ce75133a0c34c17a6072ff703a9f5798555303c27193c3",
+    "localHead": "7818c82b9f667c65bd3d1ca8d19c978b19a74b33"
+  },
+  "task": {
+    "run": "issue-420-r2-20261221",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 420
+    },
+    "request": "fix(plugin-history): prevent unhandled rejection on pending.completion when kernel.transact observes synchronously before returning null or throwing",
+    "plan": [
+      {
+        "id": "abandon-pending",
+        "title": "Mark failed pending commits abandoned",
+        "acceptance": "replay and baseline synchronous failures mark pending abandoned so observeCommits microtask never rejects orphaned completion",
+        "blockedBy": []
+      },
+      {
+        "id": "guard-null-baseline",
+        "title": "Guard null baseline after observation",
+        "acceptance": "establishHistoryBaselineCommand throws CONTRACT_VIOLATION when null follows synchronous observation",
+        "blockedBy": [
+          "abandon-pending"
+        ]
+      },
+      {
+        "id": "regression-tests",
+        "title": "Add unhandledRejection and overwrite regression tests",
+        "acceptance": "All four synchronous-observe failure modes pass with zero unhandledRejection",
+        "blockedBy": [
+          "guard-null-baseline"
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "7818c82b9f667c65bd3d1ca8d19c978b19a74b33",
+      "tree": "f181dd0be3f9a4640174d1f45a06f6acd576f03e",
+      "patch": "8e811f50990c4ad971ce75133a0c34c17a6072ff703a9f5798555303c27193c3",
+      "report": "## Standards Code Review R2 (`ponytail-review` + Repo Standards) — Issue #420\n\n- **Base:** `655a38f45e10ef712a43b27cd86a4110e0d58aca`\n- **Head:** `7818c82b9f667c65bd3d1ca8d19c978b19a74b33`\n- **Tree:** `f181dd0be3f9a4640174d1f45a06f6acd576f03e`\n- **Commits:** `f463765d`, `7818c82b`\n- **Changed files:**\n  - `packages/plugin-history/src/history-plugin.ts`\n  - `packages/plugin-history/tests/reentrancy-and-disposal.test.ts`\n- **Verdict:** `PASSED`\n\n### What this change does\nAdds an explicit `'abandoned'` terminal phase to `PendingCommitState` so that when `replay` or `establishHistoryBaselineCommand` fails synchronously after `observeCommits` already queued its completion microtask, the microtask exits without rejecting an unawaited `pending.completion` promise. It also rejects a contract-violating `null` return on `establishHistoryBaselineCommand` after synchronous observation instead of falling into the net-zero baseline reset path, and adds regression tests covering all four synchronous-observe failure modes.\n\n### R1 Findings Verification\n1. **Case 4 regression strength** (`packages/plugin-history/tests/reentrancy-and-disposal.test.ts:L307-L340`): Resolved. The test injects a reentrant post-baseline commit inside `history.subscribe` when synchronous observation clears `undoCount` to `0`, then returns `null` from `transact`. Without the `pending.state.phase !== 'transacting'` guard (`packages/plugin-history/src/history-plugin.ts:L621-L627`), both `details: { commandId, phase: 'observed-before-return' }` (`L332-L335`) and `expect(history.getSnapshot().undoCount).toBe(1)` (`L338`) genuinely fail (the net-zero branch wipes `undoEntries` to `0` and the queued microtask fails with `{ commandId }` only).\n2. **`unhandledRejection` listener cleanup** (`packages/plugin-history/tests/reentrancy-and-disposal.test.ts:L267-L344`): Resolved. `activateHistoryWithKernel(stubKernel)` runs before `process.on('unhandledRejection', onUnhandled)`, which is immediately guarded by `try / finally` calling `process.off('unhandledRejection', onUnhandled)` and `await host.dispose()`.\n3. **Hoisted `pendingOperation` cleanup** (`packages/plugin-history/src/history-plugin.ts:L483-L500`): Resolved. `if (pendingOperation === operation) pendingOperation = undefined;` is hoisted once at the start of the `queueMicrotask` callback before the `'abandoned'` early return, removing duplication while preserving reference-identity protection against clearing a newer operation.\n4. **Extracted `activateHistoryWithKernel` helper** (`packages/plugin-history/tests/reentrancy-and-disposal.test.ts:L211`, `L267`, `L347-L370`): Resolved. Shared cleanly by both custom-kernel contract tests.\n\n### Findings\nNone. Looks good. Ship.\n\n### Checks Performed\n- Audited full `PendingCommitState` and `pendingOperation` lifecycle across `packages/plugin-history/src/history-plugin.ts` (including `close`, `releaseState`, `completeCommittedOperationAfterClose`, `acceptCommittedOperation`, `replay`, `establishHistoryBaselineCommand`, and `observeCommits`), plus caller execution handling in `packages/plugin-command/src/command-plugin.ts`.\n- Verified `principle-fix-root-causes`, `principle-type-system-discipline`, `principle-model-the-domain`, `principle-test-behavior-not-implementation`, `CONTEXT.md` terminology, and Fowler smell baseline: no violations or unresolved smells.\n- Read-only checks on `7818c82b9f667c65bd3d1ca8d19c978b19a74b33`: `git diff --check`, `oxlint`, `prettier --check`, `tsgo --noEmit -p packages/plugin-history/tsconfig.json`, and `bun test packages/plugin-history/tests/` (106 pass, 0 fail across 10 files) all passed; confirmed Bun delivers microtask rejections to `process.on('unhandledRejection', ...)`.\n- Not checked: full repository `bun run check` / browser suites (delegated to `agents:run verify`).\n\n### Risk (`pr-risk`)\n- **level:** `medium`\n- **rationale:** Modifies the single-flight `PendingCommitState` lifecycle and contract-violation handling in public framework implementation (`packages/plugin-history/src/history-plugin.ts`), which carries the `packages/*/src/` `medium` path floor. Public API shapes remain compatible and the change is narrowly scoped to synchronous-observe failure paths.\n- **evidence:** Audited cumulative diff `655a38f4..7818c82b` (`packages/plugin-history/src/history-plugin.ts`, `packages/plugin-history/tests/reentrancy-and-disposal.test.ts`) and connected callers (`packages/plugin-command/src/command-plugin.ts`); verified `oxlint`, `prettier --check`, `tsgo --noEmit -p packages/plugin-history/tsconfig.json`, and all 106 tests in `packages/plugin-history/tests/` pass at `7818c82b9f667c65bd3d1ca8d19c978b19a74b33`.\n- **rollback:** Revert commits `7818c82b` and `f463765d` (or revert the merge commit); pure in-memory runtime logic with no persisted state or schema impact.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies the single-flight PendingCommitState lifecycle and contract-violation handling in packages/plugin-history/src/history-plugin.ts (packages/*/src/ medium path floor); narrowly scoped to synchronous-observe failure paths.",
+        "evidence": "Audited cumulative diff 655a38f45e10ef712a43b27cd86a4110e0d58aca..7818c82b9f667c65bd3d1ca8d19c978b19a74b33 (tree f181dd0be3f9a4640174d1f45a06f6acd576f03e, patch 8e811f50990c4ad971ce75133a0c34c17a6072ff703a9f5798555303c27193c3); verified oxlint, prettier, tsgo, and 106/106 plugin-history tests pass.",
+        "rollback": "Revert commits 7818c82b9f667c65bd3d1ca8d19c978b19a74b33 and f463765da96b619eb51bc2e560d1b858cb141d01; pure in-memory runtime logic with no persisted state."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "7818c82b9f667c65bd3d1ca8d19c978b19a74b33",
+      "tree": "f181dd0be3f9a4640174d1f45a06f6acd576f03e",
+      "patch": "8e811f50990c4ad971ce75133a0c34c17a6072ff703a9f5798555303c27193c3",
+      "report": "## Spec Compliance Review R2 — Issue #420\n\n### Review Identity\n- **Base (merge-base):** `655a38f45e10ef712a43b27cd86a4110e0d58aca`\n- **Head:** `7818c82b9f667c65bd3d1ca8d19c978b19a74b33`\n- **Tree:** `f181dd0be3f9a4640174d1f45a06f6acd576f03e`\n- **Patch digest (SHA-256, `git diff --binary`):** `7adccb799f8cca00bc257a3f6666cb86cd565526109aa466da1e7963c0743fde`\n- **Commits:**\n  - `f463765da96b619eb51bc2e560d1b858cb141d01` — `fix(plugin-history): avoid unhandled rejection on abandoned pending commits`\n  - `7818c82b9f667c65bd3d1ca8d19c978b19a74b33` — `test(plugin-history): strengthen null-after-observe regression and clean microtask`\n- **Changed files:**\n  - `packages/plugin-history/src/history-plugin.ts`\n  - `packages/plugin-history/tests/reentrancy-and-disposal.test.ts`\n\n### Verdict\n**PASSED**\n\n### Spec Findings (per `code-review` Spec axis)\n- **(a) Missing or partial requirements:** None.\n- **(b) Scope creep:** None. Extracting `activateHistoryWithKernel` in `packages/plugin-history/tests/reentrancy-and-disposal.test.ts` and hoisting `if (pendingOperation === operation) pendingOperation = undefined;` above the three exit paths in the `observeCommits` microtask are behavior-preserving cleanups strictly within the touched paths.\n- **(c) Incorrect implementations:** None. All `PendingCommitState` transitions (`transacting` -> `observed-before-return` -> `abandoned`, normal `observed`, disposal via `completeCommittedOperationAfterClose`, and concurrent replacement of `pendingOperation`) preserve single-flight isolation (ADR-0015), structured error propagation (ADR-0028), and atomic baseline semantics (ADR-0085).\n\n### Acceptance-Criteria Checklist\n- [x] **AC 1** — *\"When `replay()` or `establishHistoryBaselineCommand` throws synchronously after `kernel.transact()` invoked `observeCommits` synchronously, the caller receives the single error/rejection and zero `unhandledRejection` events are emitted.\"*\n  - Verified in `packages/plugin-history/src/history-plugin.ts`: `PendingCommitState` adds `'abandoned'` (L60); both `replay()` (L589-593, shared by `undoCommand` and `redoCommand`) and `establishHistoryBaselineCommand` (L641-645) set `pending.state = { phase: 'abandoned' }` and clear `pendingOperation` in `catch` before rethrowing; the `observeCommits` microtask (L483-485) clears `pendingOperation` if matching and exits early when `operation.state.phase === 'abandoned'`, preventing rejection of the orphaned `pending.completion` Promise.\n  - Covered by Cases 1, 2, and 3 in `packages/plugin-history/tests/reentrancy-and-disposal.test.ts` (L277-305).\n- [x] **AC 2** — *\"When `establishHistoryBaselineCommand` observes a synchronous commit from `kernel.transact()` that subsequently returns `null`, it rejects cleanly with `HistoryError('CONTRACT_VIOLATION')` without leaking unhandled rejections\"* (and without silently overwriting history entries before rejecting).\n  - Verified in `packages/plugin-history/src/history-plugin.ts` (L620-627): before mutating `undoEntries`, `redoEntries`, `cleanDepth`, `pendingSavepointRevision`, `groupSpans`, or `pending.state`, the null-return branch checks `if (pending.state.phase !== 'transacting')` and synchronously throws `HistoryError('CONTRACT_VIOLATION', ..., Object.freeze({ commandId: execution.commandId, phase: pending.state.phase }))`. The enclosing `catch` marks `pending.state = { phase: 'abandoned' }` and rethrows, suppressing the queued microtask rejection.\n  - **Case 4 regression verification (`packages/plugin-history/tests/reentrancy-and-disposal.test.ts`, L307-340):** Case 4 starts with `undoCount === 1` (`n5`) and subscribes to `history` so that when `observeCommits` handles the baseline commit (`n6`) and publishes `undoCount === 0`, the listener synchronously commits a reentrant non-history edit (`n-reentrant`), restoring `undoCount` to `1`. When `stubKernel.transact` then returns `null` for the baseline transaction, Case 4 asserts: (1) `nullBaselineError` matches `HistoryError` with `code: 'CONTRACT_VIOLATION'` and `details: { commandId: establishHistoryBaselineCommand.id, phase: 'observed-before-return' }`; (2) `injectedReentrantCommit === true` and `history.getSnapshot().undoCount === 1`; and (3) `unhandled` is `[]` after a timer tick. Removing the L621-627 guard would enter the net-zero `else` branch, wiping `undoEntries` (`undoCount` drops to `0`) and overwriting `pending.state` to `'unchanged'` so the delayed microtask rejects without `phase: 'observed-before-return'`—failing both assertions. Case 4 genuinely regresses the overwrite guard.\n- [x] **AC 3 (regression tests & verification scope)** — *\"Regression tests cover these paths and `bun run check` passes.\"*\n  - All 4 paths are covered in `packages/plugin-history/tests/reentrancy-and-disposal.test.ts` (L245-345).\n  - Observed checks at `7818c82b9f667c65bd3d1ca8d19c978b19a74b33`: `bun test` on `packages/plugin-history/tests` passed (106 pass, 0 fail, 557 assertions across 10 files); `bun run typecheck:self` in `packages/plugin-history` exited 0; `git diff --check` clean.\n  - Verification limit: full `bun run check` was not executed during this read-only review and must still pass in `agents:run verify` at this head before delivery.\n\n### PR Risk Classification (`pr-risk`)\n- **Level:** `medium`\n- **Route:** `quick-human` (focused human review of affected runtime behavior and boundaries, then human merge; `autoMergeCandidate: false`)\n- **Factors:**\n  - **Changed-path floor:** `packages/plugin-history/src/history-plugin.ts` is public framework implementation under `packages/*/src/` (minimum `medium`); `packages/plugin-history/tests/reentrancy-and-disposal.test.ts` has no path floor and adds assertions without weakening existing coverage.\n  - **Behavioral / lifecycle impact:** Modifies `@nodebraid/plugin-history` single-flight state machine (`PendingCommitState`), microtask settlement, and `establishHistoryBaselineCommand` contract-violation handling.\n  - **Contract compatibility:** Fully compatible; preserves public exports, `HistoryError('CONTRACT_VIOLATION')` contract, and ADR-0015 / ADR-0028 / ADR-0085 invariants; no high-risk permissions, credentials, build/policy, or breaking-contract changes.\n  - **Rollback:** Straightforward Git revert with no persistent state or irreversible side effects.\n- **Justification:** Touches public framework runtime lifecycle and microtask settlement code in `packages/plugin-history/src/history-plugin.ts`, triggering both the `packages/*/src/` `medium` path floor and the `medium` behavioral/runtime-lifecycle criterion, while remaining locally scoped, backwards-compatible, well-tested, and cleanly reversible (not `high`).\n\n#### Canonical `risk` Record (Spec Axis)\n```json\n{\n  \"level\": \"medium\",\n  \"rationale\": \"Modifies @nodebraid/plugin-history single-flight PendingCommitState transitions, observeCommits microtask settlement, and the establishHistoryBaselineCommand null-return guard under packages/plugin-history/src/ (minimum medium path floor) without breaking public contracts or touching high-risk policy/configuration boundaries.\",\n  \"evidence\": \"Reviewed cumulative diff 655a38f45e10ef712a43b27cd86a4110e0d58aca..7818c82b9f667c65bd3d1ca8d19c978b19a74b33 across packages/plugin-history/src/history-plugin.ts and packages/plugin-history/tests/reentrancy-and-disposal.test.ts; verified packages/plugin-history unit tests (106 pass, 0 fail, including Case 4 overwrite-guard regression), package typecheck:self (exit 0), and git diff --check (clean); full bun run check remains gated on agents:run verify.\",\n  \"rollback\": \"Revert commits 7818c82b9f667c65bd3d1ca8d19c978b19a74b33 and f463765da96b619eb51bc2e560d1b858cb141d01 (or the merge commit); changes are confined to in-memory history runtime control flow and unit tests with no persisted state or irreversible effects.\"\n}\n```",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies @nodebraid/plugin-history PendingCommitState transitions, observeCommits microtask settlement, and establishHistoryBaselineCommand null-return guard under packages/plugin-history/src/ (medium path floor).",
+        "evidence": "Reviewed cumulative diff 655a38f45e10ef712a43b27cd86a4110e0d58aca..7818c82b9f667c65bd3d1ca8d19c978b19a74b33 (tree f181dd0be3f9a4640174d1f45a06f6acd576f03e, patch 8e811f50990c4ad971ce75133a0c34c17a6072ff703a9f5798555303c27193c3) against Issue #420 and ADR-0015/0028/0085; 106/106 tests passed including Case 4 overwrite-guard regression.",
+        "rollback": "Revert commits 7818c82b9f667c65bd3d1ca8d19c978b19a74b33 and f463765da96b619eb51bc2e560d1b858cb141d01 (or the merge commit); pure in-memory runtime control flow."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/plugin-history/src/history-plugin.ts",
+    "packages/plugin-history/tests/reentrancy-and-disposal.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies the single-flight PendingCommitState lifecycle and contract-violation handling in packages/plugin-history/src/history-plugin.ts (packages/*/src/ medium path floor); narrowly scoped to synchronous-observe failure paths.",
+      "spec: medium — Modifies @nodebraid/plugin-history PendingCommitState transitions, observeCommits microtask settlement, and establishHistoryBaselineCommand null-return guard under packages/plugin-history/src/ (medium path floor).",
+      "packages/plugin-history/src/history-plugin.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": null,
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "2b09e6f362e009a4f985b1edd793849c79b114dc94ea1853dca9e7eb68755477"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "8281478a0a00c32af02e985de9971464b46f4ab977d765ce8a516607683109c3"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "2043d53c919633edaabaef4bcf60f6b29f4a34e5611c32325a7ec82152a86ede"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "7848ed4025ae4e36a7ab0415237328a8875a5650b3287b28ea4fb1c6f3f01ff5"
+    }
+  ]
+}
