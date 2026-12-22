@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "e705cbcb6c6d1592ce49786134cef27a242d2c3d",
+    "expectedParent": "3fc7ee046eb54f7de557c8ab47a3b3e299a53a46",
+    "head": "8193c087f40a3cbb20d3e9466daae74b7ffaa087",
+    "tree": "a1c6d393a2e4ff017ecdc98a54be38eab54d6716",
+    "patch": "937e976ff797e5378082bfcb50ad052f1b6f5ce735a09895910180c63d081197",
+    "localHead": "8193c087f40a3cbb20d3e9466daae74b7ffaa087"
+  },
+  "task": {
+    "run": "pr-410-conflict-r1",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "pr",
+      "number": 410
+    },
+    "request": "Resolve mechanical merge conflict with origin/main on PR #410 (Issue #405) in renderer-canvas2d.",
+    "plan": [
+      {
+        "id": "resolve-merge-conflict",
+        "blockedBy": [],
+        "acceptance": "Merge origin/main into feat/issue-405 preserving both Issue #405 guards and PR #409 rollback/abort-paint invariants; targeted renderer-canvas2d and renderer-svg tests pass."
+      },
+      {
+        "id": "review-and-verify",
+        "blockedBy": [
+          "resolve-merge-conflict"
+        ],
+        "acceptance": "Independent Standards+Ponytail and Spec+pr-risk reviews pass on the updated patch, and managed agents:run verify completes with exitCode 0."
+      },
+      {
+        "id": "publish-and-merge",
+        "blockedBy": [
+          "review-and-verify"
+        ],
+        "acceptance": "Push append-only merge commit, record publication, publish preview + report to pr-evidence, wait for CI green, squash-merge with exact head SHA, verify ancestry, and close Issue #405."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "8193c087f40a3cbb20d3e9466daae74b7ffaa087",
+      "tree": "a1c6d393a2e4ff017ecdc98a54be38eab54d6716",
+      "patch": "937e976ff797e5378082bfcb50ad052f1b6f5ce735a09895910180c63d081197",
+      "report": "**What this change does:** Clamps Canvas 2D HiDPI backing dimensions (`[1, 0x7fffffff]`), guards extreme viewport CTM/stroke/dash values and initial-paint rollback clears against overflow, fixes overlay visibility math under tiny zoom/extreme extents in both Canvas 2D and SVG renderers, avoids bare global `WheelEvent` in cross-realm input normalization, and rejects arrays in `isRecord` validators.\n\n**Hard violations / bugs / conflict-resolution defects:** None.\n- Verified `canvas2d-paint.ts` and `canvas2d-renderer.ts` merge resolution (`8193c08`): PR #409's `shouldAbortPaint` checks and `needsRepaint` handling remain intact alongside PR #410's `backingSize` metric, `computeBackingDimension`, finite CTM/inverse-scale helpers, and backing-pixel rollback clear.\n- Checked IEEE 754 edge cases across all arithmetic helpers.\n\n**Judgement calls (non-blocking):**\n1. Mirrored visibility math / wheel-constant / `isRecord` helpers across peer packages `renderer-canvas2d` and `renderer-svg` are acceptable because the two renderers are independent peers.\n\n**Verdict:** Ship.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies production renderer code in packages/*/src/ (minimum medium path floor) across @nodebraid/renderer-canvas2d and @nodebraid/renderer-svg, changing HiDPI backing-size clamping, Canvas 2D CTM/rollback clearing, overlay visibility math, wheel input normalization, and record validation. Public contracts remain compatible and PR #409 context-loss/disposal guards are preserved.",
+        "evidence": "Read complete diff e705cbcb...8193c087 (tree a1c6d393a2e4ff017ecdc98a54be38eab54d6716), merge commit 8193c08 conflict resolution in canvas2d-paint.ts and canvas2d-renderer.ts, connected callers, and regression tests in both renderer packages.",
+        "rollback": "Revert the PR merge commit via git revert; no persisted data, schema migration, or breaking public contract is involved."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "8193c087f40a3cbb20d3e9466daae74b7ffaa087",
+      "tree": "a1c6d393a2e4ff017ecdc98a54be38eab54d6716",
+      "patch": "937e976ff797e5378082bfcb50ad052f1b6f5ce735a09895910180c63d081197",
+      "report": "**Spec Review Report (PR #410 / Issue #405)**\n\nReviewed `git diff e705cbcb6c6d1592ce49786134cef27a242d2c3d...8193c087f40a3cbb20d3e9466daae74b7ffaa087` (tree `a1c6d393a2e4ff017ecdc98a54be38eab54d6716`, 14 files) against Issue #405 Acceptance Criteria 1-6 and upstream `origin/main` merge preservation.\n\n- AC 1 (Canvas2D HiDPI backing bounds): Met.\n- AC 2 (Canvas2D paint viewport/stroke/dash guards): Met.\n- AC 3 (Shared overlay-geometry visibility): Met across both renderers.\n- AC 4 (Cross-realm WheelEvent): Met across both renderers.\n- AC 5 (Array rejection in isRecord): Met across hit-test, renderer-state, and interaction-projection in both renderers.\n- AC 6 (Regression tests): Met across both renderer packages; full `bun run check` runs in `agents:run verify`.\n- Upstream merge preservation: PR #409's `shouldAbortPaint` and `needsRepaint = false` and PR #394's axis helpers are intact.\n\n**(a) Missing/partial requirements:** None.\n**(b) Scope creep:** None.\n**(c) Wrong implementations:** None.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework implementation under packages/renderer-canvas2d/src/ and packages/renderer-svg/src/ (minimum medium path floor) affecting Canvas2D HiDPI backing sizing, viewport transform and stroke/dash painting, overlay visibility geometry, cross-realm wheel normalization, and runtime array validation across both renderers without breaking public contracts.",
+        "evidence": "Read-only inspection of git diff e705cbcb6c6d1592ce49786134cef27a242d2c3d...8193c087f40a3cbb20d3e9466daae74b7ffaa087 (tree a1c6d393a2e4ff017ecdc98a54be38eab54d6716) and merge commit 8193c087 confirmed all 6 Issue #405 acceptance criteria and preserved PR #409/PR #394 upstream fixes.",
+        "rollback": "Revert the PR merge commit on main; all changes are confined to stateless math, validation, and rendering helpers in renderer-canvas2d and renderer-svg with no persisted state or schema migrations."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/renderer-canvas2d/src/canvas2d-paint.ts",
+    "packages/renderer-canvas2d/src/canvas2d-renderer.ts",
+    "packages/renderer-canvas2d/src/hit-test.ts",
+    "packages/renderer-canvas2d/src/input-normalization.ts",
+    "packages/renderer-canvas2d/src/interaction-projection.ts",
+    "packages/renderer-canvas2d/src/overlay-geometry.ts",
+    "packages/renderer-canvas2d/src/renderer-state.ts",
+    "packages/renderer-canvas2d/tests/overflow-wheel-and-validation.test.ts",
+    "packages/renderer-svg/src/hit-test.ts",
+    "packages/renderer-svg/src/input-normalization.ts",
+    "packages/renderer-svg/src/interaction-projection.ts",
+    "packages/renderer-svg/src/overlay-geometry.ts",
+    "packages/renderer-svg/src/renderer-state.ts",
+    "packages/renderer-svg/tests/overlay-wheel-and-validation.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies production renderer code in packages/*/src/ (minimum medium path floor) across @nodebraid/renderer-canvas2d and @nodebraid/renderer-svg, changing HiDPI backing-size clamping, Canvas 2D CTM/rollback clearing, overlay visibility math, wheel input normalization, and record validation. Public contracts remain compatible and PR #409 context-loss/disposal guards are preserved.",
+      "spec: medium — Modifies public framework implementation under packages/renderer-canvas2d/src/ and packages/renderer-svg/src/ (minimum medium path floor) affecting Canvas2D HiDPI backing sizing, viewport transform and stroke/dash painting, overlay visibility geometry, cross-realm wheel normalization, and runtime array validation across both renderers without breaking public contracts.",
+      "packages/renderer-canvas2d/src/canvas2d-paint.ts: minimum medium risk.",
+      "packages/renderer-canvas2d/src/canvas2d-renderer.ts: minimum medium risk.",
+      "packages/renderer-canvas2d/src/hit-test.ts: minimum medium risk.",
+      "packages/renderer-canvas2d/src/input-normalization.ts: minimum medium risk.",
+      "packages/renderer-canvas2d/src/interaction-projection.ts: minimum medium risk.",
+      "packages/renderer-canvas2d/src/overlay-geometry.ts: minimum medium risk.",
+      "packages/renderer-canvas2d/src/renderer-state.ts: minimum medium risk.",
+      "packages/renderer-svg/src/hit-test.ts: minimum medium risk.",
+      "packages/renderer-svg/src/input-normalization.ts: minimum medium risk.",
+      "packages/renderer-svg/src/interaction-projection.ts: minimum medium risk.",
+      "packages/renderer-svg/src/overlay-geometry.ts: minimum medium risk.",
+      "packages/renderer-svg/src/renderer-state.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "renderers-post-merge-green",
+      "acceptance": "After merging origin/main into feat/issue-405 and resolving renderer-canvas2d conflicts, all 62 unit tests across @nodebraid/renderer-canvas2d and @nodebraid/renderer-svg pass (1009 assertions).",
+      "command": "bun test packages/renderer-canvas2d/tests packages/renderer-svg/tests",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "log": "logs/behavior-1.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "8bdc68828b968d899523965d910d39504c47c8ecfbd47167849fdf7fe5088338"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "cea16eec5269ce6a2bac4aa829f3f98da64b67274080e23b8a52b62aebabe791"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "8a8b60a7a93dfc5c05963807f86845f81623c184646f606471f34c39159b2d80"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "28db4cee6d60d839f6ac7936e0c98173b6334128fcdc3426db749a15309a2668"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "d3627fe13b3bba1e03933f11d425d8d85ac70d0c87465a8de2930785e4e2406e"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+bun test v1.2.14 (6a363a38)
+
+packages/renderer-canvas2d/tests/overlay-geometry.test.ts:
+(pass) Canvas2D resolveOverlayGeometryValue overflow safety > resolves finite overlay geometry for node, edge-label, and port targets under zoom, pan, and size overflow [14.90ms]
+(pass) Canvas2D computeCullingWorldBounds and translateEdgeForDrag overflow safety > avoids Infinity-Infinity NaN collapse at tiny zoom and preserves exact huge-zoom bounds [0.23ms]
+(pass) Canvas2D computeCullingWorldBounds and translateEdgeForDrag overflow safety > translates edge waypoints across spanning drags and clamps genuinely overflowing waypoints [0.47ms]
+
+packages/renderer-canvas2d/tests/context-recovery-and-hittest.test.ts:
+(pass) Canvas2D context recovery, dropped repaints, rollback, and hitTest hardening > handleContextRestored rejects still-lost 2D contexts and stays lost until a healthy context is acquired [12.33ms]
+(pass) Canvas2D context recovery, dropped repaints, rollback, and hitTest hardening > handleContextRestored aborts remaining node painting and suppresses onContextRestored on mid-paint contextlost [1.81ms]
+(pass) Canvas2D context recovery, dropped repaints, rollback, and hitTest hardening > handleContextRestored updates projectionSnapshot, notifies listeners, and clears recovered TARGET_UNAVAILABLE [2.12ms]
+(pass) Canvas2D context recovery, dropped repaints, rollback, and hitTest hardening > does not drop pending repaints after transient TARGET_UNAVAILABLE in restore, rAF batching, or DPR-only resize [6.33ms]
+(pass) Canvas2D context recovery, dropped repaints, rollback, and hitTest hardening > paintCandidateWithRollback treats mid-paint context loss as non-fatal without wedging DOCUMENT_OUT_OF_SYNC [5.50ms]
+(pass) Canvas2D context recovery, dropped repaints, rollback, and hitTest hardening > hitTest validates point before refreshTargetMetrics side effects and re-checks disposal afterward [3.54ms]
+
+packages/renderer-canvas2d/tests/types.test.ts:
+(pass) publishes a synchronous typed Canvas 2D Renderer Factory satisfying RendererFactory [0.09ms]
+(pass) identifies Canvas 2D Provider failures structurally [0.16ms]
+(pass) publishes synchronous custom node render hook, edge presentation, input policies, and context recovery types [0.03ms]
+(pass) validates Canvas2dRendererConfig with single-read semantics and rejects unknown fields or invalid values [1.59ms]
+
+packages/renderer-canvas2d/tests/hit-test.test.ts:
+(pass) Canvas2D hitTestProjection straight-edge distance > hits and misses large-coordinate, spanning, diagonal, and zoomed straight edges without overflow [2.64ms]
+(pass) Canvas2D hitTestProjection straight-edge distance > avoids pan-absorption false hits on large-pan viewports, mixed pan+zoom overflow, zero-length, tiny-scale, and non-finite worldPoint [2.67ms]
+(pass) Canvas2D hitTestProjection straight-edge distance > handles spanning screen/viewport coordinates across handles, nodes, and input normalization without overflow [3.71ms]
+
+packages/renderer-canvas2d/tests/overflow-wheel-and-validation.test.ts:
+(pass) Canvas2D HiDPI backing overflow and extreme viewport paint safety > clamps HiDPI backing dimensions to safe positive integers without WebIDL zero wrap or repaint loops [2.91ms]
+(pass) Canvas2D HiDPI backing overflow and extreme viewport paint safety > guards extreme viewport CTM, tiny-zoom stroke widths, and setLineDash against Infinity/NaN [25.97ms]
+(pass) Canvas2D HiDPI backing overflow and extreme viewport paint safety > initial paint failure rollback clears in backing pixel coordinates under extreme and tiny DPR [2.19ms]
+(pass) Canvas2D overlay-geometry visibility, cross-realm WheelEvent, and array isRecord guards > computes overlay visible accurately under positive-pan tiny-zoom and overflowing world extents [1.85ms]
+(pass) Canvas2D overlay-geometry visibility, cross-realm WheelEvent, and array isRecord guards > normalizeWheelInput works cross-realm when global WheelEvent is undefined [0.43ms]
+(pass) Canvas2D overlay-geometry visibility, cross-realm WheelEvent, and array isRecord guards > rejects arrays disguised as records in hit-test, renderer-state, and interaction-projection [1.05ms]
+
+packages/renderer-canvas2d/tests/projection-index.test.ts:
+(pass) Canvas2dProjectionIndex.reset > clears stale node and edge spatial entries when resetting to a smaller or empty Document [2.71ms]
+
+packages/renderer-svg/tests/node-hierarchy.test.ts:
+(pass) node-hierarchy > returns the shared flat hierarchy singleton when no node has a parentId [0.26ms]
+(pass) node-hierarchy > computes ancestry depths, container flags, and render/paint ordering across multi-level trees [0.28ms]
+(pass) node-hierarchy > handles deep parent chains iteratively without overflowing the call stack [6.88ms]
+(pass) node-hierarchy > commitChangesHierarchy detects only additions, removals, or updates affecting parentId [0.22ms]
+
+packages/renderer-svg/tests/decorations-background-edge-style.test.ts:
+(pass) background config validation and adaptive step math > defaults to undefined when omitted and normalizes valid dots/lines configs [0.33ms]
+(pass) background config validation and adaptive step math > rejects invalid background configs and unknown fields with INVALID_CONFIG [0.76ms]
+(pass) background config validation and adaptive step math > computes power-of-2 adaptive world step when zoomed out below minScreenGap [0.25ms]
+(pass) background config validation and adaptive step math > updateBackgroundLayer avoids spanning targetSize - viewport overflow when computing background rect [0.36ms]
+(pass) decoration snapshot validation and multi-layer compilation > accepts valid DecorationSnapshot with single-pass capture and compiles layered overrides [1.65ms]
+(pass) decoration snapshot validation and multi-layer compilation > rejects malformed DecorationSnapshot values with INVALID_DECORATION_SNAPSHOT [0.89ms]
+(pass) extended edge start arrow geometry and multiline label splitting > computes start arrow pointing back into source endpoint along line and cubic segments [0.95ms]
+(pass) extended edge start arrow geometry and multiline label splitting > splits CRLF/CR/LF labels and enforces maxLines truncation [0.15ms]
+(pass) extended edge start arrow geometry and multiline label splitting > aligns distanceToEdge and bounds with arrow modes (none, end, start, both) [0.92ms]
+
+packages/renderer-svg/tests/overlay-geometry.test.ts:
+(pass) SVG resolveOverlayGeometryValue overflow safety > resolves finite overlay geometry for node, edge-label, and port targets under zoom, pan, and size overflow [3.85ms]
+
+packages/renderer-svg/tests/types.test.ts:
+(pass) publishes a synchronous typed SVG Renderer Factory [0.04ms]
+(pass) identifies SVG Provider failures structurally [0.11ms]
+(pass) publishes synchronous application-owned SVG Node content without exposing geometry writes [0.03ms]
+(pass) publishes synchronous Edge presentation with an explicit independent preview path [0.01ms]
+(pass) publishes optional readonly viewportCulling configuration on SvgRendererConfig [0.02ms]
+(pass) publishes optional background and extended edge presentation contracts on SvgRendererConfig [0.02ms]
+
+packages/renderer-svg/tests/hit-test.test.ts:
+(pass) SVG hitTestProjection straight-edge distance > hits and misses large-coordinate, spanning, diagonal, and zoomed straight edges without overflow [2.76ms]
+(pass) SVG hitTestProjection straight-edge distance > avoids pan-absorption false hits on large-pan viewports, mixed pan+zoom overflow, zero-length, tiny-scale, and non-finite worldPoint [1.41ms]
+(pass) SVG hitTestProjection straight-edge distance > handles spanning screen/viewport coordinates across handles, nodes, and input normalization without overflow [2.12ms]
+
+packages/renderer-svg/tests/target-mapping-and-config.test.ts:
+(pass) SVG target-mapping matrix formatting and viewport composition > preserves normal 12-decimal noise rounding and near-zero snapping [0.21ms]
+(pass) SVG target-mapping matrix formatting and viewport composition > keeps large finite matrix entries finite without overflowing * 1e12 [0.24ms]
+(pass) SVG target-mapping matrix formatting and viewport composition > preserves sub-1e-12 positive zoom scales instead of collapsing to a singular zero matrix [0.08ms]
+(pass) SVG target-mapping matrix formatting and viewport composition > composes viewport transforms without Infinity or NaN on extreme zoom, pan, or opposing-sign cancellation [1.20ms]
+(pass) SVG config array rejection parity > rejects Array inputs for top-level config, edges, input, and input channels as non-objects [0.83ms]
+
+packages/renderer-svg/tests/viewport-culling.test.ts:
+(pass) viewportCulling config validation > defaults to disabled when omitted and normalizes valid configs [0.35ms]
+(pass) viewportCulling config validation > rejects malformed viewportCulling objects, unknown fields, and invalid values even when disabled [0.48ms]
+(pass) viewportCulling config validation > reads viewportCulling, enabled, and overscan once at the boundary [0.15ms]
+(pass) culling world bounds math > expands visible world rect by overscan / zoom across zoom levels and offsets [0.14ms]
+(pass) culling world bounds math > clamps extreme coordinates and tiny zoom to finite ordered WorldBounds [0.22ms]
+(pass) culling world bounds math > checks closed-interval intersection, equality, and visible edge lookup [0.26ms]
+(pass) culling world bounds math > avoids tiny-zoom NaN collapse and huge-zoom subnormal 1/zoom precision drift [0.13ms]
+(pass) culling world bounds math > translateEdgeForDrag handles spanning endpoint drags and clamps overflowing waypoints [0.33ms]
+
+packages/renderer-svg/tests/overlay-wheel-and-validation.test.ts:
+(pass) SVG overlay-geometry visibility, cross-realm WheelEvent, and array isRecord guards > computes overlay visible accurately under positive-pan tiny-zoom and overflowing world extents [1.50ms]
+(pass) SVG overlay-geometry visibility, cross-realm WheelEvent, and array isRecord guards > normalizeWheelInput works cross-realm when global WheelEvent is undefined [0.20ms]
+(pass) SVG overlay-geometry visibility, cross-realm WheelEvent, and array isRecord guards > rejects arrays disguised as records in hit-test, renderer-state, and interaction-projection [0.93ms]
+
+ 62 pass
+ 0 fail
+ 1009 expect() calls
+Ran 62 tests across 14 files. [279.00ms]
