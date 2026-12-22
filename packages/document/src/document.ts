@@ -102,7 +102,7 @@ export function deserializeCanvasDocument(
 }
 
 function captureCodec(value: CanvasDocumentDataCodec): CanvasDocumentDataCodec {
-  if (typeof value !== 'object' || value === null) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new CanvasDocumentError('INVALID_CODEC', 'Document data codec must be an object.');
   }
   const format = value.format;

@@ -504,3 +504,52 @@ for (const field of ['nodes', 'edges'] as const) {
     expect(hookReads).toBe(0);
   });
 }
+
+test('Document rejects Array instances as codec before reading expando properties', () => {
+  const empty: CanvasSnapshot = { revision: 0, nodes: [], edges: [] };
+  const validText = serializeCanvasDocument(empty, codec);
+  const expandoArrayCodec = Object.assign([], {
+    format: codec.format,
+    encode: codec.encode,
+    decode: codec.decode,
+  });
+
+  let getterReads = 0;
+  const throwingArrayCodec: unknown[] = [];
+  for (const prop of ['format', 'encode', 'decode'] as const) {
+    Object.defineProperty(throwingArrayCodec, prop, {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        throw new Error(`Array codec getter ${prop} must not run`);
+      },
+    });
+  }
+
+  for (const candidate of [expandoArrayCodec, throwingArrayCodec]) {
+    let serializeError: unknown;
+    try {
+      serializeCanvasDocument(empty, candidate as unknown as CanvasDocumentDataCodec);
+    } catch (error) {
+      serializeError = error;
+    }
+    expect(serializeError).toMatchObject({
+      domain: 'document',
+      code: 'INVALID_CODEC',
+      message: 'Document data codec must be an object.',
+    });
+
+    let deserializeError: unknown;
+    try {
+      deserializeCanvasDocument(validText, candidate as unknown as CanvasDocumentDataCodec);
+    } catch (error) {
+      deserializeError = error;
+    }
+    expect(deserializeError).toMatchObject({
+      domain: 'document',
+      code: 'INVALID_CODEC',
+      message: 'Document data codec must be an object.',
+    });
+  }
+  expect(getterReads).toBe(0);
+});
