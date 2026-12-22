@@ -1,0 +1,8 @@
+**Spec Review Report (Issue #430, Round 2, Head `8451fd5adc54dc2ad557b6b13247536fe7348340`, Tree `941052d0834e068a10d9aeffdc1071147adb7ab5`)**
+
+- **(a) Missing or partial requirements:** None in implementation or unit tests (full `bun run check` gate runs in `agents:run verify`).
+  - AC 1 (`computeGroupBounds` exact bounds & outward rounding): Verified `packages/plugin-grouping/src/group-bounds.ts` eliminates float64 absorption (`1e20 + 140`) and non-enclosing rounding (`-(2**53)` & `1`, `2**53 + 2` with `left: 1`), preserves exact representable float64 values (normals, subnormals, `±Number.MAX_VALUE`, `+0`), and rejects all true finite-range overflows including rounded right/bottom `MAX_VALUE` overflow closure with `GroupingError('INVALID_INPUT')`.
+  - AC 2 (`captureEvidenceNode` geometry validation preserving ADR-0093 deferral): Verified `packages/plugin-grouping/src/grouping-input.ts` strictly rejects non-finite `position` and negative/non-finite `size` across `groupNodesCommand`, `reparentNodesCommand`, and `ungroupNodeCommand` (both unrelated extra forged nodes and forged target nodes) while preserving `captureGroupNode`'s ADR-0093 deferral to `KernelError`.
+  - AC 3 (Regression tests): Verified `packages/plugin-grouping/tests/index.test.ts` covers extreme/large-span/subnormal/negative/carry `computeGroupBounds` cases, true finite-range overflows, forged `evidence.nodes` geometry across commands, and `groupNode` `KernelError` deferral.
+- **(b) Scope creep:** None.
+- **(c) Wrongly implemented requirements:** None.
