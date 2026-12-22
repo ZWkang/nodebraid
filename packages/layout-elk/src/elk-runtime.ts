@@ -53,32 +53,46 @@ function getElkApiConstructor(): Promise<ElkConstructor> {
   return elkApiConstructorPromise;
 }
 
-export async function runElkLayout(
-  instance: ElkInstanceLike,
-  graph: ElkGraphLike,
-  signal: AbortSignal,
-): Promise<ElkGraphLike> {
+export async function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  // Attach rejection handler before throwIfAborted() so a rejected promise passed alongside
+  // an already-aborted signal never leaks an unhandledRejection.
+  promise.catch(() => {});
   signal.throwIfAborted();
   let onAbort: (() => void) | undefined;
   try {
     const abortPromise = new Promise<never>((_resolve, reject) => {
       onAbort = () => reject(signal.reason);
       signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) reject(signal.reason);
     });
     // Prevent unhandled rejections if the other race branch wins first.
     abortPromise.catch(() => {});
-    const layoutPromise = new Promise<ElkGraphLike>((resolve, reject) => {
-      try {
-        resolve(instance.layout(graph));
-      } catch (error) {
-        reject(error);
-      }
-    });
-    layoutPromise.catch(() => {});
-    return await Promise.race([layoutPromise, abortPromise]);
+    return await Promise.race([promise, abortPromise]);
   } finally {
-    if (onAbort) signal.removeEventListener('abort', onAbort);
+    if (onAbort) {
+      try {
+        signal.removeEventListener('abort', onAbort);
+      } catch {
+        // Best-effort abort listener cleanup must not mask settlement.
+      }
+    }
   }
+}
+
+export async function runElkLayout(
+  instance: ElkInstanceLike,
+  graph: ElkGraphLike,
+  signal: AbortSignal,
+): Promise<ElkGraphLike> {
+  signal.throwIfAborted();
+  const layoutPromise = new Promise<ElkGraphLike>((resolve, reject) => {
+    try {
+      resolve(instance.layout(graph));
+    } catch (error) {
+      reject(error);
+    }
+  });
+  return await awaitWithAbort(layoutPromise, signal);
 }
 
 export async function runElkWithWorker(
@@ -87,7 +101,7 @@ export async function runElkWithWorker(
   signal: AbortSignal,
 ): Promise<ElkGraphLike> {
   signal.throwIfAborted();
-  const ElkApi = await getElkApiConstructor();
+  const ElkApi = await awaitWithAbort(getElkApiConstructor(), signal);
   signal.throwIfAborted();
   let worker: ElkWorkerLike | undefined;
   let terminated = false;
