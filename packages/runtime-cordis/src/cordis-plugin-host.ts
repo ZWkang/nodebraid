@@ -65,6 +65,9 @@ class CordisPluginHost implements PluginHost {
   #disposal?: Promise<void>;
 
   constructor(options: PluginHostOptions = {}) {
+    if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+      throw new PluginHostError('INVALID_DEFINITION', 'Plugin Host options must be an object.');
+    }
     this.#diagnostics = new HostDiagnostics(options.diagnostics);
     this.#diagnostics.emit({
       name: runtimeDiagnosticEvents.hostCreated,
