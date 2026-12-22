@@ -164,9 +164,9 @@ function captureEvidenceNode(value: unknown, commandName: string): EvidenceNode 
   if (typeof value.type !== 'string') {
     throw new GroupingError('INVALID_INPUT', `${commandName} evidence Node type must be a string.`);
   }
-  capturePoint(value.position, `${commandName} evidence Node position`);
+  capturePoint(value.position, `${commandName} evidence Node position`, true);
   const rawSize = value.size;
-  if (rawSize !== undefined) captureSize(rawSize, `${commandName} evidence Node size`);
+  if (rawSize !== undefined) captureSize(rawSize, `${commandName} evidence Node size`, true);
   const parentId = captureOptionalNodeId(value.parentId, `${commandName} evidence Node parentId`);
   if (!('data' in value)) {
     throw new GroupingError('INVALID_INPUT', `${commandName} evidence Node must include a data property.`);
@@ -205,7 +205,7 @@ function captureEndpointNodeId(value: unknown, label: string): NodeId {
   return id;
 }
 
-function capturePoint(value: unknown, label: string): Point {
+function capturePoint(value: unknown, label: string, requireFinite = false): Point {
   if (!isRecord(value)) {
     throw new GroupingError('INVALID_INPUT', `${label} must be a Point object.`);
   }
@@ -214,10 +214,13 @@ function capturePoint(value: unknown, label: string): Point {
   if (typeof x !== 'number' || typeof y !== 'number') {
     throw new GroupingError('INVALID_INPUT', `${label} coordinates must be numbers.`);
   }
+  if (requireFinite && (!Number.isFinite(x) || !Number.isFinite(y))) {
+    throw new GroupingError('INVALID_INPUT', `${label} coordinates must be finite numbers.`);
+  }
   return { x, y };
 }
 
-function captureSize(value: unknown, label: string): Size {
+function captureSize(value: unknown, label: string, requireFinite = false): Size {
   if (!isRecord(value)) {
     throw new GroupingError('INVALID_INPUT', `${label} must be a Size object.`);
   }
@@ -225,6 +228,9 @@ function captureSize(value: unknown, label: string): Size {
   const height = value.height;
   if (typeof width !== 'number' || typeof height !== 'number') {
     throw new GroupingError('INVALID_INPUT', `${label} dimensions must be numbers.`);
+  }
+  if (requireFinite && (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0)) {
+    throw new GroupingError('INVALID_INPUT', `${label} dimensions must be finite non-negative numbers.`);
   }
   return { width, height };
 }

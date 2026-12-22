@@ -1111,5 +1111,219 @@ describe('@nodebraid/plugin-grouping', () => {
         expect.objectContaining({ domain: 'plugin.grouping', code: 'INVALID_INPUT' }),
       );
     });
+
+    test('computeGroupBounds avoids float64 absorption and rounds outward without losing exact representable results', () => {
+      // Float64 absorption: 1e20 + 140 === 1e20 in IEEE-754 float64.
+      const huge = node('huge', {
+        position: { x: 1e20, y: 1e20 },
+        size: { width: 140, height: 60 },
+      });
+      expect(computeGroupBounds([huge])).toEqual({
+        position: { x: 1e20, y: 1e20 },
+        size: { width: 140, height: 60 },
+      });
+
+      // Downward width rounding: 1 - (-(2**53)) = 2**53 + 1 must round up to 2**53 + 2 so x + width >= 1.
+      const farNegX = node('far-neg-x', { position: { x: -(2 ** 53), y: 0 }, size: { width: 0, height: 0 } });
+      const posOneX = node('pos-one-x', { position: { x: 1, y: 0 }, size: { width: 0, height: 0 } });
+      expect(computeGroupBounds([farNegX, posOneX])).toEqual({
+        position: { x: -(2 ** 53), y: 0 },
+        size: { width: 2 ** 53 + 2, height: 0 },
+      });
+
+      const farNegY = node('far-neg-y', { position: { x: 0, y: -(2 ** 53) }, size: { width: 0, height: 0 } });
+      const posOneY = node('pos-one-y', { position: { x: 0, y: 1 }, size: { width: 0, height: 0 } });
+      expect(computeGroupBounds([farNegY, posOneY])).toEqual({
+        position: { x: 0, y: -(2 ** 53) },
+        size: { width: 0, height: 2 ** 53 + 2 },
+      });
+
+      // Upward start rounding: (2**53 + 2) - 1 = 2**53 + 1 must round down to 2**53, and width must cover to 2**53 + 2.
+      const highX = node('high-x', { position: { x: 2 ** 53 + 2, y: 2 ** 53 + 2 }, size: { width: 0, height: 0 } });
+      expect(computeGroupBounds([highX], { left: 1, top: 1 })).toEqual({
+        position: { x: 2 ** 53, y: 2 ** 53 },
+        size: { width: 2, height: 2 },
+      });
+
+      // Negative outward rounding and 53-bit significand carry.
+      const negLarge = node('neg-large', {
+        position: { x: -(2 ** 53), y: -(2 ** 53 - 1) },
+        size: { width: 0, height: 0 },
+      });
+      expect(computeGroupBounds([negLarge], { left: 1, top: 0.5 })).toEqual({
+        position: { x: -(2 ** 53) - 2, y: -(2 ** 53) },
+        size: { width: 2, height: 1 },
+      });
+
+      // Exact representable large & subnormal values stay exact.
+      const exactLarge = node('exact-large', { position: { x: 2 ** 53, y: 0 }, size: { width: 2, height: 4 } });
+      expect(computeGroupBounds([exactLarge])).toEqual({
+        position: { x: 2 ** 53, y: 0 },
+        size: { width: 2, height: 4 },
+      });
+
+      const fullNegToZero = node('neg-max', {
+        position: { x: -Number.MAX_VALUE, y: 0 },
+        size: { width: Number.MAX_VALUE, height: 0 },
+      });
+      expect(computeGroupBounds([fullNegToZero])).toEqual({
+        position: { x: -Number.MAX_VALUE, y: 0 },
+        size: { width: Number.MAX_VALUE, height: 0 },
+      });
+
+      const subnormal = node('subnormal', {
+        position: { x: Number.MIN_VALUE, y: Number.MIN_VALUE },
+        size: { width: Number.MIN_VALUE, height: Number.MIN_VALUE },
+      });
+      expect(computeGroupBounds([subnormal], Number.MIN_VALUE)).toEqual({
+        position: { x: 0, y: 0 },
+        size: { width: 3 * Number.MIN_VALUE, height: 3 * Number.MIN_VALUE },
+      });
+
+      // True finite-range overflows (including cases where float64 addition absorbs the increment).
+      for (const call of [
+        () =>
+          computeGroupBounds([
+            node('member-x-overflow', { position: { x: Number.MAX_VALUE, y: 0 }, size: { width: 1, height: 0 } }),
+          ]),
+        () =>
+          computeGroupBounds([
+            node('member-y-overflow', { position: { x: 0, y: Number.MAX_VALUE }, size: { width: 0, height: 1 } }),
+          ]),
+        () =>
+          computeGroupBounds(
+            [node('pad-right-overflow', { position: { x: Number.MAX_VALUE, y: 0 }, size: { width: 0, height: 0 } })],
+            { right: 1 },
+          ),
+        () =>
+          computeGroupBounds(
+            [node('pad-left-overflow', { position: { x: -Number.MAX_VALUE, y: 0 }, size: { width: 0, height: 0 } })],
+            { left: 1 },
+          ),
+        () =>
+          computeGroupBounds(
+            [node('pad-bottom-overflow', { position: { x: 0, y: Number.MAX_VALUE }, size: { width: 0, height: 0 } })],
+            { bottom: 1 },
+          ),
+        () =>
+          computeGroupBounds(
+            [node('pad-top-overflow', { position: { x: 0, y: -Number.MAX_VALUE }, size: { width: 0, height: 0 } })],
+            { top: 1 },
+          ),
+        () =>
+          computeGroupBounds([
+            node('span-neg-one', { position: { x: -1, y: 0 }, size: { width: 0, height: 0 } }),
+            node('span-max', { position: { x: Number.MAX_VALUE, y: 0 }, size: { width: 0, height: 0 } }),
+          ]),
+        () =>
+          computeGroupBounds([
+            node('rounded-right-overflow-a', { position: { x: 1, y: 0 }, size: { width: 0, height: 0 } }),
+            node('rounded-right-overflow-b', {
+              position: { x: Number.MAX_VALUE, y: 0 },
+              size: { width: 0, height: 0 },
+            }),
+          ]),
+        () =>
+          computeGroupBounds([
+            node('rounded-bottom-overflow-a', { position: { x: 0, y: 1 }, size: { width: 0, height: 0 } }),
+            node('rounded-bottom-overflow-b', {
+              position: { x: 0, y: Number.MAX_VALUE },
+              size: { width: 0, height: 0 },
+            }),
+          ]),
+      ]) {
+        expect(call).toThrow(expect.objectContaining({ domain: 'plugin.grouping', code: 'INVALID_INPUT' }));
+      }
+    });
+
+    test('rejects forged evidence.nodes with non-finite position or negative/non-finite size while keeping groupNode KernelError deferral', async () => {
+      const { host, kernel, commands } = await setup();
+      try {
+        const member = node('member', { position: { x: 10, y: 20 }, size: { width: 100, height: 50 } });
+        const container = node('existing-group', {
+          type: 'group',
+          position: { x: 0, y: 0 },
+          size: { width: 200, height: 100 },
+        });
+        kernel.transact((tx) => {
+          tx.nodes.add(member);
+          tx.nodes.add(container);
+        });
+        const snapshot = kernel.read().snapshot;
+        const revisionBefore = snapshot.revision;
+
+        const forgedNodes: readonly CanvasNode[] = [
+          node('forged-nan-pos', { position: { x: Number.NaN, y: 0 } }),
+          node('forged-inf-pos', { position: { x: 0, y: Number.POSITIVE_INFINITY } }),
+          node('forged-neg-width', { size: { width: -5, height: 10 } }),
+          node('forged-neg-height', { size: { width: 10, height: -1 } }),
+          node('forged-nan-size', { size: { width: 10, height: Number.NaN } }),
+          node('forged-inf-size', { size: { width: Number.POSITIVE_INFINITY, height: 10 } }),
+        ];
+
+        for (const forged of forgedNodes) {
+          // Extra unrelated forged node in evidence.nodes must fail eagerly with INVALID_INPUT.
+          const extraEvidence = { ...snapshot, nodes: [...snapshot.nodes, forged] };
+
+          await expect(
+            commands.execute(groupNodesCommand, {
+              groupNode: node('g-new', { type: 'group' }),
+              nodeIds: [member.id],
+              evidence: extraEvidence,
+            }),
+          ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+
+          await expect(
+            commands.execute(reparentNodesCommand, {
+              nodeIds: [member.id],
+              parentId: container.id,
+              evidence: extraEvidence,
+            }),
+          ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+
+          await expect(
+            commands.execute(ungroupNodeCommand, {
+              groupNodeId: container.id,
+              removeIncidentEdges: false,
+              evidence: extraEvidence,
+            }),
+          ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+
+          // Malformed target node in evidence.nodes must fail eagerly with INVALID_INPUT (not STALE_TARGET).
+          const forgedTarget: CanvasNode = { ...forged, id: member.id };
+          const targetEvidence = {
+            ...snapshot,
+            nodes: snapshot.nodes.map((entry) => (entry.id === member.id ? forgedTarget : entry)),
+          };
+          await expect(
+            commands.execute(groupNodesCommand, {
+              groupNode: node('g-target', { type: 'group' }),
+              nodeIds: [member.id],
+              evidence: targetEvidence,
+            }),
+          ).rejects.toMatchObject({ domain: 'plugin.grouping', code: 'INVALID_INPUT' });
+        }
+
+        // ADR-0093: invalid geometry on groupNode itself still defers to KernelError.
+        await expect(
+          commands.execute(groupNodesCommand, {
+            groupNode: node('g-bad-pos', { type: 'group', position: { x: Number.NaN, y: 0 } }),
+            nodeIds: [member.id],
+            evidence: snapshot,
+          }),
+        ).rejects.toBeInstanceOf(KernelError);
+        await expect(
+          commands.execute(groupNodesCommand, {
+            groupNode: node('g-bad-size', { type: 'group', size: { width: -10, height: 20 } }),
+            nodeIds: [member.id],
+            evidence: snapshot,
+          }),
+        ).rejects.toBeInstanceOf(KernelError);
+
+        expect(kernel.read().snapshot.revision).toBe(revisionBefore);
+      } finally {
+        await host.dispose();
+      }
+    });
   });
 });
