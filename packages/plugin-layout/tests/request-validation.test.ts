@@ -294,3 +294,384 @@ test('createLayoutPlugin handles Symbol and null-prototype engine.id and rejects
     await host.dispose();
   }
 });
+
+test('createLayoutPlugin validates options and options.engine upfront with LayoutError(INVALID_REQUEST)', () => {
+  const layout = defineCommand<LayoutCommandInput<Record<string, never>>, CanvasCommit | null>('layout.options-guard');
+  for (const [badOptions, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['bad', 'string'],
+    [[], 'array'],
+  ] as const) {
+    expect(() => createLayoutPlugin(badOptions as never)).toThrow(
+      expect.objectContaining({
+        name: 'LayoutError',
+        code: 'INVALID_REQUEST',
+        details: { issue: 'INVALID_OPTIONS', receivedType },
+      }),
+    );
+  }
+  for (const [badEngine, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['engine', 'string'],
+    [[], 'array'],
+  ] as const) {
+    expect(() => createLayoutPlugin({ engine: badEngine as never, command: layout })).toThrow(
+      expect.objectContaining({
+        name: 'LayoutError',
+        code: 'INVALID_REQUEST',
+        details: { issue: 'INVALID_ENGINE', receivedType },
+      }),
+    );
+  }
+});
+
+test('plugin-layout preserves non-plain config, rejects non-object capabilities, and validates getPortService boundaries', async () => {
+  class PrivateConfig {
+    #scale: number;
+    constructor(scale: number) {
+      this.#scale = scale;
+    }
+    read(): number {
+      return this.#scale;
+    }
+  }
+
+  const taskId = nodeId('task');
+  const layoutNonPlain = defineCommand<LayoutCommandInput<unknown>, CanvasCommit | null>('layout.non-plain');
+  const layoutBadCaps = defineCommand<LayoutCommandInput<unknown>, CanvasCommit | null>('layout.bad-caps');
+  const layoutBadResolvedCaps = defineCommand<LayoutCommandInput<unknown>, CanvasCommit | null>(
+    'layout.bad-resolved-caps',
+  );
+  const layoutPortService = defineCommand<LayoutCommandInput<Record<string, never>>, CanvasCommit | null>(
+    'layout.port-service-guard',
+  );
+
+  const privateConfig = new PrivateConfig(9);
+  const mapConfig = new Map([['k', 2]]);
+  const throwingProto = new Proxy(
+    { ok: true },
+    {
+      getPrototypeOf() {
+        throw new Error('getPrototypeOf trap');
+      },
+    },
+  );
+  let nonPlainReads: unknown[] = [];
+  let badCapsComputeCalls = 0;
+  let badResolvedCapsComputeCalls = 0;
+  let nextPortService: unknown = undefined;
+
+  const host = createPluginHost();
+  let kernel!: KernelService;
+  let commands!: CommandService;
+  try {
+    await Promise.all(
+      [
+        host.install(kernelPlugin),
+        host.install(commandPlugin),
+        host.install(
+          createLayoutPlugin<unknown>({
+            command: layoutNonPlain,
+            engine: {
+              id: 'non-plain',
+              capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+              resolveCapabilities(config) {
+                if (config === privateConfig) expect((config as PrivateConfig).read()).toBe(9);
+                if (config === mapConfig) expect((config as Map<string, number>).get('k')).toBe(2);
+                return { incremental: false, fixedNodes: false, selfLoops: false };
+              },
+              async compute(input, config) {
+                if (config === privateConfig) nonPlainReads.push((config as PrivateConfig).read());
+                else if (config === mapConfig) nonPlainReads.push((config as Map<string, number>).get('k'));
+                else nonPlainReads.push(Reflect.get(config as object, 'ok'));
+                return {
+                  sourceRevision: input.revision,
+                  positions: input.nodes.map((node) => ({ id: node.id, position: node.position })),
+                };
+              },
+            },
+          }),
+        ),
+        host.install(
+          createLayoutPlugin<unknown>({
+            command: layoutBadCaps,
+            engine: {
+              id: 'bad-caps',
+              capabilities: null as never,
+              async compute(input) {
+                badCapsComputeCalls += 1;
+                return { sourceRevision: input.revision, positions: [] };
+              },
+            },
+          }),
+        ),
+        host.install(
+          createLayoutPlugin<unknown>({
+            command: layoutBadResolvedCaps,
+            engine: {
+              id: 'bad-resolved-caps',
+              capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+              resolveCapabilities: () => [] as never,
+              async compute(input) {
+                badResolvedCapsComputeCalls += 1;
+                return { sourceRevision: input.revision, positions: [] };
+              },
+            },
+          }),
+        ),
+        host.install(
+          createLayoutPlugin<Record<string, never>>({
+            command: layoutPortService,
+            engine: {
+              id: 'port-guard',
+              capabilities: { incremental: false, fixedNodes: false, selfLoops: false, ports: true },
+              async compute(input) {
+                return {
+                  sourceRevision: input.revision,
+                  positions: input.nodes.map((node) => ({ id: node.id, position: node.position })),
+                };
+              },
+            },
+            getPortService: () => nextPortService as never,
+          }),
+        ),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService },
+            setup({ services }) {
+              kernel = services.kernel;
+              commands = services.commands;
+            },
+          }),
+        ),
+      ].map((installation) => installation.whenActive()),
+    );
+
+    kernel.transact((transaction) => {
+      transaction.nodes.add({
+        id: taskId,
+        type: 'task',
+        position: { x: 0, y: 0 },
+        size: { width: 80, height: 40 },
+        data: null,
+      });
+    });
+
+    // Non-plain config instances & throwing getPrototypeOf Proxy
+    await expect(
+      commands.execute(layoutNonPlain, { mode: 'full', fixedNodeIds: [], config: privateConfig }),
+    ).resolves.toBeNull();
+    await expect(
+      commands.execute(layoutNonPlain, { mode: 'full', fixedNodeIds: [], config: mapConfig }),
+    ).resolves.toBeNull();
+    await expect(
+      commands.execute(layoutNonPlain, { mode: 'full', fixedNodeIds: [], config: throwingProto }),
+    ).resolves.toBeNull();
+    expect(nonPlainReads).toEqual([9, 2, true]);
+
+    // Non-object static & resolved capabilities
+    await expect(commands.execute(layoutBadCaps, { mode: 'full', fixedNodeIds: [], config: {} })).rejects.toMatchObject(
+      {
+        name: 'LayoutError',
+        code: 'INVALID_REQUEST',
+        details: { issue: 'INVALID_CAPABILITIES', receivedType: 'null' },
+      },
+    );
+    await expect(
+      commands.execute(layoutBadResolvedCaps, { mode: 'full', fixedNodeIds: [], config: {} }),
+    ).rejects.toMatchObject({
+      name: 'LayoutError',
+      code: 'INVALID_REQUEST',
+      details: { issue: 'INVALID_CAPABILITIES', receivedType: 'array' },
+    });
+    expect({ badCapsComputeCalls, badResolvedCapsComputeCalls }).toEqual({
+      badCapsComputeCalls: 0,
+      badResolvedCapsComputeCalls: 0,
+    });
+
+    // Malformed getPortService, snapshot, nodes, entries, ports, and sparse arrays
+    const sparseNodes: unknown[] = [];
+    sparseNodes.length = 1;
+    const sparsePorts: unknown[] = [];
+    sparsePorts.length = 1;
+    Object.setPrototypeOf(sparsePorts, Object.assign(Object.create(Array.prototype), { 0: { id: 'proto-port' } }));
+    const malformedServices: unknown[] = [
+      null,
+      42,
+      [],
+      { snapshot: 'not-fn' },
+      { snapshot: () => null },
+      { snapshot: () => ({ nodes: 'not-array' }) },
+      { snapshot: () => ({ nodes: sparseNodes }) },
+      { snapshot: () => ({ nodes: [null] }) },
+      { snapshot: () => ({ nodes: [{ nodeId: '', ports: [] }] }) },
+      { snapshot: () => ({ nodes: [{ nodeId: taskId, ports: 'not-array' }] }) },
+      { snapshot: () => ({ nodes: [{ nodeId: taskId, ports: sparsePorts }] }) },
+      { snapshot: () => ({ nodes: [{ nodeId: taskId, ports: [null] }] }) },
+    ];
+    for (const candidate of malformedServices) {
+      nextPortService = candidate;
+      await expect(
+        commands.execute(layoutPortService, { mode: 'full', fixedNodeIds: [], portAware: true, config: {} }),
+      ).rejects.toMatchObject({
+        name: 'LayoutError',
+        code: 'INVALID_INPUT',
+      });
+    }
+
+    // Abort inside config getPrototypeOf trap stops before resolveCapabilities
+    const protoAbort = new AbortController();
+    const abortingProtoConfig = new Proxy(
+      { ok: true },
+      {
+        getPrototypeOf() {
+          protoAbort.abort(new DOMException('aborted-in-proto-trap', 'AbortError'));
+          throw new Error('swallowed-proto-error');
+        },
+      },
+    );
+    await expect(
+      commands.execute(
+        layoutNonPlain,
+        { mode: 'full', fixedNodeIds: [], config: abortingProtoConfig },
+        { signal: protoAbort.signal },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    // Abort inside port-snapshot Proxy getOwnPropertyDescriptor trap (Object.hasOwn) preserves AbortError
+    const hasOwnAbort = new AbortController();
+    const abortingPortsArray = new Proxy([{ id: 'p1' }], {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === '0') {
+          hasOwnAbort.abort(new DOMException('aborted-in-has-own', 'AbortError'));
+          return undefined;
+        }
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
+    });
+    nextPortService = {
+      snapshot: () => ({ nodes: [{ nodeId: taskId, ports: abortingPortsArray }] }),
+    };
+    await expect(
+      commands.execute(
+        layoutPortService,
+        { mode: 'full', fixedNodeIds: [], portAware: true, config: {} },
+        { signal: hasOwnAbort.signal },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    // Abort mid-port-read throws AbortError promptly
+    const abortController = new AbortController();
+    nextPortService = {
+      snapshot() {
+        return {
+          nodes: [
+            {
+              nodeId: taskId,
+              ports: [
+                {
+                  get id() {
+                    abortController.abort(new DOMException('aborted-during-port-read', 'AbortError'));
+                    return 'p1';
+                  },
+                },
+              ],
+            },
+          ],
+        };
+      },
+    };
+    await expect(
+      commands.execute(
+        layoutPortService,
+        { mode: 'full', fixedNodeIds: [], portAware: true, config: {} },
+        { signal: abortController.signal },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('cancel-previous clears inFlightController before kernel.transact so post-commit observers do not abort completed requests', async () => {
+  const taskId = nodeId('task');
+  const layout = defineCommand<LayoutCommandInput<{ x: number }>, CanvasCommit | null>('layout.cancel-previous-commit');
+  const capturedSignals: AbortSignal[] = [];
+
+  const host = createPluginHost();
+  let kernel!: KernelService;
+  let commands!: CommandService;
+  try {
+    await Promise.all(
+      [
+        host.install(kernelPlugin),
+        host.install(commandPlugin),
+        host.install(
+          createLayoutPlugin<{ x: number }>({
+            command: layout,
+            concurrency: 'cancel-previous',
+            engine: {
+              id: 'cancel-previous-test',
+              capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+              async compute(input, config, context) {
+                capturedSignals.push(context.signal);
+                return {
+                  sourceRevision: input.revision,
+                  positions: input.nodes.map((node) => ({
+                    id: node.id,
+                    position: { x: config.x, y: node.position.y },
+                  })),
+                };
+              },
+            },
+          }),
+        ),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService },
+            setup({ services }) {
+              kernel = services.kernel;
+              commands = services.commands;
+            },
+          }),
+        ),
+      ].map((installation) => installation.whenActive()),
+    );
+
+    kernel.transact((transaction) => {
+      transaction.nodes.add({
+        id: taskId,
+        type: 'task',
+        position: { x: 0, y: 0 },
+        size: { width: 80, height: 40 },
+        data: null,
+      });
+    });
+
+    let secondRequest: Promise<CanvasCommit | null> | undefined;
+    let firstAbortedAtObserverTime: boolean | undefined;
+    const unsubscribe = kernel.observeCommits((commit) => {
+      if (commit.changeSet.revision === 2 && !secondRequest) {
+        secondRequest = commands.execute(layout, { mode: 'full', fixedNodeIds: [], config: { x: 200 } });
+        firstAbortedAtObserverTime = capturedSignals[0]?.aborted;
+      }
+    });
+
+    const firstCommit = await commands.execute(layout, { mode: 'full', fixedNodeIds: [], config: { x: 100 } });
+    expect(firstCommit).not.toBeNull();
+    expect(secondRequest).toBeDefined();
+    await secondRequest;
+    unsubscribe();
+
+    expect(firstAbortedAtObserverTime).toBe(false);
+    expect(capturedSignals[0]?.aborted).toBe(false);
+    expect(capturedSignals[1]?.aborted).toBe(false);
+    expect(kernel.read().query.getNode(taskId)?.position.x).toBe(200);
+  } finally {
+    await host.dispose();
+  }
+});

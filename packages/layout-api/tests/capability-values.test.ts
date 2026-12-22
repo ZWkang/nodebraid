@@ -358,3 +358,106 @@ test('preserves definition id and compute getter failures at creation time in re
   );
   expect(computeReads).toBe(1);
 });
+
+test('rejects non-object capabilities upfront with LayoutError(INVALID_REQUEST) in defineLayoutEngine and resolveCapabilities', async () => {
+  for (const [badCapabilities, receivedType] of [
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, 'number'],
+    ['caps', 'string'],
+    [[], 'array'],
+  ] as const) {
+    expect(() =>
+      defineLayoutEngine({
+        id: 'bad-static-caps',
+        capabilities: badCapabilities as never,
+        compute: (input) => ({ sourceRevision: input.revision, positions: [] }),
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        name: 'LayoutError',
+        code: 'INVALID_REQUEST',
+        details: { issue: 'INVALID_CAPABILITIES', receivedType },
+      }),
+    );
+
+    let computeCalls = 0;
+    const engine = defineLayoutEngine({
+      id: 'bad-resolved-caps',
+      capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+      resolveCapabilities: () => badCapabilities as never,
+      compute: (input) => {
+        computeCalls += 1;
+        return { sourceRevision: input.revision, positions: [] };
+      },
+    });
+    const input = createLayoutInput(createCanvasKernel().read(), { mode: 'full', fixedNodeIds: [] });
+    await expect(engine.compute(input, {}, { signal: new AbortController().signal })).rejects.toMatchObject({
+      name: 'LayoutError',
+      code: 'INVALID_REQUEST',
+      details: { issue: 'INVALID_CAPABILITIES', receivedType },
+    });
+    expect(computeCalls).toBe(0);
+  }
+});
+
+test('preserves non-plain config instances and guards throwing getPrototypeOf traps during memoization', async () => {
+  class PrivateConfig {
+    #value: number;
+    constructor(value: number) {
+      this.#value = value;
+    }
+    read(): number {
+      return this.#value;
+    }
+  }
+
+  const privateConfig = new PrivateConfig(7);
+  const mapConfig = new Map([['k', 1]]);
+  const throwingProtoProxy = new Proxy(
+    { flag: 'ok' },
+    {
+      getPrototypeOf() {
+        throw new Error('getPrototypeOf trap failed');
+      },
+    },
+  );
+  const seen: unknown[] = [];
+  const engine = defineLayoutEngine<unknown>({
+    id: 'non-plain-config',
+    capabilities: { incremental: false, fixedNodes: false, selfLoops: false },
+    resolveCapabilities(config) {
+      if (config === privateConfig) {
+        expect((config as PrivateConfig).read()).toBe(7);
+      } else if (config === mapConfig) {
+        expect((config as Map<string, number>).get('k')).toBe(1);
+      }
+      return { incremental: false, fixedNodes: false, selfLoops: false };
+    },
+    compute(input, config) {
+      if (config === privateConfig) {
+        seen.push((config as PrivateConfig).read());
+      } else if (config === mapConfig) {
+        seen.push((config as Map<string, number>).get('k'));
+      } else {
+        seen.push(Reflect.get(config as object, 'flag'));
+      }
+      return { sourceRevision: input.revision, positions: [] };
+    },
+  });
+
+  const input = createLayoutInput(createCanvasKernel().read(), { mode: 'full', fixedNodeIds: [] });
+  await expect(engine.compute(input, privateConfig, { signal: new AbortController().signal })).resolves.toEqual({
+    sourceRevision: 0,
+    positions: [],
+  });
+  await expect(engine.compute(input, mapConfig, { signal: new AbortController().signal })).resolves.toEqual({
+    sourceRevision: 0,
+    positions: [],
+  });
+  await expect(engine.compute(input, throwingProtoProxy, { signal: new AbortController().signal })).resolves.toEqual({
+    sourceRevision: 0,
+    positions: [],
+  });
+  expect(seen).toEqual([7, 1, 'ok']);
+});
