@@ -113,7 +113,7 @@ export function acceptPortSnapshot(
       const ports = captureIndexedArray(
         rawPorts,
         (port) => {
-          if (!isRecord(port) || Array.isArray(port)) throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
+          if (!isRecord(port)) throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
           const id = port.id;
           if (typeof id !== 'string' || id.length === 0 || seenPortIds.has(id)) {
             throwInvalidPortSnapshot('INVALID_PORT_DEFINITION');
@@ -405,7 +405,7 @@ function captureEndpointValue(value: unknown, onInvalid: () => never): EdgeEndpo
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function throwInvalidSnapshot(field: string, reason: string): never {

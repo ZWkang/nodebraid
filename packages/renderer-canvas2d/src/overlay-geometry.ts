@@ -269,7 +269,7 @@ export function resolveOverlayGeometryValue(
       screenRect,
       worldPoint,
       screenPoint,
-      visible: rectsIntersect(worldRect, projection.visibleWorldRect),
+      visible: isWorldRectVisible(worldRect, projection.viewport, projection.targetSize),
     });
   }
 
@@ -336,15 +336,59 @@ function createPointOverlayGeometry(point: Point, projection: RendererProjection
     screenRect,
     worldPoint,
     screenPoint,
-    visible: rectsIntersect(worldRect, projection.visibleWorldRect),
+    visible: isWorldRectVisible(worldRect, projection.viewport, projection.targetSize),
   });
 }
 
-function rectsIntersect(left: WorldRect, right: WorldRect): boolean {
+function compareNumbers(left: number, right: number): -1 | 0 | 1 {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function compareSumToTarget(left: number, right: number, target: number): -1 | 0 | 1 {
+  const sum = left + right;
+  if (!Number.isFinite(sum)) return compareNumbers(left / 2 + right / 2, target / 2);
+  if (sum !== target) return compareNumbers(sum, target);
+  const residual = Math.abs(left) >= Math.abs(right) ? right - (sum - left) : left - (sum - right);
+  return compareNumbers(residual, 0);
+}
+
+function compareProjectedPoint(coord: number, zoom: number, offset: number, target: number): -1 | 0 | 1 {
+  if (offset === target) return compareNumbers(coord, 0);
+  const scaled = coord * zoom;
+  if (Number.isFinite(scaled)) {
+    return compareSumToTarget(scaled, offset, target);
+  }
+  const halfScaled = Math.abs(coord) >= zoom ? (coord / 2) * zoom : coord * (zoom / 2);
+  if (!Number.isFinite(halfScaled)) {
+    return coord < 0 ? -1 : 1;
+  }
+  const halfTarget = target / 2;
+  const cmp = compareSumToTarget(halfScaled, offset / 2, halfTarget);
+  if (cmp === 0 && halfTarget === 0 && target > 0) return -1;
+  return cmp;
+}
+
+function isIntervalVisibleOnAxis(
+  worldStart: number,
+  worldExtent: number,
+  zoom: number,
+  offset: number,
+  screenExtent: number,
+): boolean {
+  if (compareProjectedPoint(worldStart, zoom, offset, screenExtent) > 0) return false;
+  const worldEnd = worldStart + worldExtent;
+  if (Number.isFinite(worldEnd)) {
+    return compareProjectedPoint(worldEnd, zoom, offset, 0) >= 0;
+  }
+  const halfEnd = worldStart / 2 + worldExtent / 2;
+  const halfScaled = halfEnd * zoom;
+  if (!Number.isFinite(halfScaled) || offset >= 0) return true;
+  return halfScaled + offset / 2 >= 0;
+}
+
+function isWorldRectVisible(worldRect: WorldRect, viewport: Viewport, targetSize: Size): boolean {
   return (
-    left.x + left.width >= right.x &&
-    left.x <= right.x + right.width &&
-    left.y + left.height >= right.y &&
-    left.y <= right.y + right.height
+    isIntervalVisibleOnAxis(worldRect.x, worldRect.width, viewport.zoom, viewport.x, targetSize.width) &&
+    isIntervalVisibleOnAxis(worldRect.y, worldRect.height, viewport.zoom, viewport.y, targetSize.height)
   );
 }
