@@ -31,7 +31,7 @@ import {
   type EdgeGeometry,
   type EdgePresentations,
 } from './edge-geometry';
-import { hitTestProjection } from './hit-test';
+import { captureScreenPoint, hitTestProjection } from './hit-test';
 import {
   applyDomEventPolicy,
   assertActivePointer,
@@ -140,6 +140,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
   let observedResizeError: unknown;
   let disposePromise: Promise<void> | undefined;
   let pendingRafId: number | null = null;
+  let needsRepaint = false;
   let contextLost = false;
   let contextLostCount = 0;
   let contextRestoredCount = 0;
@@ -288,6 +289,10 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       surfaceChanged = true;
     }
 
+    if (surfaceChanged && baselineSnapshot && acceptedPorts && acceptedSession) {
+      needsRepaint = true;
+    }
+
     return {
       surface: {
         targetSize: Object.freeze({ width: targetBounds.width, height: targetBounds.height }),
@@ -321,13 +326,17 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
   };
 
   const createPaintScene = (
-    parts: Omit<Canvas2dPaintScene, 'edgeConfig' | 'renderNode' | 'isDisposed'>,
-  ): Canvas2dPaintScene => ({
-    ...parts,
-    edgeConfig: edges,
-    renderNode,
-    isDisposed: () => disposed,
-  });
+    parts: Omit<Canvas2dPaintScene, 'edgeConfig' | 'renderNode' | 'isDisposed' | 'isContextLost'>,
+  ): Canvas2dPaintScene => {
+    const startLostCount = contextLostCount;
+    return {
+      ...parts,
+      edgeConfig: edges,
+      renderNode,
+      isDisposed: () => disposed,
+      isContextLost: () => isContextCurrentlyLost() || contextLostCount !== startLostCount,
+    };
+  };
 
   const createCommittedPaintScene = (): Canvas2dPaintScene =>
     createPaintScene({
@@ -350,7 +359,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
 
   const isContextCurrentlyLost = (): boolean => contextLost || Boolean(activeCtx.isContextLost?.());
 
-  const paintCommittedNow = (providedSurface?: Canvas2dSurfaceMetrics): void => {
+  const paintCommittedNow = (providedSurface?: Canvas2dSurfaceMetrics): boolean => {
     if (
       disposed ||
       updatingProjection ||
@@ -359,20 +368,31 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       !acceptedPorts ||
       !acceptedSession
     ) {
-      return;
+      return false;
     }
-    if (isContextCurrentlyLost()) return;
+    if (isContextCurrentlyLost()) {
+      needsRepaint = true;
+      return false;
+    }
     const surface = providedSurface ?? syncSurfaceMetrics('TARGET_UNAVAILABLE').surface;
+    const lostCountBeforePaint = contextLostCount;
     updatingProjection = true;
     try {
       paintCanvas2dScene(activeCtx, createCommittedPaintScene(), surface, overscan);
     } finally {
       updatingProjection = false;
     }
+    if (disposed || isContextCurrentlyLost() || contextLostCount !== lostCountBeforePaint) {
+      needsRepaint = true;
+      return false;
+    }
+    needsRepaint = false;
+    return true;
   };
 
   const schedulePaint = (): void => {
     if (disposed || projectionOutOfSync || !baselineSnapshot || !acceptedPorts || !acceptedSession) return;
+    needsRepaint = true;
     if (isContextCurrentlyLost()) return;
     if (pendingRafId !== null) return;
     pendingRafId = window.requestAnimationFrame(() => {
@@ -384,7 +404,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
         surface = syncSurfaceMetrics('TARGET_UNAVAILABLE').surface;
       } catch (error) {
         if (isTargetUnavailableError(error)) {
-          observedResizeError = error;
+          if (observedResizeError === undefined || isTargetUnavailableError(observedResizeError)) {
+            observedResizeError = error;
+          }
           return;
         }
         throw error;
@@ -394,27 +416,43 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
   };
 
   const paintCandidateWithRollback = (candidateScene: Canvas2dPaintScene, surface: Canvas2dSurfaceMetrics): void => {
-    if (isContextCurrentlyLost()) return;
+    if (isContextCurrentlyLost()) {
+      needsRepaint = true;
+      return;
+    }
+    const lostCountBeforePaint = contextLostCount;
     try {
       paintCanvas2dScene(activeCtx, candidateScene, surface, overscan);
     } catch (error) {
       if (disposed) throw error;
+      if (isContextCurrentlyLost()) {
+        needsRepaint = true;
+        throw error;
+      }
       if (baselineSnapshot && acceptedPorts && acceptedSession) {
+        const rollbackLostCount = contextLostCount;
         try {
           paintCanvas2dScene(activeCtx, createCommittedPaintScene(), surface, overscan);
         } catch (rollbackError) {
+          if (disposed || isContextCurrentlyLost()) {
+            needsRepaint = true;
+            throw error;
+          }
           projectionOutOfSync = true;
           throw new AggregateError(
             [error, rollbackError],
             'Canvas 2D Renderer Projection update and rollback both failed.',
           );
         }
+        needsRepaint = disposed || isContextCurrentlyLost() || contextLostCount !== rollbackLostCount;
       } else {
         activeCtx.setTransform(surface.dpr, 0, 0, surface.dpr, 0, 0);
         activeCtx.clearRect(0, 0, surface.canvasCssSize.width, surface.canvasCssSize.height);
+        needsRepaint = false;
       }
       throw error;
     }
+    needsRepaint = disposed || isContextCurrentlyLost() || contextLostCount !== lostCountBeforePaint;
   };
 
   const assertNoObservedResizeError = (): void => {
@@ -444,7 +482,8 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       surface.targetSize,
     );
     const willChangeSnapshot = !projectionSnapshotsEqual(projectionSnapshot, nextSnapshot);
-    if (surfaceChanged || willChangeSnapshot) {
+    if (surfaceChanged || willChangeSnapshot || needsRepaint) {
+      needsRepaint = true;
       if (frameBatching) {
         schedulePaint();
       } else {
@@ -478,7 +517,8 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
         surface.targetSize,
       );
       const willChangeSnapshot = !projectionSnapshotsEqual(projectionSnapshot, nextSnapshot);
-      if (surfaceChanged || willChangeSnapshot) {
+      if (surfaceChanged || willChangeSnapshot || needsRepaint) {
+        needsRepaint = true;
         if (frameBatching) {
           schedulePaint();
         } else {
@@ -576,6 +616,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
         );
       }
       refreshTargetMetrics();
+      if (disposed) return;
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
       if (event.type === 'pointerdown') activePointerIds.add(event.pointerId);
       emitInput(
         normalizePointerInput(event, target, createEffectiveSession(acceptedSession, acceptedInteraction)),
@@ -624,6 +667,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
         );
       }
       refreshTargetMetrics();
+      if (disposed) return;
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
       emitInput(
         normalizePointerInput(
           event,
@@ -652,6 +698,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       );
     }
     refreshTargetMetrics();
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
     emitInput(normalizeWheelInput(event, target, createEffectiveSession(acceptedSession, acceptedInteraction)), () =>
       event.preventDefault(),
     );
@@ -673,6 +722,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       );
     }
     refreshTargetMetrics();
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
     emitInput(normalizeKeyboardInput(event), () => event.preventDefault());
   };
 
@@ -690,6 +742,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       );
     }
     refreshTargetMetrics();
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
     const normalized = normalizeDoubleClickInput(
       event,
       target,
@@ -714,6 +769,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       );
     }
     refreshTargetMetrics();
+    if (disposed) return;
+    assertNoObservedResizeError();
+    assertProjectionSynchronized();
     emitInput(
       normalizeContextMenuInput(event, target, createEffectiveSession(acceptedSession, acceptedInteraction)),
       () => event.preventDefault(),
@@ -739,6 +797,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     event.preventDefault();
     contextLost = true;
     contextLostCount += 1;
+    if (baselineSnapshot && acceptedPorts && acceptedSession) {
+      needsRepaint = true;
+    }
     cancelScheduledPaint();
     onContextLost?.(
       Object.freeze({
@@ -752,30 +813,48 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
   const handleContextRestored = (): void => {
     if (disposed) return;
     const refreshed = canvas.getContext('2d');
-    if (!refreshed) {
+    if (!refreshed || refreshed.isContextLost?.() === true) {
       contextLost = true;
+      if (baselineSnapshot && acceptedPorts && acceptedSession) {
+        needsRepaint = true;
+      }
       return;
     }
     activeCtx = refreshed;
     contextLost = false;
-    contextRestoredCount += 1;
     if (baselineSnapshot && acceptedPorts && acceptedSession && !projectionOutOfSync) {
+      needsRepaint = true;
       if (updatingProjection) {
         schedulePaint();
       } else {
+        let surface: Canvas2dSurfaceMetrics;
         try {
-          const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
-          paintCommittedNow(surface);
+          surface = syncSurfaceMetrics('TARGET_UNAVAILABLE').surface;
         } catch (error) {
           if (isTargetUnavailableError(error)) {
-            observedResizeError = error;
-          } else {
-            throw error;
+            if (observedResizeError === undefined || isTargetUnavailableError(observedResizeError)) {
+              observedResizeError = error;
+            }
+            return;
           }
+          throw error;
         }
+        const nextSnapshot = buildProjectionSnapshot(
+          baselineSnapshot,
+          acceptedSession,
+          acceptedInteraction,
+          surface.targetSize,
+        );
+        const painted = paintCommittedNow(surface);
+        if (disposed) return;
+        if (isTargetUnavailableError(observedResizeError)) observedResizeError = undefined;
+        const snapshotChanged = commitProjectionSnapshot(nextSnapshot);
+        if (snapshotChanged) notifyProjectionListeners();
+        if (!painted || disposed || isContextCurrentlyLost()) return;
       }
     }
-    if (disposed) return;
+    if (disposed || isContextCurrentlyLost()) return;
+    contextRestoredCount += 1;
     onContextRestored?.(
       Object.freeze({
         lostCount: contextLostCount,
@@ -1262,7 +1341,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
         projectionIndex.setSelection(nextSelectedNodeIds, nextSelectedEdgeIds);
         const snapshotChanged = commitProjectionSnapshot(nextSnapshot);
         shouldNotify = sessionChanged || interactionChanged || snapshotChanged;
-        if (frameBatching && (shouldNotify || surfacePending)) schedulePaint();
+        if (frameBatching && (shouldNotify || surfacePending || needsRepaint)) schedulePaint();
       } finally {
         updatingProjection = false;
       }
@@ -1558,8 +1637,15 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
           { issue: 'RENDERER_STATE_INCOMPLETE' },
         );
       }
+      const capturedPoint = captureScreenPoint(point);
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
       const targetSize = refreshTargetMetrics();
-      return hitTestProjection(point, targetSize, {
+      assertActive();
+      assertNoObservedResizeError();
+      assertProjectionSynchronized();
+      return hitTestProjection(capturedPoint, projectionSnapshot?.targetSize ?? targetSize, {
         getNode: projectionIndex.getEffectiveNode,
         getEdge: projectionIndex.getEffectiveEdge,
         nodeSpatial: projectionIndex.nodeSpatial,
