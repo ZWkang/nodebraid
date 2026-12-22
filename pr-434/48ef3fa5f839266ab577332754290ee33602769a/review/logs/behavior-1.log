@@ -1,0 +1,44 @@
+bun test v1.2.14 (6a363a38)
+
+packages/plugin-command/tests/index.test.ts:
+(skip) @nodebraid/plugin-command > rejects an empty Command ID with a stable structural error
+(skip) @nodebraid/plugin-command > classifies a non-string JavaScript Command ID without copying it
+(skip) @nodebraid/plugin-command > registers and executes one typed Command in an Activation
+(skip) @nodebraid/plugin-command > preserves asynchronous Command results and handler errors
+(skip) @nodebraid/plugin-command > enforces Command token identity and diagnostic ID uniqueness
+(skip) @nodebraid/plugin-command > unregisters, aborts, and awaits in-flight Command executions
+(skip) @nodebraid/plugin-command > keeps Registration disposal idempotent when abort handling reenters dispose
+(skip) @nodebraid/plugin-command > closes residual registrations before disposing the Command Service Activation
+(skip) @nodebraid/plugin-command > isolates caller cancellation to one Command execution
+(skip) @nodebraid/plugin-command > preserves the original caller signal after execution options are reused
+(skip) @nodebraid/plugin-command > detaches the original caller signal after reused-options execution settles
+(skip) @nodebraid/plugin-command > does not start a Command when execution options dispose its Registration
+(skip) @nodebraid/plugin-command > keeps existing executions owned while options dispose their Registration
+(skip) @nodebraid/plugin-command > preserves structural errors before reading execution options
+(skip) @nodebraid/plugin-command > preserves option failures and permits unrelated Registration disposal
+(skip) @nodebraid/plugin-command > rejects execution and detaches abort listener when callerSignal hooks dispose the Registration or Service
+(skip) @nodebraid/plugin-command > detaches abort listener and preserves admission errors when callerSignal hooks throw
+(skip) @nodebraid/plugin-command > settles executions and completes disposal when callerSignal.removeEventListener throws
+(skip) @nodebraid/plugin-command > reinstalls an empty Command Service after Provider disposal
+(skip) @nodebraid/plugin-command > rejects non-function handlers in register() with INVALID_COMMAND without polluting registrations
+(skip) @nodebraid/plugin-command > assimilates native Promises without deadlocking disposal, leaking listeners/rejections, or reading .then twice
+867 |         [false, 'boolean'],
+868 |         [expandoOptions, 'array'],
+869 |         [() => undefined, 'function'],
+870 |       ];
+871 |       for (const [badOptions, receivedType] of invalidOptions) {
+872 |         await expect(service.execute(command, undefined, badOptions as never)).rejects.toMatchObject({
+                                                                                             ^
+error: 
+
+Expected promise that rejects
+Received promise that resolved: Promise { <resolved> }
+
+      at <anonymous> (<WORKSPACE>/packages/plugin-command/tests/index.test.ts:872:88)
+(fail) @nodebraid/plugin-command > validates execute() options and signal boundaries with single-read method capture and precondition precedence [18.14ms]
+
+ 0 pass
+ 21 skip
+ 1 fail
+ 3 expect() calls
+Ran 22 tests across 1 files. [90.00ms]

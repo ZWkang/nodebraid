@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "655a38f45e10ef712a43b27cd86a4110e0d58aca",
+    "expectedParent": "655a38f45e10ef712a43b27cd86a4110e0d58aca",
+    "head": "48ef3fa5f839266ab577332754290ee33602769a",
+    "tree": "f134461d1ba4abe007d83eeec1718dcec1b337cd",
+    "patch": "adfa2a19f23b729278e286e1af50ad581df54ddcd4eb2593626c597788c1424c",
+    "localHead": "48ef3fa5f839266ab577332754290ee33602769a"
+  },
+  "task": {
+    "run": "issue-427-r1",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 427
+    },
+    "request": "Issue #427: prevent execute() disposal deadlock/unhandledRejection on native Promises and validate options/signal in @nodebraid/plugin-command.",
+    "plan": [
+      {
+        "id": "fix-promise-assimilation",
+        "blockedBy": [],
+        "acceptance": "Red/green tests prove execute() awaits handler inside try/finally so native Promises with overridden/missing/throwing/single-read .then never deadlock disposal, leak abort listeners or unhandledRejection, read .then twice, or lose original rejection identity."
+      },
+      {
+        "id": "fix-options-signal-validation",
+        "blockedBy": [
+          "fix-promise-assimilation"
+        ],
+        "acceptance": "Red/green tests prove execute() preserves getActiveRegistration preconditions, rejects non-undefined null/primitive/array options and non-AbortSignal options.signal (short-circuiting before removeEventListener), captures addEventListener/removeEventListener once via Reflect.get/Reflect.apply, and passes tests/boundary-reads.test.ts."
+      },
+      {
+        "id": "review-and-verify",
+        "blockedBy": [
+          "fix-options-signal-validation"
+        ],
+        "acceptance": "check:affected passes, independent Standards+Ponytail and Spec+pr-risk reviews both pass on the committed patch, and agents:run verify completes with exitCode 0."
+      },
+      {
+        "id": "publish-pr-and-evidence",
+        "blockedBy": [
+          "review-and-verify"
+        ],
+        "acceptance": "Branch pushed and recorded via agents:run publication, non-draft [local-agent] PR opened against main with Refs #427, preview + review report published to pr-evidence, and publication-receipt.json verified by readback."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "48ef3fa5f839266ab577332754290ee33602769a",
+      "tree": "f134461d1ba4abe007d83eeec1718dcec1b337cd",
+      "patch": "adfa2a19f23b729278e286e1af50ad581df54ddcd4eb2593626c597788c1424c",
+      "report": "**What this change does:**\nReplaces `Promise.resolve(...).then(...)` in `CommandService.execute()` (`packages/plugin-command/src/command-plugin.ts`) with `try { return await handler(...); } finally { finishExecution(); }` so native Promises with null or throwing `.then` no longer deadlock disposal, leak abort listeners, or emit unhandled rejections. It also validates non-undefined `options` and `options.signal` using single-read `Reflect.get` / `Reflect.apply` capture while re-checking active registration after every caller hook, with public-seam regression tests and a `tests/boundary-reads.test.ts` entry.\n\n**Hard violations:** None.\n- Promise assimilation & lifecycle: `return await` still invokes handlers synchronously before suspending, bypasses tampered `.then` on native Promises via spec `PromiseResolve`/`PerformPromiseThen`, always runs `finishExecution()` in `finally` before caller settlement, and leaves no unhandled rejections.\n- Boundary & reentrancy: Preconditions (`SERVICE_DISPOSED`, forged token `INVALID_COMMAND`, `COMMAND_NOT_FOUND`) run before options validation. `getActiveRegistration()` re-runs after reading `options.signal`, `addEventListener`, `removeEventListener`, `aborted`, and `reason`. Listener methods are read once and bound via `Reflect.apply`. Error details are `Object.freeze`'d with primitive metadata only (`commandId`, `receivedType`).\n- Connected callers: All `packages/*/src/` callers (`plugin-interaction`) omit options or pass a real `AbortController.signal`; none are broken.\n- Tests assert observable public contracts.\n\n**Judgement calls (non-blocking):**\n1. Duplicated inline `receivedType` and missing-method `CommandError` expressions in `command-plugin.ts` are lean and acceptable without a helper.\n2. `callerSignal.aborted` boolean type is not checked separately; safe tradeoff preserving single-read `addEventListener` -> `aborted` order.\n\n**Verdict:** Ship.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework runtime code in packages/plugin-command/src/command-plugin.ts (medium path floor), changing CommandService.execute() Promise settlement lifecycle and runtime boundary validation for options and AbortSignal.",
+        "evidence": "Inspected pinned diff 655a38f4...48ef3fa5, full plugin-command source/contracts/tests, tests/boundary-reads.test.ts, and all packages/*/src/ callers of CommandService.execute (plugin-interaction). No hard defects found.",
+        "rollback": "Revert commit 48ef3fa5f839266ab577332754290ee33602769a; pure in-memory runtime/test change with no persisted state, schema, or public type changes."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "48ef3fa5f839266ab577332754290ee33602769a",
+      "tree": "f134461d1ba4abe007d83eeec1718dcec1b337cd",
+      "patch": "adfa2a19f23b729278e286e1af50ad581df54ddcd4eb2593626c597788c1424c",
+      "report": "**Spec Review Report (Issue #427, Head `48ef3fa5f839266ab577332754290ee33602769a`, Tree `f134461d1ba4abe007d83eeec1718dcec1b337cd`)**\n\n**(a) Missing or partial requirements:** None in code or regression tests.\n- AC 1 (`execute()` awaits handler inside `try { return await ... } finally { finishExecution(); }` so native Promises with overridden/missing/single-read `.then` never deadlock disposal, leak abort listeners or `unhandledRejection`, read `.then` twice, or lose original error identity): Implemented at `packages/plugin-command/src/command-plugin.ts:230-234` and verified in `packages/plugin-command/tests/index.test.ts:721-836`.\n- AC 2 (Preconditions preserved; rejects invalid non-undefined `options` and `options.signal`; short-circuits invalid `addEventListener` before reading `removeEventListener`; single-read `Reflect.get`/`Reflect.apply`): Implemented at `command-plugin.ts:127-216` and verified in `packages/plugin-command/tests/index.test.ts:838-985` and `tests/boundary-reads.test.ts:1795-1831`.\n- AC 3 (Regression tests cover all reproduced cases and `bun run check` passes): All reproduced cases are tested and passing locally (`bun test packages/plugin-command/tests/index.test.ts tests/boundary-reads.test.ts`: 90 pass, 0 fail); full `bun run check` runs in `agents:run verify`.\n\n**(b) Scope creep:** None.\n\n**(c) Incorrect implementations:** None found.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework implementation in packages/plugin-command/src/command-plugin.ts (medium path floor) affecting CommandService.execute() Promise assimilation, execution lifecycle cleanup, and runtime boundary validation for options and options.signal. Valid callers remain compatible while malformed options/signal values now reject with CommandError('INVALID_COMMAND').",
+        "evidence": "Inspected full diff (655a38f45e10ef712a43b27cd86a4110e0d58aca...48ef3fa5f839266ab577332754290ee33602769a) against Issue #427 spec and ran `bun test packages/plugin-command/tests/index.test.ts tests/boundary-reads.test.ts` (90 pass, 0 fail, 245 assertions). Full `bun run check` runs in `agents:run verify`.",
+        "rollback": "Revert commit 48ef3fa5f839266ab577332754290ee33602769a with `git revert`; no persistent state, schema, or external side effects are introduced."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/plugin-command/src/command-plugin.ts",
+    "packages/plugin-command/tests/index.test.ts",
+    "tests/boundary-reads.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public framework runtime code in packages/plugin-command/src/command-plugin.ts (medium path floor), changing CommandService.execute() Promise settlement lifecycle and runtime boundary validation for options and AbortSignal.",
+      "spec: medium — Modifies public framework implementation in packages/plugin-command/src/command-plugin.ts (medium path floor) affecting CommandService.execute() Promise assimilation, execution lifecycle cleanup, and runtime boundary validation for options and options.signal. Valid callers remain compatible while malformed options/signal values now reject with CommandError('INVALID_COMMAND').",
+      "packages/plugin-command/src/command-plugin.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "options-signal-validation-red",
+      "acceptance": "Before fixing options/signal validation, execute() accepted invalid non-undefined options (null/primitives/Array) and resolved instead of rejecting with CommandError('INVALID_COMMAND').",
+      "command": "bun test packages/plugin-command/tests/index.test.ts -t \"validates execute\"",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "plugin-command-suite-green",
+      "acceptance": "After both fixes, all 22 @nodebraid/plugin-command tests pass including poisoned native Promise assimilation (null/throwing/single-read .then), custom throwing thenable, options/signal validation, short-circuiting, single-read Reflect.get/Reflect.apply, and precondition precedence.",
+      "command": "bun test packages/plugin-command/tests/index.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "log": "logs/behavior-2.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "9cd30430880bffee0c49c9c652d242fc3e265264a4b996bd61346d2bb002ee38"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "ed7736250069dafa3b8ffbac7c90229194f64f77b33f6c60415892fdf22b7231"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "8d51590fa6173626b6a7aa156d950b2fe747519578d32ca446d12a62cf891994"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "37cd78ec296d656c2bf3811572b643cc425f55dc3b8b55ff9e2f1453e0bf6eff"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "e7940c2210caeac5e9ecb4032e786aeb07a78381d4a52a89457a5bcf56dcbe63"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "5407f72c5a0d20e5f83f89a81fb361e9e71f016048b872655944a15945e8efe0"
+    }
+  ]
+}
