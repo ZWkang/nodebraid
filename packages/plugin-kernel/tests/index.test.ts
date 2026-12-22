@@ -399,6 +399,103 @@ describe('@nodebraid/plugin-kernel', () => {
 
     await host.dispose();
   });
+
+  test('does not replay historical queued commits to observers registered after a reentrant transact, while delivering subsequent commits in the same wave', async () => {
+    const { host, service } = await activateKernelService();
+
+    const lateRevisions: number[] = [];
+    const earlyRevisions: number[] = [];
+    try {
+      service.observeCommits((commit) => {
+        if (commit.changeSet.revision !== 1) return;
+        // Subscribe BEFORE reentrant rev 2: should receive rev 2 and rev 3, not rev 1.
+        service.observeCommits((next) => {
+          earlyRevisions.push(next.changeSet.revision);
+        });
+        // Commit rev 2 synchronously (queued behind outer dispatch).
+        service.transact((transaction) => {
+          transaction.nodes.add({
+            id: nodeId('reentrant-rev-2'),
+            type: 'task',
+            position: { x: 10, y: 0 },
+            data: null,
+          });
+        });
+        expect(service.read().snapshot.revision).toBe(2);
+        // Subscribe AFTER reentrant rev 2: must NOT receive rev 2, must receive rev 3.
+        service.observeCommits((next) => {
+          lateRevisions.push(next.changeSet.revision);
+        });
+        // Commit rev 3 in the same dispatch wave after registering lateObserver.
+        service.transact((transaction) => {
+          transaction.nodes.add({
+            id: nodeId('reentrant-rev-3'),
+            type: 'task',
+            position: { x: 20, y: 0 },
+            data: null,
+          });
+        });
+      });
+
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('initial-rev-1'),
+          type: 'task',
+          position: { x: 0, y: 0 },
+          data: null,
+        });
+      });
+
+      expect(earlyRevisions).toEqual([2, 3]);
+      expect(lateRevisions).toEqual([3]);
+
+      // Subsequent top-level commits are still delivered to both.
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('later-rev-4'),
+          type: 'task',
+          position: { x: 30, y: 0 },
+          data: null,
+        });
+      });
+      expect(earlyRevisions).toEqual([2, 3, 4]);
+      expect(lateRevisions).toEqual([3, 4]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('rejects non-function observers with TypeError after SERVICE_DISPOSED check without emitting observer faults', async () => {
+    const faults: unknown[] = [];
+    const host = createPluginHost({
+      diagnostics: {
+        faultReporter: (fault) => faults.push(fault),
+      },
+    });
+
+    try {
+      const { service } = await activateKernelService(host);
+      for (const invalidObserver of [null, undefined, 42, 'observer', {}, []]) {
+        expect(() => service.observeCommits(invalidObserver as never)).toThrow(TypeError);
+      }
+
+      service.transact((transaction) => {
+        transaction.nodes.add({
+          id: nodeId('after-invalid-observer'),
+          type: 'task',
+          position: { x: 0, y: 0 },
+          data: null,
+        });
+      });
+      expect(faults).toEqual([]);
+
+      await host.dispose();
+      // SERVICE_DISPOSED retains precedence over observer validation.
+      expect(() => service.observeCommits(null as never)).toThrow(KernelPluginError);
+    } finally {
+      await host.dispose();
+    }
+  });
 });
 
 async function activateKernelService(host: PluginHost = createPluginHost()): Promise<{
