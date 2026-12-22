@@ -54,7 +54,7 @@ function findUnknownFieldMessage(input: object, allowed: ReadonlySet<PropertyKey
   return undefined;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

@@ -1,13 +1,19 @@
 import { clampViewport, type Viewport, type ViewportConstraints } from '@nodebraid/session-api';
 
 import type { ViewportTransitionFrameScheduler, ViewportTransitionOptions } from './contracts';
-import { normalizeZero, viewportsEqual } from './session-config';
+import { isPlainRecord, normalizeZero, viewportsEqual } from './session-config';
 import { SessionError } from './session-error';
+
+export interface CapturedAbortSignal {
+  readonly target: AbortSignal;
+  readonly addEventListener: AbortSignal['addEventListener'];
+  readonly removeEventListener: AbortSignal['removeEventListener'];
+}
 
 export interface ResolvedTransitionOptions {
   readonly durationMs: number;
   readonly easing: (progress: number) => number;
-  readonly signal: AbortSignal | undefined;
+  readonly signal: CapturedAbortSignal | undefined;
   readonly scheduleFrame: ViewportTransitionFrameScheduler;
   readonly now: () => number;
 }
@@ -23,6 +29,7 @@ interface CreateViewportTransitionParams {
   readonly options: ResolvedTransitionOptions;
   readonly constraints: ViewportConstraints | undefined;
   readonly isDisposed: () => boolean;
+  readonly getViewportMutationSeq: () => number;
   readonly publishViewport: (viewport: Viewport) => void;
   readonly onClear: (transition: ActiveViewportTransition) => void;
 }
@@ -52,14 +59,28 @@ const defaultScheduleFrame: ViewportTransitionFrameScheduler = (callback) => {
 };
 const optionFields: ReadonlySet<PropertyKey> = new Set(['durationMs', 'easing', 'signal', 'scheduleFrame', 'now']);
 
-function isAbortSignalLike(value: unknown): value is AbortSignal {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as AbortSignal).aborted === 'boolean' &&
-    typeof (value as AbortSignal).addEventListener === 'function' &&
-    typeof (value as AbortSignal).removeEventListener === 'function'
-  );
+function captureAbortSignal(value: unknown): CapturedAbortSignal | undefined {
+  if (value === undefined) return undefined;
+  if (!isPlainRecord(value)) {
+    throw new SessionError('INVALID_TRANSITION', 'Viewport transition signal must be an AbortSignal.');
+  }
+  const aborted: unknown = Reflect.get(value, 'aborted');
+  if (typeof aborted !== 'boolean') {
+    throw new SessionError('INVALID_TRANSITION', 'Viewport transition signal must be an AbortSignal.');
+  }
+  const addEventListener: unknown = Reflect.get(value, 'addEventListener');
+  if (typeof addEventListener !== 'function') {
+    throw new SessionError('INVALID_TRANSITION', 'Viewport transition signal must be an AbortSignal.');
+  }
+  const removeEventListener: unknown = Reflect.get(value, 'removeEventListener');
+  if (typeof removeEventListener !== 'function') {
+    throw new SessionError('INVALID_TRANSITION', 'Viewport transition signal must be an AbortSignal.');
+  }
+  return Object.freeze({
+    target: value as unknown as AbortSignal,
+    addEventListener: addEventListener as AbortSignal['addEventListener'],
+    removeEventListener: removeEventListener as AbortSignal['removeEventListener'],
+  });
 }
 
 export function captureTransitionOptions(options: ViewportTransitionOptions | undefined): ResolvedTransitionOptions {
@@ -73,7 +94,7 @@ export function captureTransitionOptions(options: ViewportTransitionOptions | un
     });
   }
   const input: unknown = options;
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+  if (!isPlainRecord(input)) {
     throw new SessionError('INVALID_TRANSITION', 'Viewport transition options must be an object.');
   }
   for (const key of Reflect.ownKeys(input)) {
@@ -103,9 +124,7 @@ export function captureTransitionOptions(options: ViewportTransitionOptions | un
   if (rawEasing !== undefined && typeof rawEasing !== 'function') {
     throw new SessionError('INVALID_TRANSITION', 'Viewport transition easing must be a function.');
   }
-  if (rawSignal !== undefined && !isAbortSignalLike(rawSignal)) {
-    throw new SessionError('INVALID_TRANSITION', 'Viewport transition signal must be an AbortSignal.');
-  }
+  const capturedSignal = captureAbortSignal(rawSignal);
   if (rawScheduleFrame !== undefined && typeof rawScheduleFrame !== 'function') {
     throw new SessionError('INVALID_TRANSITION', 'Viewport transition scheduleFrame must be a function.');
   }
@@ -116,7 +135,7 @@ export function captureTransitionOptions(options: ViewportTransitionOptions | un
   return Object.freeze({
     durationMs: rawDurationMs === undefined ? defaultDurationMs : normalizeZero(rawDurationMs),
     easing: (rawEasing as ((progress: number) => number) | undefined) ?? defaultEasing,
-    signal: rawSignal,
+    signal: capturedSignal,
     scheduleFrame: (rawScheduleFrame as ViewportTransitionFrameScheduler | undefined) ?? defaultScheduleFrame,
     now: (rawNow as (() => number) | undefined) ?? defaultNow,
   });
@@ -131,10 +150,13 @@ function readClock(now: () => number): number {
 }
 
 export function createViewportTransition(params: CreateViewportTransitionParams): ActiveViewportTransition {
-  const { target, options, constraints, isDisposed, publishViewport, onClear } = params;
+  const { target, options, constraints, isDisposed, getViewportMutationSeq, publishViewport, onClear } = params;
   let startViewport: Viewport = target;
   let startTime = 0;
   let active = true;
+  let settled = false;
+  let deferredCancelDepth = 0;
+  let deferredCancel = false;
   let abortListenerAttached = false;
   let frameToken = 0;
   let cancelFrame: (() => void) | undefined;
@@ -144,6 +166,20 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     resolveCompletion = resolve;
     rejectCompletion = reject;
   });
+
+  const settleResolve = (completed: boolean): void => {
+    if (settled) return;
+    settled = true;
+    deferredCancel = false;
+    resolveCompletion(completed);
+  };
+
+  const settleReject = (error: unknown): void => {
+    if (settled) return;
+    settled = true;
+    deferredCancel = false;
+    rejectCompletion(error);
+  };
 
   const onAbort = (): void => {
     transition.cancel();
@@ -159,7 +195,9 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     const detachAbort = abortListenerAttached;
     abortListenerAttached = false;
     try {
-      if (detachAbort) options.signal?.removeEventListener('abort', onAbort);
+      if (detachAbort && options.signal) {
+        Reflect.apply(options.signal.removeEventListener, options.signal.target, ['abort', onAbort]);
+      }
     } finally {
       stopFrame?.();
     }
@@ -170,27 +208,27 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     try {
       cleanup();
     } catch (cleanupError) {
-      rejectCompletion(new AggregateError([error, cleanupError], 'Viewport transition failed and cleanup threw.'));
+      settleReject(new AggregateError([error, cleanupError], 'Viewport transition failed and cleanup threw.'));
       return;
     }
-    rejectCompletion(error);
+    settleReject(error);
   };
 
-  const cancelForDispose = (): void => {
+  const cancelAndSettle = (): void => {
     if (!active) return;
     try {
       cleanup();
     } catch (cleanupError) {
-      rejectCompletion(cleanupError);
+      settleReject(cleanupError);
       return;
     }
-    resolveCompletion(false);
+    settleResolve(false);
   };
 
   const runFrame = (): void => {
     if (!active) return;
     if (isDisposed()) {
-      cancelForDispose();
+      cancelAndSettle();
       return;
     }
     let currentTime: number;
@@ -202,25 +240,26 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     }
     if (!active) return;
     if (isDisposed()) {
-      cancelForDispose();
+      cancelAndSettle();
       return;
     }
     const rawProgress = Math.min(1, Math.max(0, (currentTime - startTime) / options.durationMs));
     if (rawProgress >= 1) {
+      const seqBeforeCleanup = getViewportMutationSeq();
       try {
         cleanup();
       } catch (error) {
-        rejectCompletion(error);
+        settleReject(error);
         return;
       }
-      if (isDisposed()) {
-        resolveCompletion(false);
+      if (isDisposed() || getViewportMutationSeq() !== seqBeforeCleanup) {
+        settleResolve(false);
         return;
       }
       try {
         publishViewport(target);
       } finally {
-        resolveCompletion(true);
+        settleResolve(true);
       }
       return;
     }
@@ -234,7 +273,7 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     }
     if (!active) return;
     if (isDisposed()) {
-      cancelForDispose();
+      cancelAndSettle();
       return;
     }
     if (typeof eased !== 'number' || !Number.isFinite(eased)) {
@@ -254,7 +293,7 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     publishViewport(nextViewport);
     if (!active) return;
     if (isDisposed()) {
-      cancelForDispose();
+      cancelAndSettle();
       return;
     }
     scheduleNextFrame();
@@ -264,22 +303,46 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     const scheduledToken = ++frameToken;
     let fired = false;
     let cancel: (() => void) | void;
+    deferredCancelDepth += 1;
     try {
-      cancel = options.scheduleFrame(() => {
-        if (fired || !active || scheduledToken !== frameToken) return;
-        fired = true;
-        cancelFrame = undefined;
-        runFrame();
-      });
-    } catch (error) {
-      fail(error);
-      return;
-    }
-    if (typeof cancel === 'function') {
-      if (!fired && active && scheduledToken === frameToken) {
-        cancelFrame = cancel;
-      } else if (!fired) {
-        cancel();
+      try {
+        cancel = options.scheduleFrame(() => {
+          if (fired || !active || scheduledToken !== frameToken) return;
+          fired = true;
+          cancelFrame = undefined;
+          runFrame();
+        });
+      } catch (error) {
+        if (active) {
+          fail(error);
+        } else if (deferredCancel && !settled) {
+          settleReject(error);
+        }
+        return;
+      }
+      if (typeof cancel === 'function') {
+        if (!fired && active && scheduledToken === frameToken && !isDisposed()) {
+          cancelFrame = cancel;
+        } else if (!fired) {
+          try {
+            cancel();
+          } catch (cancelError) {
+            if (active) {
+              fail(cancelError);
+            } else {
+              settleReject(cancelError);
+            }
+            return;
+          }
+        }
+      }
+      if (active && isDisposed()) {
+        cancelAndSettle();
+      }
+    } finally {
+      deferredCancelDepth -= 1;
+      if (deferredCancelDepth === 0 && deferredCancel && !settled) {
+        settleResolve(false);
       }
     }
   };
@@ -289,31 +352,70 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
     start(initialStart: Viewport): void {
       if (!active) return;
       if (isDisposed()) {
-        cancelForDispose();
+        cancelAndSettle();
         return;
       }
       startViewport = initialStart;
-      if (options.signal?.aborted) {
-        transition.cancel();
-        return;
-      }
-      if (viewportsEqual(startViewport, target)) {
-        try {
-          cleanup();
-        } catch (error) {
-          rejectCompletion(error);
+      try {
+        if (options.signal?.target.aborted) {
+          cancelAndSettle();
           return;
         }
-        resolveCompletion(true);
-        return;
-      }
-      try {
-        if (options.signal) {
-          options.signal.addEventListener('abort', onAbort, { once: true });
-          abortListenerAttached = true;
+        if (!active) return;
+        if (isDisposed()) {
+          cancelAndSettle();
+          return;
         }
-        if (options.signal?.aborted) {
-          transition.cancel();
+        if (viewportsEqual(startViewport, target)) {
+          try {
+            cleanup();
+          } catch (error) {
+            settleReject(error);
+            return;
+          }
+          settleResolve(true);
+          return;
+        }
+        if (options.signal) {
+          deferredCancelDepth += 1;
+          try {
+            try {
+              Reflect.apply(options.signal.addEventListener, options.signal.target, ['abort', onAbort, { once: true }]);
+            } catch (error) {
+              if (active) {
+                fail(error);
+              } else if (deferredCancel && !settled) {
+                settleReject(error);
+              }
+              return;
+            }
+            if (!active) {
+              try {
+                Reflect.apply(options.signal.removeEventListener, options.signal.target, ['abort', onAbort]);
+              } catch (cleanupError) {
+                settleReject(cleanupError);
+              }
+              return;
+            }
+            abortListenerAttached = true;
+          } finally {
+            deferredCancelDepth -= 1;
+            if (deferredCancelDepth === 0 && deferredCancel && !settled) {
+              settleResolve(false);
+            }
+          }
+        }
+        if (isDisposed()) {
+          cancelAndSettle();
+          return;
+        }
+        if (options.signal?.target.aborted) {
+          cancelAndSettle();
+          return;
+        }
+        if (!active) return;
+        if (isDisposed()) {
+          cancelAndSettle();
           return;
         }
         startTime = readClock(options.now);
@@ -323,7 +425,7 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
       }
       if (!active) return;
       if (isDisposed()) {
-        cancelForDispose();
+        cancelAndSettle();
         return;
       }
       scheduleNextFrame();
@@ -333,7 +435,11 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
       try {
         cleanup();
       } finally {
-        resolveCompletion(false);
+        if (deferredCancelDepth > 0) {
+          deferredCancel = true;
+        } else {
+          settleResolve(false);
+        }
       }
     },
   };
@@ -344,5 +450,7 @@ export function createViewportTransition(params: CreateViewportTransitionParams)
 function interpolateNumber(start: number, target: number, eased: number): number {
   const direct = start + (target - start) * eased;
   if (Number.isFinite(direct)) return direct;
-  return start * (1 - eased) + target * eased;
+  const quarterStart = start * 0.25;
+  const quarterDelta = target * 0.25 - quarterStart;
+  return (quarterStart + quarterDelta * eased) * 4;
 }

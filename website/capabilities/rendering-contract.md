@@ -83,7 +83,7 @@ Renderer 没有 Document、Session 或 Command 写权。它只投影状态并报
 - 当前官方 concrete Provider 为 SVG（`@nodebraid/renderer-svg`）与原生 HTML5 Canvas 2D（`@nodebraid/renderer-canvas2d`）；不包含 WebGL、Konva 或 Pixi。React Adapter 是独立生命周期 module，不是 Renderer Provider；
 - 不提供默认 Provider、动态 Registry 或 universal `HTMLElement` mount；
 - Renderer 不修改 Document、Session，也不直接执行 Command；
-- 首版输入包含 Pointer、Wheel、Keyboard 与 Focus，不包含原生事件或 backend target；
+- 输入契约包含 `PointerInput`、`PointerLeaveInput`、`DoubleClickInput`、`ContextMenuInput`、`WheelInput`、`KeyboardInput` 与 `FocusInput`，不包含原生事件或 backend target；
 - Hit Result 只描述 Canvas、Node、Edge、Port、Connection Anchor 或 Edge Endpoint 语义目标，不暴露 scene object、z-order 或任意 detail；
 - 不定义 Node 业务视觉、动画、文本编辑或完整画布产品；Interaction 行为由独立 Runtime Plugin 拥有。
 

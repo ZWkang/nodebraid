@@ -15,8 +15,8 @@ A Renderer publishes input facts and Hit Results; it should not decide product b
 
 ## What it provides
 
-- `interactionPlugin`: the single input and projection authority, providing `connectionFeedbackService`, `interactionShortcutService`, `nodePlacementService`, `gridSnapService`, and `interactionToolService` within one Activation;
-- `InteractionConfig` / `EffectiveInteractionConfig`: `dragThreshold` (default `4`), `wheelZoomSensitivity` (default `0.002`), `minZoom` (default `0.1`), `maxZoom` (default `8`), optional synchronous `connectionRule` (`ConnectionRule`, `ConnectionRuleContext`, `ConnectionRuleReason`, `ConnectionDecision`), optional `connection` (`ConnectionConfig`: `materializeEdge: ConnectionMaterializer` receiving `ConnectionMaterializationInput`), optional initial `gridSnap` (`GridSnap`, default `{ enabled: false }`), optional `autoPan` (`AutoPanConfig`, disabled by default, `edgeMargin` default `36`, `maxSpeed` default `640`), and optional `boxSelection` (`BoxSelectionConfig`, `BoxSelectionMode`, default `{ mode: 'intersect', includeEdges: false }`);
+- `interactionPlugin`: the single input and projection authority, providing `connectionFeedbackService`, `interactionShortcutService`, `nodePlacementService`, `gridSnapService`, `interactionHoverService`, `interactionModeService`, and `interactionToolService` within one Activation;
+- `InteractionConfig` / `EffectiveInteractionConfig`: `dragThreshold` (default `4`), `wheelZoomSensitivity` (default `0.002`), `minZoom` (default `0.1`), `maxZoom` (default `8`), `wheelMode` (`'zoom' | 'pan-and-pinch'`, default `'zoom'`), `touchGestures` (default `false`; enables two-finger `viewport-pinch` zoom/pan and single-touch/pen interactions), optional synchronous `connectionRule` (`ConnectionRule`, `ConnectionRuleContext`, `ConnectionRuleReason`, `ConnectionDecision`), optional `connection` (`ConnectionConfig`: `materializeEdge: ConnectionMaterializer` receiving `ConnectionMaterializationInput`), optional initial `gridSnap` (`GridSnap`, default `{ enabled: false }`), optional initial `mode` (`InteractionMode`, default `'edit'`), optional `autoPan` (`AutoPanConfig`, disabled by default, `edgeMargin` default `36`, `maxSpeed` default `640`), and optional `boxSelection` (`BoxSelectionConfig`, `BoxSelectionMode`, default `{ mode: 'intersect', includeEdges: false }`);
 - `moveNodesCommand`: ID `interaction.nodes.move` (`MoveNodeInput`, `MoveNodesInput`, `MoveNodesResult`), updating all target Nodes in one synchronous Transaction;
 - `createEdgeCommand`: ID `interaction.edge.create` (`CreateEdgeInput`, `CreateEdgeResult`), creating one complete Edge in a synchronous Transaction;
 - `reconnectEdgeCommand`: ID `interaction.edge.reconnect` (`ReconnectEdgeInput`, `ReconnectEdgeResult`), reconnecting one endpoint of an existing Edge in one synchronous Transaction while preserving Edge ID, type, opaque data, and the untouched endpoint;
@@ -26,13 +26,15 @@ A Renderer publishes input facts and Hit Results; it should not decide product b
 - `nodePlacementService` (`NodeMaterializationInput`, `NodeMaterializer`, `NodePlacement`, `NodePlacementResult`, `NodePlacementService`): one-shot blank-Canvas click placement;
 - `connectionFeedbackService` (`ConnectionFeedbackService`): reactive snapshot subscription for connection/reconnection preview and rejection states;
 - `gridSnapService` (`GridSnap`, `GridSnapService`): read, subscribe, and dynamically update drag grid snapping;
+- `interactionHoverService` (`HoverSnapshot`, `InteractionHoverService`): read and subscribe to the current hovered target snapshot;
+- `interactionModeService` (`InteractionMode`, `InteractionModeService`): read, subscribe, and dynamically switch between `'edit'` and `'read-only'` modes;
 - `interactionToolService` (`InteractionTool`, `InteractionToolCancelReason`, `InteractionToolContext`, `InteractionToolRegistration`, `InteractionToolService`, `InteractionToolSnapshot`): register and switch mutually exclusive custom tools under the single projection authority (ADR-0097);
-- `InteractionError` / `InteractionErrorCode`: all 23 structured error codes (listed below);
-- `interactionDiagnosticEvents`: `pointerRejected`, `inputRejected`, `gestureCancelled`, `connectionFeedbackFault`, `connectionMaterializerFault`, `gridSnapFault`, `nodePlacementFault`, `toolFault`, and `commandFault`.
+- `InteractionError` / `InteractionErrorCode`: all 27 structured error codes (listed below);
+- `interactionDiagnosticEvents`: `pointerRejected`, `inputRejected`, `gestureCancelled`, `connectionFeedbackFault`, `connectionMaterializerFault`, `gridSnapFault`, `hoverFault`, `modeFault`, `nodePlacementFault`, `toolFault`, and `commandFault`.
 
 Shortcut consumer Plugins register an immutable physical-code/modifier-alternatives value and an input-free typed Command, optionally declaring `allowInReadOnly` (default `false`) and `allowRepeat` (default `false`). Interaction owns conflicts, repeat gating, Active Gesture arbitration, read-only write gating, capability unavailability, execution abort, and Input Disposition; consumers never subscribe to Renderer Input directly.
 
-The current version also includes mouse-only Port-aware and Node-level Edge Connection and Edge Reconnection. Renderer supplies Port hits for Nodes with definitions, source/target Anchors for Nodes without them, and `edge-endpoint` reconnection handles for selected Edges. An application materializer owns new Edge ID, type, and data; Interaction validates source/target roles, current Port definitions, and optional `connectionRule`, then commits one typed Command (`createEdgeCommand` or `reconnectEdgeCommand`) on pointerup.
+The current version also includes Port-aware and Node-level Edge Connection and Edge Reconnection (mouse by default, plus touch/pen when `touchGestures: true`). Renderer supplies Port hits for Nodes with definitions, source/target Anchors for Nodes without them, and `edge-endpoint` reconnection handles for selected Edges. An application materializer owns new Edge ID, type, and data; Interaction validates source/target roles, current Port definitions, and optional `connectionRule`, then commits one typed Command (`createEdgeCommand` or `reconnectEdgeCommand`) on pointerup.
 
 A primary-pointer drag from empty Canvas space enters Box Selection after the threshold. Its Preview contains only a World Rect; pointerup evaluates Node position/size from the current Kernel View using optional `boxSelection` config (`mode: 'intersect' | 'contain' | 'directional'`, `includeEdges`; default `{ mode: 'intersect', includeEdges: false }` for 100% ADR-0071 compatibility) and writes Session Selection. `'directional'` selects by containment when dragging left-to-right (`endX >= startX`) and by intersection when dragging right-to-left (`endX < startX`); `includeEdges: true` also matches Edges along their node-center / `edge.waypoints` polyline in canonical sorted order. Shift, Control, or Meta merges with the existing Selection, while middle-button and Space Pan keep priority.
 
@@ -40,7 +42,7 @@ When the Renderer owns Focus and no Active Gesture exists, unmodified logical `k
 
 ## Dependencies and write direction
 
-The Plugin statically requires Renderer, Session, Command, Kernel, and Port Services. It provides `connectionFeedbackService`, `interactionShortcutService`, `nodePlacementService`, `gridSnapService`, and `interactionToolService`, and does not expose internal Active Gesture state.
+The Plugin statically requires Renderer, Session, Command, Kernel, and Port Services. It provides `connectionFeedbackService`, `interactionShortcutService`, `nodePlacementService`, `gridSnapService`, `interactionHoverService`, `interactionModeService`, and `interactionToolService`, and does not expose internal Active Gesture state.
 
 ```text
 RendererService ─▶ Input / Hit / Capture / Projection
@@ -52,7 +54,7 @@ Pointer move only replaces the Interaction Projection. Pointerup clears Preview 
 
 ## Lifecycle and errors
 
-One Activation owns one Gesture Pointer. Additional Pointers and Wheel during a Gesture have stable diagnostics. Pointer cancellation, lost capture, stale Node/Viewport evidence, Plugin unload, and dependency loss never commit Preview. Composite cleanup stops subscriptions, clears the Binding, releases Capture, tears down any active custom tool, clears state, and awaits Command Registration; peer failures remain visible through an `AggregateError`. Dependency recovery creates a fresh idle Activation.
+Single-pointer gestures are owned by one Gesture Pointer per Activation; enabling `touchGestures: true` adds two-finger `viewport-pinch` zoom/pan and single-touch/pen gestures, while `wheelMode: 'pan-and-pinch'` supports trackpad pan and pinch-zoom. Additional invalid Pointers and Wheel during a Gesture have stable diagnostics. Pointer cancellation, lost capture, stale Node/Viewport evidence, Plugin unload, and dependency loss never commit Preview. Composite cleanup stops subscriptions, clears the Binding, releases Capture, tears down any active custom tool, clears state, and awaits Command Registration; peer failures remain visible through an `AggregateError`. Dependency recovery creates a fresh idle Activation.
 
 | Code                                                                     | Condition                                                                              |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
@@ -63,6 +65,8 @@ One Activation owns one Gesture Pointer. Additional Pointers and Wheel during a 
 | `INVALID_SHORTCUT` / `SHORTCUT_ALREADY_REGISTERED` / `SHORTCUT_DISPOSED` | Invalid shortcut value, conflicting combination, or registration after Activation ends |
 | `INVALID_NODE_PLACEMENT` / `PLACEMENT_BUSY` / `PLACEMENT_DISPOSED`       | Invalid placement materializer, active-gesture conflict, or Activation ended           |
 | `INVALID_GRID_SNAP` / `GRID_SNAP_DISPOSED`                               | Invalid `gridSnapService.set()` argument or service access after Activation ends       |
+| `INVALID_INTERACTION_MODE` / `INTERACTION_MODE_DISPOSED` / `READ_ONLY`   | Invalid mode value, mode service access after Activation ends, or write in read-only   |
+| `HOVER_DISPOSED`                                                         | Accessing or subscribing to a stale `interactionHoverService` after Activation ends    |
 | `INVALID_TOOL` / `RESERVED_TOOL_ID` / `TOOL_ALREADY_REGISTERED`          | Invalid tool definition, registering reserved `'select'`, or duplicate tool ID         |
 | `TOOL_NOT_FOUND` / `TOOL_INACTIVE` / `TOOL_DISPOSED`                     | Activating an unknown tool, inactive tool context call, or disposed registration/host  |
 | `STALE_GESTURE` / `STALE_SELECTION`                                      | Competing Commit invalidated Node/Edge base evidence or Selection evidence             |
@@ -107,4 +111,4 @@ Read idle, preview or rejected snapshots through `getSnapshot()` on the bound `c
 
 ## Non-goals and verification
 
-The current version excludes self-loops (rejected structurally; business connection rules are injected via `connectionRule`), Port box selection, a built-in lasso tool (custom tools can be composed via `interactionToolService`), object/alignment-guide snapping, Clipboard, confirmation UI, soft delete, pinch/touch tools, HTML overlays, built-in text editing, collaboration presence, and product UI. Successful behavior is verified through the complete Runtime + SVG seam in real Chromium and package unit tests.
+The current version excludes self-loops (rejected structurally; business connection rules are injected via `connectionRule`), Port box selection, a built-in lasso tool (custom tools can be composed via `interactionToolService`), object/alignment-guide snapping, Clipboard, confirmation UI, soft delete, HTML overlays, built-in text editing, collaboration presence, and product UI. Successful behavior is verified through the complete Runtime + SVG seam in real Chromium and package unit tests.

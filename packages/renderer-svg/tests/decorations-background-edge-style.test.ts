@@ -5,7 +5,11 @@ import { RendererError } from '@nodebraid/renderer-api';
 
 import { computeStartArrow, createEdgeGeometry, distanceToEdge } from '../src/edge-geometry';
 import { splitEdgeLabelLines } from '../src/edge-projection';
-import { computeAdaptiveBackgroundStep } from '../src/svg-background';
+import {
+  computeAdaptiveBackgroundStep,
+  updateBackgroundLayer,
+  type SvgBackgroundLayerState,
+} from '../src/svg-background';
 import { normalizeBackgroundConfig } from '../src/svg-config';
 import { acceptDecorationSnapshot, compileDecorationState } from '../src/svg-decorations';
 import { SvgRendererError } from '../src/svg-renderer-error';
@@ -108,6 +112,48 @@ describe('background config validation and adaptive step math', () => {
     // Non-positive or non-finite minScreenGap returns gap unchanged
     expect(computeAdaptiveBackgroundStep(20, 0.1, Number.NaN)).toBe(20);
     expect(computeAdaptiveBackgroundStep(20, 0.1, 0)).toBe(20);
+  });
+
+  test('updateBackgroundLayer avoids spanning targetSize - viewport overflow when computing background rect', () => {
+    const createMockElement = () => {
+      const attrs = new Map<string, string>();
+      return {
+        attrs,
+        element: {
+          setAttribute(name: string, value: string) {
+            attrs.set(name, value);
+          },
+          getAttribute(name: string) {
+            return attrs.get(name) ?? null;
+          },
+        },
+      };
+    };
+
+    const layer = createMockElement();
+    const pattern = createMockElement();
+    const primitive = createMockElement();
+    const rect = createMockElement();
+    const state: SvgBackgroundLayerState = {
+      config: { variant: 'dots', gap: 20, size: 1, color: '#ccc', minScreenGap: 8 },
+      patternId: 'bg-span-test',
+      layer: layer.element as unknown as SVGGElement,
+      pattern: pattern.element as unknown as SVGPatternElement,
+      primitive: primitive.element as unknown as SVGCircleElement,
+      rect: rect.element as unknown as SVGRectElement,
+    };
+
+    // Spanning targetSize (1e308) and viewport (-1e308) at zoom 2: world range is [5e307, 1e308] (width/height = 5e307).
+    updateBackgroundLayer(state, { x: -1e308, y: -1e308, zoom: 2 }, { width: 1e308, height: 1e308 });
+    expect(Number(rect.attrs.get('x'))).toBe(5e307);
+    expect(Number(rect.attrs.get('y'))).toBe(5e307);
+    expect(Number(rect.attrs.get('width'))).toBe(5e307);
+    expect(Number(rect.attrs.get('height'))).toBe(5e307);
+
+    // High-zoom spanning coordinates avoid clamping maxX to Number.MAX_VALUE.
+    updateBackgroundLayer(state, { x: -1e308, y: 0, zoom: 1e308 }, { width: 1e308, height: 600 });
+    expect(Number(rect.attrs.get('x'))).toBe(-19);
+    expect(Number(rect.attrs.get('width'))).toBe(41);
   });
 });
 

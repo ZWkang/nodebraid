@@ -31,7 +31,7 @@ description: NodeBraid-owned、backend-neutral 的 Renderer Provider contract。
 - `RendererProjectionSnapshot`、`ScreenRect`、`OverlayAnchorTarget` 与 `OverlayGeometry`：基于 Effective Renderer State 的引用稳定视口/尺寸投影与 `node` / `edge-label` / `port` 浮层几何值契约；
 - `RendererFactory<Config>`：用 Provider-specific immutable config 创建一份 Renderer Instance；
 - `RendererDocumentUpdate`：`reset` 完整建立 Baseline，`commit` 交付一个完整 Canvas Commit；
-- `RendererInput`：Pointer、Wheel、Keyboard 与 Focus discriminated union；
+- `RendererInput`：`PointerInput`、`PointerLeaveInput`、`DoubleClickInput`、`ContextMenuInput`、`WheelInput`、`KeyboardInput` 与 `FocusInput` discriminated union；
 - `InputDisposition`：独立控制 listener 可在行为入队前同步请求阻止当前输入的后端默认动作，而不接触 native Event；
 - `ScreenPoint`（从 `@nodebraid/session-api` 原位重导出）、`InputModifiers`、`PointerButton` 与 `PointerType`；
 - `HitResult`：Canvas、Node、Edge、Port、node-level Connection Anchor 或 Edge Endpoint 语义目标与 World Point；
@@ -109,6 +109,7 @@ Renderer Input Subscription 先同步运行 Disposition 控制 listener，再把
 | `INVALID_INTERACTION_PROJECTION` | Interaction Projection 结构无效               |
 | `INTERACTION_OUT_OF_SYNC`        | Projection 的 Document/Viewport evidence 失效 |
 | `INVALID_DECORATION_SNAPSHOT`    | Decoration Snapshot 结构、层标识或实体项无效  |
+| `INVALID_CURSOR`                 | `setCursor()` 传入的 `RendererCursor` 值无效  |
 | `RENDERER_DISPOSED`              | Renderer Instance 已开始终态释放              |
 
 这些约束由 concrete Provider 实现。结构校验必须发生在修改 Baseline 或逻辑状态之前；Provider Factory、后端投影和 dispose 的原始失败保留身份。

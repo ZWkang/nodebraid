@@ -84,6 +84,44 @@ test('parses orthogonal and cubic bezier edge path bounds tightly and expands vi
   });
 });
 
+test('computes cubic bezier path bounds accurately across extreme large and tiny scales without overflow or 1e-12 drop-off', () => {
+  // Asymmetric cubic y(t) = 3(1-t)^2 t * H peaks at t = 1/3 with exact value (4/9) * H.
+  const largeAsymmetric = parseSvgPathBounds('M 0 0 C 0 1e155 100 0 100 0');
+  expect(largeAsymmetric).not.toBeNull();
+  expect(largeAsymmetric!.minY).toBe(0);
+  expect(Math.abs(largeAsymmetric!.maxY - (4 / 9) * 1e155) / ((4 / 9) * 1e155)).toBeLessThan(1e-12);
+
+  // Near-MAX_VALUE symmetric arch peaks at t = 0.5 with exact value 0.75 * 1e308.
+  const hugeSymmetric = parseSvgPathBounds('M 0 0 C 0 1e308 100 1e308 100 0');
+  expect(hugeSymmetric).not.toBeNull();
+  expect(Math.abs(hugeSymmetric!.maxY - 0.75e308) / 0.75e308).toBeLessThan(1e-12);
+
+  // Near-MAX_VALUE asymmetric cubic peaks at t = 1/3 with exact value (4/9) * 1e308.
+  const hugeAsymmetric = parseSvgPathBounds('M 0 0 C 0 1e308 100 0 100 0');
+  expect(hugeAsymmetric).not.toBeNull();
+  expect(Math.abs(hugeAsymmetric!.maxY - (4 / 9) * 1e308) / ((4 / 9) * 1e308)).toBeLessThan(1e-12);
+
+  // Tiny curves below 1e-12 and 1e-160 retain their interior extrema instead of collapsing to endpoints.
+  const tinySymmetric = parseSvgPathBounds('M 0 0 C 0 1e-13 1e-13 1e-13 1e-13 0');
+  expect(tinySymmetric).not.toBeNull();
+  expect(Math.abs(tinySymmetric!.maxY - 7.5e-14) / 7.5e-14).toBeLessThan(1e-12);
+
+  const tinyAsymmetric = parseSvgPathBounds('M 0 0 C 0 1e-160 1e-160 0 1e-160 0');
+  expect(tinyAsymmetric).not.toBeNull();
+  expect(Math.abs(tinyAsymmetric!.maxY - (4 / 9) * 1e-160) / ((4 / 9) * 1e-160)).toBeLessThan(1e-12);
+
+  // Opposite-sign MAX_VALUE span stays finite and accurate.
+  const spanning = parseSvgPathBounds(
+    `M ${-Number.MAX_VALUE} ${-Number.MAX_VALUE} C ${-Number.MAX_VALUE} ${Number.MAX_VALUE} ${Number.MAX_VALUE} ${Number.MAX_VALUE} ${Number.MAX_VALUE} ${-Number.MAX_VALUE}`,
+  );
+  expect(spanning).not.toBeNull();
+  expect(Number.isFinite(spanning!.minX)).toBe(true);
+  expect(Number.isFinite(spanning!.maxX)).toBe(true);
+  expect(Number.isFinite(spanning!.minY)).toBe(true);
+  expect(Number.isFinite(spanning!.maxY)).toBe(true);
+  expect(Math.abs(spanning!.maxY - Number.MAX_VALUE / 2) / (Number.MAX_VALUE / 2)).toBeLessThan(1e-12);
+});
+
 test('rejects unsupported path commands and truncated coordinate tuples instead of returning partial bounds', () => {
   for (const invalid of [
     '',

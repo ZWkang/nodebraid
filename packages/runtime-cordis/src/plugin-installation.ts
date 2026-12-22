@@ -19,15 +19,23 @@ import type {
 import { PluginHostError } from './plugin-host-error';
 import { getServiceName, type BoundServices, type ServiceBindings, type ServiceTokenBase } from './service-token';
 
+interface InstallationSubscriber {
+  readonly listener: () => void;
+  active: boolean;
+  notifiedSnapshot: InstallationSnapshot | undefined;
+}
+
+interface ActivationWaiter {
+  readonly settleResolve: () => void;
+  readonly settleReject: (error: unknown) => void;
+}
+
 export class CordisPluginInstallation implements PluginInstallation {
   #snapshot: InstallationSnapshot;
-  readonly #listeners = new Set<() => void>();
-  readonly #waiters = new Set<{
-    readonly resolve: () => void;
-    readonly reject: (error: unknown) => void;
-    readonly signal?: AbortSignal;
-    readonly onAbort?: () => void;
-  }>();
+  readonly #listeners = new Set<InstallationSubscriber>();
+  #notifying = false;
+  #notifyPending = false;
+  readonly #waiters = new Set<ActivationWaiter>();
   #fiber?: RuntimeFiber;
   #currentActivation?: PluginActivation<unknown, ServiceBindings, ServiceBindings>;
   #currentDeactivation?: OwnedResourceDisposer;
@@ -67,13 +75,58 @@ export class CordisPluginInstallation implements PluginInstallation {
   }
 
   subscribe(listener: () => void): () => void {
-    this.#listeners.add(listener);
+    const registration: InstallationSubscriber = {
+      listener,
+      active: true,
+      notifiedSnapshot: this.#snapshot,
+    };
+    this.#listeners.add(registration);
     return () => {
-      this.#listeners.delete(listener);
+      if (!registration.active) return;
+      registration.active = false;
+      this.#listeners.delete(registration);
     };
   }
 
   whenActive(signal?: AbortSignal): Promise<void> {
+    let addEventListener:
+      ((type: string, listener: () => void, options?: { readonly once?: boolean }) => void) | undefined;
+    let removeEventListener: ((type: string, listener: () => void) => void) | undefined;
+    if (signal !== undefined) {
+      if (typeof signal !== 'object' || signal === null || Array.isArray(signal)) {
+        return Promise.reject(new PluginHostError('CONTRACT_VIOLATION', 'whenActive signal must be an AbortSignal.'));
+      }
+      let rawAdd: unknown;
+      try {
+        rawAdd = Reflect.get(signal, 'addEventListener');
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      if (typeof rawAdd !== 'function') {
+        return Promise.reject(
+          new PluginHostError(
+            'CONTRACT_VIOLATION',
+            'whenActive signal must provide addEventListener and removeEventListener functions.',
+          ),
+        );
+      }
+      let rawRemove: unknown;
+      try {
+        rawRemove = Reflect.get(signal, 'removeEventListener');
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      if (typeof rawRemove !== 'function') {
+        return Promise.reject(
+          new PluginHostError(
+            'CONTRACT_VIOLATION',
+            'whenActive signal must provide addEventListener and removeEventListener functions.',
+          ),
+        );
+      }
+      addEventListener = rawAdd as (type: string, listener: () => void, options?: { readonly once?: boolean }) => void;
+      removeEventListener = rawRemove as (type: string, listener: () => void) => void;
+    }
     if (this.#disposeRequested) {
       return Promise.reject(this.#disposedError());
     }
@@ -81,21 +134,106 @@ export class CordisPluginInstallation implements PluginInstallation {
     if (this.#snapshot.status === 'failed') {
       return Promise.reject(this.#snapshot.error);
     }
-    if (signal?.aborted) return Promise.reject(getAbortReason(signal));
     return new Promise<void>((resolve, reject) => {
-      const waiter = {
-        resolve,
-        reject,
-        signal,
-        onAbort: signal
-          ? () => {
-              this.#waiters.delete(waiter);
-              reject(getAbortReason(signal));
-            }
-          : undefined,
+      if (signal === undefined || addEventListener === undefined || removeEventListener === undefined) {
+        let settled = false;
+        this.#waiters.add({
+          settleResolve: () => {
+            if (settled) return;
+            settled = true;
+            resolve();
+          },
+          settleReject: (error: unknown) => {
+            if (settled) return;
+            settled = true;
+            reject(error);
+          },
+        });
+        return;
+      }
+
+      let settled = false;
+      let listenerAdded = false;
+      let detached = false;
+      const detach = (): void => {
+        if (!listenerAdded || detached) return;
+        detached = true;
+        try {
+          Reflect.apply(removeEventListener, signal, ['abort', onAbort]);
+        } catch {
+          // Caller-owned signal cleanup must not corrupt activation or deadlock disposal.
+        }
       };
-      if (waiter.onAbort) signal!.addEventListener('abort', waiter.onAbort, { once: true });
+      const waiter: ActivationWaiter = {
+        settleResolve: () => {
+          if (settled) return;
+          settled = true;
+          detach();
+          resolve();
+        },
+        settleReject: (error: unknown) => {
+          if (settled) return;
+          settled = true;
+          detach();
+          reject(error);
+        },
+      };
+      const onAbort = (): void => {
+        if (settled) return;
+        settled = true;
+        detached = true;
+        this.#waiters.delete(waiter);
+        try {
+          reject(getAbortReason(signal));
+        } catch (error) {
+          reject(error);
+        }
+      };
+
       this.#waiters.add(waiter);
+      try {
+        Reflect.apply(addEventListener, signal, ['abort', onAbort, { once: true }]);
+      } catch (error) {
+        this.#waiters.delete(waiter);
+        if (!settled) {
+          settled = true;
+          reject(error);
+        }
+        return;
+      }
+      listenerAdded = true;
+      if (settled) {
+        detach();
+        return;
+      }
+      // Single-read capture of signal.aborted after waiter registration eliminates TOCTOU hangs
+      // if signal.aborted synchronously disposes or activates the installation.
+      let aborted = false;
+      try {
+        aborted = Boolean(Reflect.get(signal, 'aborted'));
+      } catch (error) {
+        this.#waiters.delete(waiter);
+        detach();
+        if (!settled) {
+          settled = true;
+          reject(error);
+        }
+        return;
+      }
+      if (settled) {
+        detach();
+        return;
+      }
+      if (aborted) {
+        this.#waiters.delete(waiter);
+        settled = true;
+        detach();
+        try {
+          reject(getAbortReason(signal));
+        } catch (error) {
+          reject(error);
+        }
+      }
     });
   }
 
@@ -364,18 +502,37 @@ export class CordisPluginInstallation implements PluginInstallation {
     if (this.#snapshot === snapshot) return;
     const previousStatus = this.#snapshot.status;
     this.#snapshot = snapshot;
-    beforeNotify?.();
-    this.#emitStatusChanged(previousStatus, snapshot, failurePhase);
-    const listeners = Array.from(this.#listeners);
-    for (const listener of listeners) {
-      if (!this.#listeners.has(listener)) continue;
-      try {
-        listener();
-      } catch (error) {
-        this.diagnostics.diagnostics.reportFault(error, {
-          name: runtimeDiagnosticEvents.installationSubscriberFault,
-          attributes: { status: snapshot.status },
-        });
+    const isOuter = !this.#notifying;
+    if (isOuter) {
+      this.#notifying = true;
+    } else {
+      this.#notifyPending = true;
+    }
+    try {
+      beforeNotify?.();
+      this.#emitStatusChanged(previousStatus, snapshot, failurePhase);
+      if (!isOuter) return;
+      do {
+        this.#notifyPending = false;
+        for (const registration of Array.from(this.#listeners)) {
+          if (!registration.active) continue;
+          const deliveredSnapshot = this.#snapshot;
+          if (registration.notifiedSnapshot === deliveredSnapshot) continue;
+          registration.notifiedSnapshot = deliveredSnapshot;
+          try {
+            registration.listener();
+          } catch (error) {
+            this.diagnostics.diagnostics.reportFault(error, {
+              name: runtimeDiagnosticEvents.installationSubscriberFault,
+              attributes: { status: deliveredSnapshot.status },
+            });
+          }
+        }
+      } while (this.#notifyPending);
+    } finally {
+      if (isOuter) {
+        this.#notifyPending = false;
+        this.#notifying = false;
       }
     }
   }
@@ -401,19 +558,21 @@ export class CordisPluginInstallation implements PluginInstallation {
   }
 
   #resolveWaiters(): void {
-    for (const waiter of this.#waiters) {
-      if (waiter.onAbort) waiter.signal!.removeEventListener('abort', waiter.onAbort);
-      waiter.resolve();
-    }
+    if (this.#waiters.size === 0) return;
+    const waiters = Array.from(this.#waiters);
     this.#waiters.clear();
+    for (const waiter of waiters) {
+      waiter.settleResolve();
+    }
   }
 
   #rejectWaiters(error: unknown): void {
-    for (const waiter of this.#waiters) {
-      if (waiter.onAbort) waiter.signal!.removeEventListener('abort', waiter.onAbort);
-      waiter.reject(error);
-    }
+    if (this.#waiters.size === 0) return;
+    const waiters = Array.from(this.#waiters);
     this.#waiters.clear();
+    for (const waiter of waiters) {
+      waiter.settleReject(error);
+    }
   }
 
   #failDependencyCleanup(

@@ -54,7 +54,7 @@ export function createBasicCanvasPlugin<RendererConfig>(
         context.install(historyPlugin, historyConfig),
         ...(historyShortcutPlugin ? [context.install(historyShortcutPlugin)] : []),
       ];
-      await Promise.all(installations.map((installation) => installation.whenActive()));
+      await Promise.all(installations.map((installation) => installation.whenActive(context.signal)));
     },
   });
 }

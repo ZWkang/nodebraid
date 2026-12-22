@@ -50,7 +50,7 @@ function acceptOptions(options: CreateClipboardPluginOptions): Readonly<Required
     }
   }
   const transport = options.transport;
-  if (typeof transport !== 'object' || transport === null) {
+  if (typeof transport !== 'object' || transport === null || Array.isArray(transport)) {
     throw new ClipboardError('INVALID_CONFIG', 'Clipboard transport is malformed.');
   }
   const readText = transport.readText;
@@ -62,7 +62,7 @@ function acceptOptions(options: CreateClipboardPluginOptions): Readonly<Required
     throw new ClipboardError('INVALID_CONFIG', 'Clipboard transport is malformed.');
   }
   const codec = options.codec;
-  if (typeof codec !== 'object' || codec === null) {
+  if (typeof codec !== 'object' || codec === null || Array.isArray(codec)) {
     throw new ClipboardError('INVALID_CONFIG', 'Clipboard codec is malformed.');
   }
   const encode = codec.encode;

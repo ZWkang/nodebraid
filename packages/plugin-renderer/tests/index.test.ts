@@ -1907,6 +1907,297 @@ describe('@nodebraid/plugin-renderer', () => {
       await runtime.host.dispose();
     }
   });
+
+  test('drains reentrant updates queued during drainUpdates recovery before notifying decoration subscribers', async () => {
+    const events: string[] = [];
+    let onReset: (() => void) | undefined;
+    let onDecoration: ((snapshot: DecorationSnapshot) => void) | undefined;
+    let onSession: ((snapshot: SessionSnapshot) => void) | undefined;
+    class RecoveryReentrantRenderer extends DecorationRecordingRenderer {
+      override updateDocument(update: RendererDocumentUpdate): void {
+        if (update.type === 'reset') {
+          events.push(`doc:reset:${update.view.snapshot.revision}:ports=${update.ports?.generation ?? 'none'}`);
+        } else {
+          events.push(`doc:commit:${update.commit.after.snapshot.revision}`);
+        }
+        super.updateDocument(update);
+        if (update.type === 'reset') {
+          const cb = onReset;
+          onReset = undefined;
+          cb?.();
+        }
+      }
+
+      override updateSession(snapshot: SessionSnapshot): void {
+        events.push(`session:${snapshot.viewport.x}`);
+        super.updateSession(snapshot);
+        const cb = onSession;
+        onSession = undefined;
+        cb?.(snapshot);
+      }
+
+      override updateDecorations(snapshot: DecorationSnapshot): void {
+        events.push(`dec:${snapshot.revision}`);
+        super.updateDecorations(snapshot);
+        const cb = onDecoration;
+        onDecoration = undefined;
+        cb?.(snapshot);
+      }
+    }
+
+    const faults: DiagnosticFault[] = [];
+    const renderer = new RecoveryReentrantRenderer();
+    const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
+    let kernel!: KernelService;
+    let ports!: PortService;
+    let session!: SessionService;
+    let rendererSvc!: RendererService;
+    const installs = [
+      host.install(kernelPlugin),
+      host.install(portPlugin),
+      host.install(sessionPlugin),
+      host.install(createRendererPlugin(() => renderer)),
+      host.install(
+        definePlugin({
+          requires: {
+            kernel: kernelService,
+            ports: portService,
+            session: sessionService,
+            renderer: rendererService,
+          },
+          setup(ctx) {
+            kernel = ctx.services.kernel;
+            ports = ctx.services.ports;
+            session = ctx.services.session;
+            rendererSvc = ctx.services.renderer;
+          },
+        }),
+      ),
+    ];
+    await Promise.all(installs.map((inst) => inst.whenActive()));
+
+    try {
+      const layer = rendererSvc.registerDecorationLayer('exec');
+      layer.update({ nodes: [{ nodeId: nodeId('n1'), status: 'initial' }] });
+      rendererSvc.subscribeDecorations(() => {
+        events.push(`dec-sub:${rendererSvc.getDecorationSnapshot().revision}`);
+      });
+
+      // 1. Reentrant commit, session update, port invalidation, and decoration update inside recovery reset all drain.
+      events.length = 0;
+      renderer.rejectNextCommitWith = new Error('transient commit failure');
+      onReset = () => {
+        kernel.transact((tx) => {
+          tx.nodes.add({ id: nodeId('n2'), type: 'task', position: { x: 100, y: 0 }, data: null });
+        });
+        session.setViewport({ x: 99, y: 0, zoom: 1 });
+        ports.invalidate();
+      };
+      onDecoration = () => {
+        layer.update({ nodes: [{ nodeId: nodeId('n2'), status: 'during-recovery' }] });
+      };
+
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+
+      expect(faults).toHaveLength(1);
+      expect(renderer.deliveries.at(-1)).toBe('session:0:99:1');
+      expect(renderer.decorations.at(-1)?.revision).toBe(2);
+      // Latest decoration rev 2 must be delivered to the renderer before subscribeDecorations fires.
+      const lastDecDeliverIndex = events.lastIndexOf('dec:2');
+      const lastDecSubIndex = events.indexOf('dec-sub:2');
+      expect(lastDecDeliverIndex).toBeGreaterThan(-1);
+      expect(lastDecSubIndex).toBeGreaterThan(lastDecDeliverIndex);
+      expect(events.filter((e) => e === 'dec-sub:2')).toHaveLength(1);
+      // Both n1 (rev 1) and reentrant n2 (rev 2) plus ports generation 1 are converged in the renderer.
+      expect(events).toContain('doc:reset:2:ports=1');
+
+      // 2. Without ports.invalidate(): reentrant layer.update inside recovery updateDocument(reset) delivers the new
+      // revision ONCE (no duplicate delivery from queued { type: 'decorations' }) and notifies subscribers after delivery.
+      events.length = 0;
+      renderer.rejectNextCommitWith = new Error('transient commit failure for dedup');
+      onReset = () => {
+        layer.update({ nodes: [{ nodeId: nodeId('n2'), status: 'during-reset-dedup' }] });
+      };
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n3'), type: 'task', position: { x: 200, y: 0 }, data: null });
+      });
+      expect(events.filter((e) => e === 'dec:3')).toEqual(['dec:3']);
+      expect(events.indexOf('dec-sub:3')).toBeGreaterThan(events.indexOf('dec:3'));
+      expect(events.filter((e) => e === 'dec-sub:3')).toHaveLength(1);
+
+      // 3. Without ports.invalidate(): reentrant layer.update inside recovery updateDecorations drains via
+      // deliverNextUpdate({ type: 'decorations' }) so rev 3 then rev 4 are both delivered before subscribers fire.
+      events.length = 0;
+      renderer.rejectNextCommitWith = new Error('transient commit failure for redelivery');
+      onDecoration = () => {
+        layer.update({ nodes: [{ nodeId: nodeId('n3'), status: 'during-update-decorations' }] });
+      };
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n4'), type: 'task', position: { x: 300, y: 0 }, data: null });
+      });
+      expect(events.filter((e) => e.startsWith('dec:'))).toEqual(['dec:3', 'dec:4']);
+      expect(events.indexOf('dec-sub:4')).toBeGreaterThan(events.indexOf('dec:4'));
+      expect(events.filter((e) => e.startsWith('dec-sub:'))).toEqual(['dec-sub:4']);
+
+      // 4. If recovery itself fails (SYNC_FAILED) after a reentrant decoration update, subscribers are NOT notified.
+      events.length = 0;
+      renderer.rejectNextSessionWith = new Error('fatal session delivery');
+      renderer.rejectNextDecorationWith = new Error('fatal recovery decoration');
+      onSession = () => {
+        layer.update({ nodes: [{ nodeId: nodeId('n2'), status: 'failed-recovery' }] });
+      };
+      session.setViewport({ x: 123, y: 0, zoom: 1 });
+
+      expect(faults.at(-1)?.error).toMatchObject({ domain: 'plugin.renderer', code: 'SYNC_FAILED' });
+      expect(events.filter((e) => e.startsWith('dec-sub:'))).toEqual([]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('subsumes faultReporter mutations into recovery reset without backwards replay or duplicate decoration delivery', async () => {
+    const faults: DiagnosticFault[] = [];
+    const renderer = new DecorationRecordingRenderer();
+    let kernel!: KernelService;
+    let session!: SessionService;
+    let rendererSvc!: RendererService;
+    let layer!: ReturnType<RendererService['registerDecorationLayer']>;
+    let faultAction: (() => void) | undefined;
+
+    const host = createPluginHost({
+      diagnostics: {
+        faultReporter(fault) {
+          faults.push(fault);
+          const action = faultAction;
+          faultAction = undefined;
+          action?.();
+        },
+      },
+    });
+    const installs = [
+      host.install(kernelPlugin),
+      host.install(portPlugin),
+      host.install(sessionPlugin),
+      host.install(createRendererPlugin(() => renderer)),
+      host.install(
+        definePlugin({
+          requires: { kernel: kernelService, session: sessionService, renderer: rendererService },
+          setup(ctx) {
+            kernel = ctx.services.kernel;
+            session = ctx.services.session;
+            rendererSvc = ctx.services.renderer;
+          },
+        }),
+      ),
+    ];
+    await Promise.all(installs.map((inst) => inst.whenActive()));
+
+    try {
+      layer = rendererSvc.registerDecorationLayer('exec');
+      const notifiedRevisions: number[] = [];
+      rendererSvc.subscribeDecorations(() => {
+        notifiedRevisions.push(rendererSvc.getDecorationSnapshot().revision);
+      });
+
+      // 1. Recovery from deliverDecorations: faultReporter session/kernel/decoration mutations are subsumed by reset.
+      renderer.deliveries.length = 0;
+      renderer.decorations.length = 0;
+      renderer.rejectNextDecorationWith = new Error('transient decoration fail');
+      faultAction = () => {
+        session.setViewport({ x: 50, y: 0, zoom: 1 });
+        session.setViewport({ x: 60, y: 0, zoom: 1 });
+        kernel.transact((tx) => {
+          tx.nodes.add({ id: nodeId('n1'), type: 'task', position: { x: 0, y: 0 }, data: null });
+        });
+        layer.update({ nodes: [{ nodeId: nodeId('n1'), status: 'from-fault-reporter' }] });
+      };
+
+      layer.update({ nodes: [{ nodeId: nodeId('n1'), status: 'trigger' }] });
+
+      expect(faults).toHaveLength(1);
+      expect(renderer.deliveries).toEqual(['document:reset:1', 'session:0:60:1']);
+      expect(renderer.decorations.map((snap) => snap.revision)).toEqual([2]);
+      expect(notifiedRevisions).toEqual([2]);
+
+      // 2. Recovery from drainUpdates (commit failure): faultReporter session mutations apply synchronously
+      // and are subsumed by resetToCurrentState(true) without backwards replay.
+      renderer.deliveries.length = 0;
+      renderer.decorations.length = 0;
+      notifiedRevisions.length = 0;
+      renderer.rejectNextCommitWith = new Error('transient commit fail');
+      faultAction = () => {
+        session.setViewport({ x: 70, y: 0, zoom: 1 });
+        session.setViewport({ x: 80, y: 0, zoom: 1 });
+      };
+
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n2'), type: 'task', position: { x: 100, y: 0 }, data: null });
+      });
+
+      expect(faults).toHaveLength(2);
+      expect(renderer.deliveries).toEqual(['document:reset:2', 'session:0:80:1']);
+      expect(renderer.decorations.map((snap) => snap.revision)).toEqual([2]);
+      expect(notifiedRevisions).toEqual([]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('drains reentrant updates emitted during setup initial reset before activation resolves', async () => {
+    const renderer = new RecordingRenderer();
+    const host = createPluginHost();
+    let kernel!: KernelService;
+    let ports!: PortService;
+    let session!: SessionService;
+    const baseInstalls = [
+      host.install(kernelPlugin),
+      host.install(portPlugin),
+      host.install(sessionPlugin),
+      host.install(
+        definePlugin({
+          requires: { kernel: kernelService, ports: portService, session: sessionService },
+          setup(ctx) {
+            kernel = ctx.services.kernel;
+            ports = ctx.services.ports;
+            session = ctx.services.session;
+          },
+        }),
+      ),
+    ];
+    await Promise.all(baseInstalls.map((inst) => inst.whenActive()));
+
+    try {
+      const n1 = nodeId('n1');
+      const n2 = nodeId('n2');
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: n1, type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+
+      let triggered = false;
+      ports.register({
+        id: 'reenter-during-initial-reset',
+        definePorts() {
+          if (!triggered) {
+            triggered = true;
+            session.setViewport({ x: 77, y: 0, zoom: 1 });
+            kernel.transact((tx) => {
+              tx.nodes.add({ id: n2, type: 'task', position: { x: 120, y: 0 }, data: null });
+            });
+          }
+          return [];
+        },
+      });
+
+      await host.install(createRendererPlugin(() => renderer)).whenActive();
+
+      expect(renderer.deliveries).toEqual(['document:reset:1', 'session:0:0:1', 'session:0:77:1', 'document:commit:2']);
+      expect(renderer.sessionIsResolvable).toBeTrue();
+    } finally {
+      await host.dispose();
+    }
+  });
 });
 
 interface ActivatedRenderer {

@@ -55,13 +55,14 @@ History 记录的是 Change Set，不是 Command。没有 Command metadata 的 C
 
 `commandPlugin` 的 Runtime 组合只依赖 NodeBraid Plugin Host seam，结构化错误使用 Diagnostics；它提供 `CommandService`，不依赖 Kernel、Session、History 或 `@nodebraid/core`。
 
-`historyPlugin` 静态要求 `KernelService` 与 `CommandService`，并提供 `HistoryService` 与 `HistoryGroupService`。缺少任一 Required Service 时，它的 Plugin Installation 保持 pending；`whenActive()` 只有在依赖齐备、Command 注册完成后才结束等待。
+`historyPlugin` 静态要求 `KernelService` 与 `CommandService`，并提供 `HistoryService`、`HistoryGroupService` 与 `HistorySavepointService`。缺少任一 Required Service 时，它的 Plugin Installation 保持 pending；`whenActive()` 只有在依赖齐备、Command 注册完成后才结束等待。
 
 应用自己的 Feature Plugin 通过 `requires` 取得所需 Runtime Service，在 Command handler 的闭包中使用它们。Command Service 本身不会动态查找依赖。
 
 ## 公共入口
 
 - [`@nodebraid/plugin-node-editing`](/modules/plugin-node-editing)：原子创建 Node 及严格源值保护的 Node/Edge data 更新；
+- [`@nodebraid/plugin-grouping`](/modules/plugin-grouping)：原子节点成组、解组、重设父级与世界包围盒辅助函数；
 - [`@nodebraid/plugin-command`](/modules/plugin-command)：定义和托管任意强类型行为；
 - [`@nodebraid/plugin-history`](/modules/plugin-history)：为 Kernel Commit 提供 Document Undo/Redo；
 - `@nodebraid/core`：重导出这些模块的公共 seam，但内部 package 仍直接依赖所属能力。

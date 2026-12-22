@@ -105,6 +105,7 @@ import { SvgRendererError } from './svg-renderer-error';
 import {
   type AffineMatrix,
   type TargetMetrics,
+  composeViewportMatrix,
   formatSvgMatrix,
   readTargetMatrix,
   readTargetMetrics,
@@ -254,17 +255,8 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     journal?: DomMutationJournal,
     acceptedTargetMetrics?: TargetMetrics,
   ): void => {
-    const { x, y, zoom } = viewport;
     const metrics = acceptedTargetMetrics ?? readTargetMetrics(target, 'TARGET_UNAVAILABLE');
-    const localToUser = metrics.matrix;
-    const matrix: AffineMatrix = {
-      a: localToUser.a * zoom,
-      b: localToUser.b * zoom,
-      c: localToUser.c * zoom,
-      d: localToUser.d * zoom,
-      e: localToUser.a * x + localToUser.c * y + localToUser.e,
-      f: localToUser.b * x + localToUser.d * y + localToUser.f,
-    };
+    const matrix: AffineMatrix = composeViewportMatrix(metrics.matrix, viewport);
     setElementAttribute(projection, 'transform', formatSvgMatrix(matrix), journal);
     if (backgroundLayerState) {
       updateBackgroundLayer(backgroundLayerState, viewport, metrics.size, journal);

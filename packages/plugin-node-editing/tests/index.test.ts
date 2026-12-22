@@ -493,4 +493,70 @@ describe('@nodebraid/plugin-node-editing', () => {
       await host.dispose();
     }
   });
+
+  test('rejects array, function, and malformed input.node values with NodeEditingError INVALID_INPUT', async () => {
+    const { host, kernel, commands, history } = await setup();
+    try {
+      const beforeView = kernel.read();
+      const beforeHistory = history.getSnapshot();
+      const sampleNode = node('valid');
+      const arrayWithNode = Object.assign([], { node: sampleNode });
+      const fnWithNode = Object.assign(() => {}, { node: sampleNode });
+
+      for (const badCreate of [
+        null,
+        undefined,
+        [],
+        arrayWithNode,
+        () => {},
+        fnWithNode,
+        {},
+        { node: null },
+        { node: undefined },
+        { node: [] },
+        { node: Object.assign([], sampleNode) },
+        { node: () => {} },
+      ]) {
+        const rejection = commands.execute(createNodeCommand, badCreate as never);
+        await expect(rejection).rejects.toBeInstanceOf(NodeEditingError);
+        await expect(rejection).rejects.toMatchObject({
+          domain: 'plugin.node-editing',
+          code: 'INVALID_INPUT',
+        });
+      }
+
+      for (const badUpdateNode of [
+        [],
+        () => {},
+        { expectedNode: [], data: null },
+        { expectedNode: () => {}, data: null },
+      ]) {
+        const rejection = commands.execute(updateNodeDataCommand, badUpdateNode as never);
+        await expect(rejection).rejects.toBeInstanceOf(NodeEditingError);
+        await expect(rejection).rejects.toMatchObject({
+          domain: 'plugin.node-editing',
+          code: 'INVALID_INPUT',
+        });
+      }
+
+      for (const badUpdateEdge of [
+        [],
+        () => {},
+        { expectedEdge: [], data: null },
+        { expectedEdge: () => {}, data: null },
+      ]) {
+        const rejection = commands.execute(updateEdgeDataCommand, badUpdateEdge as never);
+        await expect(rejection).rejects.toBeInstanceOf(NodeEditingError);
+        await expect(rejection).rejects.toMatchObject({
+          domain: 'plugin.node-editing',
+          code: 'INVALID_INPUT',
+        });
+      }
+
+      expect(kernel.read()).toBe(beforeView);
+      expect(history.getSnapshot()).toBe(beforeHistory);
+    } finally {
+      await host.dispose();
+    }
+  });
 });

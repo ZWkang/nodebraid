@@ -19,8 +19,8 @@ Framework Adapter 位于应用 UI 框架与 Canvas Runtime 之间。它负责框
 | [`@nodebraid/plugin-history`](/modules/plugin-history) | 提供稳定 Undo/Redo 可用性 Snapshot 与订阅            |
 
 React Adapter 通过 callback ref 接收具体 Target，并把应用提供的 Runtime Factory 绑定到
-`pending`、`ready`、`failed` 状态。Kernel、Session 与 History Hooks 只用
-`useSyncExternalStore` 投影现有稳定值，所有写入仍通过原有 Command、Session 与 Kernel seam。
+`pending`、`ready`、`failed` 状态。Kernel、Session、History 与通用 `useServiceSnapshot` Hooks 只用
+`useSyncExternalStore` 投影现有稳定值（并支持可选 `(selector, isEqual?)` 细粒度订阅），所有写入仍通过原有 Command、Session 与 Kernel seam。
 
 ## 生命周期原则
 
@@ -31,11 +31,11 @@ React Adapter 通过 callback ref 接收具体 Target，并把应用提供的 Ru
 - dispose Failure 后不继续获取资源，避免把残留 Target 当作已经释放；
 - React component unmount 本身不返回可等待的 Promise，确定性由 exactly-once ownership 与严格顺序保证。
 - callback ref 同时只能绑定一个 live Target，未提交 concurrent render 不能替换当前 Failure Reporter；
-- v0 只支持 React 19 client rendering，SSR 不会获得猜测的 hydration Snapshot。
+- 支持 React 18 与 React 19（`react: ">=18.0.0 <20.0.0"`，见 package `peerDependencies`）；`useKernelView`、`useSessionSnapshot`、`useHistorySnapshot` 与 `useServiceSnapshot` 提供 SSR `getServerSnapshot`，`useRendererProjection` 与 `useOverlayGeometry` 仅限客户端并在 SSR 时显式失败。
 
 ## 明确边界
 
-当前没有 Provider、Context、selector、React Node Component、Renderer JSX、Toolbar、Panel、
+当前没有 Provider、Context、React Node Component、Renderer JSX、Toolbar、Panel、
 Minimap、受控 Document、写入代理、Tool Registry、Serialization、Persistence 或 Vue Adapter。
 这些能力不能从“React package 已存在”推导出来；它们分别需要真实 consumer 与独立 seam
 设计。

@@ -1608,6 +1608,40 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         nowMs = 100;
         scheduled?.();
         await pending;
+
+        let trackedScheduled: (() => void) | undefined;
+        let trackedNowMs = 0;
+        // Track own addEventListener/removeEventListener reads while keeping live aborted state on prototype.
+        const signalProto = {
+          get aborted() {
+            return false;
+          },
+        };
+        const trackedSignal = Object.assign(Object.create(signalProto) as object, {
+          addEventListener() {},
+          removeEventListener() {},
+        }) as unknown as AbortSignal;
+        const trackedPending = session.transitionViewport(
+          t({ x: 30, y: 50, zoom: 1.5 }, 'trackedTarget'),
+          t(
+            {
+              durationMs: 100,
+              easing: (progress: number) => progress,
+              signal: trackedSignal,
+              now: () => trackedNowMs,
+              scheduleFrame: (callback: () => void) => {
+                trackedScheduled = callback;
+                return () => {
+                  trackedScheduled = undefined;
+                };
+              },
+            },
+            'trackedOptions',
+          ),
+        );
+        trackedNowMs = 100;
+        trackedScheduled?.();
+        await trackedPending;
       } finally {
         await host.dispose();
       }
@@ -1787,6 +1821,43 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
           ),
         );
         layer.dispose();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'CommandService.execute options and signal',
+    async (t) => {
+      const host = createPluginHost();
+      let commands!: CommandService;
+      const command = defineCommand<void, string>('scan.command.execute');
+      const installs = [
+        host.install(commandPlugin),
+        host.install(
+          definePlugin({
+            requires: { commands: commandService },
+            setup({ services }) {
+              commands = services.commands;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        const registration = commands.register(command, () => 'ok');
+        const controller = new AbortController();
+        const signal = t(
+          {
+            aborted: false,
+            reason: undefined,
+            addEventListener: controller.signal.addEventListener.bind(controller.signal),
+            removeEventListener: controller.signal.removeEventListener.bind(controller.signal),
+          },
+          'signal',
+        ) as unknown as AbortSignal;
+        await commands.execute(command, undefined, t({ signal }, 'options'));
+        await registration.dispose();
       } finally {
         await host.dispose();
       }

@@ -1382,7 +1382,7 @@ test('toolDiagnostics rejects non-plain-record and failing Proxy attributes in a
     toolCtx.diagnostics.emit({ name: 'test.tool.null-proto', level: 'info', attributes: nullProtoAttrs });
     expect(f.events.at(-1)?.attributes).toEqual({ phase: 'null-proto', toolId: 'diag-boundary' });
 
-    const nonRecordValues: readonly unknown[] = [['arr'], 'str', 42, true, Symbol('sym'), () => {}, new Date()];
+    const nonRecordValues: readonly unknown[] = [null, ['arr'], 'str', 42, true, Symbol('sym'), () => {}, new Date()];
     for (const invalidAttributes of nonRecordValues) {
       const eventsBefore = f.events.length;
       try {
@@ -1396,8 +1396,13 @@ test('toolDiagnostics rejects non-plain-record and failing Proxy attributes in a
         expect(error).toBeInstanceOf(DiagnosticsError);
         expect((error as DiagnosticsError).code).toBe('INVALID_DIAGNOSTIC_VALUE');
         expect((error as DiagnosticsError).message).toBe('Diagnostic Event attributes must be JSON-safe.');
-        if (invalidAttributes instanceof Date) {
-          expect((error as DiagnosticsError).cause).toBeInstanceOf(DiagnosticValueError);
+        expect((error as DiagnosticsError).cause).toBeInstanceOf(DiagnosticValueError);
+        if (invalidAttributes === null) {
+          expect((error as DiagnosticsError).details).toEqual({
+            path: 'attributes',
+            issue: 'NON_PLAIN_OBJECT',
+            receivedType: 'null',
+          });
         }
       }
       expect(f.events).toHaveLength(eventsBefore);
@@ -1416,7 +1421,91 @@ test('toolDiagnostics rejects non-plain-record and failing Proxy attributes in a
       expect(fault.error).toBeInstanceOf(AggregateError);
       expect((fault.error as AggregateError).errors[0]).toBe(originalError);
       expect((fault.error as AggregateError).errors[1]).toBeInstanceOf(DiagnosticsError);
+      expect(((fault.error as AggregateError).errors[1] as DiagnosticsError).cause).toBeInstanceOf(
+        DiagnosticValueError,
+      );
     }
+
+    // Non-JSON-safe DiagnosticValueError thrown inside normalizeDiagnosticAttributes must wrap with fallback details,
+    // while a DiagnosticValueError thrown directly by the input.attributes getter itself propagates verbatim.
+    const poisonedCause = new DiagnosticValueError('poisoned', { receivedClass: Symbol('bad') } as never);
+    const poisonedProxy = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw poisonedCause;
+        },
+      },
+    );
+    const eventsBeforePoison = f.events.length;
+    let wrappedPoison: unknown;
+    try {
+      toolCtx.diagnostics.emit({
+        name: 'test.tool.poisoned-details',
+        level: 'info',
+        attributes: poisonedProxy as never,
+      });
+    } catch (error) {
+      wrappedPoison = error;
+    }
+    expect(wrappedPoison).toBeInstanceOf(DiagnosticsError);
+    expect(wrappedPoison).toMatchObject({
+      code: 'INVALID_DIAGNOSTIC_VALUE',
+      message: 'Diagnostic Event attributes must be JSON-safe.',
+      details: { path: 'attributes', issue: 'INVALID_DIAGNOSTIC_VALUE' },
+      cause: poisonedCause,
+    });
+    expect(f.events).toHaveLength(eventsBeforePoison);
+
+    const poisonFaultOriginal = new Error('original poisoned proxy fault');
+    toolCtx.diagnostics.reportFault(poisonFaultOriginal, {
+      name: 'test.tool.poisoned-details-fault',
+      attributes: poisonedProxy as never,
+    });
+    const poisonFault = f.faults.at(-1)!;
+    expect(poisonFault.event.name).toBe(diagnosticEvents.faultReportingFault);
+    expect(poisonFault.event.attributes).toEqual({
+      attemptedEventName: 'test.tool.poisoned-details-fault',
+      contractCode: 'INVALID_DIAGNOSTIC_VALUE',
+    });
+    expect(poisonFault.error).toBeInstanceOf(AggregateError);
+    expect((poisonFault.error as AggregateError).errors[0]).toBe(poisonFaultOriginal);
+    expect((poisonFault.error as AggregateError).errors[1]).toMatchObject({
+      code: 'INVALID_DIAGNOSTIC_VALUE',
+      details: { path: 'attributes', issue: 'INVALID_DIAGNOSTIC_VALUE' },
+      cause: poisonedCause,
+    });
+
+    let getterThrown: unknown;
+    try {
+      toolCtx.diagnostics.emit({
+        name: 'test.tool.getter-throws-dve',
+        level: 'info',
+        get attributes(): never {
+          throw poisonedCause;
+        },
+      });
+    } catch (error) {
+      getterThrown = error;
+    }
+    expect(getterThrown).toBe(poisonedCause);
+
+    const getterFaultOriginal = new Error('original getter dve fault');
+    toolCtx.diagnostics.reportFault(getterFaultOriginal, {
+      name: 'test.tool.getter-throws-dve-fault',
+      get attributes(): never {
+        throw poisonedCause;
+      },
+    });
+    const getterFault = f.faults.at(-1)!;
+    expect(getterFault.event.name).toBe(diagnosticEvents.faultReportingFault);
+    expect(getterFault.event.attributes).toEqual({
+      attemptedEventName: 'test.tool.getter-throws-dve-fault',
+      contractCode: 'UNKNOWN_CONTRACT_FAILURE',
+    });
+    expect(getterFault.error).toBeInstanceOf(AggregateError);
+    expect((getterFault.error as AggregateError).errors[0]).toBe(getterFaultOriginal);
+    expect((getterFault.error as AggregateError).errors[1]).toBe(poisonedCause);
 
     // Callable function inputs must still be mediated through tagToolAttributes for emit and reportFault.
     const eventsBeforeFn = f.events.length;

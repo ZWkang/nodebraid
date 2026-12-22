@@ -1192,3 +1192,315 @@ test('ELK worker error events, synchronous layout throws, and setup-time errors 
     process.off('unhandledRejection', onUnhandled);
   }
 });
+
+test('ELK layered handles compound nodes with side+offset ports and hierarchical boundary-crossing edges without crashing', async () => {
+  const ext = nodeId('ext');
+  const outer = nodeId('outer');
+  const inner = nodeId('inner');
+  const child = nodeId('child');
+
+  // 1. External -> child edge crossing compound node with left/top side+offset ports (default & explicit FIXED_RATIO).
+  for (const side of ['left', 'top'] as const) {
+    for (const explicitConfig of [false, true]) {
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: ext, type: 'task', position: { x: 0, y: 0 }, size: { width: 50, height: 50 }, data: null });
+        tx.nodes.add({
+          id: outer,
+          type: 'group',
+          position: { x: 100, y: 0 },
+          size: { width: 200, height: 200 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: child,
+          type: 'task',
+          position: { x: 120, y: 20 },
+          size: { width: 50, height: 50 },
+          parentId: outer,
+          data: null,
+        });
+        tx.edges.add({
+          id: edgeId('e1'),
+          type: 'flow',
+          source: { nodeId: ext },
+          target: { nodeId: child },
+          data: null,
+        });
+      });
+      const input = createLayoutInput(kernel.read(), {
+        mode: 'full',
+        fixedNodeIds: [],
+        ports: { [outer]: [{ id: 'pin', side, offset: 0.5 }] },
+      });
+      const proposal = await elkLayoutEngine.compute(
+        input,
+        explicitConfig ? { algorithm: 'layered', portConstraints: 'FIXED_RATIO' } : { algorithm: 'layered' },
+        { signal: new AbortController().signal },
+      );
+      expect(proposal.positions).toHaveLength(3);
+      for (const entry of proposal.positions) {
+        expect(Number.isFinite(entry.position.x) && Number.isFinite(entry.position.y)).toBeTrue();
+      }
+      expect(proposal.sizes?.map((entry) => entry.id)).toEqual([outer]);
+    }
+  }
+
+  // 2. Parent port -> child edge AND multi-level ext -> grandchild crossing outer & inner compound nodes.
+  const nestedKernel = createCanvasKernel();
+  nestedKernel.transact((tx) => {
+    tx.nodes.add({ id: ext, type: 'task', position: { x: 0, y: 0 }, size: { width: 50, height: 50 }, data: null });
+    tx.nodes.add({
+      id: outer,
+      type: 'group',
+      position: { x: 100, y: 0 },
+      size: { width: 240, height: 240 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: inner,
+      type: 'group',
+      position: { x: 120, y: 20 },
+      size: { width: 160, height: 160 },
+      parentId: outer,
+      data: null,
+    });
+    tx.nodes.add({
+      id: child,
+      type: 'task',
+      position: { x: 140, y: 40 },
+      size: { width: 50, height: 50 },
+      parentId: inner,
+      data: null,
+    });
+    tx.edges.add({
+      id: edgeId('e-parent-child'),
+      type: 'flow',
+      source: { nodeId: outer, portId: 'pin' },
+      target: { nodeId: child },
+      data: null,
+    });
+    tx.edges.add({
+      id: edgeId('e-ext-grandchild'),
+      type: 'flow',
+      source: { nodeId: ext },
+      target: { nodeId: child },
+      data: null,
+    });
+  });
+  const nestedInput = createLayoutInput(nestedKernel.read(), {
+    mode: 'full',
+    fixedNodeIds: [],
+    ports: {
+      [outer]: [{ id: 'pin', side: 'left', offset: 0.5 }],
+      [inner]: [{ id: 'inner-in', side: 'bottom', offset: 0.5 }],
+    },
+  });
+  const nestedProposal = await elkLayoutEngine.compute(
+    nestedInput,
+    { algorithm: 'layered' },
+    { signal: new AbortController().signal },
+  );
+  expect(Object.isFrozen(nestedProposal)).toBeTrue();
+  expect(nestedProposal.positions).toHaveLength(4);
+  expect(nestedProposal.sizes?.map((entry) => entry.id)).toEqual([inner, outer]);
+
+  // 3. Exiting edge (child -> sibling) and selective per-compound FIXED_RATIO preservation in a mixed graph:
+  //    inner is crossed by child -> sibling inside outer, while outer is only touched via outer:pout -> ext.
+  const sibling = nodeId('sibling');
+  const mixedKernel = createCanvasKernel();
+  mixedKernel.transact((tx) => {
+    tx.nodes.add({ id: ext, type: 'task', position: { x: 0, y: 0 }, size: { width: 50, height: 50 }, data: null });
+    tx.nodes.add({
+      id: outer,
+      type: 'group',
+      position: { x: 100, y: 0 },
+      size: { width: 240, height: 240 },
+      data: null,
+    });
+    tx.nodes.add({
+      id: inner,
+      type: 'group',
+      position: { x: 120, y: 20 },
+      size: { width: 120, height: 120 },
+      parentId: outer,
+      data: null,
+    });
+    tx.nodes.add({
+      id: child,
+      type: 'task',
+      position: { x: 140, y: 40 },
+      size: { width: 50, height: 50 },
+      parentId: inner,
+      data: null,
+    });
+    tx.nodes.add({
+      id: sibling,
+      type: 'task',
+      position: { x: 260, y: 40 },
+      size: { width: 50, height: 50 },
+      parentId: outer,
+      data: null,
+    });
+    tx.edges.add({
+      id: edgeId('e-exit-inner'),
+      type: 'flow',
+      source: { nodeId: child },
+      target: { nodeId: sibling },
+      data: null,
+    });
+    tx.edges.add({
+      id: edgeId('e-outer-ext'),
+      type: 'flow',
+      source: { nodeId: outer, portId: 'pout' },
+      target: { nodeId: ext },
+      data: null,
+    });
+  });
+  let capturedMixedGraph: ElkGraphLike | undefined;
+  const mixedSpyEngine = createElkLayoutEngine({
+    id: 'elk-mixed-compound-spy',
+    elkFactory: async () => {
+      const module = await import('elkjs/lib/elk.bundled.js');
+      const realElk = new module.default();
+      return {
+        async layout(graph: ElkGraphLike) {
+          capturedMixedGraph = graph;
+          return (await realElk.layout(graph as never)) as unknown as ElkGraphLike;
+        },
+      };
+    },
+  });
+  const mixedInput = createLayoutInput(mixedKernel.read(), {
+    mode: 'full',
+    fixedNodeIds: [],
+    ports: {
+      [outer]: [{ id: 'pout', side: 'right', offset: 0.5 }],
+      [inner]: [{ id: 'inner-out', side: 'right', offset: 0.5 }],
+    },
+  });
+  const mixedProposal = await mixedSpyEngine.compute(
+    mixedInput,
+    { algorithm: 'layered' },
+    { signal: new AbortController().signal },
+  );
+  expect(Object.isFrozen(mixedProposal)).toBeTrue();
+  const outerElkNode = capturedMixedGraph!.children!.find((node) => (node.children?.length ?? 0) > 0)!;
+  const innerElkNode = outerElkNode.children!.find((node) => (node.children?.length ?? 0) > 0)!;
+  expect(outerElkNode.layoutOptions?.['elk.portConstraints']).toBe('FIXED_RATIO');
+  expect(innerElkNode.layoutOptions?.['elk.portConstraints']).toBe('FIXED_ORDER');
+});
+
+test('createElkLayoutEngine honors AbortSignal while awaiting elkFactory without hanging or leaking unhandledRejection', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    const input = createLayoutInput(createCanvasKernel().read(), { mode: 'full', fixedNodeIds: [] });
+
+    // 1. Hanging async elkFactory rejects promptly on AbortSignal.
+    const hangingEngine = createElkLayoutEngine({
+      id: 'elk-hanging-loader',
+      elkFactory: () => new Promise(() => {}),
+    });
+    const controller = new AbortController();
+    const cancelReason = new Error('cancelled during loadElk');
+    const pending = hangingEngine.compute(input, { algorithm: 'layered' }, { signal: controller.signal });
+    controller.abort(cancelReason);
+    const outcome = await Promise.race([
+      pending.then(
+        () => 'resolved' as const,
+        (error: unknown) => error,
+      ),
+      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 200)),
+    ]);
+    expect(outcome).toBe(cancelReason);
+
+    // 2. Late elkFactory rejection after abort clears cache for retries without unhandledRejection.
+    let rejectFirstLoad!: (error: unknown) => void;
+    let factoryCalls = 0;
+    const retryEngine = createElkLayoutEngine({
+      id: 'elk-retrying-loader',
+      elkFactory: () => {
+        factoryCalls += 1;
+        if (factoryCalls === 1) {
+          return new Promise((_resolve, reject) => {
+            rejectFirstLoad = reject;
+          });
+        }
+        return Promise.resolve({
+          async layout(graph) {
+            return graph;
+          },
+        });
+      },
+    });
+    const retryController = new AbortController();
+    const retryCancelReason = new Error('cancelled before loader rejected');
+    const abortedCall = retryEngine.compute(input, { algorithm: 'layered' }, { signal: retryController.signal });
+    retryController.abort(retryCancelReason);
+    await expect(abortedCall).rejects.toBe(retryCancelReason);
+
+    rejectFirstLoad(new Error('late factory failure'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unhandled).toEqual([]);
+
+    const proposal = await retryEngine.compute(
+      input,
+      { algorithm: 'layered' },
+      { signal: new AbortController().signal },
+    );
+    expect(proposal.positions).toEqual([]);
+    expect(factoryCalls).toBe(2);
+
+    // 3. Synchronous abort+throw and abort+reject inside instance.layout() must not leak unhandledRejection.
+    for (const mode of ['sync-throw', 'sync-reject'] as const) {
+      const syncAbortController = new AbortController();
+      const syncAbortReason = new Error(`aborted during layout (${mode})`);
+      const syncAbortEngine = createElkLayoutEngine({
+        id: `elk-sync-abort-${mode}`,
+        elkFactory: async () => ({
+          layout() {
+            syncAbortController.abort(syncAbortReason);
+            if (mode === 'sync-throw') throw new Error('sync layout throw after abort');
+            return Promise.reject(new Error('sync layout rejection after abort'));
+          },
+        }),
+      });
+      await expect(
+        syncAbortEngine.compute(input, { algorithm: 'layered' }, { signal: syncAbortController.signal }),
+      ).rejects.toBe(syncAbortReason);
+    }
+
+    // 4. Signal aborted during config capture (after resolveCapabilities) must prevent invoking elkFactory at all.
+    let configAbortFactoryCalls = 0;
+    const configAbortController = new AbortController();
+    const configAbortReason = new Error('aborted during config read');
+    const configAbortEngine = createElkLayoutEngine({
+      id: 'elk-config-abort',
+      elkFactory: () => {
+        configAbortFactoryCalls += 1;
+        return Promise.reject(new Error('factory must not be invoked after config abort'));
+      },
+    });
+    const abortingConfig = {
+      algorithm: 'layered' as const,
+      get direction(): 'RIGHT' {
+        configAbortController.abort(configAbortReason);
+        return 'RIGHT';
+      },
+    };
+    await expect(
+      configAbortEngine.compute(input, abortingConfig, { signal: configAbortController.signal }),
+    ).rejects.toBe(configAbortReason);
+    expect(configAbortFactoryCalls).toBe(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});

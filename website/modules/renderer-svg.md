@@ -22,7 +22,7 @@ description: 将 NodeBraid Canvas 语义投影到现有 SVG Target 的参考级 
 - 你愿意由应用通过 CSS 和上层 Interaction 定义产品视觉与编辑行为；
 - 你要直接使用具名 Factory，或通过 [`@nodebraid/plugin-renderer`](/modules/plugin-renderer) 接入 Runtime。
 
-如果产品需要 HTML/React 组件节点、任意 Port shape/position、避障路由、交互式标签、组件挂载或完整编辑器交互，本 package 不是这些能力的替代品。
+如果产品需要 HTML/React 组件节点、任意 Port shape/position、交互式标签、组件挂载或完整编辑器交互，本 package 不是这些能力的替代品（正交避障路由可通过 `edges.resolve` / `previewPath` 的 `'orthogonal-avoid'` 启用）。
 
 ## 提供的能力
 

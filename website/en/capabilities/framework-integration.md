@@ -20,8 +20,9 @@ second source of Document authority, or absorbing product UI into the Runtime.
 
 The React Adapter receives a concrete Target through a callback ref and binds the
 application-provided Runtime Factory to `pending`, `ready`, and `failed` states. The Kernel, Session,
-and History Hooks only project existing stable values with `useSyncExternalStore`; all writes continue
-through the established Command, Session, and Kernel seams.
+History, and generic `useServiceSnapshot` Hooks only project existing stable values with
+`useSyncExternalStore` (with optional `(selector, isEqual?)` fine-grained selection); all writes
+continue through the established Command, Session, and Kernel seams.
 
 ## Lifecycle principles
 
@@ -32,11 +33,11 @@ through the established Command, Session, and Kernel seams.
 - resource acquisition stops after a dispose Failure rather than assuming a dirty Target was released;
 - React component unmount does not return an awaitable Promise; exactly-once ownership and strict ordering provide determinism.
 - the callback ref accepts one live Target at a time, and an abandoned concurrent render cannot replace the current Failure Reporter;
-- v0 supports React 19 client rendering only and does not guess an SSR hydration Snapshot.
+- supports React 18 and React 19 (`react: ">=18.0.0 <20.0.0"`); `useKernelView`, `useSessionSnapshot`, `useHistorySnapshot`, and `useServiceSnapshot` provide SSR `getServerSnapshot`, while `useRendererProjection` and `useOverlayGeometry` remain client-only and fail explicitly on SSR.
 
 ## Explicit boundaries
 
-There is currently no Provider, Context, selector, React Node Component, Renderer JSX, toolbar, panel,
+There is currently no Provider, Context, React Node Component, Renderer JSX, toolbar, panel,
 minimap, controlled Document, write proxy, Tool Registry, Serialization, Persistence, or Vue Adapter.
 None of those capabilities follows from the existence of a React package; each requires a real consumer
 and an independently designed seam.

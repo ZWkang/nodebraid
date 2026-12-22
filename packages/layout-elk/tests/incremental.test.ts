@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { createCanvasKernel, edgeId, nodeId } from '@nodebraid/kernel';
-import { createLayoutInput, type LayoutError } from '@nodebraid/layout-api';
+import { createLayoutInput, LayoutError } from '@nodebraid/layout-api';
 
 import { createElkLayoutEngine, elkLayoutEngine, type ElkGraphLike } from '../src';
 
@@ -540,4 +540,116 @@ test('ELK Stress bounds iterationLimit when large coordinates or sizes overflow 
     { signal: new AbortController().signal },
   );
   expect(capturedOptions[0]?.['org.eclipse.elk.stress.iterationLimit']).toBeUndefined();
+});
+
+test('ELK stress fixedComponentTranslation uses scale-aware tolerance for large coordinates/padding while still rejecting true drift', async () => {
+  const a = nodeId('a');
+  const b = nodeId('b');
+  const c = nodeId('c');
+
+  // 1. Connected fixed nodes spanning -5e9 introduce ~5.7e-7 float64 shift rounding in ELK and must succeed.
+  const largeCoordKernel = createCanvasKernel();
+  largeCoordKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0.1, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 100.2, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: c, type: 'task', position: { x: -5e9, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    tx.edges.add({ id: edgeId('e2'), type: 'flow', source: { nodeId: b }, target: { nodeId: c }, data: null });
+  });
+  const largeCoordProposal = await elkLayoutEngine.compute(
+    createLayoutInput(largeCoordKernel.read(), { mode: 'incremental', fixedNodeIds: [a, b, c] }),
+    { algorithm: 'stress', randomSeed: 1 },
+    { signal: new AbortController().signal },
+  );
+  const largeCoordPos = new Map(largeCoordProposal.positions.map((entry) => [entry.id, entry.position]));
+  expect(largeCoordPos.get(a)).toEqual({ x: 0.1, y: 0 });
+  expect(largeCoordPos.get(b)).toEqual({ x: 100.2, y: 0 });
+  expect(largeCoordPos.get(c)).toEqual({ x: -5e9, y: 0 });
+
+  // 2. Large padding (1e10) and 1e16+2 coordinates with padding 1 also preserve exact fixed positions.
+  const paddedKernel = createCanvasKernel();
+  paddedKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0.1, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 100.2, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+  });
+  const paddedProposal = await elkLayoutEngine.compute(
+    createLayoutInput(paddedKernel.read(), { mode: 'incremental', fixedNodeIds: [a, b] }),
+    { algorithm: 'stress', padding: 1e10, randomSeed: 1 },
+    { signal: new AbortController().signal },
+  );
+  expect(new Map(paddedProposal.positions.map((entry) => [entry.id, entry.position])).get(b)).toEqual({
+    x: 100.2,
+    y: 0,
+  });
+
+  const hugeFixedKernel = createCanvasKernel();
+  hugeFixedKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({
+      id: b,
+      type: 'task',
+      position: { x: 1e16 + 2, y: 0 },
+      size: { width: 100, height: 50 },
+      data: null,
+    });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+  });
+  const hugeFixedProposal = await elkLayoutEngine.compute(
+    createLayoutInput(hugeFixedKernel.read(), { mode: 'incremental', fixedNodeIds: [a, b] }),
+    { algorithm: 'stress', padding: 1, randomSeed: 1 },
+    { signal: new AbortController().signal },
+  );
+  expect(new Map(hugeFixedProposal.positions.map((entry) => [entry.id, entry.position])).get(b)).toEqual({
+    x: 1e16 + 2,
+    y: 0,
+  });
+
+  // 2b. Small non-zero fixed positions with huge node dimensions (ELK center round-trip rounding) also succeed.
+  const hugeSizeFixedKernel = createCanvasKernel();
+  hugeSizeFixedKernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0.1, y: 0 }, size: { width: 100, height: 50 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 100.2, y: 0 }, size: { width: 1e10, height: 50 }, data: null });
+    tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+  });
+  const hugeSizeFixedProposal = await elkLayoutEngine.compute(
+    createLayoutInput(hugeSizeFixedKernel.read(), { mode: 'incremental', fixedNodeIds: [a, b] }),
+    { algorithm: 'stress', randomSeed: 1 },
+    { signal: new AbortController().signal },
+  );
+  expect(new Map(hugeSizeFixedProposal.positions.map((entry) => [entry.id, entry.position])).get(b)).toEqual({
+    x: 100.2,
+    y: 0,
+  });
+
+  // 3. Genuine relative drift between fixed nodes still fails with INCONSISTENT_FIXED_TRANSLATION.
+  const driftingEngine = createElkLayoutEngine({
+    id: 'elk-drifting-fixed-spy',
+    elkFactory: async () => ({
+      async layout(graph: ElkGraphLike): Promise<ElkGraphLike> {
+        return {
+          ...graph,
+          children: graph.children?.map((child, index) => ({
+            ...child,
+            x: (child.x ?? 0) + 5e9 + (index === 1 ? 1 : 0),
+          })),
+        };
+      },
+    }),
+  });
+  let driftError: unknown;
+  try {
+    await driftingEngine.compute(
+      createLayoutInput(largeCoordKernel.read(), { mode: 'incremental', fixedNodeIds: [a, b, c] }),
+      { algorithm: 'stress', randomSeed: 1 },
+      { signal: new AbortController().signal },
+    );
+  } catch (error) {
+    driftError = error;
+  }
+  expect(driftError).toBeInstanceOf(LayoutError);
+  expect(driftError).toMatchObject({
+    code: 'INVALID_PROPOSAL',
+    details: { issue: 'INCONSISTENT_FIXED_TRANSLATION', nodeId: b },
+  });
 });

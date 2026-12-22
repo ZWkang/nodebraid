@@ -29,14 +29,14 @@ Selection 与 Viewport 会频繁变化，但它们不应该进入 Document Histo
 
 ## 它提供什么
 
-- `sessionPlugin`：静态要求 `kernelService`、提供 `sessionService` 的无配置 Runtime Plugin。
+- `sessionPlugin`：静态要求 `kernelService`、提供 `sessionService` 的 Runtime Plugin，支持可选 `SessionConfig`（`initialViewport`、`zoomLimits`、`translateExtent`）。
 - `sessionService`：强类型 Runtime Service Token。
 - `SessionService.getSnapshot()`：读取当前不可变 Session Snapshot。
 - `SessionService.subscribe()`：订阅状态转换，listener 通过 `getSnapshot()` 读取当前值。
-- `setSelection()` / `clearSelection()`：替换或清空 Selection。
-- `setViewport()`：替换并验证 Viewport。
-- `SelectionInput`：调用方 mutation 输入；Snapshot 值类型从 `@nodebraid/session-api` 重导出。
-- `SessionError`：稳定的 input、entity、subscriber 与 disposed error code。
+- `setSelection()` / `addToSelection()` / `removeFromSelection()` / `toggleSelection()` / `clearSelection()`：替换、增量更新或清空 Selection。
+- `setViewport()` / `transitionViewport()`：验证、按配置约束钳制并更新或平滑过渡 Viewport（支持 `ViewportTransitionOptions` 取消与打断语义）。
+- `SelectionInput` / `SessionConfig` / `ViewportTransitionOptions`：调用方配置与 mutation 输入；`SelectionSnapshot`、`Viewport`、`SessionSnapshot`、`ZoomLimits`、`ViewportTranslateExtent`、`ViewportConstraints` 等值类型从 `@nodebraid/session-api` 重导出。
+- `SessionError`：稳定的配置、输入、实体、过渡动画、订阅者与已释放错误码（`INVALID_CONFIG`、`INVALID_SELECTION`、`SELECTION_ENTITY_NOT_FOUND`、`INVALID_VIEWPORT`、`INVALID_TRANSITION`、`INVALID_SUBSCRIBER`、`SERVICE_DISPOSED`）。
 - `sessionDiagnosticEvents`：公开 `nodebraid.plugin.session.subscriber.fault` 事件名。
 
 ## 依赖与组合
@@ -87,10 +87,10 @@ try {
 
 ## 状态与生命周期语义
 
-- `sessionPlugin` 在 `kernelService` 可用后激活；每次 Activation 从空 Selection 和 `{ x: 0, y: 0, zoom: 1 }` 开始。
-- `setSelection()` 先验证输入形状、去重并按规范 ID 排序，再对当前 Canvas View 验证全部 Node/Edge。存在任一未知实体时整次拒绝，Snapshot 不变。
+- `sessionPlugin` 在 `kernelService` 可用后激活；每次 Activation 从空 Selection 和默认 `{ x: 0, y: 0, zoom: 1 }`（或经配置约束钳制后的 `SessionConfig.initialViewport`）开始。
+- `setSelection()` / `addToSelection()` / `removeFromSelection()` / `toggleSelection()` 先验证输入形状、去重并按规范 ID 排序，再对当前 Canvas View 验证全部 Node/Edge。存在任一未知实体时整次拒绝，Snapshot 不变。
 - Kernel Commit 使用该 Commit 自带的 `after` View 清理失效 ID；它不会再次读取可能已经前进的 Kernel，也不会产生新的 Change Set 或 History entry。
-- `setViewport()` 要求 x/y 为有限数值、zoom 为有限正数，并把 `-0` 规范化为 `0`；不静默添加缩放上下限。
+- `setViewport()` 要求 x/y 为有限数值、zoom 为有限正数，并把 `-0` 规范化为 `0`；未配置约束时不静默添加默认缩放或平移边界，显式提供 `SessionConfig.zoomLimits` / `translateExtent` 时按 `@nodebraid/session-api` 的 `clampViewport()` 钳制。`transitionViewport()` 按可选时长、缓动函数与 `AbortSignal` 平滑过渡到钳制后的目标视口，并在新的视口写入、取消或 Activation 释放时停止并返回 `false`。
 - 等价 Selection 或 Viewport 不替换 Snapshot，也不通知 subscriber；只改变一部分时，未变化的子 Snapshot 保持原引用。
 - 每次转换固定本轮 subscriber 集合。通知期间的重入 mutation 与 Kernel reconciliation 按 FIFO 广度优先排队，让所有 subscriber 先读取同一 Snapshot，再进入下一轮。
 - 每次 `subscribe()` 都拥有独立且幂等的取消函数，即使多个订阅使用同一个 listener。
@@ -102,7 +102,7 @@ try {
 - Session 不是 Document，不拥有 Node/Edge，也不能绕过 Kernel Transaction 写图。
 - Session 状态不进入 History、Persistence 或 Collaboration；新 Activation 不恢复旧 Selection/Viewport。
 - 首版 Selection 没有 primary item、选择顺序、preselection、hover 或跨 Document 预选。
-- Viewport 不设置产品级 min/max zoom，也不负责设备像素比、Renderer backing store 或坐标转换 helper。
+- 未传入 `SessionConfig` 时不设置默认产品级 min/max zoom 或平移范围，也不负责设备像素比、Renderer backing store 或坐标转换 helper。
 - Service 没有通用 patch/batch update、异步 listener 或生命周期 dispose method；生命周期归 Plugin Host 所有。
 - 不包含 Renderer、Interaction、Command、快捷键或工具状态。
 

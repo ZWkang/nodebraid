@@ -12,6 +12,7 @@ import { KernelPluginError } from './kernel-plugin-error';
 
 interface ObserverSubscription {
   readonly observer: CommitObserver;
+  readonly sinceRevision: number;
   active: boolean;
 }
 
@@ -41,7 +42,7 @@ export const kernelPlugin = definePlugin({
         for (const queuedCommit of commitQueue) {
           const currentSubscriptions = Array.from(subscriptions);
           for (const subscription of currentSubscriptions) {
-            if (!subscription.active) continue;
+            if (!subscription.active || queuedCommit.changeSet.revision <= subscription.sinceRevision) continue;
             try {
               subscription.observer(queuedCommit);
             } catch (error) {
@@ -74,7 +75,14 @@ export const kernelPlugin = definePlugin({
       },
       observeCommits(observer: CommitObserver): () => void {
         assertActive();
-        const subscription: ObserverSubscription = { observer, active: true };
+        if (typeof observer !== 'function') {
+          throw new TypeError('Commit observer must be a function.');
+        }
+        const subscription: ObserverSubscription = {
+          observer,
+          sinceRevision: kernel.read().snapshot.revision,
+          active: true,
+        };
         subscriptions.add(subscription);
         return () => {
           if (!subscription.active) return;
