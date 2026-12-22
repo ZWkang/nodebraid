@@ -2,10 +2,16 @@ import { describe, expect, test } from 'bun:test';
 
 import { edgeId, nodeId, type CanvasEdge, type CanvasNode, type EdgeId, type NodeId } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
-import type { Viewport } from '@nodebraid/session-api';
+import type { SessionSnapshot, Viewport } from '@nodebraid/session-api';
 import { createSpatialIndex } from '@nodebraid/spatial-index';
 
 import { hitTestProjection, type HitTestScene } from '../src/hit-test';
+import {
+  normalizeContextMenuInput,
+  normalizeDoubleClickInput,
+  normalizePointerInput,
+  normalizeWheelInput,
+} from '../src/input-normalization';
 import { FLAT_NODE_HIERARCHY } from '../src/node-hierarchy';
 
 const emptyPorts: PortSnapshot = Object.freeze({
@@ -303,5 +309,205 @@ describe('SVG hitTestProjection straight-edge distance', () => {
     );
     expect(hitTestProjection({ x: 100, y: 53 }, svgTarget, tinyScene)?.type).toBe('edge');
     expect(hitTestProjection({ x: 100, y: 56 }, svgTarget, tinyScene)?.type).toBe('canvas');
+  });
+
+  test('handles spanning screen/viewport coordinates across handles, nodes, and input normalization without overflow', () => {
+    const svgTarget = createFakeSvgTarget(1.5e308, 1000);
+    const spanningViewport: Viewport = { x: -1e308, y: 0, zoom: 2 };
+
+    // 1. Connection-anchor hit at exact world (1e308, 25) from screen (1e308, 50).
+    const n1 = nodeId('span-anchor');
+    const anchorScene = createScene(
+      [{ id: n1, type: 'step', position: { x: 1e308, y: 0 }, size: { width: 100, height: 50 }, data: null }],
+      [],
+      spanningViewport,
+    );
+    expect(hitTestProjection({ x: 1e308, y: 50 }, svgTarget, anchorScene)).toEqual({
+      type: 'connection-anchor',
+      nodeId: n1,
+      role: 'source',
+      worldPoint: { x: 1e308, y: 25 },
+    });
+
+    // 2. Port hit at exact world (1e308, 25) when port worldPoint * zoom overflows Infinity.
+    const p1 = 'in';
+    const portNode = {
+      nodeId: n1,
+      ports: Object.freeze([
+        Object.freeze({ id: p1, role: 'target' as const, side: 'left' as const, offset: 0.5, order: 0 }),
+      ]),
+    };
+    const portScene: HitTestScene = {
+      ...anchorScene,
+      portSnapshot: Object.freeze({ documentRevision: 1, generation: 1, nodes: Object.freeze([portNode]) }),
+      portsByNode: new Map([[n1, portNode]]),
+    };
+    expect(hitTestProjection({ x: 1e308, y: 50 }, svgTarget, portScene)).toEqual({
+      type: 'port',
+      nodeId: n1,
+      portId: p1,
+      role: 'target',
+      worldPoint: { x: 1e308, y: 25 },
+    });
+
+    // 3. Selected edge-endpoint hit at inset source handle world (1e308, 41) => screen (1e308, 82).
+    const n2 = nodeId('span-dst');
+    const e1 = edgeId('span-edge');
+    const endpointBase = createScene(
+      [
+        { id: n1, type: 'step', position: { x: 1e308, y: 0 }, size: { width: 100, height: 50 }, data: null },
+        { id: n2, type: 'step', position: { x: 1e308, y: 200 }, size: { width: 100, height: 50 }, data: null },
+      ],
+      [{ id: e1, type: 'flow', source: { nodeId: n1 }, target: { nodeId: n2 }, data: null }],
+      spanningViewport,
+    );
+    const endpointScene: HitTestScene = {
+      ...endpointBase,
+      includeEdgeEndpoints: true,
+      sessionSnapshot: { viewport: spanningViewport, selection: { nodeIds: [], edgeIds: [e1] } },
+    };
+    expect(hitTestProjection({ x: 1e308, y: 82 }, svgTarget, endpointScene)).toEqual({
+      type: 'edge-endpoint',
+      edgeId: e1,
+      endpoint: 'source',
+      worldPoint: { x: 1e308, y: 41 },
+    });
+
+    // 4. Node body hit when away from anchors on spanning coordinates.
+    const bodyNode = nodeId('span-body');
+    const bodyScene = createScene(
+      [{ id: bodyNode, type: 'step', position: { x: 1e308, y: 0 }, size: { width: 100, height: 200 }, data: null }],
+      [],
+      spanningViewport,
+    );
+    expect(hitTestProjection({ x: 1e308, y: 50 }, svgTarget, bodyScene)).toEqual({
+      type: 'node',
+      nodeId: bodyNode,
+      worldPoint: { x: 1e308, y: 25 },
+    });
+
+    // 5. High-zoom spanning handle (zoom > |world|): world.x = 1.5, zoom = 1.5e308, viewport.x = -1.5e308 => screen.x = 7.5e307.
+    const hiZoomNode = nodeId('hi-zoom');
+    const hiZoomScene = createScene(
+      [
+        {
+          id: hiZoomNode,
+          type: 'step',
+          position: { x: 1.5, y: 0 },
+          size: { width: 1e-300, height: 1e-308 },
+          data: null,
+        },
+      ],
+      [],
+      { x: -1.5e308, y: 0, zoom: 1.5e308 },
+    );
+    expect(hitTestProjection({ x: 7.5e307, y: 0 }, svgTarget, hiZoomScene)?.type).toBe('connection-anchor');
+
+    // 6. Off-screen overflowing handles (selected-edge endpoint and wide-node anchor) invoke worldToScreenAxis(1e308, 2, 0) without throwing or false-hitting.
+    const offscreenEdgeBase = createScene(
+      [
+        { id: n1, type: 'step', position: { x: 1e308, y: 0 }, size: { width: 100, height: 50 }, data: null },
+        { id: n2, type: 'step', position: { x: 1e308, y: 200 }, size: { width: 100, height: 50 }, data: null },
+      ],
+      [{ id: e1, type: 'flow', source: { nodeId: n1 }, target: { nodeId: n2 }, data: null }],
+      { x: 0, y: 0, zoom: 2 },
+    );
+    const offscreenEdgeScene: HitTestScene = {
+      ...offscreenEdgeBase,
+      includeEdgeEndpoints: true,
+      sessionSnapshot: { viewport: { x: 0, y: 0, zoom: 2 }, selection: { nodeIds: [], edgeIds: [e1] } },
+    };
+    expect(hitTestProjection({ x: 100, y: 50 }, createFakeSvgTarget(400, 300), offscreenEdgeScene)).toEqual({
+      type: 'canvas',
+      worldPoint: { x: 50, y: 25 },
+    });
+    const wideOverflowNode = nodeId('wide-overflow');
+    const wideOverflowScene = createScene(
+      [
+        {
+          id: wideOverflowNode,
+          type: 'step',
+          position: { x: 0, y: 0 },
+          size: { width: 1e308, height: 50 },
+          data: null,
+        },
+      ],
+      [],
+      { x: 0, y: 0, zoom: 2 },
+    );
+    expect(hitTestProjection({ x: 100, y: 50 }, createFakeSvgTarget(400, 300), wideOverflowScene)).toEqual({
+      type: 'node',
+      nodeId: wideOverflowNode,
+      worldPoint: { x: 50, y: 25 },
+    });
+
+    // 7. Input normalization emits finite worldPoint on spanning screen/viewport offsets across pointer, double-click, context-menu, and wheel.
+    const session: SessionSnapshot = {
+      viewport: spanningViewport,
+      selection: { nodeIds: [], edgeIds: [] },
+    };
+    const baseMouse = {
+      clientX: 1e308,
+      clientY: 50,
+      button: 0,
+      buttons: 1,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+    };
+    expect(
+      normalizePointerInput(
+        { ...baseMouse, type: 'pointerdown', pointerId: 1, pointerType: 'mouse' } as unknown as PointerEvent,
+        svgTarget,
+        session,
+      ).worldPoint,
+    ).toEqual({ x: 1e308, y: 25 });
+    expect(normalizeDoubleClickInput(baseMouse as unknown as MouseEvent, svgTarget, session)?.worldPoint).toEqual({
+      x: 1e308,
+      y: 25,
+    });
+    expect(normalizeContextMenuInput(baseMouse as unknown as MouseEvent, svgTarget, session).worldPoint).toEqual({
+      x: 1e308,
+      y: 25,
+    });
+    const previousWheelEvent = globalThis.WheelEvent;
+    Object.defineProperty(globalThis, 'WheelEvent', {
+      value: { DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      expect(
+        normalizeWheelInput(
+          { ...baseMouse, deltaMode: 0, deltaX: 0, deltaY: 120 } as unknown as WheelEvent,
+          svgTarget,
+          session,
+        ).worldPoint,
+      ).toEqual({ x: 1e308, y: 25 });
+    } finally {
+      if (previousWheelEvent === undefined) {
+        delete (globalThis as { WheelEvent?: unknown }).WheelEvent;
+      } else {
+        Object.defineProperty(globalThis, 'WheelEvent', {
+          value: previousWheelEvent,
+          configurable: true,
+          writable: true,
+        });
+      }
+    }
+
+    // Non-finite screenPoint preserves signed Infinity instead of producing NaN via Infinity - Infinity.
+    const overflowBoundsTarget = {
+      ...svgTarget,
+      getBoundingClientRect: () => ({ left: -1e308, top: 0, width: 1000, height: 1000 }),
+    } as unknown as SVGSVGElement;
+    const overflowScreenWorld = normalizePointerInput(
+      { ...baseMouse, type: 'pointerdown', pointerId: 1, pointerType: 'mouse' } as unknown as PointerEvent,
+      overflowBoundsTarget,
+      { viewport: { x: 1e308, y: 0, zoom: 0.5 }, selection: { nodeIds: [], edgeIds: [] } },
+    ).worldPoint;
+    expect(overflowScreenWorld.x).toBe(Number.POSITIVE_INFINITY);
+    expect(Number.isNaN(overflowScreenWorld.x)).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import type { Size } from '@nodebraid/kernel';
 import type { Viewport } from '@nodebraid/session-api';
 
+import { screenToWorldAxis } from './hit-test';
 import { clampFiniteCoordinate } from './projection-index';
 import type { NormalizedBackgroundConfig } from './svg-config';
 import { createSvgElement, setElementAttribute, type DomMutationJournal } from './svg-projection';
@@ -147,8 +148,8 @@ export function updateBackgroundLayer(
 
   const minX = clampFiniteCoordinate(-viewport.x / zoom - step);
   const minY = clampFiniteCoordinate(-viewport.y / zoom - step);
-  const maxX = Math.max(minX, clampFiniteCoordinate((targetSize.width - viewport.x) / zoom + step));
-  const maxY = Math.max(minY, clampFiniteCoordinate((targetSize.height - viewport.y) / zoom + step));
+  const maxX = Math.max(minX, clampFiniteCoordinate(screenToWorldAxis(targetSize.width, viewport.x, zoom) + step));
+  const maxY = Math.max(minY, clampFiniteCoordinate(screenToWorldAxis(targetSize.height, viewport.y, zoom) + step));
   const width = Math.max(0, clampFiniteCoordinate(maxX - minX));
   const height = Math.max(0, clampFiniteCoordinate(maxY - minY));
 

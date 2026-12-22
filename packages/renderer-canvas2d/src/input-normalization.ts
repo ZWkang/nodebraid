@@ -15,6 +15,7 @@ import {
 import type { SessionSnapshot } from '@nodebraid/session-api';
 
 import type { Canvas2dDomEventPolicy } from './contracts';
+import { screenToWorldAxis } from './hit-test';
 
 /** @internal */
 export function applyDomEventPolicy(event: Event, policy: Required<Canvas2dDomEventPolicy>): void {
@@ -30,8 +31,8 @@ function normalizePointPair(event: MouseEvent, target: HTMLElement, session: Ses
   });
   const viewport = session.viewport;
   const worldPoint = Object.freeze({
-    x: (screenPoint.x - viewport.x) / viewport.zoom,
-    y: (screenPoint.y - viewport.y) / viewport.zoom,
+    x: screenToWorldAxis(screenPoint.x, viewport.x, viewport.zoom),
+    y: screenToWorldAxis(screenPoint.y, viewport.y, viewport.zoom),
   });
   return { bounds, screenPoint, worldPoint };
 }
