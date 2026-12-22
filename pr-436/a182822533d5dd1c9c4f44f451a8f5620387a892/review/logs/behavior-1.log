@@ -1,0 +1,228 @@
+bun test v1.2.14 (6a363a38)
+
+packages/plugin-layout/tests/request-validation.test.ts:
+(pass) a Node without Size rejects the Layout Request before the Provider runs [22.09ms]
+(pass) unsupported incremental, Fixed Node, and self-loop capabilities fail before the Provider runs [9.55ms]
+(pass) createLayoutPlugin handles Symbol and null-prototype engine.id and rejects malformed command input cleanly [7.62ms]
+302 |     [undefined, 'undefined'],
+303 |     [42, 'number'],
+304 |     ['bad', 'string'],
+305 |     [[], 'array'],
+306 |   ] as const) {
+307 |     expect(() => createLayoutPlugin(badOptions as never)).toThrow(
+                                                                ^
+error: expect(received).toThrow(expected)
+
+Expected value: ObjectContaining {
+  name: "LayoutError",
+  code: "INVALID_REQUEST",
+  details: {
+    issue: "INVALID_OPTIONS",
+    receivedType: "null",
+  },
+}
+Received value: 21 | 
+22 | type LayoutCanvasView = ReturnType<KernelService['read']>;
+23 | type LayoutNodeId = LayoutInputOptions['fixedNodeIds'][number];
+24 | 
+25 | export function createLayoutPlugin<Config>(options: CreateLayoutPluginOptions<Config>) {
+26 |   const engine = options.engine;
+                      ^
+TypeError: null is not an object (evaluating 'options.engine')
+      at createLayoutPlugin (<WORKSPACE>/packages/plugin-layout/src/layout-plugin.ts:26:18)
+      at <anonymous> (<WORKSPACE>/packages/plugin-layout/tests/request-validation.test.ts:307:59)
+
+
+      at <anonymous> (<WORKSPACE>/packages/plugin-layout/tests/request-validation.test.ts:307:59)
+(fail) createLayoutPlugin validates options and options.engine upfront with LayoutError(INVALID_REQUEST) [1.33ms]
+452 |     });
+453 | 
+454 |     // Non-plain config instances & throwing getPrototypeOf Proxy
+455 |     await expect(
+456 |       commands.execute(layoutNonPlain, { mode: 'full', fixedNodeIds: [], config: new PrivateConfig(9) }),
+457 |     ).resolves.toBeNull();
+                     ^
+error: 
+
+Expected promise that resolves
+Received promise that rejected: Promise { <rejected> }
+
+      at <anonymous> (<WORKSPACE>/packages/plugin-layout/tests/request-validation.test.ts:457:16)
+(fail) plugin-layout preserves non-plain config, rejects non-object capabilities, and validates getPortService boundaries [7.72ms]
+603 |     });
+604 | 
+605 |     let secondRequest: Promise<CanvasCommit | null> | undefined;
+606 |     let firstAbortedAtObserverTime: boolean | undefined;
+607 |     const unsubscribe = kernel.observeCommits((commit) => {
+608 |       if (commit.metadata.origin === 'layout' && !secondRequest) {
+                       ^
+TypeError: undefined is not an object (evaluating 'commit.metadata.origin')
+      at <anonymous> (<WORKSPACE>/packages/plugin-layout/tests/request-validation.test.ts:608:18)
+      at dispatch (<WORKSPACE>/packages/plugin-kernel/dist/kernel-plugin.js:32:42)
+      at transact (<WORKSPACE>/packages/plugin-kernel/dist/kernel-plugin.js:57:21)
+      at <anonymous> (<WORKSPACE>/packages/plugin-layout/src/layout-plugin.ts:218:44)
+(fail) cancel-previous clears inFlightController before kernel.transact so post-commit observers do not abort completed requests [6.50ms]
+
+# Unhandled error between tests
+-------------------------------
+611 |       }
+612 |     });
+613 | 
+614 |     const firstCommit = await commands.execute(layout, { mode: 'full', fixedNodeIds: [], config: { x: 100 } });
+615 |     expect(firstCommit).not.toBeNull();
+616 |     expect(secondRequest).toBeDefined();
+                                ^
+error: expect(received).toBeDefined()
+
+Received: undefined
+
+      at <anonymous> (<WORKSPACE>/packages/plugin-layout/tests/request-validation.test.ts:616:27)
+-------------------------------
+
+
+packages/layout-api/tests/capability-values.test.ts:
+(pass) retains inherited Capability values in the helper Engine [1.11ms]
+(pass) owns all declared prototype Capability values for combination 0 [1.08ms]
+(pass) owns all declared prototype Capability values for combination 1 [0.25ms]
+(pass) owns all declared prototype Capability values for combination 2 [0.18ms]
+(pass) owns all declared prototype Capability values for combination 3 [0.21ms]
+(pass) owns all declared prototype Capability values for combination 4 [0.20ms]
+(pass) owns all declared prototype Capability values for combination 5 [0.12ms]
+(pass) owns all declared prototype Capability values for combination 6 [0.15ms]
+(pass) owns all declared prototype Capability values for combination 7 [0.51ms]
+(pass) owns all declared hidden-own Capability values for combination 0 [0.27ms]
+(pass) owns all declared hidden-own Capability values for combination 1 [0.23ms]
+(pass) owns all declared hidden-own Capability values for combination 2 [0.16ms]
+(pass) owns all declared hidden-own Capability values for combination 3 [0.26ms]
+(pass) owns all declared hidden-own Capability values for combination 4 [0.11ms]
+(pass) owns all declared hidden-own Capability values for combination 5 [0.27ms]
+(pass) owns all declared hidden-own Capability values for combination 6 [0.13ms]
+(pass) owns all declared hidden-own Capability values for combination 7 [0.15ms]
+(pass) owns all declared enumerable-own Capability values for combination 0 [0.17ms]
+(pass) owns all declared enumerable-own Capability values for combination 1 [0.15ms]
+(pass) owns all declared enumerable-own Capability values for combination 2 [0.21ms]
+(pass) owns all declared enumerable-own Capability values for combination 3 [0.26ms]
+(pass) owns all declared enumerable-own Capability values for combination 4 [0.18ms]
+(pass) owns all declared enumerable-own Capability values for combination 5 [0.19ms]
+(pass) owns all declared enumerable-own Capability values for combination 6 [0.13ms]
+(pass) owns all declared enumerable-own Capability values for combination 7 [0.18ms]
+(pass) preserves prototype incremental read failure 0 [0.26ms]
+(pass) preserves prototype incremental read failure 1 [0.05ms]
+(pass) preserves prototype incremental read failure 2 [0.02ms]
+(pass) preserves prototype incremental read failure 3 [0.02ms]
+(pass) preserves prototype incremental read failure 4 [0.02ms]
+(pass) preserves prototype incremental read failure 5 [0.02ms]
+(pass) preserves prototype fixedNodes read failure 0 [0.02ms]
+(pass) preserves prototype fixedNodes read failure 1 [0.05ms]
+(pass) preserves prototype fixedNodes read failure 2 [0.03ms]
+(pass) preserves prototype fixedNodes read failure 3 [0.01ms]
+(pass) preserves prototype fixedNodes read failure 4 [0.03ms]
+(pass) preserves prototype fixedNodes read failure 5 [0.06ms]
+(pass) preserves prototype selfLoops read failure 0 [0.03ms]
+(pass) preserves prototype selfLoops read failure 1 [0.02ms]
+(pass) preserves prototype selfLoops read failure 2 [0.02ms]
+(pass) preserves prototype selfLoops read failure 3 [0.02ms]
+(pass) preserves prototype selfLoops read failure 4 [0.03ms]
+(pass) preserves prototype selfLoops read failure 5 [0.03ms]
+(pass) preserves hidden-own incremental read failure 0 [0.02ms]
+(pass) preserves hidden-own incremental read failure 1 [0.06ms]
+(pass) preserves hidden-own incremental read failure 2 [0.01ms]
+(pass) preserves hidden-own incremental read failure 3 [0.06ms]
+(pass) preserves hidden-own incremental read failure 4 [0.02ms]
+(pass) preserves hidden-own incremental read failure 5 [0.02ms]
+(pass) preserves hidden-own fixedNodes read failure 0 [0.04ms]
+(pass) preserves hidden-own fixedNodes read failure 1 [0.02ms]
+(pass) preserves hidden-own fixedNodes read failure 2 [0.02ms]
+(pass) preserves hidden-own fixedNodes read failure 3 [0.01ms]
+(pass) preserves hidden-own fixedNodes read failure 4
+(pass) preserves hidden-own fixedNodes read failure 5 [0.04ms]
+(pass) preserves hidden-own selfLoops read failure 0 [0.04ms]
+(pass) preserves hidden-own selfLoops read failure 1 [0.07ms]
+(pass) preserves hidden-own selfLoops read failure 2 [0.01ms]
+(pass) preserves hidden-own selfLoops read failure 3 [0.19ms]
+(pass) preserves hidden-own selfLoops read failure 4 [0.02ms]
+(pass) preserves hidden-own selfLoops read failure 5 [0.08ms]
+(pass) preserves enumerable-own incremental read failure 0 [0.02ms]
+(pass) preserves enumerable-own incremental read failure 1 [0.04ms]
+(pass) preserves enumerable-own incremental read failure 2 [0.05ms]
+(pass) preserves enumerable-own incremental read failure 3 [0.06ms]
+(pass) preserves enumerable-own incremental read failure 4 [0.01ms]
+(pass) preserves enumerable-own incremental read failure 5
+(pass) preserves enumerable-own fixedNodes read failure 0 [0.02ms]
+(pass) preserves enumerable-own fixedNodes read failure 1 [0.06ms]
+(pass) preserves enumerable-own fixedNodes read failure 2
+(pass) preserves enumerable-own fixedNodes read failure 3
+(pass) preserves enumerable-own fixedNodes read failure 4
+(pass) preserves enumerable-own fixedNodes read failure 5 [0.02ms]
+(pass) preserves enumerable-own selfLoops read failure 0
+(pass) preserves enumerable-own selfLoops read failure 1
+(pass) preserves enumerable-own selfLoops read failure 2 [0.03ms]
+(pass) preserves enumerable-own selfLoops read failure 3
+(pass) preserves enumerable-own selfLoops read failure 4
+(pass) preserves enumerable-own selfLoops read failure 5
+(pass) preserves own enumerable copying order before materializing non-enumerable flags [0.14ms]
+(pass) preserves a capability-source getter failure without converting it to a Layout error [0.10ms]
+(pass) retains definition id and compute once while preserving receiver binding [0.55ms]
+(pass) preserves definition id and compute getter failures at creation time in read order [0.12ms]
+371 |       defineLayoutEngine({
+372 |         id: 'bad-static-caps',
+373 |         capabilities: badCapabilities as never,
+374 |         compute: (input) => ({ sourceRevision: input.revision, positions: [] }),
+375 |       }),
+376 |     ).toThrow(
+            ^
+error: expect(received).toThrow(expected)
+
+Expected value: ObjectContaining {
+  name: "LayoutError",
+  code: "INVALID_REQUEST",
+  details: {
+    issue: "INVALID_CAPABILITIES",
+    receivedType: "null",
+  },
+}
+Received value:  8 | function captureCapabilities(suppliedCapabilities: LayoutCapabilities): LayoutCapabilities {
+ 9 |   const capabilityValues = { ...suppliedCapabilities };
+10 |   // Preserve own values and capture declared flags that a spread cannot enumerate.
+11 |   for (const capability of requiredCapabilities) {
+12 |     if (!Object.hasOwn(capabilityValues, capability)) {
+13 |       capabilityValues[capability] = suppliedCapabilities[capability];
+                                          ^
+TypeError: null is not an object (evaluating 'suppliedCapabilities[capability]')
+      at captureCapabilities (<WORKSPACE>/packages/layout-api/src/layout-engine.ts:13:38)
+      at defineLayoutEngine (<WORKSPACE>/packages/layout-api/src/layout-engine.ts:62:24)
+      at <anonymous> (<WORKSPACE>/packages/layout-api/tests/capability-values.test.ts:376:7)
+      at <anonymous> (<WORKSPACE>/packages/layout-api/tests/capability-values.test.ts:362:129)
+
+
+      at <anonymous> (<WORKSPACE>/packages/layout-api/tests/capability-values.test.ts:376:7)
+      at <anonymous> (<WORKSPACE>/packages/layout-api/tests/capability-values.test.ts:362:129)
+(fail) rejects non-object capabilities upfront with LayoutError(INVALID_REQUEST) in defineLayoutEngine and resolveCapabilities [0.69ms]
+435 |       return { sourceRevision: input.revision, positions: [] };
+436 |     },
+437 |   });
+438 | 
+439 |   const input = createLayoutInput(createCanvasKernel().read(), { mode: 'full', fixedNodeIds: [] });
+440 |   await expect(engine.compute(input, new PrivateConfig(7), { signal: new AbortController().signal })).resolves.toEqual({
+                                                                                                                     ^
+error: 
+
+Expected promise that resolves
+Received promise that rejected: Promise { <rejected> }
+
+      at <anonymous> (<WORKSPACE>/packages/layout-api/tests/capability-values.test.ts:440:112)
+      at <anonymous> (<WORKSPACE>/packages/layout-api/tests/capability-values.test.ts:404:106)
+(fail) preserves non-plain config instances and guards throwing getPrototypeOf traps during memoization [0.62ms]
+
+5 tests failed:
+(fail) createLayoutPlugin validates options and options.engine upfront with LayoutError(INVALID_REQUEST) [1.33ms]
+(fail) plugin-layout preserves non-plain config, rejects non-object capabilities, and validates getPortService boundaries [7.72ms]
+(fail) cancel-previous clears inFlightController before kernel.transact so post-commit observers do not abort completed requests [6.50ms]
+(fail) rejects non-object capabilities upfront with LayoutError(INVALID_REQUEST) in defineLayoutEngine and resolveCapabilities [0.69ms]
+(fail) preserves non-plain config instances and guards throwing getPrototypeOf traps during memoization [0.62ms]
+
+ 86 pass
+ 5 fail
+ 1 error
+ 811 expect() calls
+Ran 91 tests across 2 files. [181.00ms]

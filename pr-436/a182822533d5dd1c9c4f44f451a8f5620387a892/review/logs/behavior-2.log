@@ -1,0 +1,425 @@
+bun test v1.2.14 (6a363a38)
+
+packages/plugin-layout/tests/engine-binding.test.ts:
+(pass) Layout keeps its concrete Engine when options change during capability validation [33.87ms]
+(pass) Layout keeps its concrete Engine when options change after Plugin creation [6.64ms]
+(pass) Layout preserves the original Engine option read failure at creation [2.52ms]
+(pass) Layout retains its bound Command and Engine ID across activation, recovery, and capability errors [8.63ms]
+(pass) Layout preserves the original Command option read failure at creation after Engine binding [0.19ms]
+
+packages/plugin-layout/tests/index.test.ts:
+(pass) a typed Layout Command commits all Node positions in one Canvas Commit [4.53ms]
+
+packages/plugin-layout/tests/extended-layout-plugin.test.ts:
+(pass) commits node positions, container sizes, and edge waypoints atomically with single-step Undo/Redo and net-zero repeat [7.69ms]
+(pass) subset layout touches only selected nodes and internal edges while leaving unselected entities intact [4.37ms]
+(pass) cancel-previous concurrency aborts superseded computations and lets the latest request commit [5.79ms]
+(pass) plugin-layout bridges getNodePorts, getPortService, and resolveCapabilities without requiring plugin-port [6.64ms]
+(pass) plugin-layout rejects invalid concurrency, conflicting port bridges, and non-boolean portAware [3.59ms]
+(pass) plugin-layout getNodePorts forwards (nodeId, view) on real nodes and projects ports onto LayoutInput [3.42ms]
+(pass) cancel-previous aborts superseded run during validateLayoutProposal and on plugin disposal [6.75ms]
+(pass) commits size-only and waypoint-only layout changes with single-step Undo/Redo and net-zero repeat [5.03ms]
+(pass) plugin-layout reads engine.resolveCapabilities, config getters (even frozen), and port snapshot fields once [3.62ms]
+(pass) cancel-previous handles re-entrant requests, re-entrant disposal, and abort of newer signal during previous abort listener [9.83ms]
+(pass) plugin-layout defers getPortService and PortSnapshot until request and node validation succeed [6.01ms]
+(pass) plugin-layout disposal awaits in-flight async layout before releasing command (first-commit-wins) [9.87ms]
+(pass) plugin-layout disposal awaits in-flight async layout before releasing command (cancel-previous) [4.42ms]
+
+packages/plugin-layout/tests/cancellation-boundary.test.ts:
+(pass) direct Engine cancellation skips resolved Proposal reads [3.16ms]
+(pass) helper Engine cancellation skips resolved Proposal reads [2.24ms]
+(pass) an uncancelled direct Engine commits normally and preserves net-zero results [2.93ms]
+(pass) an uncancelled direct Engine still rejects an incomplete Proposal [2.75ms]
+(pass) an uncancelled direct Engine preserves the original Proposal read error [2.54ms]
+(pass) a rejected Engine preserves its original failure when cancellation is false [2.56ms]
+(pass) a rejected Engine preserves its original failure when cancellation is true [2.01ms]
+(pass) cancellation during Proposal validation still prevents the commit [2.43ms]
+(pass) synchronous abort during input, fixedNodeIds iteration, or capability reads preserves abort reason and skips compute [3.52ms]
+
+packages/plugin-layout/tests/request-validation.test.ts:
+(pass) a Node without Size rejects the Layout Request before the Provider runs [2.88ms]
+(pass) unsupported incremental, Fixed Node, and self-loop capabilities fail before the Provider runs [3.11ms]
+(pass) createLayoutPlugin handles Symbol and null-prototype engine.id and rejects malformed command input cleanly [3.80ms]
+(pass) createLayoutPlugin validates options and options.engine upfront with LayoutError(INVALID_REQUEST) [0.46ms]
+(pass) plugin-layout preserves non-plain config, rejects non-object capabilities, and validates getPortService boundaries [5.62ms]
+(pass) cancel-previous clears inFlightController before kernel.transact so post-commit observers do not abort completed requests [3.70ms]
+
+packages/plugin-layout/tests/edge-waypoints.test.ts:
+(pass) full layout clears manual edge waypoints atomically with node moves and restores them on reverse replay [4.09ms]
+
+packages/plugin-layout/tests/port-commit-protection.test.ts:
+(pass) a pending Port topology Layout preserves a newer Port Endpoint commit [3.34ms]
+(pass) a pending Port topology Layout preserves a newer Layout commit [2.31ms]
+
+packages/plugin-layout/tests/commit-protection.test.ts:
+(pass) a stale Layout Proposal cannot overwrite a newer Kernel revision [2.80ms]
+(pass) cancellation after Provider execution starts preserves the reason and prevents commit [2.52ms]
+(pass) a pre-aborted Layout Command does not invoke the Provider [2.20ms]
+
+packages/layout-api/tests/index.test.ts:
+(pass) a custom Layout Engine computes a full Layout Proposal from a committed Canvas View [1.69ms]
+(pass) Layout data crossing the computation seam is frozen [0.42ms]
+(pass) a pre-aborted Layout Engine preserves the reason without invoking its Provider [0.29ms]
+
+packages/layout-api/tests/extended-contracts.test.ts:
+(pass) subset layout projects only selected nodes, internal parent links, and internal edges [0.92ms]
+(pass) subset layout rejects empty, duplicate, unknown, non-string, non-iterable, and out-of-subset fixed nodes [0.71ms]
+(pass) port projection normalizes, sorts, freezes ports and projects edge portIds only when enabled [1.27ms]
+(pass) assertLayoutCapabilities enforces nested, subset, and ports with omitted flags defaulting to false [0.55ms]
+(pass) defineLayoutEngine supports resolveCapabilities and freezes resolved capabilities [0.72ms]
+(pass) validateLayoutProposal validates, sorts, and deep-freezes sizes and edgeWaypoints [1.20ms]
+(pass) validateLayoutProposal reads sizes and edgeWaypoints properties once each [0.45ms]
+(pass) validateLayoutProposal rejects malformed iterables and array entries in sizes and edgeWaypoints with LayoutError [1.35ms]
+(pass) validateLayoutProposal rejects malformed proposal, positions iterable, and position entries as structured LayoutError without leaking objects [1.03ms]
+
+packages/layout-api/tests/error-contract.test.ts:
+(pass) Layout structural failures expose the shared NodeBraid error identity [0.16ms]
+
+packages/layout-api/tests/capability-validation.test.ts:
+(pass) a low-level Layout Engine rejects unsupported Input capabilities before its Provider runs [0.81ms]
+
+packages/layout-api/tests/capability-values.test.ts:
+(pass) retains inherited Capability values in the helper Engine [0.37ms]
+(pass) owns all declared prototype Capability values for combination 0 [0.92ms]
+(pass) owns all declared prototype Capability values for combination 1 [0.21ms]
+(pass) owns all declared prototype Capability values for combination 2 [0.10ms]
+(pass) owns all declared prototype Capability values for combination 3 [0.11ms]
+(pass) owns all declared prototype Capability values for combination 4 [0.10ms]
+(pass) owns all declared prototype Capability values for combination 5 [0.08ms]
+(pass) owns all declared prototype Capability values for combination 6 [0.16ms]
+(pass) owns all declared prototype Capability values for combination 7 [0.19ms]
+(pass) owns all declared hidden-own Capability values for combination 0 [0.12ms]
+(pass) owns all declared hidden-own Capability values for combination 1 [0.14ms]
+(pass) owns all declared hidden-own Capability values for combination 2 [0.10ms]
+(pass) owns all declared hidden-own Capability values for combination 3 [0.15ms]
+(pass) owns all declared hidden-own Capability values for combination 4 [0.16ms]
+(pass) owns all declared hidden-own Capability values for combination 5 [0.16ms]
+(pass) owns all declared hidden-own Capability values for combination 6 [0.12ms]
+(pass) owns all declared hidden-own Capability values for combination 7 [0.22ms]
+(pass) owns all declared enumerable-own Capability values for combination 0 [0.11ms]
+(pass) owns all declared enumerable-own Capability values for combination 1 [0.16ms]
+(pass) owns all declared enumerable-own Capability values for combination 2 [0.18ms]
+(pass) owns all declared enumerable-own Capability values for combination 3 [0.13ms]
+(pass) owns all declared enumerable-own Capability values for combination 4 [0.17ms]
+(pass) owns all declared enumerable-own Capability values for combination 5 [0.10ms]
+(pass) owns all declared enumerable-own Capability values for combination 6 [0.07ms]
+(pass) owns all declared enumerable-own Capability values for combination 7 [0.08ms]
+(pass) preserves prototype incremental read failure 0 [0.27ms]
+(pass) preserves prototype incremental read failure 1 [0.04ms]
+(pass) preserves prototype incremental read failure 2 [0.01ms]
+(pass) preserves prototype incremental read failure 3 [0.01ms]
+(pass) preserves prototype incremental read failure 4
+(pass) preserves prototype incremental read failure 5 [0.02ms]
+(pass) preserves prototype fixedNodes read failure 0 [0.03ms]
+(pass) preserves prototype fixedNodes read failure 1 [0.06ms]
+(pass) preserves prototype fixedNodes read failure 2
+(pass) preserves prototype fixedNodes read failure 3 [0.05ms]
+(pass) preserves prototype fixedNodes read failure 4 [0.02ms]
+(pass) preserves prototype fixedNodes read failure 5 [0.02ms]
+(pass) preserves prototype selfLoops read failure 0 [0.01ms]
+(pass) preserves prototype selfLoops read failure 1 [0.02ms]
+(pass) preserves prototype selfLoops read failure 2 [0.04ms]
+(pass) preserves prototype selfLoops read failure 3 [0.01ms]
+(pass) preserves prototype selfLoops read failure 4 [0.02ms]
+(pass) preserves prototype selfLoops read failure 5 [0.01ms]
+(pass) preserves hidden-own incremental read failure 0 [0.03ms]
+(pass) preserves hidden-own incremental read failure 1 [0.02ms]
+(pass) preserves hidden-own incremental read failure 2 [0.02ms]
+(pass) preserves hidden-own incremental read failure 3
+(pass) preserves hidden-own incremental read failure 4 [0.02ms]
+(pass) preserves hidden-own incremental read failure 5 [0.02ms]
+(pass) preserves hidden-own fixedNodes read failure 0 [0.02ms]
+(pass) preserves hidden-own fixedNodes read failure 1 [0.01ms]
+(pass) preserves hidden-own fixedNodes read failure 2 [0.02ms]
+(pass) preserves hidden-own fixedNodes read failure 3 [0.01ms]
+(pass) preserves hidden-own fixedNodes read failure 4 [0.01ms]
+(pass) preserves hidden-own fixedNodes read failure 5
+(pass) preserves hidden-own selfLoops read failure 0 [0.01ms]
+(pass) preserves hidden-own selfLoops read failure 1 [0.01ms]
+(pass) preserves hidden-own selfLoops read failure 2
+(pass) preserves hidden-own selfLoops read failure 3 [0.02ms]
+(pass) preserves hidden-own selfLoops read failure 4 [0.11ms]
+(pass) preserves hidden-own selfLoops read failure 5 [0.03ms]
+(pass) preserves enumerable-own incremental read failure 0 [0.04ms]
+(pass) preserves enumerable-own incremental read failure 1
+(pass) preserves enumerable-own incremental read failure 2 [0.02ms]
+(pass) preserves enumerable-own incremental read failure 3
+(pass) preserves enumerable-own incremental read failure 4 [0.01ms]
+(pass) preserves enumerable-own incremental read failure 5 [0.01ms]
+(pass) preserves enumerable-own fixedNodes read failure 0
+(pass) preserves enumerable-own fixedNodes read failure 1 [0.01ms]
+(pass) preserves enumerable-own fixedNodes read failure 2
+(pass) preserves enumerable-own fixedNodes read failure 3
+(pass) preserves enumerable-own fixedNodes read failure 4
+(pass) preserves enumerable-own fixedNodes read failure 5
+(pass) preserves enumerable-own selfLoops read failure 0
+(pass) preserves enumerable-own selfLoops read failure 1 [0.02ms]
+(pass) preserves enumerable-own selfLoops read failure 2
+(pass) preserves enumerable-own selfLoops read failure 3 [0.02ms]
+(pass) preserves enumerable-own selfLoops read failure 4
+(pass) preserves enumerable-own selfLoops read failure 5
+(pass) preserves own enumerable copying order before materializing non-enumerable flags [0.12ms]
+(pass) preserves a capability-source getter failure without converting it to a Layout error [0.07ms]
+(pass) retains definition id and compute once while preserving receiver binding [0.58ms]
+(pass) preserves definition id and compute getter failures at creation time in read order [0.12ms]
+(pass) rejects non-object capabilities upfront with LayoutError(INVALID_REQUEST) in defineLayoutEngine and resolveCapabilities [0.56ms]
+(pass) preserves non-plain config instances and guards throwing getPrototypeOf traps during memoization [0.45ms]
+
+packages/layout-api/tests/proposal-validation.test.ts:
+(pass) a Layout Engine rejects incomplete, foreign, invalid, or constraint-breaking positions [1.28ms]
+(pass) a Proposal must identify the Layout Input revision [0.27ms]
+
+packages/layout-api/tests/proposal-values.test.ts:
+(pass) Layout compute retains the finite coordinate accepted during validation [0.51ms]
+(pass) Layout validation retains the source revision accepted before reading positions [0.13ms]
+(pass) Layout retains the accepted id property [0.17ms]
+(pass) Layout retains the accepted position property [0.05ms]
+(pass) Layout retains the accepted y property [0.06ms]
+(pass) Layout retains its accepted collection without another field read or iteration [0.28ms]
+(pass) Layout publishes the Fixed Node coordinates that passed validation [0.20ms]
+(pass) Layout preserves revision validation precedence over later read errors [0.24ms]
+(pass) Layout preserves duplicate validation precedence over later read errors [0.07ms]
+(pass) Layout preserves unknown validation precedence over later read errors [0.04ms]
+(pass) Layout preserves x validation precedence over later read errors [0.04ms]
+(pass) Layout propagates the original collection read failure [0.22ms]
+(pass) Layout propagates the original id read failure [0.07ms]
+(pass) Layout propagates the original position read failure [0.03ms]
+(pass) Layout propagates the original x read failure [0.04ms]
+(pass) Layout propagates the original y read failure [0.03ms]
+
+packages/layout-api/tests/input-values.test.ts:
+(pass) Layout Input retains the Request mode accepted during validation [0.30ms]
+(pass) Layout Input retains an accepted incremental Request mode [0.09ms]
+(pass) Layout rejects the first invalid mode with bounded details: {
+  value: "wrong",
+  details: {
+    issue: "INVALID_MODE",
+    mode: "wrong",
+  },
+} [0.25ms]
+(pass) Layout rejects the first invalid mode with bounded details: {
+  value: null,
+  details: {
+    issue: "INVALID_MODE",
+    receivedType: "null",
+  },
+} [0.06ms]
+(pass) Layout rejects the first invalid mode with bounded details: {
+  value: 42,
+  details: {
+    issue: "INVALID_MODE",
+    receivedType: "number",
+  },
+} [0.09ms]
+(pass) Layout rejects the first invalid mode with bounded details: {
+  value: {
+    privateValue: "must-not-escape",
+  },
+  details: {
+    issue: "INVALID_MODE",
+    receivedType: "object",
+  },
+} [0.04ms]
+(pass) Layout preserves the original mode read failure before Fixed Node processing [0.12ms]
+(pass) Layout rejects an invalid mode before later Fixed Node read failures [0.15ms]
+(pass) Fixed Node resolution cannot replace the Request mode already accepted [0.13ms]
+(pass) Layout preserves a Fixed Node iterator failure after one mode capture [0.28ms]
+(pass) createLayoutInput rejects non-object options and non-string/malformed fixedNodeIds with bounded details [1.22ms]
+
+packages/layout-api/tests/input-validation.test.ts:
+(pass) invalid mode and Fixed Node identities are rejected as invalid Layout Requests [0.41ms]
+(pass) nested Nodes project parentId onto LayoutInputNode for capability-checked layout [0.26ms]
+(pass) mixed Port Endpoints project to Node topology without changing the Document [0.39ms]
+
+packages/layout-api/tests/diagnostic-values.test.ts:
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: NaN,
+  expected: {
+    receivedNumber: "nan",
+  },
+} [0.50ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: Infinity,
+  expected: {
+    receivedNumber: "positive-infinity",
+  },
+} [0.09ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: -Infinity,
+  expected: {
+    receivedNumber: "negative-infinity",
+  },
+} [0.05ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: null,
+  expected: {
+    receivedType: "null",
+  },
+} [0.12ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: undefined,
+  expected: {
+    receivedType: "undefined",
+  },
+} [0.05ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: "1",
+  expected: {
+    receivedType: "string",
+  },
+} [0.03ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: 1n,
+  expected: {
+    receivedType: "bigint",
+  },
+} [0.03ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: Symbol(rev),
+  expected: {
+    receivedType: "symbol",
+  },
+} [0.03ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: {
+    privateValue: "must-not-escape",
+    toString: [Function: toString],
+  },
+  expected: {
+    receivedType: "object",
+  },
+} [0.02ms]
+(pass) validateLayoutProposal classifies unsafe sourceRevision without crashing or leaking: {
+  value: [Function: value],
+  expected: {
+    receivedType: "function",
+  },
+} [0.03ms]
+(pass) validateLayoutProposal rejects non-number x coordinate as LayoutError: {
+  value: "10",
+  receivedType: "string",
+} [0.22ms]
+(pass) validateLayoutProposal rejects non-number x coordinate as LayoutError: {
+  value: undefined,
+  receivedType: "undefined",
+} [0.06ms]
+(pass) validateLayoutProposal rejects non-number x coordinate as LayoutError: {
+  value: null,
+  receivedType: "null",
+} [0.04ms]
+(pass) validateLayoutProposal rejects non-number x coordinate as LayoutError: {
+  value: 10n,
+  receivedType: "bigint",
+} [0.03ms]
+(pass) validateLayoutProposal rejects non-number x coordinate as LayoutError: {
+  value: Symbol(coord),
+  receivedType: "symbol",
+} [0.05ms]
+(pass) validateLayoutProposal rejects non-number x coordinate as LayoutError: {
+  value: {
+    privateValue: "must-not-escape",
+    toString: [Function: toString],
+  },
+  receivedType: "object",
+} [0.04ms]
+(pass) validateLayoutProposal rejects non-number y coordinate as LayoutError: {
+  value: "10",
+  receivedType: "string",
+} [0.04ms]
+(pass) validateLayoutProposal rejects non-number y coordinate as LayoutError: {
+  value: undefined,
+  receivedType: "undefined",
+} [0.03ms]
+(pass) validateLayoutProposal rejects non-number y coordinate as LayoutError: {
+  value: null,
+  receivedType: "null",
+} [0.03ms]
+(pass) validateLayoutProposal rejects non-number y coordinate as LayoutError: {
+  value: 10n,
+  receivedType: "bigint",
+} [0.03ms]
+(pass) validateLayoutProposal rejects non-number y coordinate as LayoutError: {
+  value: Symbol(coord),
+  receivedType: "symbol",
+} [0.03ms]
+(pass) validateLayoutProposal rejects non-number y coordinate as LayoutError: {
+  value: {
+    privateValue: "must-not-escape",
+    toString: [Function: toString],
+  },
+  receivedType: "object",
+} [0.03ms]
+(pass) validateLayoutProposal classifies non-string position IDs without crashing or leaking: {
+  value: Symbol(id),
+  receivedType: "symbol",
+} [0.13ms]
+(pass) validateLayoutProposal classifies non-string position IDs without crashing or leaking: {
+  value: NaN,
+  receivedType: "number",
+} [0.07ms]
+(pass) validateLayoutProposal classifies non-string position IDs without crashing or leaking: {
+  value: 1n,
+  receivedType: "bigint",
+} [0.05ms]
+(pass) validateLayoutProposal classifies non-string position IDs without crashing or leaking: {
+  value: null,
+  receivedType: "null",
+} [0.04ms]
+(pass) validateLayoutProposal classifies non-string position IDs without crashing or leaking: {
+  value: {
+    privateValue: "must-not-escape",
+    toString: [Function: toString],
+  },
+  receivedType: "object",
+} [0.03ms]
+(pass) createLayoutInput classifies non-string fixedNodeIds without crashing or leaking: {
+  value: Symbol(fixed),
+  receivedType: "symbol",
+} [0.11ms]
+(pass) createLayoutInput classifies non-string fixedNodeIds without crashing or leaking: {
+  value: NaN,
+  receivedType: "number",
+} [0.08ms]
+(pass) createLayoutInput classifies non-string fixedNodeIds without crashing or leaking: {
+  value: 1n,
+  receivedType: "bigint",
+} [0.07ms]
+(pass) createLayoutInput classifies non-string fixedNodeIds without crashing or leaking: {
+  value: null,
+  receivedType: "null",
+} [0.04ms]
+(pass) createLayoutInput classifies non-string fixedNodeIds without crashing or leaking: {
+  value: {
+    privateValue: "must-not-escape",
+    toString: [Function: toString],
+  },
+  receivedType: "object",
+} [0.03ms]
+(pass) assertLayoutCapabilities classifies non-string providerId without crashing or leaking: {
+  value: Symbol(provider),
+  receivedType: "symbol",
+} [0.14ms]
+(pass) assertLayoutCapabilities classifies non-string providerId without crashing or leaking: {
+  value: NaN,
+  receivedType: "number",
+} [0.08ms]
+(pass) assertLayoutCapabilities classifies non-string providerId without crashing or leaking: {
+  value: 1n,
+  receivedType: "bigint",
+} [0.10ms]
+(pass) assertLayoutCapabilities classifies non-string providerId without crashing or leaking: {
+  value: null,
+  receivedType: "null",
+} [0.06ms]
+(pass) assertLayoutCapabilities classifies non-string providerId without crashing or leaking: {
+  value: {
+    privateValue: "must-not-escape",
+    toString: [Function: toString],
+  },
+  receivedType: "object",
+} [0.07ms]
+
+ 208 pass
+ 0 fail
+ 1520 expect() calls
+Ran 208 tests across 18 files. [375.00ms]

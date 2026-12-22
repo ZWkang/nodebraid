@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "e705cbcb6c6d1592ce49786134cef27a242d2c3d",
+    "expectedParent": "e705cbcb6c6d1592ce49786134cef27a242d2c3d",
+    "head": "a182822533d5dd1c9c4f44f451a8f5620387a892",
+    "tree": "205875a324308dd4081a4367c352ef0857adb973",
+    "patch": "6fe7cf7ff143992e50b3b9f8350b545aaef6ea4380b81f40b4b5fed5b3ebebee",
+    "localHead": "53e0c5f7c3b3c8ac435915c4d62a117a95457788"
+  },
+  "task": {
+    "run": "issue-429-r2",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 429
+    },
+    "request": "Issue #429: harden options/engine/capabilities/port-service boundaries, non-plain config memoization, and cancel-previous post-commit abort in @nodebraid/plugin-layout and @nodebraid/layout-api.",
+    "plan": [
+      {
+        "id": "harden-layout-boundaries-and-lifecycle",
+        "blockedBy": [],
+        "acceptance": "Red/green tests cover all 5 defects in @nodebraid/plugin-layout and @nodebraid/layout-api."
+      },
+      {
+        "id": "review-and-verify",
+        "blockedBy": [
+          "harden-layout-boundaries-and-lifecycle"
+        ],
+        "acceptance": "Independent Standards+Ponytail and Spec+pr-risk reviews pass and agents:run verify exits 0."
+      },
+      {
+        "id": "publish-and-merge",
+        "blockedBy": [
+          "review-and-verify"
+        ],
+        "acceptance": "Branch pushed, PR opened, preview/report published to pr-evidence, CI green, squash-merged, and Issue #429 closed."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "53e0c5f7c3b3c8ac435915c4d62a117a95457788",
+      "tree": "205875a324308dd4081a4367c352ef0857adb973",
+      "patch": "6fe7cf7ff143992e50b3b9f8350b545aaef6ea4380b81f40b4b5fed5b3ebebee",
+      "report": "**What this change does:** Hardens runtime validation in `@nodebraid/layout-api` and `@nodebraid/plugin-layout` by rejecting non-object `options`, `options.engine`, static/resolved `capabilities`, and malformed `getPortService` snapshots with bounded `LayoutError` details; skips proxy memoization for non-plain `config` instances while guarding throwing `getPrototypeOf` traps; and clears `cancel-previous` `inFlightController` and abort listeners before `kernel.transact` so synchronous commit observers cannot abort completed requests.\n\n**Round 1 findings verified (`53e0c5f`):**\n- `memoizeObjectForSingleCall` checks `signal?.throwIfAborted()` after top-level/nested `isPlainObject` and `Object.getOwnPropertyDescriptor`.\n- `forEachDenseArrayElement` deduplicates dense-array validation for `nodes`/`ports` and checks `signal.throwIfAborted()` immediately after `Object.hasOwn`.\n- Regression tests cover abort-in-`getPrototypeOf`, abort-in-`Object.hasOwn`, sparse `nodes`/`ports`, and empty `entry.nodeId`.\n\n**Looks good. Ship.**",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework implementation in packages/layout-api/src and packages/plugin-layout/src (medium path floor), changing runtime boundary validation, config memoization, port-snapshot parsing, and cancel-previous AbortController lifecycle timing without breaking public contracts or touching policy/build/security boundaries.",
+        "evidence": "Verified full diff e705cbcb...53e0c5f7 (tree 205875a3), connected callers, ADR-0026 alignment, and observed green Bun tests: packages/layout-api/tests + packages/plugin-layout/tests (208 pass, 0 fail) and tests/boundary-reads.test.ts + tests/layout-providers.test.ts (75 pass, 0 fail).",
+        "rollback": "Revert commits 53e0c5f and c1f285f cleanly via git revert; no persisted data, schema migration, or external state changes are involved."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "53e0c5f7c3b3c8ac435915c4d62a117a95457788",
+      "tree": "205875a324308dd4081a4367c352ef0857adb973",
+      "patch": "6fe7cf7ff143992e50b3b9f8350b545aaef6ea4380b81f40b4b5fed5b3ebebee",
+      "report": "**Round 2 Spec Review (Issue #429)**\n\nVerified against pinned diff (`e705cbcb...53e0c5f7`, tree `205875a3`).\n- AC 1 (`options` & `options.engine`): Met in `layout-plugin.ts:26-46`.\n- AC 2 (non-plain `config` & `isPlainObject`): Met in both `layout-engine.ts` and `layout-plugin.ts` with abort checks after Proxy traps.\n- AC 3 (`buildPortProjectionOptions`): Met in `layout-plugin.ts` via `forEachDenseArrayElement`, full `LayoutError('INVALID_INPUT')` validation, and abort checks.\n- AC 4 (non-object `capabilities`): Met in `captureCapabilities` and `wrapCapabilities`.\n- AC 5 (`cancel-previous` post-commit abort): Met before `kernel.transact`.\n- AC 6 (regression tests): 208/208 tests pass across `layout-api` and `plugin-layout`; full `bun run check` runs in `agents:run verify`.\n\n**(a) Missing/partial:** None. **(b) Scope creep:** None. **(c) Wrong implementations:** None.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework boundary validation in @nodebraid/layout-api and @nodebraid/plugin-layout (packages/*/src/ minimum medium floor) and adjusts cancel-previous AbortController lifecycle ownership around kernel.transact; compatible for valid callers with no breaking contract or policy changes.",
+        "evidence": "Reviewed full diff (4 files: layout-engine.ts, layout-plugin.ts, and two package test files) against Issue #429 ACs 1-6; verified 208/208 tests pass across packages/layout-api/tests/ and packages/plugin-layout/tests/. Full bun run check pending in agents:run verify.",
+        "rollback": "Revert the PR merge commit (or commits 53e0c5f and c1f285f) to restore prior behavior cleanly; no persisted state, migrations, or destructive side effects."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/layout-api/src/layout-engine.ts",
+    "packages/layout-api/tests/capability-values.test.ts",
+    "packages/plugin-layout/src/layout-plugin.ts",
+    "packages/plugin-layout/tests/request-validation.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public framework implementation in packages/layout-api/src and packages/plugin-layout/src (medium path floor), changing runtime boundary validation, config memoization, port-snapshot parsing, and cancel-previous AbortController lifecycle timing without breaking public contracts or touching policy/build/security boundaries.",
+      "spec: medium — Modifies public framework boundary validation in @nodebraid/layout-api and @nodebraid/plugin-layout (packages/*/src/ minimum medium floor) and adjusts cancel-previous AbortController lifecycle ownership around kernel.transact; compatible for valid callers with no breaking contract or policy changes.",
+      "packages/layout-api/src/layout-engine.ts: minimum medium risk.",
+      "packages/plugin-layout/src/layout-plugin.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "plugin-layout-api-red",
+      "acceptance": "Before fixing, all 5 new regression tests failed across @nodebraid/layout-api and @nodebraid/plugin-layout (non-object options/engine/capabilities, non-plain config Proxy crash, malformed/sparse port-service snapshot, and cancel-previous post-commit abort).",
+      "command": "bun test packages/layout-api/tests/capability-values.test.ts packages/plugin-layout/tests/request-validation.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "plugin-layout-api-green",
+      "acceptance": "After fixing and addressing Round 1 Standards review findings (abort checks across Proxy traps + deduplicated dense-array reads), all 208 tests across @nodebraid/layout-api and @nodebraid/plugin-layout pass (1520 assertions).",
+      "command": "bun test packages/layout-api/tests packages/plugin-layout/tests",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "log": "logs/behavior-2.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "613cbfd3194ea9f8021fe6d4ea07e37f5f05f5e61994cf9b9bcc1a8baf47f1d7"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "9ac1153e6cf60613b764009029dd94c09479880104493e1661bf8943f0404b4e"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "b1dd80f0d99be70a4ce38d8fe14148f6617ff68dfbbd59e3dfc3efc5dcee6bf8"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "9c56a7cff4c5d7750ddf2e27219c66510b2492e1acac2056fb2417cadbab451d"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "39d3bb50aa9e6abbbbf8601b0e7b46c4446a9574cfea9e7478150d7e3abec7bb"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "8d5caefc8b18153ee6e127d7fbfdeb1d341bb0f92f7db591781433a206200cbd"
+    }
+  ]
+}
