@@ -505,3 +505,235 @@ test('Dagre avoids finite coordinate overflow in subset translation and resolveD
     tallProposal.positions.every(({ position }) => Number.isFinite(position.x) && Number.isFinite(position.y)),
   ).toBeTrue();
 });
+
+test('Dagre avoids assignNodeIntersects crashes on large margins and mixed-scale non-zero connected nodes', async () => {
+  const context = { signal: new AbortController().signal };
+
+  // 1. Normal-sized connected graphs with large margins across all directions and full/subset modes.
+  for (const direction of ['TB', 'BT', 'LR', 'RL'] as const) {
+    for (const [size, margin] of [
+      [{ width: 100, height: 50 }, 1e20],
+      [{ width: 10, height: 10 }, 1e18],
+      [{ width: 100, height: 50 }, 1e308],
+    ] as const) {
+      const a = nodeId('margin-a');
+      const b = nodeId('margin-b');
+      const outside = nodeId('margin-outside');
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: a, type: 'task', position: { x: 10, y: 20 }, size, data: null });
+        tx.nodes.add({ id: b, type: 'task', position: { x: 10, y: 120 }, size, data: null });
+        tx.nodes.add({ id: outside, type: 'task', position: { x: 0, y: 0 }, size, data: null });
+        tx.edges.add({ id: edgeId('ab'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+      });
+
+      const fullProposal = await dagreLayoutEngine.compute(
+        createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [] }),
+        { direction, marginX: margin, marginY: margin, emitWaypoints: true },
+        context,
+      );
+      expect(fullProposal.positions).toHaveLength(3);
+      expect(
+        fullProposal.positions.every(({ position }) => Number.isFinite(position.x) && Number.isFinite(position.y)),
+      ).toBeTrue();
+      expect(Math.min(...fullProposal.positions.map(({ position }) => position.x))).toBeGreaterThanOrEqual(margin);
+      expect(Math.min(...fullProposal.positions.map(({ position }) => position.y))).toBeGreaterThanOrEqual(margin);
+      expect(fullProposal.edgeWaypoints).toBeDefined();
+      expect(fullProposal.edgeWaypoints!.some((edge) => edge.waypoints.length > 0)).toBeTrue();
+      for (const edge of fullProposal.edgeWaypoints!) {
+        for (const pt of edge.waypoints) {
+          expect(Number.isFinite(pt.x)).toBeTrue();
+          expect(Number.isFinite(pt.y)).toBeTrue();
+          expect(pt.x).toBeGreaterThanOrEqual(margin);
+          expect(pt.y).toBeGreaterThanOrEqual(margin);
+        }
+      }
+
+      const subsetProposal = await dagreLayoutEngine.compute(
+        createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [], nodeIds: [a, b] }),
+        { direction, marginX: margin, marginY: margin, emitWaypoints: true },
+        context,
+      );
+      expect(subsetProposal.positions).toHaveLength(2);
+      expect(
+        subsetProposal.positions.every(({ position }) => Number.isFinite(position.x) && Number.isFinite(position.y)),
+      ).toBeTrue();
+      expect(Math.min(...subsetProposal.positions.map(({ position }) => position.x))).toBe(10);
+      expect(Math.min(...subsetProposal.positions.map(({ position }) => position.y))).toBe(20);
+      expect(subsetProposal.edgeWaypoints!.some((edge) => edge.waypoints.length > 0)).toBeTrue();
+      for (const edge of subsetProposal.edgeWaypoints!) {
+        for (const pt of edge.waypoints) {
+          expect(Number.isFinite(pt.x)).toBeTrue();
+          expect(Number.isFinite(pt.y)).toBeTrue();
+        }
+      }
+    }
+  }
+
+  // 1b. Asymmetric single-axis large margins (exact Issue #391 repros #1 and #3) emit finite non-empty waypoints.
+  for (const [size, cfg] of [
+    [
+      { width: 100, height: 50 },
+      { direction: 'TB' as const, marginX: 0, marginY: 1e20, emitWaypoints: true },
+    ],
+    [
+      { width: 10, height: 10 },
+      { direction: 'TB' as const, marginY: 1e18, emitWaypoints: true },
+    ],
+  ] as const) {
+    const a = nodeId('asym-a');
+    const b = nodeId('asym-b');
+    const kernel = createCanvasKernel();
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size, data: null });
+      tx.nodes.add({ id: b, type: 'task', position: { x: 0, y: 0 }, size, data: null });
+      tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    });
+    const proposal = await dagreLayoutEngine.compute(
+      createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [] }),
+      cfg,
+      context,
+    );
+    expect(proposal.positions).toHaveLength(2);
+    expect(
+      proposal.positions.every(({ position }) => Number.isFinite(position.x) && Number.isFinite(position.y)),
+    ).toBeTrue();
+    expect(Math.min(...proposal.positions.map(({ position }) => position.y))).toBeGreaterThanOrEqual(cfg.marginY);
+    expect(proposal.edgeWaypoints).toBeDefined();
+    expect(proposal.edgeWaypoints![0]!.waypoints.length).toBeGreaterThan(0);
+    for (const pt of proposal.edgeWaypoints![0]!.waypoints) {
+      expect(Number.isFinite(pt.x)).toBeTrue();
+      expect(Number.isFinite(pt.y)).toBeTrue();
+    }
+  }
+
+  // 1c. Normal-range distinct marginX/marginY shifts full-layout positions and interior waypoints by exact (+marginX, +marginY),
+  // while a (0, 0)-anchored subset layout ignores non-zero margins even when hasSubsetOffset is false.
+  {
+    const a = nodeId('norm-a');
+    const b = nodeId('norm-b');
+    const c = nodeId('norm-c');
+    const outside = nodeId('norm-outside');
+    const kernel = createCanvasKernel();
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 40 }, data: null });
+      tx.nodes.add({ id: b, type: 'task', position: { x: 0, y: 100 }, size: { width: 120, height: 50 }, data: null });
+      tx.nodes.add({ id: c, type: 'task', position: { x: 100, y: 200 }, size: { width: 80, height: 40 }, data: null });
+      tx.nodes.add({
+        id: outside,
+        type: 'task',
+        position: { x: 500, y: 500 },
+        size: { width: 60, height: 30 },
+        data: null,
+      });
+      tx.edges.add({ id: edgeId('ab'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+      tx.edges.add({ id: edgeId('bc'), type: 'flow', source: { nodeId: b }, target: { nodeId: c }, data: null });
+      tx.edges.add({ id: edgeId('ac'), type: 'flow', source: { nodeId: a }, target: { nodeId: c }, data: null });
+    });
+    const fullInput = createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [] });
+    const zeroAnchorSubsetInput = createLayoutInput(kernel.read(), {
+      mode: 'full',
+      fixedNodeIds: [],
+      nodeIds: [a, b, c],
+    });
+    for (const direction of ['TB', 'BT', 'LR', 'RL'] as const) {
+      const baseFull = await dagreLayoutEngine.compute(
+        fullInput,
+        { direction, marginX: 0, marginY: 0, emitWaypoints: true },
+        context,
+      );
+      const shiftedFull = await dagreLayoutEngine.compute(
+        fullInput,
+        { direction, marginX: 30, marginY: 45, emitWaypoints: true },
+        context,
+      );
+      expect(shiftedFull.positions).toEqual(
+        baseFull.positions.map(({ id, position }) => ({
+          id,
+          position: { x: position.x + 30, y: position.y + 45 },
+        })),
+      );
+      expect(baseFull.edgeWaypoints!.some((edge) => edge.waypoints.length > 0)).toBeTrue();
+      expect(shiftedFull.edgeWaypoints).toEqual(
+        baseFull.edgeWaypoints!.map(({ id, waypoints }) => ({
+          id,
+          waypoints: waypoints.map((pt) => ({ x: pt.x + 30, y: pt.y + 45 })),
+        })),
+      );
+
+      const baseSubset = await dagreLayoutEngine.compute(
+        zeroAnchorSubsetInput,
+        { direction, marginX: 0, marginY: 0, emitWaypoints: true },
+        context,
+      );
+      const marginedSubset = await dagreLayoutEngine.compute(
+        zeroAnchorSubsetInput,
+        { direction, marginX: 30, marginY: 45, emitWaypoints: true },
+        context,
+      );
+      expect(marginedSubset).toEqual(baseSubset);
+    }
+  }
+
+  // 2. Mixed-scale non-zero connected nodes (including exact power-of-2 ULP boundaries) with zero margins.
+  const mixedCases = [
+    {
+      big: { width: 1e20, height: 50 },
+      small: { width: 100, height: 50 },
+      direction: 'LR' as const,
+      rankSpacing: 50,
+    },
+    {
+      big: { width: 1e300, height: 1e300 },
+      small: { width: 100, height: 50 },
+      direction: 'LR' as const,
+      rankSpacing: 50,
+    },
+    {
+      big: { width: 2 ** 58, height: 2 ** 58 },
+      small: { width: 50, height: 50 },
+      direction: 'TB' as const,
+      rankSpacing: 50,
+    },
+    {
+      big: { width: 2 ** 52, height: 2 ** 52 },
+      small: { width: 1, height: 1 },
+      direction: 'BT' as const,
+      rankSpacing: 0,
+    },
+    {
+      big: { width: 2 ** 52, height: 2 ** 52 },
+      small: { width: 1, height: 1 },
+      direction: 'RL' as const,
+      rankSpacing: 1,
+    },
+  ];
+  for (const entry of mixedCases) {
+    const a = nodeId('mixed-a');
+    const b = nodeId('mixed-b');
+    const kernel = createCanvasKernel();
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, size: entry.big, data: null });
+      tx.nodes.add({ id: b, type: 'task', position: { x: 0, y: 0 }, size: entry.small, data: null });
+      tx.edges.add({ id: edgeId('e1'), type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+    });
+
+    const proposal = await dagreLayoutEngine.compute(
+      createLayoutInput(kernel.read(), { mode: 'full', fixedNodeIds: [] }),
+      { direction: entry.direction, rankSpacing: entry.rankSpacing, marginX: 0, marginY: 0, emitWaypoints: true },
+      context,
+    );
+    expect(proposal.positions).toHaveLength(2);
+    expect(
+      proposal.positions.every(({ position }) => Number.isFinite(position.x) && Number.isFinite(position.y)),
+    ).toBeTrue();
+    expect(proposal.edgeWaypoints).toBeDefined();
+    expect(proposal.edgeWaypoints![0]!.waypoints.length).toBeGreaterThan(0);
+    for (const edge of proposal.edgeWaypoints!) {
+      for (const pt of edge.waypoints) {
+        expect(Number.isFinite(pt.x)).toBeTrue();
+        expect(Number.isFinite(pt.y)).toBeTrue();
+      }
+    }
+  }
+});
