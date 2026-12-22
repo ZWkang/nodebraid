@@ -8,7 +8,8 @@ import type { SessionService, SessionSnapshot } from '@nodebraid/plugin-session'
 import type { SubscribableSnapshotService } from './contracts';
 import { useIsomorphicLayoutEffect } from './isomorphic-layout-effect';
 
-type CommittedSelection<Selected> = Readonly<{ hasValue: false }> | Readonly<{ hasValue: true; value: Selected }>;
+type CommittedSelection<Selected> =
+  Readonly<{ hasValue: false }> | Readonly<{ hasValue: true; getSnapshot: () => unknown; value: Selected }>;
 
 const emptySelection: CommittedSelection<never> = Object.freeze({ hasValue: false });
 
@@ -33,7 +34,9 @@ function useSelectedSnapshot<Snapshot, Selected>(
         const nextSelection = selector(nextSnapshot);
         const committed = committedRef.current;
         const resolved =
-          committed.hasValue && compare(committed.value, nextSelection) ? committed.value : nextSelection;
+          committed.hasValue && Object.is(committed.getSnapshot, getSnapshot) && compare(committed.value, nextSelection)
+            ? committed.value
+            : nextSelection;
         hasMemo = true;
         memoizedSnapshot = nextSnapshot;
         memoizedSelection = resolved;
@@ -60,8 +63,8 @@ function useSelectedSnapshot<Snapshot, Selected>(
 
   useIsomorphicLayoutEffect(() => {
     committedRef.current =
-      selector === undefined ? emptySelection : { hasValue: true, value: value as unknown as Selected };
-  }, [selector, value]);
+      selector === undefined ? emptySelection : { hasValue: true, getSnapshot, value: value as unknown as Selected };
+  }, [getSnapshot, selector, value]);
 
   return value;
 }
