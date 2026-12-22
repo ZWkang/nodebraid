@@ -23,7 +23,27 @@ type LayoutCanvasView = ReturnType<KernelService['read']>;
 type LayoutNodeId = LayoutInputOptions['fixedNodeIds'][number];
 
 export function createLayoutPlugin<Config>(options: CreateLayoutPluginOptions<Config>) {
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+    throw new LayoutError(
+      'INVALID_REQUEST',
+      'Layout plugin options must be an object.',
+      Object.freeze({
+        issue: 'INVALID_OPTIONS',
+        receivedType: describeInputType(options),
+      }),
+    );
+  }
   const engine = options.engine;
+  if (typeof engine !== 'object' || engine === null || Array.isArray(engine)) {
+    throw new LayoutError(
+      'INVALID_REQUEST',
+      'Layout plugin engine must be an object.',
+      Object.freeze({
+        issue: 'INVALID_ENGINE',
+        receivedType: describeInputType(engine),
+      }),
+    );
+  }
   const engineId = engine.id;
   const resolveCapabilities = engine.resolveCapabilities;
   if (resolveCapabilities !== undefined && typeof resolveCapabilities !== 'function') {
@@ -215,6 +235,14 @@ export function createLayoutPlugin<Config>(options: CreateLayoutPluginOptions<Co
                 ? undefined
                 : new Map(proposal.edgeWaypoints.map((entry) => [entry.id, entry.waypoints]));
 
+            if (onExecutionAbort) {
+              execution.signal.removeEventListener('abort', onExecutionAbort);
+              onExecutionAbort = undefined;
+            }
+            if (runController !== undefined && inFlightController === runController) {
+              inFlightController = undefined;
+            }
+
             return context.services.kernel.transact(
               (transaction) => {
                 for (const node of layoutInput.nodes) {
@@ -303,6 +331,16 @@ export function createLayoutPlugin<Config>(options: CreateLayoutPluginOptions<Co
 }
 
 function wrapCapabilities(capabilities: LayoutCapabilities, signal: AbortSignal): LayoutCapabilities {
+  if (typeof capabilities !== 'object' || capabilities === null || Array.isArray(capabilities)) {
+    throw new LayoutError(
+      'INVALID_REQUEST',
+      'Layout Engine capabilities must be an object.',
+      Object.freeze({
+        issue: 'INVALID_CAPABILITIES',
+        receivedType: describeInputType(capabilities),
+      }),
+    );
+  }
   const readFlag = <Key extends keyof LayoutCapabilities>(key: Key): LayoutCapabilities[Key] => {
     const value = capabilities[key];
     signal.throwIfAborted();
@@ -408,6 +446,11 @@ function memoizeObjectForSingleCall<T>(value: T, signal?: AbortSignal): T {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return value;
   }
+  const plainTop = isPlainObject(value);
+  signal?.throwIfAborted();
+  if (!plainTop) {
+    return value;
+  }
   const wrapped = new WeakMap<object, object>();
   const wrap = (target: object): object => {
     const existing = wrapped.get(target);
@@ -419,11 +462,14 @@ function memoizeObjectForSingleCall<T>(value: T, signal?: AbortSignal): T {
         const raw = Reflect.get(obj, key, obj);
         signal?.throwIfAborted();
         const descriptor = Object.getOwnPropertyDescriptor(obj, key);
+        signal?.throwIfAborted();
         const immutableOwn = descriptor !== undefined && !descriptor.configurable && descriptor.writable === false;
-        const result =
-          !immutableOwn && typeof raw === 'object' && raw !== null && !Array.isArray(raw) && isPlainObject(raw)
-            ? wrap(raw)
-            : raw;
+        let shouldWrap = false;
+        if (!immutableOwn && typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+          shouldWrap = isPlainObject(raw);
+          signal?.throwIfAborted();
+        }
+        const result = shouldWrap ? wrap(raw as object) : raw;
         cache.set(key, result);
         return result;
       },
@@ -435,8 +481,54 @@ function memoizeObjectForSingleCall<T>(value: T, signal?: AbortSignal): T {
 }
 
 function isPlainObject(value: object): boolean {
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
+}
+
+function forEachDenseArrayElement(
+  value: unknown,
+  label: string,
+  signal: AbortSignal,
+  visit: (element: unknown) => void,
+): void {
+  if (!Array.isArray(value)) {
+    throw new LayoutError(
+      'INVALID_INPUT',
+      `${label} must be an array.`,
+      Object.freeze({
+        issue: 'INVALID_PORT_SNAPSHOT',
+        receivedType: describeInputType(value),
+      }),
+    );
+  }
+  const length: unknown = Reflect.get(value, 'length');
+  signal.throwIfAborted();
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
+    throw new LayoutError(
+      'INVALID_INPUT',
+      `${label} must have a valid array length.`,
+      Object.freeze({ issue: 'INVALID_PORT_SNAPSHOT' }),
+    );
+  }
+  for (let index = 0; index < length; index += 1) {
+    signal.throwIfAborted();
+    const hasElement = Object.hasOwn(value, index);
+    signal.throwIfAborted();
+    if (!hasElement) {
+      throw new LayoutError(
+        'INVALID_INPUT',
+        `${label} must not contain sparse holes.`,
+        Object.freeze({ issue: 'INVALID_PORT_SNAPSHOT' }),
+      );
+    }
+    const element = value[index] as unknown;
+    signal.throwIfAborted();
+    visit(element);
+  }
 }
 
 function buildPortProjectionOptions(
@@ -466,31 +558,102 @@ function buildPortProjectionOptions(
           const service = getPortService();
           signal.throwIfAborted();
           if (service !== undefined) {
-            const portSnapshot = service.snapshot(view.snapshot);
+            if (typeof service !== 'object' || service === null || Array.isArray(service)) {
+              throw new LayoutError(
+                'INVALID_INPUT',
+                'Layout port service must be an object.',
+                Object.freeze({
+                  issue: 'INVALID_PORT_SERVICE',
+                  receivedType: describeInputType(service),
+                }),
+              );
+            }
+            const snapshotMethod = Reflect.get(service, 'snapshot');
+            signal.throwIfAborted();
+            if (typeof snapshotMethod !== 'function') {
+              throw new LayoutError(
+                'INVALID_INPUT',
+                'Layout port service must provide a snapshot function.',
+                Object.freeze({
+                  issue: 'INVALID_PORT_SERVICE',
+                  receivedType: describeInputType(snapshotMethod),
+                }),
+              );
+            }
+            const portSnapshot = Reflect.apply(snapshotMethod, service, [view.snapshot]) as unknown;
+            signal.throwIfAborted();
+            if (typeof portSnapshot !== 'object' || portSnapshot === null || Array.isArray(portSnapshot)) {
+              throw new LayoutError(
+                'INVALID_INPUT',
+                'Layout port snapshot must be an object.',
+                Object.freeze({
+                  issue: 'INVALID_PORT_SNAPSHOT',
+                  receivedType: describeInputType(portSnapshot),
+                }),
+              );
+            }
+            const rawNodes = Reflect.get(portSnapshot, 'nodes');
             signal.throwIfAborted();
             portsByNode = new Map<LayoutNodeId, readonly LayoutInputPort[]>();
-            for (const entry of portSnapshot.nodes) {
-              const mapped: LayoutInputPort[] = entry.ports.map((port) => {
-                const id = port.id;
-                const rawSide = port.side;
+            forEachDenseArrayElement(rawNodes, 'Layout port snapshot nodes', signal, (entry) => {
+              if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+                throw new LayoutError(
+                  'INVALID_INPUT',
+                  'Layout port snapshot entry must be an object.',
+                  Object.freeze({
+                    issue: 'INVALID_PORT_SNAPSHOT',
+                    receivedType: describeInputType(entry),
+                  }),
+                );
+              }
+              const entryNodeId = Reflect.get(entry, 'nodeId') as unknown;
+              signal.throwIfAborted();
+              if (typeof entryNodeId !== 'string' || entryNodeId.length === 0) {
+                throw new LayoutError(
+                  'INVALID_INPUT',
+                  'Layout port snapshot entry requires a non-empty nodeId.',
+                  Object.freeze({ issue: 'INVALID_PORT_SNAPSHOT' }),
+                );
+              }
+              const rawPorts = Reflect.get(entry, 'ports');
+              signal.throwIfAborted();
+              const mapped: LayoutInputPort[] = [];
+              forEachDenseArrayElement(rawPorts, 'Layout port snapshot entry ports', signal, (port) => {
+                if (typeof port !== 'object' || port === null || Array.isArray(port)) {
+                  throw new LayoutError(
+                    'INVALID_INPUT',
+                    'Layout port definition must be an object.',
+                    Object.freeze({
+                      issue: 'INVALID_PORT_SNAPSHOT',
+                      receivedType: describeInputType(port),
+                    }),
+                  );
+                }
+                const id = Reflect.get(port, 'id') as LayoutInputPort['id'];
+                signal.throwIfAborted();
+                const rawSide = Reflect.get(port, 'side') as LayoutInputPort['side'];
+                signal.throwIfAborted();
                 let side = rawSide;
                 if (side === undefined) {
-                  const role = port.role;
+                  const role = Reflect.get(port, 'role');
+                  signal.throwIfAborted();
                   side = role === 'target' ? 'left' : role === 'source' ? 'right' : undefined;
                 }
-                const order = port.order;
-                const offset = port.offset;
-                return {
+                const order = Reflect.get(port, 'order') as LayoutInputPort['order'];
+                signal.throwIfAborted();
+                const offset = Reflect.get(port, 'offset') as LayoutInputPort['offset'];
+                signal.throwIfAborted();
+                mapped.push({
                   id,
                   ...(side === undefined ? {} : { side }),
                   ...(order === undefined ? {} : { order }),
                   ...(offset === undefined ? {} : { offset }),
-                };
+                });
               });
               if (mapped.length > 0) {
-                portsByNode.set(entry.nodeId, mapped);
+                portsByNode!.set(entryNodeId as LayoutNodeId, mapped);
               }
-            }
+            });
           }
         }
         return portsByNode?.get(nodeId);

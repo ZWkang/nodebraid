@@ -1,11 +1,26 @@
 import type { LayoutCapabilities, LayoutEngine, LayoutEngineDefinition } from './contracts';
 import { assertLayoutCapabilities } from './capability-validation';
+import { describeValueType, LayoutError } from './layout-error';
 import { validateLayoutProposal } from './proposal-validation';
 
 const requiredCapabilities = ['incremental', 'fixedNodes', 'selfLoops'] as const;
 const optionalCapabilities = ['nested', 'subset', 'ports', 'edgeRouting'] as const;
 
 function captureCapabilities(suppliedCapabilities: LayoutCapabilities): LayoutCapabilities {
+  if (
+    typeof suppliedCapabilities !== 'object' ||
+    suppliedCapabilities === null ||
+    Array.isArray(suppliedCapabilities)
+  ) {
+    throw new LayoutError(
+      'INVALID_REQUEST',
+      'Layout Engine capabilities must be an object.',
+      Object.freeze({
+        issue: 'INVALID_CAPABILITIES',
+        receivedType: Array.isArray(suppliedCapabilities) ? 'array' : describeValueType(suppliedCapabilities),
+      }),
+    );
+  }
   const capabilityValues = { ...suppliedCapabilities };
   // Preserve own values and capture declared flags that a spread cannot enumerate.
   for (const capability of requiredCapabilities) {
@@ -25,7 +40,7 @@ function captureCapabilities(suppliedCapabilities: LayoutCapabilities): LayoutCa
 }
 
 function memoizeObjectForSingleCall<T>(value: T): T {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || !isPlainObject(value)) {
     return value;
   }
   const wrapped = new WeakMap<object, object>();
@@ -54,8 +69,12 @@ function memoizeObjectForSingleCall<T>(value: T): T {
 }
 
 function isPlainObject(value: object): boolean {
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 export function defineLayoutEngine<Config>(definition: LayoutEngineDefinition<Config>): LayoutEngine<Config> {
