@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "655a38f45e10ef712a43b27cd86a4110e0d58aca",
+    "expectedParent": "655a38f45e10ef712a43b27cd86a4110e0d58aca",
+    "head": "ce614d777221cc4c2a56246fc0da811a5de91563",
+    "tree": "fdbba58c485bee40778055a998788816e0293b2b",
+    "patch": "b1c6984f27aaea31dfbf27fe78616f6780d28e2c19509615f11bce93e57e110f",
+    "localHead": "ce614d777221cc4c2a56246fc0da811a5de91563"
+  },
+  "task": {
+    "run": "issue-428-r1",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 428
+    },
+    "request": "Issue #428: prevent observeCommits() from delivering historical commits after reentrant transact and validate observer in @nodebraid/plugin-kernel.",
+    "plan": [
+      {
+        "id": "fix-observe-commits-and-validation",
+        "blockedBy": [],
+        "acceptance": "Red/green tests prove ObserverSubscription records sinceRevision to skip historical queued commits after reentrant transact while delivering subsequent commits in the same wave, and observeCommits throws TypeError for non-function observers after assertActive()."
+      },
+      {
+        "id": "review-and-verify",
+        "blockedBy": [
+          "fix-observe-commits-and-validation"
+        ],
+        "acceptance": "Targeted checks pass, independent Standards+Ponytail and Spec+pr-risk reviews both pass on the committed patch, and agents:run verify completes with exitCode 0."
+      },
+      {
+        "id": "publish-pr-and-evidence",
+        "blockedBy": [
+          "review-and-verify"
+        ],
+        "acceptance": "Branch pushed and recorded via agents:run publication, non-draft [local-agent] PR opened against main with Refs #428, preview + review report published to pr-evidence, and publication-receipt.json verified by readback."
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "ce614d777221cc4c2a56246fc0da811a5de91563",
+      "tree": "fdbba58c485bee40778055a998788816e0293b2b",
+      "patch": "b1c6984f27aaea31dfbf27fe78616f6780d28e2c19509615f11bce93e57e110f",
+      "report": "**What this change does:** `observeCommits` in `@nodebraid/plugin-kernel` now records the kernel's current revision (`sinceRevision`) on each subscription and skips queued commits with `revision <= sinceRevision` during `dispatch`. It also rejects non-function observers synchronously with a `TypeError` after the `SERVICE_DISPOSED` check, and adds two behavioral tests covering both guards.\n\n**Hard violations / bugs / caller breakage:** None.\n- Root cause & monotonicity: Verified `packages/kernel/src/canvas-kernel.ts` (`incrementRevision`): every net-changing `transact` strictly increments `revision` by 1 within a fresh revision-zero activation, and `view` updates only after the transaction callback succeeds. Capturing `sinceRevision: kernel.read().snapshot.revision` prevents replaying already-committed queued commits while still delivering later commits in the same dispatch wave.\n- Connected callers: Inspected all five `observeCommits` consumers in `packages/*/src/` (`plugin-history`, `plugin-session`, `plugin-renderer`, `plugin-interaction`, `plugin-validation`). All pass functions and treat `read()` + `observeCommits()` as a forward-only pair.\n- Boundary & error discipline: Eager `typeof observer !== 'function'` validation sits at the public entry point after `assertActive()`, keeping `SERVICE_DISPOSED` precedence and avoiding deferred diagnostic faults (ADR-0028).\n- Tests & lean check: Both new tests exercise the public `KernelService` seam with ~9 net lines in `src`.\n\n**Baseline smells (judgement calls):** None.\n**Looks good. Ship.**",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public runtime implementation in packages/plugin-kernel/src/ (medium path floor) affecting commit-dispatch filtering and runtime observer validation used by history, session, renderer, interaction, and validation plugins. Public TypeScript contracts and valid caller behavior remain compatible.",
+        "evidence": "Read-only inspection of commit ce614d7 (tree fdbba58c), kernel-plugin.ts, contracts.ts, kernel-plugin-error.ts, packages/kernel/src/canvas-kernel.ts monotonic revision guarantees, all five observeCommits callers in packages/*/src/, and two new public-seam tests in packages/plugin-kernel/tests/index.test.ts.",
+        "rollback": "Revert commit ce614d777221cc4c2a56246fc0da811a5de91563. The change is purely in-memory runtime logic with no persisted state, schema, or external migration impact."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "ce614d777221cc4c2a56246fc0da811a5de91563",
+      "tree": "fdbba58c485bee40778055a998788816e0293b2b",
+      "patch": "b1c6984f27aaea31dfbf27fe78616f6780d28e2c19509615f11bce93e57e110f",
+      "report": "**Spec Review Report (Issue #428, Head `ce614d777221cc4c2a56246fc0da811a5de91563`, Tree `fdbba58c485bee40778055a998788816e0293b2b`)**\n\n- **(a) Missing or partial requirements:** None in implementation or tests.\n  - AC 1 (`ObserverSubscription` records `sinceRevision = kernel.read().snapshot.revision` and `dispatch()` skips `queuedCommit.changeSet.revision <= subscription.sinceRevision` while delivering commits created after `observeCommits()` during the same wave): Implemented in `kernel-plugin.ts` lines 15, 45, and 83.\n  - AC 2 (After `assertActive()`, `observeCommits(observer)` throws `TypeError` when `typeof observer !== 'function'`): Implemented in `kernel-plugin.ts` lines 77-80.\n  - AC 3 (Regression tests cover reentrant commit-then-subscribe, subscribe-then-reentrant-commit, and invalid observer inputs): Covered in `tests/index.test.ts` lines 403-498; 11/11 tests pass locally, full `bun run check` runs in `agents:run verify`.\n- **(b) Scope creep:** None.\n- **(c) Wrongly implemented requirements:** None.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework runtime code in packages/plugin-kernel/src/kernel-plugin.ts (medium path floor) affecting commit-observer dispatch semantics during reentrant transactions and adding eager TypeError boundary validation for non-function observers. All connected workspace callers pass function callbacks and expect only future commits.",
+        "evidence": "Inspected full diff 655a38f45e10ef712a43b27cd86a4110e0d58aca...ce614d777221cc4c2a56246fc0da811a5de91563 (tree fdbba58c485bee40778055a998788816e0293b2b), full kernel-plugin.ts, contracts.ts, tests/index.test.ts, and all observeCommits callers; executed `bun test packages/plugin-kernel/tests/index.test.ts` (11 pass, 0 fail).",
+        "rollback": "Revert single commit ce614d777221cc4c2a56246fc0da811a5de91563 cleanly with git revert; no persisted data, migrations, or destructive side effects are involved."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/plugin-kernel/src/kernel-plugin.ts",
+    "packages/plugin-kernel/tests/index.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public runtime implementation in packages/plugin-kernel/src/ (medium path floor) affecting commit-dispatch filtering and runtime observer validation used by history, session, renderer, interaction, and validation plugins. Public TypeScript contracts and valid caller behavior remain compatible.",
+      "spec: medium — Modifies public framework runtime code in packages/plugin-kernel/src/kernel-plugin.ts (medium path floor) affecting commit-observer dispatch semantics during reentrant transactions and adding eager TypeError boundary validation for non-function observers. All connected workspace callers pass function callbacks and expect only future commits.",
+      "packages/plugin-kernel/src/kernel-plugin.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": [
+    {
+      "id": "plugin-kernel-observe-commits-red",
+      "acceptance": "Before fixing, lateObserver registered after a reentrant transact received historical revision 2 ([2, 3] instead of [3]), and observeCommits(null) did not throw TypeError.",
+      "command": "bun test packages/plugin-kernel/tests/index.test.ts",
+      "exitCode": 1,
+      "phase": "red",
+      "status": "passed",
+      "expectedExitCode": 1,
+      "log": "logs/behavior-1.log"
+    },
+    {
+      "id": "plugin-kernel-observe-commits-green",
+      "acceptance": "After fixing, all 11 @nodebraid/plugin-kernel tests pass: reentrant commit-then-subscribe skips historical rev 2 while receiving rev 3/4, subscribe-then-reentrant-commit receives rev 2/3/4, and non-function observers throw TypeError after SERVICE_DISPOSED.",
+      "command": "bun test packages/plugin-kernel/tests/index.test.ts",
+      "exitCode": 0,
+      "phase": "green",
+      "status": "passed",
+      "log": "logs/behavior-2.log"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "b4c9f7d6fd5a73ea911b22e1bdaf1098523e460b7d8cb1fdcedd48ecbec10a00"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "f3615d9bd79060888cd9b3f1403277d5126b3f8ceb4ee7fb530add8b1180e342"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "cd1896e91b6d4bcdd1e88bbd4abffbbdc66cd8c5becac4997744d5565165bd9e"
+    },
+    {
+      "path": "logs/behavior-1.log",
+      "kind": "log",
+      "sha256": "88087d1e471b7905e8fc774ece0c12cc0eecbf40af17a03af06d3c9e467dbc35"
+    },
+    {
+      "path": "logs/behavior-2.log",
+      "kind": "log",
+      "sha256": "a4bd3eaba7a11165de269216948f66a540c1383c98136ba23ed0e1aa89d2a2b7"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "e7a01b5e7bd6a5d99590464de1611cbe7d3d6a2b6d819b486adeead2acc5187b"
+    }
+  ]
+}

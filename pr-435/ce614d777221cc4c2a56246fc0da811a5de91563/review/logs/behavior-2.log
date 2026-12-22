@@ -1,0 +1,19 @@
+bun test v1.2.14 (6a363a38)
+
+packages/plugin-kernel/tests/index.test.ts:
+(pass) @nodebraid/plugin-kernel > publishes the stable Kernel Plugin diagnostic event catalog [1.32ms]
+(pass) @nodebraid/plugin-kernel > provides one revision-zero Kernel Service for an Activation [16.27ms]
+(pass) @nodebraid/plugin-kernel > synchronously observes only successful net-changing Transactions [5.02ms]
+(pass) @nodebraid/plugin-kernel > tracks each observeCommits subscription independently with idempotent unsubscribe [3.24ms]
+(pass) @nodebraid/plugin-kernel > handles unsubscribing inside an observer callback without skipping sibling observers [2.75ms]
+(pass) @nodebraid/plugin-kernel > reports Observer errors without rolling back or blocking later Observers [5.61ms]
+(pass) @nodebraid/plugin-kernel > schedules an explicit Observer error when platform reporting is unavailable [4.14ms]
+(pass) @nodebraid/plugin-kernel > queues reentrant Commits until every Observer sees the current revision [2.59ms]
+(pass) @nodebraid/plugin-kernel > stops Consumers before closing the Service and reinstalls a fresh Kernel [4.69ms]
+(pass) @nodebraid/plugin-kernel > does not replay historical queued commits to observers registered after a reentrant transact, while delivering subsequent commits in the same wave [2.82ms]
+(pass) @nodebraid/plugin-kernel > rejects non-function observers with TypeError after SERVICE_DISPOSED check without emitting observer faults [2.43ms]
+
+ 11 pass
+ 0 fail
+ 47 expect() calls
+Ran 11 tests across 1 files. [146.00ms]

@@ -1,0 +1,52 @@
+bun test v1.2.14 (6a363a38)
+
+packages/plugin-kernel/tests/index.test.ts:
+(pass) @nodebraid/plugin-kernel > publishes the stable Kernel Plugin diagnostic event catalog [0.91ms]
+(pass) @nodebraid/plugin-kernel > provides one revision-zero Kernel Service for an Activation [16.32ms]
+(pass) @nodebraid/plugin-kernel > synchronously observes only successful net-changing Transactions [5.85ms]
+(pass) @nodebraid/plugin-kernel > tracks each observeCommits subscription independently with idempotent unsubscribe [3.37ms]
+(pass) @nodebraid/plugin-kernel > handles unsubscribing inside an observer callback without skipping sibling observers [2.89ms]
+(pass) @nodebraid/plugin-kernel > reports Observer errors without rolling back or blocking later Observers [4.86ms]
+(pass) @nodebraid/plugin-kernel > schedules an explicit Observer error when platform reporting is unavailable [4.53ms]
+(pass) @nodebraid/plugin-kernel > queues reentrant Commits until every Observer sees the current revision [2.77ms]
+(pass) @nodebraid/plugin-kernel > stops Consumers before closing the Service and reinstalls a fresh Kernel [4.68ms]
+445 |           data: null,
+446 |         });
+447 |       });
+448 | 
+449 |       expect(earlyRevisions).toEqual([2, 3]);
+450 |       expect(lateRevisions).toEqual([3]);
+                                  ^
+error: expect(received).toEqual(expected)
+
+  [
++   2,
+    3
+  ]
+
+- Expected  - 0
++ Received  + 1
+
+      at <anonymous> (<WORKSPACE>/packages/plugin-kernel/tests/index.test.ts:450:29)
+(fail) @nodebraid/plugin-kernel > does not replay historical queued commits to observers registered after a reentrant transact, while delivering subsequent commits in the same wave [3.75ms]
+474 |     });
+475 | 
+476 |     try {
+477 |       const { service } = await activateKernelService(host);
+478 |       for (const invalidObserver of [null, undefined, 42, 'observer', {}, []]) {
+479 |         expect(() => service.observeCommits(invalidObserver as never)).toThrow(TypeError);
+                                                                             ^
+error: expect(received).toThrow(expected)
+
+Expected constructor: TypeError
+
+Received function did not throw
+Received value: [Function]
+
+      at <anonymous> (<WORKSPACE>/packages/plugin-kernel/tests/index.test.ts:479:72)
+(fail) @nodebraid/plugin-kernel > rejects non-function observers with TypeError after SERVICE_DISPOSED check without emitting observer faults [2.57ms]
+
+ 9 pass
+ 2 fail
+ 38 expect() calls
+Ran 11 tests across 1 files. [119.00ms]
