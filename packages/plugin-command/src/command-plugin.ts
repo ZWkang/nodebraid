@@ -124,29 +124,82 @@ export const commandPlugin = definePlugin({
         input: Input,
         options?: CommandExecutionOptions,
       ): Promise<Output> {
-        getActiveRegistration(command);
-        const callerSignal = options?.signal;
-        // Caller-owned options and signal hooks can re-enter disposal before
-        // execution is admitted.
         let activeRegistration = getActiveRegistration(command);
+        let callerSignal: AbortSignal | undefined;
+        let addEventListener:
+          ((type: string, listener: () => void, options?: { readonly once?: boolean }) => void) | undefined;
+        let removeEventListener: ((type: string, listener: () => void) => void) | undefined;
+        if (options !== undefined) {
+          if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+            throw new CommandError(
+              'INVALID_COMMAND',
+              'Command execution options must be an object.',
+              Object.freeze({
+                commandId: activeRegistration.commandId,
+                receivedType: options === null ? 'null' : Array.isArray(options) ? 'array' : typeof options,
+              }),
+            );
+          }
+          const rawSignal = Reflect.get(options, 'signal');
+          // Caller-owned options and signal hooks can re-enter disposal before
+          // execution is admitted.
+          activeRegistration = getActiveRegistration(command);
+          if (rawSignal !== undefined) {
+            if (typeof rawSignal !== 'object' || rawSignal === null || Array.isArray(rawSignal)) {
+              throw new CommandError(
+                'INVALID_COMMAND',
+                'Command execution signal must be an AbortSignal.',
+                Object.freeze({
+                  commandId: activeRegistration.commandId,
+                  receivedType: rawSignal === null ? 'null' : Array.isArray(rawSignal) ? 'array' : typeof rawSignal,
+                }),
+              );
+            }
+            const rawAdd = Reflect.get(rawSignal, 'addEventListener');
+            activeRegistration = getActiveRegistration(command);
+            if (typeof rawAdd !== 'function') {
+              throw new CommandError(
+                'INVALID_COMMAND',
+                'Command execution signal must provide addEventListener and removeEventListener functions.',
+                Object.freeze({ commandId: activeRegistration.commandId }),
+              );
+            }
+            const rawRemove = Reflect.get(rawSignal, 'removeEventListener');
+            activeRegistration = getActiveRegistration(command);
+            if (typeof rawRemove !== 'function') {
+              throw new CommandError(
+                'INVALID_COMMAND',
+                'Command execution signal must provide addEventListener and removeEventListener functions.',
+                Object.freeze({ commandId: activeRegistration.commandId }),
+              );
+            }
+            callerSignal = rawSignal as AbortSignal;
+            addEventListener = rawAdd as (
+              type: string,
+              listener: () => void,
+              options?: { readonly once?: boolean },
+            ) => void;
+            removeEventListener = rawRemove as (type: string, listener: () => void) => void;
+          }
+        }
         const controller = new AbortController();
         const abort = () => {
           if (!controller.signal.aborted) controller.abort(callerSignal?.reason);
         };
         let listenerAttached = false;
         const detachCallerSignal = (): void => {
-          if (!listenerAttached) return;
+          if (!listenerAttached || !callerSignal || !removeEventListener) return;
           listenerAttached = false;
           try {
-            callerSignal?.removeEventListener('abort', abort);
+            Reflect.apply(removeEventListener, callerSignal, ['abort', abort]);
           } catch {
             // Caller-owned signal cleanup must not prevent execution settlement
             // or mask admission errors.
           }
         };
-        if (callerSignal) {
+        if (callerSignal && addEventListener) {
           try {
-            callerSignal.addEventListener('abort', abort, { once: true });
+            Reflect.apply(addEventListener, callerSignal, ['abort', abort, { once: true }]);
             listenerAttached = true;
             activeRegistration = getActiveRegistration(command);
             const callerAborted = callerSignal.aborted;
@@ -174,19 +227,11 @@ export const commandPlugin = definePlugin({
           commandId,
           signal: controller.signal,
         });
-        let result: Promise<Output>;
         try {
-          result = Promise.resolve(
-            (activeRegistration.handler as CommandHandler<Input, Output>)(input, executionContext),
-          );
-        } catch (error) {
-          result = Promise.reject(error);
+          return await (activeRegistration.handler as CommandHandler<Input, Output>)(input, executionContext);
+        } finally {
+          finishExecution();
         }
-        result.then(
-          () => finishExecution(),
-          () => finishExecution(),
-        );
-        return result;
 
         function finishExecution(): void {
           activeRegistration.executions.delete(execution);

@@ -717,6 +717,272 @@ describe('@nodebraid/plugin-command', () => {
       await host.dispose();
     }
   });
+
+  test('assimilates native Promises without deadlocking disposal, leaking listeners/rejections, or reading .then twice', async () => {
+    const nullThenCmd = defineCommand<void, string>('execution.promise-null-then');
+    const throwingThenCmd = defineCommand<void, string>('execution.promise-throwing-then');
+    const singleReadThenCmd = defineCommand<void, string>('execution.promise-single-read-then');
+    const customThrowingThenableCmd = defineCommand<void, string>('execution.custom-throwing-thenable');
+    const { host, service } = await activateCommandService();
+
+    const unhandledRejections: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandledRejection);
+
+    const createTrackedSignal = () => {
+      const controller = new AbortController();
+      const activeListeners = new Set<unknown>();
+      const signal = controller.signal;
+      const originalAdd = signal.addEventListener.bind(signal);
+      const originalRemove = signal.removeEventListener.bind(signal);
+      signal.addEventListener = ((...args: Parameters<AbortSignal['addEventListener']>) => {
+        if (args[0] === 'abort' && args[1]) activeListeners.add(args[1]);
+        originalAdd(...args);
+      }) as AbortSignal['addEventListener'];
+      signal.removeEventListener = ((...args: Parameters<AbortSignal['removeEventListener']>) => {
+        if (args[0] === 'abort' && args[1]) activeListeners.delete(args[1]);
+        originalRemove(...args);
+      }) as AbortSignal['removeEventListener'];
+      return { signal, activeListeners };
+    };
+
+    try {
+      // 1. Rejected native Promise with .then = null
+      const origErr = new Error('orig-err');
+      const regNull = service.register(nullThenCmd, () => {
+        const p = Promise.reject(origErr);
+        Object.defineProperty(p, 'then', { value: null, configurable: true });
+        return p;
+      });
+      const trackedNull = createTrackedSignal();
+      await expect(service.execute(nullThenCmd, undefined, { signal: trackedNull.signal })).rejects.toBe(origErr);
+      expect(trackedNull.activeListeners.size).toBe(0);
+      await expect(
+        Promise.race([
+          regNull.dispose().then(() => 'disposed'),
+          new Promise<string>((resolve) => setTimeout(() => resolve('DEADLOCKED'), 100)),
+        ]),
+      ).resolves.toBe('disposed');
+      const reRegNull = service.register(nullThenCmd, () => 're-registered');
+      await expect(service.execute(nullThenCmd, undefined)).resolves.toBe('re-registered');
+      await reRegNull.dispose();
+
+      // 2. Rejected native Promise with throwing .then getter
+      const origErr2 = new Error('orig-err-throwing-then');
+      const regThrow = service.register(throwingThenCmd, () => {
+        const p = Promise.reject(origErr2);
+        Object.defineProperty(p, 'then', {
+          configurable: true,
+          get() {
+            throw new Error('poisoned-then-getter');
+          },
+        });
+        return p;
+      });
+      const trackedThrow = createTrackedSignal();
+      await expect(service.execute(throwingThenCmd, undefined, { signal: trackedThrow.signal })).rejects.toBe(origErr2);
+      expect(trackedThrow.activeListeners.size).toBe(0);
+      await expect(
+        Promise.race([
+          regThrow.dispose().then(() => 'disposed'),
+          new Promise<string>((resolve) => setTimeout(() => resolve('DEADLOCKED'), 100)),
+        ]),
+      ).resolves.toBe('disposed');
+
+      // 3. Fulfilled native Promise with single-read .then getter
+      let thenReads = 0;
+      const regSingle = service.register(singleReadThenCmd, () => {
+        const p = Promise.resolve('ok-b');
+        Object.defineProperty(p, 'then', {
+          configurable: true,
+          get() {
+            thenReads++;
+            if (thenReads > 1) throw new Error('second-then-read');
+            return Promise.prototype.then;
+          },
+        });
+        return p;
+      });
+      const trackedSingle = createTrackedSignal();
+      await expect(service.execute(singleReadThenCmd, undefined, { signal: trackedSingle.signal })).resolves.toBe(
+        'ok-b',
+      );
+      expect(thenReads).toBeLessThanOrEqual(1);
+      expect(trackedSingle.activeListeners.size).toBe(0);
+      await regSingle.dispose();
+
+      // 4. Custom non-Promise thenable whose .then getter throws
+      const thenableError = new Error('custom-thenable-getter');
+      const regCustom = service.register(customThrowingThenableCmd, () => ({
+        get then(): PromiseLike<string>['then'] {
+          throw thenableError;
+        },
+      }));
+      const trackedCustom = createTrackedSignal();
+      await expect(
+        service.execute(customThrowingThenableCmd, undefined, { signal: trackedCustom.signal }),
+      ).rejects.toBe(thenableError);
+      expect(trackedCustom.activeListeners.size).toBe(0);
+      await regCustom.dispose();
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandledRejections).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandledRejection);
+      await host.dispose();
+    }
+  });
+
+  test('validates execute() options and signal boundaries with single-read method capture and precondition precedence', async () => {
+    const command = defineCommand<void, string>('execution.validate-options-signal');
+    const forged = Object.freeze({ id: 'forged' }) as Command<void, string>;
+    const { host, provider, service } = await activateCommandService();
+    let handlerCalls = 0;
+
+    try {
+      // Precondition errors take precedence over invalid options/signal.
+      await expect(service.execute(forged, undefined, null as never)).rejects.toMatchObject({
+        domain: 'plugin.command',
+        code: 'INVALID_COMMAND',
+        message: 'Command must be created with defineCommand().',
+      });
+      await expect(service.execute(command, undefined, null as never)).rejects.toMatchObject({
+        domain: 'plugin.command',
+        code: 'COMMAND_NOT_FOUND',
+      });
+
+      const registration = service.register(command, () => {
+        handlerCalls++;
+        return 'ok';
+      });
+
+      // Invalid non-undefined options (null, primitives, Array including expando .signal, function).
+      const expandoOptions = Object.assign([], { signal: new AbortController().signal });
+      const invalidOptions: ReadonlyArray<readonly [unknown, string]> = [
+        [null, 'null'],
+        [42, 'number'],
+        ['bad', 'string'],
+        [false, 'boolean'],
+        [expandoOptions, 'array'],
+        [() => undefined, 'function'],
+      ];
+      for (const [badOptions, receivedType] of invalidOptions) {
+        await expect(service.execute(command, undefined, badOptions as never)).rejects.toMatchObject({
+          domain: 'plugin.command',
+          code: 'INVALID_COMMAND',
+          details: { commandId: 'execution.validate-options-signal', receivedType },
+        });
+      }
+
+      // Invalid non-undefined options.signal (null, primitives, Array with expando methods, function).
+      const expandoSignal = Object.assign([], {
+        addEventListener() {},
+        removeEventListener() {},
+        aborted: false,
+      });
+      const invalidSignals: ReadonlyArray<readonly [unknown, string]> = [
+        [null, 'null'],
+        [false, 'boolean'],
+        [0, 'number'],
+        ['', 'string'],
+        [expandoSignal, 'array'],
+        [() => undefined, 'function'],
+      ];
+      for (const [badSignal, receivedType] of invalidSignals) {
+        await expect(service.execute(command, undefined, { signal: badSignal as never })).rejects.toMatchObject({
+          domain: 'plugin.command',
+          code: 'INVALID_COMMAND',
+          details: { commandId: 'execution.validate-options-signal', receivedType },
+        });
+      }
+
+      // Missing addEventListener rejects with CommandError and short-circuits before reading removeEventListener.
+      let removeReadsWhenAddInvalid = 0;
+      const missingAddSignal = {
+        aborted: false,
+        get addEventListener() {
+          return undefined;
+        },
+        get removeEventListener() {
+          removeReadsWhenAddInvalid++;
+          return () => {};
+        },
+      };
+      await expect(service.execute(command, undefined, { signal: missingAddSignal as never })).rejects.toMatchObject({
+        domain: 'plugin.command',
+        code: 'INVALID_COMMAND',
+        details: { commandId: 'execution.validate-options-signal' },
+      });
+      expect(removeReadsWhenAddInvalid).toBe(0);
+
+      // Missing removeEventListener rejects with CommandError without invoking addEventListener.
+      let addInvocationsWhenRemoveInvalid = 0;
+      const missingRemoveSignal = {
+        aborted: false,
+        addEventListener() {
+          addInvocationsWhenRemoveInvalid++;
+        },
+      };
+      await expect(service.execute(command, undefined, { signal: missingRemoveSignal as never })).rejects.toMatchObject(
+        {
+          domain: 'plugin.command',
+          code: 'INVALID_COMMAND',
+          details: { commandId: 'execution.validate-options-signal' },
+        },
+      );
+      expect(addInvocationsWhenRemoveInvalid).toBe(0);
+      expect(handlerCalls).toBe(0);
+
+      // Single-read capture and Reflect.apply binding for addEventListener/removeEventListener.
+      let addReads = 0;
+      let removeReads = 0;
+      let addThis: unknown;
+      let removeThis: unknown;
+      const singleReadSignal = {
+        aborted: false,
+        get addEventListener() {
+          addReads++;
+          if (addReads > 1) throw new Error('addEventListener read twice');
+          return function (this: unknown) {
+            addThis = this;
+          };
+        },
+        get removeEventListener() {
+          removeReads++;
+          if (removeReads > 1) throw new Error('removeEventListener read twice');
+          return function (this: unknown) {
+            removeThis = this;
+          };
+        },
+      };
+      await expect(service.execute(command, undefined, { signal: singleReadSignal as never })).resolves.toBe('ok');
+      expect({
+        addReads,
+        removeReads,
+        addThisBound: addThis === singleReadSignal,
+        removeThisBound: removeThis === singleReadSignal,
+      }).toEqual({
+        addReads: 1,
+        removeReads: 1,
+        addThisBound: true,
+        removeThisBound: true,
+      });
+      expect(handlerCalls).toBe(1);
+
+      await registration.dispose();
+      await provider.dispose();
+
+      // SERVICE_DISPOSED takes precedence over invalid options.
+      await expect(service.execute(command, undefined, null as never)).rejects.toMatchObject({
+        domain: 'plugin.command',
+        code: 'SERVICE_DISPOSED',
+      });
+    } finally {
+      await host.dispose();
+    }
+  });
 });
 
 function expectCommandError(callback: () => unknown, code: CommandError['code']): void {

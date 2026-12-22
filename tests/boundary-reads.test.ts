@@ -1792,6 +1792,43 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       }
     },
   ],
+  [
+    'CommandService.execute options and signal',
+    async (t) => {
+      const host = createPluginHost();
+      let commands!: CommandService;
+      const command = defineCommand<void, string>('scan.command.execute');
+      const installs = [
+        host.install(commandPlugin),
+        host.install(
+          definePlugin({
+            requires: { commands: commandService },
+            setup({ services }) {
+              commands = services.commands;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        const registration = commands.register(command, () => 'ok');
+        const controller = new AbortController();
+        const signal = t(
+          {
+            aborted: false,
+            reason: undefined,
+            addEventListener: controller.signal.addEventListener.bind(controller.signal),
+            removeEventListener: controller.signal.removeEventListener.bind(controller.signal),
+          },
+          'signal',
+        ) as unknown as AbortSignal;
+        await commands.execute(command, undefined, t({ signal }, 'options'));
+        await registration.dispose();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
 ];
 
 test.each(boundaries)('%s reads each caller input property once', async (_, call) => {
