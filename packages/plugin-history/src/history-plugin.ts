@@ -57,6 +57,7 @@ interface PendingCommit<Result> {
 type PendingCommitState =
   | { readonly phase: 'transacting' }
   | { readonly phase: 'unchanged' }
+  | { readonly phase: 'abandoned' }
   | { readonly phase: 'observed-before-return'; readonly observedCommit: CanvasCommit }
   | { readonly phase: 'committed'; readonly expectedCommit: CanvasCommit }
   | { readonly phase: 'observed'; readonly expectedCommit: CanvasCommit; readonly observedCommit: CanvasCommit };
@@ -480,11 +481,12 @@ export const historyPlugin = definePlugin({
           }
           applyPendingSavepoint(observedRevision);
           queueMicrotask(() => {
+            if (pendingOperation === operation) pendingOperation = undefined;
+            if (operation.state.phase === 'abandoned') return;
             if (
               operation.state.phase !== 'observed' ||
               operation.state.expectedCommit !== operation.state.observedCommit
             ) {
-              if (pendingOperation === operation) pendingOperation = undefined;
               operation.fail(
                 new HistoryError(
                   'CONTRACT_VIOLATION',
@@ -494,7 +496,6 @@ export const historyPlugin = definePlugin({
               );
               return;
             }
-            if (pendingOperation === operation) pendingOperation = undefined;
             operation.complete(commit);
           });
         } else {
@@ -586,6 +587,7 @@ export const historyPlugin = definePlugin({
         acceptCommittedOperation(pending, commit);
         return pending.completion;
       } catch (error) {
+        pending.state = { phase: 'abandoned' };
         if (pendingOperation === pending) pendingOperation = undefined;
         throw error;
       }
@@ -616,6 +618,13 @@ export const historyPlugin = definePlugin({
             if (commit) {
               acceptCommittedOperation(pending, commit);
             } else {
+              if (pending.state.phase !== 'transacting') {
+                throw new HistoryError(
+                  'CONTRACT_VIOLATION',
+                  `History Command entered unexpected phase "${pending.state.phase}" before Transaction return.`,
+                  Object.freeze({ commandId: execution.commandId, phase: pending.state.phase }),
+                );
+              }
               undoEntries.length = 0;
               redoEntries.length = 0;
               cleanDepth = 0;
@@ -630,6 +639,7 @@ export const historyPlugin = definePlugin({
             }
             return pending.completion;
           } catch (error) {
+            pending.state = { phase: 'abandoned' };
             if (pendingOperation === pending) pendingOperation = undefined;
             throw error;
           }
