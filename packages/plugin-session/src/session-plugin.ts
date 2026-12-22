@@ -13,7 +13,13 @@ import type {
   ViewportTransitionOptions,
 } from './contracts';
 import { sessionDiagnosticEvents } from './diagnostic-events';
-import { captureSessionConfig, normalizeZero, resolveSessionConfig, viewportsEqual } from './session-config';
+import {
+  captureSessionConfig,
+  isPlainRecord,
+  normalizeZero,
+  resolveSessionConfig,
+  viewportsEqual,
+} from './session-config';
 import { SessionError } from './session-error';
 import {
   captureTransitionOptions,
@@ -39,6 +45,7 @@ export const sessionPlugin = definePlugin({
     const transitions: SessionTransition[] = [];
     const pendingDiscards = new Set<() => void>();
     let activeTransition: ActiveViewportTransition | undefined;
+    let viewportMutationSeq = 0;
     let transitioning = false;
     let disposed = false;
     const isClosed = (): boolean => disposed || context.signal.aborted;
@@ -66,10 +73,21 @@ export const sessionPlugin = definePlugin({
       transitions.push(transition);
       if (transitioning) return;
       transitioning = true;
+      let firstError: unknown;
+      let hasError = false;
       try {
         for (const queuedTransition of transitions) {
           if (isClosed()) break;
-          const nextSnapshot = queuedTransition(snapshot);
+          let nextSnapshot: SessionSnapshot | null;
+          try {
+            nextSnapshot = queuedTransition(snapshot);
+          } catch (error) {
+            if (!hasError) {
+              firstError = error;
+              hasError = true;
+            }
+            continue;
+          }
           if (!nextSnapshot || isClosed()) continue;
           snapshot = nextSnapshot;
           for (const registration of Array.from(subscriptions)) {
@@ -88,13 +106,13 @@ export const sessionPlugin = definePlugin({
         transitions.length = 0;
         transitioning = false;
       }
+      if (hasError) throw firstError;
     };
     const resolveSelectionInput = (selection: SelectionInput): SelectionSnapshot => {
       assertActive();
-      const captured =
-        typeof selection === 'object' && selection !== null
-          ? { nodeIds: captureSelectionValues(selection.nodeIds), edgeIds: captureSelectionValues(selection.edgeIds) }
-          : selection;
+      const captured = isPlainRecord(selection)
+        ? { nodeIds: captureSelectionValues(selection.nodeIds), edgeIds: captureSelectionValues(selection.edgeIds) }
+        : selection;
       assertActive();
       validateSelectionInput(captured);
       const normalized = createSelectionSnapshot(captured);
@@ -125,10 +143,7 @@ export const sessionPlugin = definePlugin({
     };
     const resolveViewportInput = (viewport: Viewport): Viewport => {
       assertActive();
-      const captured =
-        typeof viewport === 'object' && viewport !== null
-          ? { x: viewport.x, y: viewport.y, zoom: viewport.zoom }
-          : viewport;
+      const captured = isPlainRecord(viewport) ? { x: viewport.x, y: viewport.y, zoom: viewport.zoom } : viewport;
       assertActive();
       const issues = collectViewportIssues(captured);
       if (issues.length > 0) {
@@ -190,37 +205,55 @@ export const sessionPlugin = definePlugin({
       },
       setViewport(viewport: Viewport): void {
         const nextViewport = resolveViewportInput(viewport);
+        const mutationSeq = ++viewportMutationSeq;
         try {
           cancelActiveTransition();
         } catch (error) {
-          if (!isClosed()) publishViewport(nextViewport);
+          if (!isClosed() && viewportMutationSeq === mutationSeq) publishViewport(nextViewport);
           throw error;
         }
         assertActive();
+        if (viewportMutationSeq !== mutationSeq) return;
         publishViewport(nextViewport);
       },
       async transitionViewport(target: Viewport, options?: ViewportTransitionOptions): Promise<boolean> {
         const nextTarget = resolveViewportInput(target);
         const resolvedOptions = captureTransitionOptions(options);
         assertActive();
+        const mutationSeq = ++viewportMutationSeq;
         cancelActiveTransition();
         assertActive();
-        if (resolvedOptions.signal?.aborted) return false;
+        if (viewportMutationSeq !== mutationSeq) return false;
+        if (resolvedOptions.signal?.target.aborted) return false;
         assertActive();
+        if (viewportMutationSeq !== mutationSeq) return false;
         if (resolvedOptions.durationMs === 0) {
           if (!transitioning) {
             publishViewport(nextTarget);
             return true;
           }
           let resolveImmediate!: (completed: boolean) => void;
-          const completion = new Promise<boolean>((resolve) => {
+          let rejectImmediate!: (error: unknown) => void;
+          const completion = new Promise<boolean>((resolve, reject) => {
             resolveImmediate = resolve;
+            rejectImmediate = reject;
           });
           const discard = (): void => resolveImmediate(false);
           pendingDiscards.add(discard);
           enqueueTransition((current) => {
             pendingDiscards.delete(discard);
             if (isClosed()) {
+              resolveImmediate(false);
+              return null;
+            }
+            let aborted = false;
+            try {
+              aborted = Boolean(resolvedOptions.signal?.target.aborted);
+            } catch (error) {
+              rejectImmediate(error);
+              return null;
+            }
+            if (aborted || isClosed()) {
               resolveImmediate(false);
               return null;
             }
@@ -236,6 +269,7 @@ export const sessionPlugin = definePlugin({
           options: resolvedOptions,
           constraints: config.constraints,
           isDisposed: isClosed,
+          getViewportMutationSeq: () => viewportMutationSeq,
           publishViewport,
           onClear: (self) => {
             if (activeTransition === self) activeTransition = undefined;
@@ -361,7 +395,7 @@ function compareIds(left: string, right: string): number {
 type ViewportIssue = DiagnosticAttributes;
 
 function collectViewportIssues(viewport: unknown): readonly ViewportIssue[] {
-  if (typeof viewport !== 'object' || viewport === null) {
+  if (!isPlainRecord(viewport)) {
     const issue: ViewportIssue = Object.freeze({
       field: 'viewport',
       code: 'EXPECTED_OBJECT',
@@ -393,14 +427,14 @@ function describeInvalidViewportNumber(field: keyof Viewport, value: unknown): V
 }
 
 function describeReceivedType(value: unknown): string {
-  return value === null ? 'null' : typeof value;
+  return value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
 }
 
 type SelectionInputIssue = DiagnosticAttributes;
 
 function validateSelectionInput(selection: unknown): asserts selection is SelectionInput {
   const issues: SelectionInputIssue[] = [];
-  if (typeof selection !== 'object' || selection === null) {
+  if (!isPlainRecord(selection)) {
     issues.push(
       Object.freeze({
         field: 'selection',

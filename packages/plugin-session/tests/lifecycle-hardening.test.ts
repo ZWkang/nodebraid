@@ -1,24 +1,27 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { DiagnosticFault } from '@nodebraid/diagnostics';
-import { kernelPlugin } from '@nodebraid/plugin-kernel';
+import { nodeId } from '@nodebraid/kernel';
+import { kernelPlugin, kernelService, type KernelService } from '@nodebraid/plugin-kernel';
 import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 
 import { SessionError, sessionPlugin, sessionService, type SessionService } from '../src';
 
 async function activateSession() {
   const faults: DiagnosticFault[] = [];
+  let kernel!: KernelService;
   let session!: SessionService;
   const host = createPluginHost({ diagnostics: { faultReporter: (fault) => faults.push(fault) } });
   const consumer = definePlugin({
-    requires: { session: sessionService },
+    requires: { kernel: kernelService, session: sessionService },
     setup(context) {
+      kernel = context.services.kernel;
       session = context.services.session;
     },
   });
   const installations = [host.install(kernelPlugin), host.install(sessionPlugin), host.install(consumer)];
   await Promise.all(installations.map((installation) => installation.whenActive()));
-  return { host, session, faults };
+  return { host, kernel, session, faults };
 }
 
 describe('@nodebraid/plugin-session lifecycle hardening', () => {
@@ -568,6 +571,655 @@ describe('@nodebraid/plugin-session lifecycle hardening', () => {
       nowMs = 150;
       frames.shift()!();
       await expect(overflow).rejects.toMatchObject({ domain: 'plugin.session', code: 'INVALID_TRANSITION' });
+
+      // Finite overshoot (eased > 1) and anticipation (eased < 0) avoid spurious intermediate overflow.
+      session.setViewport({ x: 1.75e308, y: 0, zoom: 1 });
+      const overshootFrames: Array<() => void> = [];
+      let overshootNow = 0;
+      const overshoot = session.transitionViewport(
+        { x: 0.88e308, y: 0, zoom: 1 },
+        {
+          durationMs: 100,
+          easing: () => 2.1,
+          now: () => overshootNow,
+          scheduleFrame: (callback) => {
+            overshootFrames.push(callback);
+          },
+        },
+      );
+      overshootNow = 50;
+      overshootFrames.shift()!();
+      expect(session.getSnapshot().viewport.x).toBeCloseTo(-7.7e306, -295);
+      expect(Number.isFinite(session.getSnapshot().viewport.x)).toBeTrue();
+      overshootNow = 100;
+      overshootFrames.shift()!();
+      await expect(overshoot).resolves.toBe(true);
+
+      session.setViewport({ x: 1e308, y: 0, zoom: 1 });
+      const anticipationFrames: Array<() => void> = [];
+      let anticipationNow = 0;
+      const anticipation = session.transitionViewport(
+        { x: 1.7e308, y: 0, zoom: 1 },
+        {
+          durationMs: 100,
+          easing: () => -3,
+          now: () => anticipationNow,
+          scheduleFrame: (callback) => {
+            anticipationFrames.push(callback);
+          },
+        },
+      );
+      anticipationNow = 50;
+      anticipationFrames.shift()!();
+      expect(session.getSnapshot().viewport.x).toBeCloseTo(-1.1e308, -295);
+      anticipationNow = 100;
+      anticipationFrames.shift()!();
+      await expect(anticipation).resolves.toBe(true);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('isolates throwing scheduleNextFrame cancel() so queued Kernel reconciliations and transitions never drop or hang', async () => {
+    // 1. Inside enqueueTransition: throwing cancel() rejects p1 without aborting Kernel reconciliation or hanging p2.
+    {
+      const { host, kernel, session } = await activateSession();
+      try {
+        const a = nodeId('a');
+        kernel.transact((tx) => tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null }));
+        session.setSelection({ nodeIds: [a], edgeIds: [] });
+
+        const cancelBoom = new Error('cancel boom');
+        let fired = false;
+        let p1: Promise<boolean> | undefined;
+        let p2: Promise<boolean> | undefined;
+        session.subscribe(() => {
+          if (fired) return;
+          fired = true;
+          p1 = session.transitionViewport(
+            { x: 100, y: 0, zoom: 1 },
+            {
+              durationMs: 100,
+              now: () => 0,
+              scheduleFrame: () => {
+                p2 = session.transitionViewport({ x: 42, y: 0, zoom: 1 }, { durationMs: 0 });
+                return () => {
+                  throw cancelBoom;
+                };
+              },
+            },
+          );
+          kernel.transact((tx) => tx.nodes.remove(a));
+        });
+
+        expect(() => session.setViewport({ x: 10, y: 0, zoom: 1 })).not.toThrow();
+        await expect(p1!).rejects.toBe(cancelBoom);
+        await expect(p2!).resolves.toBe(true);
+        expect(session.getSnapshot()).toEqual({
+          selection: { nodeIds: [], edgeIds: [] },
+          viewport: { x: 42, y: 0, zoom: 1 },
+        });
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 2. Frame 2+ in runFrame -> scheduleNextFrame: throwing cancel() rejects p1 without escaping the frame callback.
+    {
+      const { host, session } = await activateSession();
+      try {
+        const cancelBoom = new Error('frame-2 cancel boom');
+        let frameCb: (() => void) | undefined;
+        let nowMs = 0;
+        let calls = 0;
+        const p1 = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            now: () => nowMs,
+            scheduleFrame: (cb) => {
+              calls += 1;
+              if (calls === 1) {
+                frameCb = cb;
+                return undefined;
+              }
+              session.setViewport({ x: 77, y: 0, zoom: 1 });
+              return () => {
+                throw cancelBoom;
+              };
+            },
+          },
+        );
+        nowMs = 50;
+        expect(() => frameCb!()).not.toThrow();
+        await expect(p1).rejects.toBe(cancelBoom);
+        expect(session.getSnapshot().viewport).toEqual({ x: 77, y: 0, zoom: 1 });
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 3. Throwing signal.aborted in queued durationMs: 0 and durationMs > 0 transitions isolates into completion rejection.
+    for (const durationMs of [0, 100]) {
+      const { host, kernel, session } = await activateSession();
+      try {
+        const a = nodeId('a');
+        kernel.transact((tx) => tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null }));
+        session.setSelection({ nodeIds: [a], edgeIds: [] });
+
+        const abortReadBoom = new Error(`aborted getter boom (${durationMs})`);
+        let reads = 0;
+        const flakySignal = {
+          get aborted() {
+            reads += 1;
+            if (reads >= 3) throw abortReadBoom;
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        } as unknown as AbortSignal;
+
+        let fired = false;
+        let queued: Promise<boolean> | undefined;
+        session.subscribe(() => {
+          if (fired) return;
+          fired = true;
+          queued = session.transitionViewport(
+            { x: 88, y: 0, zoom: 1 },
+            { durationMs, signal: flakySignal, now: () => 0, scheduleFrame: () => {} },
+          );
+          kernel.transact((tx) => tx.nodes.remove(a));
+        });
+        expect(() => session.setViewport({ x: 10, y: 0, zoom: 1 })).not.toThrow();
+        await expect(queued!).rejects.toBe(abortReadBoom);
+        expect(session.getSnapshot()).toEqual({
+          selection: { nodeIds: [], edgeIds: [] },
+          viewport: { x: 10, y: 0, zoom: 1 },
+        });
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 4. Reentrant supersession inside signal.addEventListener detaches the abort listener without leaking.
+    {
+      const { host, session } = await activateSession();
+      try {
+        const listeners = new Set<unknown>();
+        let removedCalls = 0;
+        const reentrantSignal = {
+          aborted: false,
+          addEventListener(_type: string, listener: unknown) {
+            listeners.add(listener);
+            session.setViewport({ x: 55, y: 0, zoom: 1 });
+          },
+          removeEventListener(_type: string, listener: unknown) {
+            removedCalls += 1;
+            listeners.delete(listener);
+          },
+        } as unknown as AbortSignal;
+
+        const p = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          { durationMs: 100, signal: reentrantSignal, now: () => 0, scheduleFrame: () => {} },
+        );
+        await expect(p).resolves.toBe(false);
+        expect(removedCalls).toBe(1);
+        expect(listeners.size).toBe(0);
+        expect(session.getSnapshot().viewport).toEqual({ x: 55, y: 0, zoom: 1 });
+
+        // If removeEventListener throws while detaching after reentrant supersession, completion rejects cleanly.
+        const removeBoom = new Error('remove after reentrant add boom');
+        const throwingDetachSignal = {
+          aborted: false,
+          addEventListener() {
+            session.setViewport({ x: 66, y: 0, zoom: 1 });
+          },
+          removeEventListener() {
+            throw removeBoom;
+          },
+        } as unknown as AbortSignal;
+
+        const pReject = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          { durationMs: 100, signal: throwingDetachSignal, now: () => 0, scheduleFrame: () => {} },
+        );
+        await expect(pReject).rejects.toBe(removeBoom);
+        expect(session.getSnapshot().viewport).toEqual({ x: 66, y: 0, zoom: 1 });
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 5. Reentrant setViewport/transitionViewport during cancelActiveTransition() or signal.aborted read never clobbers activeTransition.
+    {
+      const { host, session } = await activateSession();
+      try {
+        // 5a. Old transition cancelFrame starts T2 while outer transitionViewport T1 is cancelling T0.
+        let t2Frames = 0;
+        let t2Canceled = 0;
+        let p2: Promise<boolean> | undefined;
+        let t1Scheduled = 0;
+        const p0 = session.transitionViewport(
+          { x: 50, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            now: () => 0,
+            scheduleFrame: () => () => {
+              p2 = session.transitionViewport(
+                { x: 200, y: 0, zoom: 1 },
+                {
+                  durationMs: 100,
+                  now: () => 0,
+                  scheduleFrame: () => {
+                    t2Frames += 1;
+                    return () => {
+                      t2Canceled += 1;
+                    };
+                  },
+                },
+              );
+            },
+          },
+        );
+        const p1 = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            now: () => 0,
+            scheduleFrame: () => {
+              t1Scheduled += 1;
+            },
+          },
+        );
+        await expect(p0).resolves.toBe(false);
+        await expect(p1).resolves.toBe(false);
+        expect(t1Scheduled).toBe(0);
+        expect(t2Frames).toBe(1);
+        // T2 remains the sole activeTransition and is cleanly cancelled by subsequent setViewport.
+        session.setViewport({ x: 300, y: 0, zoom: 1 });
+        await expect(p2!).resolves.toBe(false);
+        expect(t2Canceled).toBe(1);
+        expect(session.getSnapshot().viewport).toEqual({ x: 300, y: 0, zoom: 1 });
+
+        // 5b. Old transition cancelFrame calls setViewport while outer setViewport is running (no snap-back).
+        const p3 = session.transitionViewport(
+          { x: 400, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            now: () => 0,
+            scheduleFrame: () => () => {
+              session.setViewport({ x: 450, y: 0, zoom: 1 });
+            },
+          },
+        );
+        session.setViewport({ x: 350, y: 0, zoom: 1 });
+        await expect(p3).resolves.toBe(false);
+        expect(session.getSnapshot().viewport).toEqual({ x: 450, y: 0, zoom: 1 });
+
+        // 5c. Post-cancel signal.aborted read starts T2 and returns false -> outer T1 yields to T2.
+        let t2FromAborted: Promise<boolean> | undefined;
+        let t2FromAbortedCanceled = 0;
+        let reads = 0;
+        const reentrantAbortedSignal = {
+          get aborted() {
+            reads += 1;
+            if (reads === 2) {
+              t2FromAborted = session.transitionViewport(
+                { x: 600, y: 0, zoom: 1 },
+                {
+                  durationMs: 100,
+                  now: () => 0,
+                  scheduleFrame: () => () => {
+                    t2FromAbortedCanceled += 1;
+                  },
+                },
+              );
+            }
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        } as unknown as AbortSignal;
+        let outerScheduled = 0;
+        const pOuter = session.transitionViewport(
+          { x: 500, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            signal: reentrantAbortedSignal,
+            now: () => 0,
+            scheduleFrame: () => {
+              outerScheduled += 1;
+            },
+          },
+        );
+        await expect(pOuter).resolves.toBe(false);
+        expect(outerScheduled).toBe(0);
+        session.setViewport({ x: 650, y: 0, zoom: 1 });
+        await expect(t2FromAborted!).resolves.toBe(false);
+        expect(t2FromAbortedCanceled).toBe(1);
+        expect(session.getSnapshot().viewport).toEqual({ x: 650, y: 0, zoom: 1 });
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 6. Post-addEventListener signal.aborted read triggering supersession or disposal skips options.now().
+    {
+      const { host, session } = await activateSession();
+      try {
+        let nowCalls = 0;
+        let reads = 0;
+        const supersedeOn4thRead = {
+          get aborted() {
+            reads += 1;
+            if (reads === 4) session.setViewport({ x: 777, y: 0, zoom: 1 });
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        } as unknown as AbortSignal;
+        const pSuperseded = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            signal: supersedeOn4thRead,
+            now: () => {
+              nowCalls += 1;
+              return 0;
+            },
+            scheduleFrame: () => {},
+          },
+        );
+        await expect(pSuperseded).resolves.toBe(false);
+        expect(nowCalls).toBe(0);
+        expect(session.getSnapshot().viewport).toEqual({ x: 777, y: 0, zoom: 1 });
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    {
+      let releaseGate!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseGate = resolve;
+      });
+      let session!: SessionService;
+      const host = createPluginHost();
+      const gatePlugin = definePlugin({
+        requires: { session: sessionService },
+        setup(ctx) {
+          session = ctx.services.session;
+          ctx.own(() => gate);
+        },
+      });
+      await Promise.all(
+        [host.install(kernelPlugin), host.install(sessionPlugin), host.install(gatePlugin)].map((i) => i.whenActive()),
+      );
+      let disposePromise: Promise<void> | undefined;
+      try {
+        let nowCalls = 0;
+        let reads = 0;
+        const disposeOn4thRead = {
+          get aborted() {
+            reads += 1;
+            if (reads === 4) disposePromise = host.dispose();
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        } as unknown as AbortSignal;
+        const pDisposed = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            signal: disposeOn4thRead,
+            now: () => {
+              nowCalls += 1;
+              throw new Error('now must not run after disposal');
+            },
+            scheduleFrame: () => {},
+          },
+        );
+        await expect(pDisposed).resolves.toBe(false);
+        expect(nowCalls).toBe(0);
+      } finally {
+        releaseGate();
+        await disposePromise;
+        await host.dispose();
+      }
+    }
+  });
+
+  test('cancels queued durationMs: 0 transitions aborted before drain and prevents final-frame cleanup snap-back', async () => {
+    // 1. Reentrant durationMs: 0 aborted while queued resolves false without mutating viewport.
+    {
+      const { host, session } = await activateSession();
+      try {
+        const controller = new AbortController();
+        let fired = false;
+        let queued: Promise<boolean> | undefined;
+        session.subscribe(() => {
+          if (fired) return;
+          fired = true;
+          queued = session.transitionViewport({ x: 100, y: 0, zoom: 1 }, { durationMs: 0, signal: controller.signal });
+          controller.abort();
+        });
+        session.setViewport({ x: 10, y: 0, zoom: 1 });
+        await expect(queued!).resolves.toBe(false);
+        expect(session.getSnapshot().viewport).toEqual({ x: 10, y: 0, zoom: 1 });
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 2. Final-frame cleanup calling setViewport or transitionViewport is never overwritten by publishViewport(target).
+    {
+      const { host, session } = await activateSession();
+      try {
+        let frameCb!: () => void;
+        let nowMs = 0;
+        const p1 = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            signal: {
+              aborted: false,
+              addEventListener() {},
+              removeEventListener() {
+                session.setViewport({ x: 999, y: 0, zoom: 1 });
+              },
+            } as unknown as AbortSignal,
+            now: () => nowMs,
+            scheduleFrame: (cb) => {
+              frameCb = cb;
+            },
+          },
+        );
+        nowMs = 100;
+        frameCb();
+        await expect(p1).resolves.toBe(false);
+        expect(session.getSnapshot().viewport).toEqual({ x: 999, y: 0, zoom: 1 });
+
+        // Starting a new transition inside removeEventListener also supersedes without snap-back.
+        let frameCb2!: () => void;
+        let replacementFrameCb: (() => void) | undefined;
+        let replacementPromise: Promise<boolean> | undefined;
+        nowMs = 0;
+        const p2 = session.transitionViewport(
+          { x: 200, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            signal: {
+              aborted: false,
+              addEventListener() {},
+              removeEventListener() {
+                replacementPromise = session.transitionViewport(
+                  { x: 500, y: 0, zoom: 1 },
+                  {
+                    durationMs: 100,
+                    now: () => 0,
+                    scheduleFrame: (cb) => {
+                      replacementFrameCb = cb;
+                    },
+                  },
+                );
+              },
+            } as unknown as AbortSignal,
+            now: () => nowMs,
+            scheduleFrame: (cb) => {
+              frameCb2 = cb;
+            },
+          },
+        );
+        nowMs = 100;
+        frameCb2();
+        await expect(p2).resolves.toBe(false);
+        expect(session.getSnapshot().viewport).toEqual({ x: 999, y: 0, zoom: 1 });
+        expect(replacementFrameCb).toBeDefined();
+        expect(replacementPromise).toBeDefined();
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    // 3. Selection-only mutation inside final-frame removeEventListener does not cancel the completing transition.
+    {
+      const { host, kernel, session } = await activateSession();
+      try {
+        const a = nodeId('a');
+        kernel.transact((tx) => tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null }));
+        let frameCb!: () => void;
+        let nowMs = 0;
+        const p = session.transitionViewport(
+          { x: 100, y: 0, zoom: 1 },
+          {
+            durationMs: 100,
+            signal: {
+              aborted: false,
+              addEventListener() {},
+              removeEventListener() {
+                session.setSelection({ nodeIds: [a], edgeIds: [] });
+              },
+            } as unknown as AbortSignal,
+            now: () => nowMs,
+            scheduleFrame: (cb) => {
+              frameCb = cb;
+            },
+          },
+        );
+        nowMs = 100;
+        frameCb();
+        await expect(p).resolves.toBe(true);
+        expect(session.getSnapshot()).toEqual({
+          selection: { nodeIds: [a], edgeIds: [] },
+          viewport: { x: 100, y: 0, zoom: 1 },
+        });
+      } finally {
+        await host.dispose();
+      }
+    }
+  });
+
+  test('rejects Array inputs across Viewport/Selection/signal boundaries and captures signal listeners once', async () => {
+    const { host, kernel, session } = await activateSession();
+    try {
+      const a = nodeId('a');
+      kernel.transact((tx) => tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null }));
+
+      const arrayViewport = Object.assign([], { x: 11, y: 22, zoom: 3 });
+      for (const badViewport of [[], arrayViewport]) {
+        expect(() => session.setViewport(badViewport as never)).toThrow(
+          expect.objectContaining({
+            domain: 'plugin.session',
+            code: 'INVALID_VIEWPORT',
+            details: { issues: [{ field: 'viewport', code: 'EXPECTED_OBJECT', receivedType: 'array' }] },
+          }),
+        );
+        await expect(session.transitionViewport(badViewport as never)).rejects.toMatchObject({
+          domain: 'plugin.session',
+          code: 'INVALID_VIEWPORT',
+          details: { issues: [{ field: 'viewport', code: 'EXPECTED_OBJECT', receivedType: 'array' }] },
+        });
+      }
+
+      const arraySelection = Object.assign([], { nodeIds: [a], edgeIds: [] });
+      for (const badSelection of [[], arraySelection]) {
+        for (const mutate of [
+          () => session.setSelection(badSelection as never),
+          () => session.addToSelection(badSelection as never),
+          () => session.removeFromSelection(badSelection as never),
+          () => session.toggleSelection(badSelection as never),
+        ]) {
+          expect(mutate).toThrow(
+            expect.objectContaining({
+              domain: 'plugin.session',
+              code: 'INVALID_SELECTION',
+              details: { issues: [{ field: 'selection', code: 'EXPECTED_OBJECT', receivedType: 'array' }] },
+            }),
+          );
+        }
+      }
+
+      const arraySignal = Object.assign([], {
+        aborted: false,
+        addEventListener() {},
+        removeEventListener() {},
+      });
+      await expect(
+        session.transitionViewport({ x: 50, y: 0, zoom: 1 }, { durationMs: 100, signal: arraySignal as never }),
+      ).rejects.toMatchObject({
+        domain: 'plugin.session',
+        code: 'INVALID_TRANSITION',
+      });
+
+      // Single-read capture of signal.addEventListener and signal.removeEventListener.
+      let addReads = 0;
+      let removeReads = 0;
+      let attached = 0;
+      let detached = 0;
+      let frameCb!: () => void;
+      let nowMs = 0;
+      const singleReadSignal = {
+        aborted: false,
+        get addEventListener() {
+          addReads += 1;
+          return addReads === 1
+            ? () => {
+                attached += 1;
+              }
+            : undefined;
+        },
+        get removeEventListener() {
+          removeReads += 1;
+          return removeReads === 1
+            ? () => {
+                detached += 1;
+              }
+            : undefined;
+        },
+      } as unknown as AbortSignal;
+
+      const completion = session.transitionViewport(
+        { x: 50, y: 0, zoom: 1 },
+        {
+          durationMs: 100,
+          signal: singleReadSignal,
+          now: () => nowMs,
+          scheduleFrame: (cb) => {
+            frameCb = cb;
+          },
+        },
+      );
+      nowMs = 100;
+      frameCb();
+      await expect(completion).resolves.toBe(true);
+      expect({ addReads, removeReads, attached, detached }).toEqual({
+        addReads: 1,
+        removeReads: 1,
+        attached: 1,
+        detached: 1,
+      });
     } finally {
       await host.dispose();
     }
