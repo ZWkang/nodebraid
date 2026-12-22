@@ -785,6 +785,50 @@ describe('@nodebraid/kernel', () => {
     expect(kernel.read()).toBe(before);
   });
 
+  test('orders PARENT_CYCLE issues deterministically by NodeId tuple even when IDs contain NUL characters', () => {
+    const a = nodeId('a');
+    const b = nodeId('b');
+    const ab = nodeId('a\u0000b');
+    const expected = [
+      { code: 'PARENT_CYCLE', nodeIds: [a, b] },
+      { code: 'PARENT_CYCLE', nodeIds: [ab] },
+    ];
+
+    for (const changeAFirst of [true, false]) {
+      const kernel = createCanvasKernel();
+      kernel.transact((transaction) => {
+        transaction.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+        transaction.nodes.add({
+          id: b,
+          type: 'task',
+          position: { x: 0, y: 0 },
+          ...(changeAFirst ? { parentId: a } : {}),
+          data: null,
+        });
+        if (!changeAFirst) {
+          transaction.nodes.replace(a, { id: a, type: 'task', position: { x: 0, y: 0 }, parentId: b, data: null });
+        }
+        transaction.nodes.add({ id: ab, type: 'task', position: { x: 0, y: 0 }, data: null });
+      });
+
+      expect(() =>
+        kernel.transact((transaction) => {
+          if (changeAFirst) {
+            transaction.nodes.replace(a, { id: a, type: 'task', position: { x: 0, y: 0 }, parentId: b, data: null });
+          } else {
+            transaction.nodes.replace(b, { id: b, type: 'task', position: { x: 0, y: 0 }, parentId: a, data: null });
+          }
+          transaction.nodes.replace(ab, { id: ab, type: 'task', position: { x: 0, y: 0 }, parentId: ab, data: null });
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'INVALID_GRAPH',
+          details: { issues: expected },
+        }),
+      );
+    }
+  });
+
   test('requires callers to reparent children explicitly when removing a parent', () => {
     const kernel = createCanvasKernel();
     const parentId = nodeId('parent');
