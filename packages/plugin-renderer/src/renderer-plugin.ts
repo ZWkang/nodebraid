@@ -76,6 +76,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       const decorationSubscriptions = new Set<DecorationSubscriptionEntry>();
       let nextDecorationLayerSeq = 1;
       let decorationSnapshot: DecorationSnapshot = EMPTY_DECORATION_SNAPSHOT;
+      let deliveredDecorationRevision = 0;
       let deliveredDecorationLayerCount = 0;
       let shouldNotifyDecorations = false;
       let notifyingDecorations = false;
@@ -146,6 +147,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       const deliverDecorationSnapshotToRenderer = (): void => {
         const snapshot = decorationSnapshot;
         renderer.updateDecorations?.(snapshot);
+        deliveredDecorationRevision = snapshot.revision;
         deliveredDecorationLayerCount = snapshot.layers.length;
         shouldNotifyDecorations = true;
       };
@@ -268,7 +270,9 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
 
         if (first.type === 'decorations') {
           pendingUpdates.shift();
-          deliverDecorationSnapshotToRenderer();
+          if (deliveredDecorationRevision < decorationSnapshot.revision) {
+            deliverDecorationSnapshotToRenderer();
+          }
           return true;
         }
 
@@ -354,10 +358,12 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         pendingUpdates.length = 0;
         reportSyncFault(error);
         if (isClosing()) return;
+        pendingUpdates.length = 0;
         try {
           resetToCurrentState(true);
         } catch (recoveryError) {
           if (isClosing()) return;
+          pendingUpdates.length = 0;
           syncFailure = new RendererPluginError(
             'SYNC_FAILED',
             'Renderer synchronization and its single full recovery both failed.',
@@ -383,12 +389,14 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         if (draining || isClosing() || syncFailure) return;
         draining = true;
         try {
-          while (!isClosing() && deliverNextUpdate()) {
-            // Keep draining until the first pending cross-channel dependency is unresolved.
+          while (!isClosing() && !syncFailure) {
+            try {
+              if (!deliverNextUpdate()) break;
+            } catch (error) {
+              shouldNotifyDecorations = false;
+              recoverFromSyncError(error);
+            }
           }
-        } catch (error) {
-          shouldNotifyDecorations = false;
-          recoverFromSyncError(error);
         } finally {
           draining = false;
         }
@@ -484,7 +492,15 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
         });
       }
 
-      if (!isClosing()) resetToCurrentState();
+      if (!isClosing()) {
+        draining = true;
+        try {
+          resetToCurrentState();
+        } finally {
+          draining = false;
+        }
+        if (pendingUpdates.length > 0) drainUpdates();
+      }
 
       const service: RendererService = Object.freeze({
         bindInteractionProjection(): InteractionProjectionBinding {
