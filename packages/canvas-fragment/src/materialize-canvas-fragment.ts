@@ -128,24 +128,28 @@ function acceptMappings<Id extends string, Mapping extends { readonly sourceId: 
   const expected = new Set(sourceIds);
   const sourceSeen = new Set<Id>();
   const materializedSeen = new Set<Id>();
-  const mappings = mapArrayValues(value, (mappingValue): Mapping => {
-    const mapping = acceptMappingRecord(mappingValue, entity);
-    const sourceId = mapping.sourceId as Id;
-    const materializedId = mapping.materializedId as Id;
-    if (
-      typeof sourceId !== 'string' ||
-      typeof materializedId !== 'string' ||
-      materializedId.length === 0 ||
-      !expected.has(sourceId) ||
-      sourceSeen.has(sourceId) ||
-      materializedSeen.has(materializedId)
-    ) {
-      throwInvalid(`Canvas Fragment ${entity} ID mapping is invalid.`);
-    }
-    sourceSeen.add(sourceId);
-    materializedSeen.add(materializedId);
-    return Object.freeze({ sourceId, materializedId }) as Mapping;
-  });
+  const mappings = mapArrayValues(
+    value,
+    (mappingValue): Mapping => {
+      const mapping = acceptMappingRecord(mappingValue, entity);
+      const sourceId = mapping.sourceId as Id;
+      const materializedId = mapping.materializedId as Id;
+      if (
+        typeof sourceId !== 'string' ||
+        typeof materializedId !== 'string' ||
+        materializedId.length === 0 ||
+        !expected.has(sourceId) ||
+        sourceSeen.has(sourceId) ||
+        materializedSeen.has(materializedId)
+      ) {
+        throwInvalid(`Canvas Fragment ${entity} ID mapping is invalid.`);
+      }
+      sourceSeen.add(sourceId);
+      materializedSeen.add(materializedId);
+      return Object.freeze({ sourceId, materializedId }) as Mapping;
+    },
+    () => throwInvalid(`Canvas Fragment ${entity} ID mapping length is invalid.`),
+  );
   if (sourceSeen.size !== sourceIds.length) throwInvalid(`Canvas Fragment ${entity} ID mapping is incomplete.`);
   return Object.freeze(mappings.sort((left, right) => compareIds(left.sourceId, right.sourceId)));
 }

@@ -249,3 +249,108 @@ test('allows internal Node ID swaps during materialization while keeping externa
     ...materialized,
   });
 });
+
+test('captureCanvasFragment validates selection, avoids Symbol.iterator hooks, and reads view.query once', () => {
+  const kernel = createCanvasKernel();
+  const a = nodeId('a');
+  const b = nodeId('b');
+  const ab = edgeId('ab');
+  kernel.transact((tx) => {
+    tx.nodes.add({ id: a, type: 'task', position: { x: 0, y: 0 }, data: null });
+    tx.nodes.add({ id: b, type: 'task', position: { x: 10, y: 0 }, data: null });
+    tx.edges.add({ id: ab, type: 'flow', source: { nodeId: a }, target: { nodeId: b }, data: null });
+  });
+  const view = kernel.read();
+
+  for (const badSelection of [
+    null,
+    undefined,
+    [],
+    { nodeIds: 'ab', edgeIds: [] },
+    { nodeIds: [], edgeIds: null },
+    { nodeIds: [42], edgeIds: [] },
+    { nodeIds: [a], edgeIds: [''] },
+    { nodeIds: new Array(1), edgeIds: [] },
+    {
+      nodeIds: new Proxy([], {
+        get(target, key, receiver) {
+          return key === 'length' ? 1n : Reflect.get(target, key, receiver);
+        },
+      }),
+      edgeIds: [],
+    },
+  ]) {
+    expect(() => captureCanvasFragment(view, badSelection as never)).toThrow(
+      expect.objectContaining({ domain: 'canvas-fragment', code: 'INVALID_FRAGMENT' }),
+    );
+  }
+
+  const frozenNodeIds = [a, b];
+  const frozenEdgeIds = [ab];
+  for (const list of [frozenNodeIds, frozenEdgeIds]) {
+    Object.defineProperty(list, Symbol.iterator, {
+      get() {
+        throw new Error('Symbol.iterator must not be invoked');
+      },
+    });
+    Object.freeze(list);
+  }
+
+  let queryReads = 0;
+  const trackedView = {
+    snapshot: view.snapshot,
+    get query() {
+      queryReads += 1;
+      return view.query;
+    },
+  };
+  const fragment = captureCanvasFragment(trackedView, { nodeIds: frozenNodeIds, edgeIds: frozenEdgeIds });
+  expect(queryReads).toBe(1);
+  expect(fragment?.nodes.map((node) => node.id)).toEqual([a, b]);
+  expect(fragment?.selection).toEqual({ nodeIds: [a, b], edgeIds: [ab] });
+});
+
+test('acceptCanvasFragment reads own property descriptors at most once per key on Proxy inputs', () => {
+  const a = nodeId('a');
+  const descriptorReads = new Map<string, number>();
+
+  function trackDescriptors<T extends Record<string, unknown>>(target: T, prefix: string): T {
+    return new Proxy(target, {
+      getOwnPropertyDescriptor(obj, key) {
+        const name = `${prefix}.${String(key)}`;
+        const count = (descriptorReads.get(name) ?? 0) + 1;
+        descriptorReads.set(name, count);
+        if (count > 1) throw new Error(`Multiple getOwnPropertyDescriptor reads for ${name}`);
+        return Reflect.getOwnPropertyDescriptor(obj, key);
+      },
+    });
+  }
+
+  const fragment = trackDescriptors(
+    {
+      type: 'nodebraid.canvas-fragment',
+      nodes: [
+        trackDescriptors(
+          {
+            id: a,
+            type: 'task',
+            position: trackDescriptors({ x: 1, y: 2 }, 'pos'),
+            size: trackDescriptors({ width: 10, height: 20 }, 'size'),
+            data: null,
+          },
+          'node',
+        ),
+      ],
+      edges: [],
+      selection: trackDescriptors({ nodeIds: [a], edgeIds: [] }, 'selection'),
+    },
+    'root',
+  );
+
+  const accepted = acceptCanvasFragment(fragment);
+  expect(accepted.nodes[0]?.position).toEqual({ x: 1, y: 2 });
+  expect(accepted.nodes[0]?.size).toEqual({ width: 10, height: 20 });
+  for (const [, count] of descriptorReads) {
+    expect(count).toBe(1);
+  }
+});
