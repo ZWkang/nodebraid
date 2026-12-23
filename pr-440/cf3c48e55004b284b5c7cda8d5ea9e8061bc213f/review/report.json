@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "0ce7d912f2754923a72aa6a08f5c5108b2ca2751",
+    "expectedParent": "c4793878f6053d810194c1715172d3c7b25165ec",
+    "head": "cf3c48e55004b284b5c7cda8d5ea9e8061bc213f",
+    "tree": "139330f2434d4f8d2f13439ee809a60a9d6a39f8",
+    "patch": "42c8760e567b67404df029023a991d7ef277232bb1536e6020c939eb74f028bc",
+    "localHead": "cf3c48e55004b284b5c7cda8d5ea9e8061bc213f"
+  },
+  "task": {
+    "run": "issue-433-r3b-20261224",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 433
+    },
+    "request": "fix(canvas-fragment): validate selection and capture view.query once in captureCanvasFragment, guard BigInt/Symbol length, and single-read descriptors",
+    "plan": [
+      {
+        "id": "harden-capture-and-map-array",
+        "title": "Validate captureCanvasFragment selection, read view.query once, and guard mapArrayValues length",
+        "acceptance": "captureCanvasFragment validates selection and ID arrays without Symbol.iterator and reads view.query once; mapArrayValues routes BigInt/Symbol length errors to caller CanvasFragmentError while preserving ECMA-262 ToPrimitive",
+        "blockedBy": []
+      },
+      {
+        "id": "single-read-descriptors",
+        "title": "Capture own property descriptors once in acceptCanvasFragment requireRecord",
+        "acceptance": "requireRecord reads each own property descriptor at most once into a Map used by required checks, read, and readOptional; regression tests pass",
+        "blockedBy": [
+          "harden-capture-and-map-array"
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "cf3c48e55004b284b5c7cda8d5ea9e8061bc213f",
+      "tree": "139330f2434d4f8d2f13439ee809a60a9d6a39f8",
+      "patch": "42c8760e567b67404df029023a991d7ef277232bb1536e6020c939eb74f028bc",
+      "report": "Independent Standards review PASSED (0 hard violations, 0 blocking findings). captureCanvasFragment validates selection and captures nodeIds/edgeIds via deduplicated captureSelectionIds + mapArrayValues without Symbol.iterator while reading view.query once. mapArrayValues / toNumericPrimitive implements ECMA-262 ToPrimitive/GetMethod (including [Symbol.toPrimitive]: null fallback) and preserves caller errors while routing INVALID_FRAGMENT vs INVALID_MATERIALIZATION. acceptCanvasFragment requireRecord captures own property descriptors once per key into a Map. Clean git diff --check, zero privacy violations.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public package implementation under packages/canvas-fragment/src/ (packages/*/src/ medium path floor); backward-compatible boundary validation and Proxy/coercion hardening with no breaking API or policy changes.",
+        "evidence": "Reviewed cumulative diff 0ce7d912f2754923a72aa6a08f5c5108b2ca2751..cf3c48e55004b284b5c7cda8d5ea9e8061bc213f (tree 139330f2434d4f8d2f13439ee809a60a9d6a39f8, patch 42c8760e567b67404df029023a991d7ef277232bb1536e6020c939eb74f028bc), full changed files in packages/canvas-fragment, connected callers in plugin-clipboard and plugin-duplicate-selection, and tests/boundary-reads.test.ts.",
+        "rollback": "Clean git revert of commits c4793878 and cf3c48e55004b284b5c7cda8d5ea9e8061bc213f (or merge commit); pure in-memory validation logic with no persisted state."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "cf3c48e55004b284b5c7cda8d5ea9e8061bc213f",
+      "tree": "139330f2434d4f8d2f13439ee809a60a9d6a39f8",
+      "patch": "42c8760e567b67404df029023a991d7ef277232bb1536e6020c939eb74f028bc",
+      "report": "Independent Spec review PASSED. All 4 Issue #433 acceptance criteria verified: (1) captureCanvasFragment validates selection and nodeIds/edgeIds via indexed reads without Symbol.iterator and captures view.query once; (2) mapArrayValues handles BigInt/Symbol .length via caller CanvasFragmentError (INVALID_FRAGMENT vs INVALID_MATERIALIZATION) while preserving ECMA-262 [Symbol.toPrimitive]: null fallback and existing ToLength tests; (3) requireRecord reads own property descriptors once into a Map; (4) regression tests cover all 3 defects.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework input-validation boundaries in packages/canvas-fragment/src/ (medium path floor), re-exported by @nodebraid/core and consumed by plugin-clipboard and plugin-duplicate-selection; backward-compatible for valid inputs.",
+        "evidence": "Inspected full cumulative diff 0ce7d912f2754923a72aa6a08f5c5108b2ca2751..cf3c48e55004b284b5c7cda8d5ea9e8061bc213f (tree 139330f2434d4f8d2f13439ee809a60a9d6a39f8, patch 42c8760e567b67404df029023a991d7ef277232bb1536e6020c939eb74f028bc), all 6 changed files, connected callers, and tests/boundary-reads.test.ts.",
+        "rollback": "Clean git revert of commits c4793878 and cf3c48e55004b284b5c7cda8d5ea9e8061bc213f; pure in-memory validation logic with no persisted state."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/canvas-fragment/src/accept-canvas-fragment.ts",
+    "packages/canvas-fragment/src/capture-canvas-fragment.ts",
+    "packages/canvas-fragment/src/map-array-values.ts",
+    "packages/canvas-fragment/src/materialize-canvas-fragment.ts",
+    "packages/canvas-fragment/tests/array-input.test.ts",
+    "packages/canvas-fragment/tests/index.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public package implementation under packages/canvas-fragment/src/ (packages/*/src/ medium path floor); backward-compatible boundary validation and Proxy/coercion hardening with no breaking API or policy changes.",
+      "spec: medium — Modifies public framework input-validation boundaries in packages/canvas-fragment/src/ (medium path floor), re-exported by @nodebraid/core and consumed by plugin-clipboard and plugin-duplicate-selection; backward-compatible for valid inputs.",
+      "packages/canvas-fragment/src/accept-canvas-fragment.ts: minimum medium risk.",
+      "packages/canvas-fragment/src/capture-canvas-fragment.ts: minimum medium risk.",
+      "packages/canvas-fragment/src/map-array-values.ts: minimum medium risk.",
+      "packages/canvas-fragment/src/materialize-canvas-fragment.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": null,
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "d8d584b04dc8fb2fa269ee9c18f602c802785528a6800b8ec71b6aacb0b34666"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "77dc18e9f5d95b015f11a697f7abdced0b75c7c54d4d399024c21d726651930a"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "89149130932fa8af49a67fc0c5dbcd798f55efa64246dda55b28995253c30bb7"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "3f8e6b55032cb2989fbe18396da9ec9a2c0b80185becdbe1d3810b468c4d97cb"
+    }
+  ]
+}
