@@ -1,0 +1,238 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "0ce7d912f2754923a72aa6a08f5c5108b2ca2751",
+    "head": "cf3c48e55004b284b5c7cda8d5ea9e8061bc213f",
+    "tree": "139330f2434d4f8d2f13439ee809a60a9d6a39f8",
+    "patch": "42c8760e567b67404df029023a991d7ef277232bb1536e6020c939eb74f028bc"
+  },
+  "status": "passed",
+  "limitations": [],
+  "scenes": [
+    {
+      "id": "selection-history",
+      "title": "Selection, duplication and history",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Select Discover and duplicate using a native keyboard shortcut",
+        "Undo and redo the duplicate; verify Document counts and revision"
+      ],
+      "artifacts": [
+        "selection-history/before.png",
+        "selection-history/before.snapshot.json",
+        "selection-history/duplicated.png",
+        "selection-history/duplicated.snapshot.json",
+        "selection-history/after.png",
+        "selection-history/after.snapshot.json",
+        "selection-history/review.mp4",
+        "selection-history/actions.log"
+      ]
+    },
+    {
+      "id": "clipboard",
+      "title": "Copy and paste through the system clipboard",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Grant clipboard permission only to this isolated browser context",
+        "Copy Discover, paste it, and verify the resulting Canvas"
+      ],
+      "artifacts": [
+        "clipboard/before.png",
+        "clipboard/before.snapshot.json",
+        "clipboard/after.png",
+        "clipboard/after.snapshot.json",
+        "clipboard/review.mp4",
+        "clipboard/actions.log"
+      ]
+    },
+    {
+      "id": "document-files",
+      "title": "Export and restore a complete Document file",
+      "status": "passed",
+      "steps": [
+        "Doctor: wait for the real Examples Application and its initial Canvas",
+        "Edit and download a real complete Document file",
+        "Reopen the application and upload the downloaded file",
+        "Continue editing and Undo only the new edit",
+        "Label a conditional edge and undo the edit"
+      ],
+      "artifacts": [
+        "document-files/before.png",
+        "document-files/before.snapshot.json",
+        "document-files/document.json",
+        "document-files/exported.png",
+        "document-files/exported.snapshot.json",
+        "document-files/draft-restored-on-refresh.png",
+        "document-files/draft-restored-on-refresh.snapshot.json",
+        "document-files/restored.json",
+        "document-files/restored.png",
+        "document-files/restored.snapshot.json",
+        "document-files/edge-label-applied.png",
+        "document-files/edge-label-applied.snapshot.json",
+        "document-files/after.png",
+        "document-files/after.snapshot.json",
+        "document-files/review.mp4",
+        "document-files/actions.log"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "build.log",
+      "kind": "log",
+      "sha256": "d31b7684df1161a817dae4be7a45fe4c9ad3537b0f6c0e4891ce866fead1a236"
+    },
+    {
+      "path": "selection-history/before.png",
+      "kind": "screenshot",
+      "sha256": "2f32b3360add3d4f47c1f65f7be3a9d2f28c6404a2e0c907a4b0e3e9c59821f1"
+    },
+    {
+      "path": "selection-history/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "4e1c04c1096faaa18205f7575eba12e5d8b770c792de786f9cd1354242c67a02"
+    },
+    {
+      "path": "selection-history/duplicated.png",
+      "kind": "screenshot",
+      "sha256": "af6bd22552b445c454b1b27b61dc9f400616a74c827600659fb561c5bed7ab45"
+    },
+    {
+      "path": "selection-history/duplicated.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "11c306983501ae1d25e02c557923d13b3219e36d25ce15ef6a02b59ef6a32a2f"
+    },
+    {
+      "path": "selection-history/after.png",
+      "kind": "screenshot",
+      "sha256": "8f626ca9f19086af7c6419e0495fa1ae16ef5d6e537f5369a42548d5966dd606"
+    },
+    {
+      "path": "selection-history/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "9f464cb77b0d8c566dff4c40f88e0bef3a543de061759d9baf017b60d8c52dcc"
+    },
+    {
+      "path": "selection-history/review.mp4",
+      "kind": "recording",
+      "sha256": "d5d0637bb38817b0446d3d075492485c5bbed06e0d4c728f164a96c81ee7a200"
+    },
+    {
+      "path": "selection-history/actions.log",
+      "kind": "log",
+      "sha256": "a79d7e18fbda7746b9d29495ad4a3e54eacfc2dece21a7deb1901f1dcbbae594"
+    },
+    {
+      "path": "clipboard/before.png",
+      "kind": "screenshot",
+      "sha256": "2f32b3360add3d4f47c1f65f7be3a9d2f28c6404a2e0c907a4b0e3e9c59821f1"
+    },
+    {
+      "path": "clipboard/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "4e1c04c1096faaa18205f7575eba12e5d8b770c792de786f9cd1354242c67a02"
+    },
+    {
+      "path": "clipboard/after.png",
+      "kind": "screenshot",
+      "sha256": "9843af04fbe16fd0ec79a87c87b28d9478fde9af3949635f466afad4fb5afc29"
+    },
+    {
+      "path": "clipboard/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "7a060aa2cc69d276058d9a79ddae13022eae594ee0d76a8eb7fa8a966a6b3bd3"
+    },
+    {
+      "path": "clipboard/review.mp4",
+      "kind": "recording",
+      "sha256": "5a49adadf651079059f334ea29d1516ca1fe5d0e58b8ac8d35c3eddd9367d81d"
+    },
+    {
+      "path": "clipboard/actions.log",
+      "kind": "log",
+      "sha256": "af02e9abc64f32be6f5a387bb6d2620daeca5e149acc6844a6e8d65782864a00"
+    },
+    {
+      "path": "document-files/before.png",
+      "kind": "screenshot",
+      "sha256": "2f32b3360add3d4f47c1f65f7be3a9d2f28c6404a2e0c907a4b0e3e9c59821f1"
+    },
+    {
+      "path": "document-files/before.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "4e1c04c1096faaa18205f7575eba12e5d8b770c792de786f9cd1354242c67a02"
+    },
+    {
+      "path": "document-files/document.json",
+      "kind": "snapshot",
+      "sha256": "8012e04e760f82494c2ee56a50ff7f0c94455e6f9a9db24744ccacaa3479a3c7"
+    },
+    {
+      "path": "document-files/exported.png",
+      "kind": "screenshot",
+      "sha256": "af6bd22552b445c454b1b27b61dc9f400616a74c827600659fb561c5bed7ab45"
+    },
+    {
+      "path": "document-files/exported.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "3945635e67c0c5831b0aa08e5aef477b1af3825420be2a56d28f53fa1ab77ac8"
+    },
+    {
+      "path": "document-files/draft-restored-on-refresh.png",
+      "kind": "screenshot",
+      "sha256": "aa170df5f0b53ce180e7ef44de2e8b0de4ddbe7b38c54fd7bb4c83df5cafb684"
+    },
+    {
+      "path": "document-files/draft-restored-on-refresh.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "4519066c5e53e0889d2676e9e205ce50704c70f7645a96f65c173fd83c278687"
+    },
+    {
+      "path": "document-files/restored.json",
+      "kind": "snapshot",
+      "sha256": "8012e04e760f82494c2ee56a50ff7f0c94455e6f9a9db24744ccacaa3479a3c7"
+    },
+    {
+      "path": "document-files/restored.png",
+      "kind": "screenshot",
+      "sha256": "aa170df5f0b53ce180e7ef44de2e8b0de4ddbe7b38c54fd7bb4c83df5cafb684"
+    },
+    {
+      "path": "document-files/restored.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "e7e62551931e61bf7ef92bb5b24f00aae1a7e5ed5c4aa9c39a06948c174b6ae0"
+    },
+    {
+      "path": "document-files/edge-label-applied.png",
+      "kind": "screenshot",
+      "sha256": "55bc677cfafa33bf8665a49b2db68fa1918ef6d262ad61c367dcf525274f9e8f"
+    },
+    {
+      "path": "document-files/edge-label-applied.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "6cd3f1d6ec1a887cb3eccf155537dc36985406d8fc162c9bcfe457957f2699b4"
+    },
+    {
+      "path": "document-files/after.png",
+      "kind": "screenshot",
+      "sha256": "d740d4cfbaa75beb8c60c4c39c0f66cce068aca496dbee8173d085798e85425e"
+    },
+    {
+      "path": "document-files/after.snapshot.json",
+      "kind": "snapshot",
+      "sha256": "26d8a9a90a66292fe62d30964348fa9ebd10aeb8a65fe711be4e4dd1418265b6"
+    },
+    {
+      "path": "document-files/review.mp4",
+      "kind": "recording",
+      "sha256": "387903fea5966e31fef3f4a318f39ce2e7bd8089af1f39960401579cf3378371"
+    },
+    {
+      "path": "document-files/actions.log",
+      "kind": "log",
+      "sha256": "43970e22f222e6e0afd118bde379518d74d58cb74fe88ee36fba2f93888197e1"
+    }
+  ]
+}
