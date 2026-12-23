@@ -1,4 +1,6 @@
 export type {
+  AlignmentGuide,
+  AlignmentGuideOrientation,
   BoxSelectionInteractionProjection,
   ConnectionAnchorIdentity,
   ConnectionAnchorRole,

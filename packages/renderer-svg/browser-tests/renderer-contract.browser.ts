@@ -162,6 +162,7 @@ try {
     'non-hittable',
     'validation-immutability-and-rollback',
     'disposal-cleanup',
+    'alignment-guides-lifecycle',
   ]);
   console.info('SVG transient overlay: public projection, update, non-hittable, rollback and cleanup cases passed.');
 

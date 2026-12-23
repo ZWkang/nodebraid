@@ -79,12 +79,14 @@ import {
   type CompiledDecorationState,
 } from './svg-decorations';
 import {
+  applyAlignmentGuides,
   applyBoxSelection,
   applyCommit,
   applyConnectionPreview,
   applyDirtyNodeDragProjection,
   applyEdgeReconnectionPreview,
   applyTransientOverlay,
+  clearAlignmentGuides,
   clearBoxSelection,
   clearConnectionPreview,
   clearTransientOverlay,
@@ -1093,6 +1095,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           let nextPreviewEl = projectionIndex.connectionPreviewElement;
           let nextBoxEl = projectionIndex.boxSelectionElement;
           let nextTransientOverlayEl = projectionIndex.transientOverlayElement;
+          let nextAlignmentGuidesEl = projectionIndex.alignmentGuidesElement;
           const completeCommitProjection = (
             journal: DomMutationJournal,
             delta: ReturnType<typeof applyCommit>,
@@ -1146,6 +1149,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             if (acceptedInteraction?.type === 'transient-overlay' && nextInteraction?.type !== 'transient-overlay') {
               nextTransientOverlayEl = clearTransientOverlay(nextTransientOverlayEl, interactionLayer, journal);
             }
+            if (acceptedInteraction?.type === 'node-drag' && nextInteraction?.type !== 'node-drag') {
+              nextAlignmentGuidesEl = clearAlignmentGuides(nextAlignmentGuidesEl, interactionLayer, journal);
+            }
             nextEdgeEndpoints = syncEdgeEndpoints(
               effectiveAfterNode,
               effectiveAfterEdge,
@@ -1156,7 +1162,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               document,
               interactionLayer,
               nextEdgeEndpoints,
-              firstLiveElement(interactionLayer, nextPreviewEl, nextBoxEl, nextTransientOverlayEl),
+              firstLiveElement(
+                interactionLayer,
+                nextPreviewEl,
+                nextBoxEl,
+                nextTransientOverlayEl,
+                nextAlignmentGuidesEl,
+              ),
               journal,
               geometriesOverlay,
               nextCullingBounds && visibleEdgeIds
@@ -1194,6 +1206,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                   journal,
                   nextPresentations?.get(nextInteraction.edgeId)?.path ?? edges?.previewPath,
                   'INVALID_DOCUMENT_UPDATE',
+                );
+                break;
+              case 'node-drag':
+                nextAlignmentGuidesEl = applyAlignmentGuides(
+                  nextInteraction.guides,
+                  interactionLayer,
+                  nextAlignmentGuidesEl,
+                  journal,
                 );
                 break;
               case 'box-selection':
@@ -1289,6 +1309,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           projectionIndex.connectionPreviewElement = nextPreviewEl;
           projectionIndex.boxSelectionElement = nextBoxEl;
           projectionIndex.transientOverlayElement = nextTransientOverlayEl;
+          projectionIndex.alignmentGuidesElement = nextAlignmentGuidesEl;
           projectionIndex.reconnectingEdgeId =
             nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
           projectionIndex.applyCommitDelta(
@@ -1533,6 +1554,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         let nextPreviewEl = projectionIndex.connectionPreviewElement;
         let nextBoxEl = projectionIndex.boxSelectionElement;
         let nextTransientOverlayEl = projectionIndex.transientOverlayElement;
+        let nextAlignmentGuidesEl = projectionIndex.alignmentGuidesElement;
         let replacedDragEdges: Map<EdgeId, SVGElement> | undefined;
         let culledDragResult: ReturnType<typeof applyCulledDragProjection> | undefined;
         let cullingSyncResult: ReturnType<typeof syncViewportCulling> | undefined;
@@ -1649,6 +1671,9 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           if (previous?.type === 'transient-overlay' && accepted?.type !== 'transient-overlay') {
             nextTransientOverlayEl = clearTransientOverlay(nextTransientOverlayEl, interactionLayer, journal);
           }
+          if (previous?.type === 'node-drag' && accepted?.type !== 'node-drag') {
+            nextAlignmentGuidesEl = clearAlignmentGuides(nextAlignmentGuidesEl, interactionLayer, journal);
+          }
 
           const endpointsAffected =
             acceptedSession.selection.edgeIds.length > 0 &&
@@ -1671,7 +1696,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               document,
               interactionLayer,
               nextEdgeEndpoints,
-              firstLiveElement(interactionLayer, nextPreviewEl, nextBoxEl, nextTransientOverlayEl),
+              firstLiveElement(
+                interactionLayer,
+                nextPreviewEl,
+                nextBoxEl,
+                nextTransientOverlayEl,
+                nextAlignmentGuidesEl,
+              ),
               journal,
               geometriesOverlay,
               nextCullingBounds && visibleEdgeIds
@@ -1713,6 +1744,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 'INVALID_INTERACTION_PROJECTION',
               );
               break;
+            case 'node-drag':
+              nextAlignmentGuidesEl = applyAlignmentGuides(
+                accepted.guides,
+                interactionLayer,
+                nextAlignmentGuidesEl,
+                journal,
+              );
+              break;
             case 'box-selection':
               nextBoxEl = applyBoxSelection(accepted, interactionLayer, nextBoxEl, journal);
               break;
@@ -1744,6 +1783,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         projectionIndex.connectionPreviewElement = nextPreviewEl;
         projectionIndex.boxSelectionElement = nextBoxEl;
         projectionIndex.transientOverlayElement = nextTransientOverlayEl;
+        projectionIndex.alignmentGuidesElement = nextAlignmentGuidesEl;
         projectionIndex.reconnectingEdgeId = nextReconnectingEdgeId;
         if (worldChanged) {
           if (acceptedEdgeGeometries && dirtyEdgeGeometries) {

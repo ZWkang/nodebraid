@@ -410,6 +410,103 @@ async function disposalCleanup(): Promise<void> {
   }
 }
 
+async function alignmentGuidesLifecycle(): Promise<void> {
+  await withFixture(({ target, kernel, renderer }) => {
+    const interactionLayer = target.querySelector('.nodebraid-renderer-svg__interaction');
+    check(interactionLayer, 'Expected interactionLayer in SVG projection.');
+
+    // Render vertical and horizontal alignment guides during node-drag.
+    renderer.updateInteraction({
+      type: 'node-drag',
+      nodes: [{ nodeId: nodeA, basePosition: { x: 40, y: 50 }, position: { x: 260, y: 50 } }],
+      guides: [
+        { orientation: 'vertical', position: 260, start: 50, end: 110 },
+        { orientation: 'horizontal', position: 80, start: 40, end: 360 },
+      ],
+    });
+
+    const container = interactionLayer.querySelector('[data-nodebraid-alignment-guides]');
+    check(container && container.localName === 'g', 'Alignment guides container must be rendered in interactionLayer.');
+    check(container.getAttribute('pointer-events') === 'none', 'Alignment guides must disable pointer events.');
+    const lines = Array.from(interactionLayer.querySelectorAll('[data-nodebraid-alignment-guide]'));
+    check(lines.length === 2, 'Expected two alignment guide lines.');
+    check(
+      lines[0]?.getAttribute('data-nodebraid-alignment-guide-orientation') === 'vertical' &&
+        lines[0]?.getAttribute('x1') === '260' &&
+        lines[0]?.getAttribute('x2') === '260' &&
+        lines[0]?.getAttribute('y1') === '50' &&
+        lines[0]?.getAttribute('y2') === '110',
+      'Vertical alignment guide attributes must match world coordinates.',
+    );
+    check(
+      lines[1]?.getAttribute('data-nodebraid-alignment-guide-orientation') === 'horizontal' &&
+        lines[1]?.getAttribute('x1') === '40' &&
+        lines[1]?.getAttribute('x2') === '360' &&
+        lines[1]?.getAttribute('y1') === '80' &&
+        lines[1]?.getAttribute('y2') === '80',
+      'Horizontal alignment guide attributes must match world coordinates.',
+    );
+
+    // Alignment guides never participate in hitTest (hitting on guide line outside node reports canvas).
+    const hitOnGuide = renderer.hitTest({ x: 150, y: 80 });
+    check(hitOnGuide?.type === 'canvas', 'Alignment guide must not intercept hitTest.');
+
+    // Invalid guides projection throws RendererError and rolls back cleanly without corrupting active guides.
+    const invalidError = thrownBy(() =>
+      renderer.updateInteraction({
+        type: 'node-drag',
+        nodes: [{ nodeId: nodeA, basePosition: { x: 40, y: 50 }, position: { x: 260, y: 50 } }],
+        guides: [{ orientation: 'vertical', position: 260, start: 200, end: 100 }],
+      } as unknown as InteractionProjection),
+    );
+    check(
+      invalidError instanceof RendererError && invalidError.code === 'INVALID_INTERACTION_PROJECTION',
+      'Reversed alignment guide span must reject with INVALID_INTERACTION_PROJECTION.',
+    );
+    check(
+      interactionLayer.querySelectorAll('[data-nodebraid-alignment-guide]').length === 2,
+      'Failed alignment guide update must preserve previous guides via rollback.',
+    );
+
+    // Clearing interaction removes guides completely.
+    renderer.updateInteraction(null);
+    check(
+      interactionLayer.querySelector('[data-nodebraid-alignment-guide]') === null &&
+        interactionLayer.querySelector('[data-nodebraid-alignment-guides]') === null,
+      'Clearing node-drag must remove alignment guides.',
+    );
+
+    // Stale document commit while dragging clears guides completely.
+    renderer.updateInteraction({
+      type: 'node-drag',
+      nodes: [{ nodeId: nodeA, basePosition: { x: 40, y: 50 }, position: { x: 260, y: 50 } }],
+      guides: [{ orientation: 'vertical', position: 260, start: 50, end: 110 }],
+    });
+    check(interactionLayer.querySelectorAll('[data-nodebraid-alignment-guide]').length === 1, 'Expected 1 guide.');
+    const staleCommit = kernel.transact((tx) => {
+      const a = tx.query.getNode(nodeA)!;
+      tx.nodes.replace(nodeA, { ...a, position: { x: 75, y: 50 } });
+    })!;
+    renderer.updateDocument({ type: 'commit', commit: staleCommit });
+    check(
+      interactionLayer.querySelector('[data-nodebraid-alignment-guide]') === null,
+      'Stale commit must clear alignment guides.',
+    );
+
+    // Reset clears guides completely.
+    renderer.updateInteraction({
+      type: 'node-drag',
+      nodes: [{ nodeId: nodeA, basePosition: { x: 75, y: 50 }, position: { x: 260, y: 50 } }],
+      guides: [{ orientation: 'vertical', position: 260, start: 50, end: 110 }],
+    });
+    renderer.updateDocument({ type: 'reset', view: kernel.read() });
+    check(
+      interactionLayer.querySelector('[data-nodebraid-alignment-guide]') === null,
+      'Document reset must clear alignment guides.',
+    );
+  });
+}
+
 export async function runTransientOverlayCases(): Promise<readonly string[]> {
   const passed: string[] = [];
   await renderUpdateAndClear();
@@ -420,5 +517,7 @@ export async function runTransientOverlayCases(): Promise<readonly string[]> {
   passed.push('validation-immutability-and-rollback');
   await disposalCleanup();
   passed.push('disposal-cleanup');
+  await alignmentGuidesLifecycle();
+  passed.push('alignment-guides-lifecycle');
   return passed;
 }

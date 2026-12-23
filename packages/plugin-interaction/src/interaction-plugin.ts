@@ -6,6 +6,7 @@ import { rendererService } from '@nodebraid/plugin-renderer';
 import { sessionService } from '@nodebraid/plugin-session';
 import { definePlugin } from '@nodebraid/runtime-cordis';
 
+import { alignmentSnapService } from './alignment-snap';
 import type { InteractionConfig } from './contracts';
 import { gridSnapService } from './grid-snap';
 import { interactionHoverService } from './hover-service';
@@ -38,6 +39,7 @@ export const interactionPlugin = definePlugin({
     shortcuts: interactionShortcutService,
     placement: nodePlacementService,
     gridSnap: gridSnapService,
+    alignmentSnap: alignmentSnapService,
     hover: interactionHoverService,
     mode: interactionModeService,
     tools: interactionToolService,

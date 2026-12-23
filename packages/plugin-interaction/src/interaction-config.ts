@@ -1,3 +1,4 @@
+import { captureAlignmentSnap, disabledAlignmentSnap } from './alignment-snap';
 import type { AutoPanConfig, BoxSelectionConfig, EffectiveInteractionConfig, InteractionConfig } from './contracts';
 import { captureGridSnap, disabledGridSnap } from './grid-snap';
 import { InteractionError } from './interaction-error';
@@ -13,6 +14,7 @@ const configFields = new Set([
   'connection',
   'connectionRule',
   'gridSnap',
+  'alignmentSnap',
   'mode',
   'autoPan',
   'boxSelection',
@@ -58,6 +60,7 @@ export function resolveInteractionConfig(
   }
 
   const gridSnapInput = config?.gridSnap;
+  const alignmentSnapInput = config?.alignmentSnap;
   const wheelModeInput = config?.wheelMode;
   const touchGesturesInput = config?.touchGestures;
   const modeInput = config?.mode;
@@ -77,6 +80,7 @@ export function resolveInteractionConfig(
     connectionRule,
     connection: config?.connection,
     gridSnap: disabledGridSnap,
+    alignmentSnap: disabledAlignmentSnap,
     mode: modeInput === undefined ? defaultInteractionMode : modeInput,
     autoPan: defaultAutoPan,
     boxSelection: defaultBoxSelection,
@@ -121,6 +125,9 @@ export function resolveInteractionConfig(
   }
   if (gridSnapInput !== undefined) {
     resolved.gridSnap = captureGridSnap(gridSnapInput, 'INVALID_CONFIG');
+  }
+  if (alignmentSnapInput !== undefined) {
+    resolved.alignmentSnap = captureAlignmentSnap(alignmentSnapInput, 'INVALID_CONFIG');
   }
   resolved.mode = captureInteractionMode(resolved.mode, 'INVALID_CONFIG');
   if (autoPanInput !== undefined) {

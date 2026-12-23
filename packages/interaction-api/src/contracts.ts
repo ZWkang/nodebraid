@@ -61,6 +61,15 @@ export interface BoxSelectionInteractionProjection {
   readonly rect: WorldRect;
 }
 
+export type AlignmentGuideOrientation = 'vertical' | 'horizontal';
+
+export interface AlignmentGuide {
+  readonly orientation: AlignmentGuideOrientation;
+  readonly position: number;
+  readonly start: number;
+  readonly end: number;
+}
+
 export interface NodeDragProjectionNode {
   readonly nodeId: NodeId;
   readonly basePosition: Point;
@@ -70,6 +79,7 @@ export interface NodeDragProjectionNode {
 export interface NodeDragInteractionProjection {
   readonly type: 'node-drag';
   readonly nodes: readonly NodeDragProjectionNode[];
+  readonly guides?: readonly AlignmentGuide[];
 }
 
 export interface ViewportPanInteractionProjection {
