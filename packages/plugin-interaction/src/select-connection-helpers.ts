@@ -9,7 +9,7 @@ import type { CommandService } from '@nodebraid/plugin-command';
 import type { PortService } from '@nodebraid/plugin-port';
 import type { HitResult } from '@nodebraid/renderer-api';
 
-import type { ConnectionMaterializer, DeleteSelectionInput, MoveNodeInput } from './contracts';
+import type { ConnectionMaterializer, DeleteSelectionInput, MoveNodeInput, ResizeNodeInput } from './contracts';
 import { RejectedConnection, StaleConnection } from './connection-rule';
 import { createEdgeCommand, creationFailures } from './create-edge-command';
 import { deleteSelectionCommand } from './delete-selection-command';
@@ -18,6 +18,7 @@ import { InteractionError } from './interaction-error';
 import type { InteractionMode } from './interaction-mode';
 import { moveNodesCommand } from './move-nodes-command';
 import { reconnectEdgeCommand, reconnectionFailures } from './reconnect-edge-command';
+import { resizeNodeCommand } from './resize-node-command';
 import { selectAllCommand } from './select-all-command';
 
 /** @internal */
@@ -209,6 +210,26 @@ export function executeMoveNodes(
     diagnostics.reportFault(error, {
       name: interactionDiagnosticEvents.commandFault,
       attributes: { gestureType: 'node-drag' },
+    });
+  });
+}
+
+/** @internal */
+export function executeResizeNode(
+  commands: CommandService,
+  diagnostics: PluginDiagnostics,
+  input: ResizeNodeInput,
+  isClosing: () => boolean,
+): void {
+  void commands.execute(resizeNodeCommand, input).catch((error) => {
+    if (isClosing()) return;
+    if (error instanceof InteractionError && error.code === 'STALE_GESTURE') {
+      emitGestureCancellation(diagnostics, 'node-resize', 'stale');
+      return;
+    }
+    diagnostics.reportFault(error, {
+      name: interactionDiagnosticEvents.commandFault,
+      attributes: { gestureType: 'node-resize' },
     });
   });
 }

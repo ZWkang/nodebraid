@@ -25,6 +25,7 @@ export type {
   RendererInputDispositionListener,
   RendererInputListener,
   RendererProjectionSnapshot,
+  ResizeHandle,
   ScreenRect,
   WheelInput,
   WorldDecoration,

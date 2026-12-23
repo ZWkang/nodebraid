@@ -45,7 +45,7 @@ import {
   throwBaselineEntityConflict,
   updateDirtyDragConnectionTargets,
   updateNodeElement,
-  updateNodePosition,
+  updateNodePreviewGeometry,
   validateNodeGeometry,
   type PreparedStraightEdge,
   type ResetDomResult,
@@ -579,7 +579,7 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
       }
     }
     for (const id of survivingRestoredNodeIds) {
-      updateNodePosition(projectionIndex.nodeElements.get(id)!, effectiveAfterNode(id)!.position, journal);
+      updateNodePreviewGeometry(projectionIndex.nodeElements.get(id)!, effectiveAfterNode(id)!, false, journal);
     }
     if (hierarchyChanged) {
       reconcileMountedNodeLayers({
@@ -691,6 +691,7 @@ export interface CulledDragProjectionInput {
   readonly trailingConnectionTargetAnchor: Element | null;
   readonly journal: DomMutationJournal;
   readonly errorCode: EdgeGeometryErrorCode;
+  readonly isResize?: boolean;
 }
 
 /** @internal */
@@ -722,6 +723,7 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     trailingConnectionTargetAnchor,
     journal,
     errorCode,
+    isResize = false,
   } = input;
 
   const hierarchy = projectionIndex.hierarchy;
@@ -824,7 +826,7 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     journal,
   );
   for (const id of nodePartition.survivingDirtyIds) {
-    updateNodePosition(projectionIndex.nodeElements.get(id)!, nextEffectiveNode(id)!.position, journal);
+    updateNodePreviewGeometry(projectionIndex.nodeElements.get(id)!, nextEffectiveNode(id)!, isResize, journal);
   }
 
   const replacedEdges = new Map<EdgeId, SVGElement>();

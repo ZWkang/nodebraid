@@ -1,4 +1,4 @@
-import type { NodeDragInteractionProjection } from '@nodebraid/interaction-api';
+import type { NodeDragInteractionProjection, NodeResizeInteractionProjection } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import type { NodePortSnapshot, PortSnapshot } from '@nodebraid/port-api';
 import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBounds } from '@nodebraid/spatial-index';
@@ -48,10 +48,12 @@ export class SvgProjectionIndex {
   edgeElements = new Map<EdgeId, SVGElement>();
   connectionTargetElements = new Map<NodeId, SVGCircleElement[]>();
   edgeEndpointElements = new Map<string, SVGCircleElement>();
+  resizeHandleElements = new Map<string, SVGRectElement>();
   connectionPreviewElement: SVGElement | null = null;
   boxSelectionElement: SVGRectElement | null = null;
   transientOverlayElement: SVGGElement | null = null;
   alignmentGuidesElement: SVGGElement | null = null;
+  resizePreviewElement: SVGRectElement | null = null;
   selectedNodeIds = new Set<NodeId>();
   selectedEdgeIds = new Set<EdgeId>();
   reconnectingEdgeId: EdgeId | null = null;
@@ -108,16 +110,19 @@ export class SvgProjectionIndex {
       readonly nodeEntries?: readonly SpatialEntry<NodeId>[];
       readonly edgeEntries?: readonly SpatialEntry<EdgeId>[];
       readonly hierarchy?: NodeHierarchy;
+      readonly resizeHandleElements?: Map<string, SVGRectElement>;
     }>,
   ): void {
     this.nodeElements = dom.nodeElements;
     this.edgeElements = dom.edgeElements;
     this.connectionTargetElements = dom.connectionTargetElements;
     this.edgeEndpointElements = edgeEndpointElements ?? new Map();
+    this.resizeHandleElements = options?.resizeHandleElements ?? new Map();
     this.connectionPreviewElement = null;
     this.boxSelectionElement = null;
     this.transientOverlayElement = null;
     this.alignmentGuidesElement = null;
+    this.resizePreviewElement = null;
     this.selectedNodeIds = new Set(selectedNodeIds ?? []);
     this.selectedEdgeIds = new Set(selectedEdgeIds ?? []);
     this.reconnectingEdgeId = null;
@@ -170,7 +175,7 @@ export class SvgProjectionIndex {
   }
 
   applyDragDelta(
-    nextDrag: NodeDragInteractionProjection | null,
+    nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     ports: PortSnapshot,
@@ -217,7 +222,7 @@ export class SvgProjectionIndex {
     lanePlan: CommitLanePlan,
     nextPorts: PortSnapshot,
     portDelta: PortSnapshotDelta,
-    nextDrag: NodeDragInteractionProjection | null,
+    nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     edgeGeometries?: EdgeGeometries,
@@ -298,10 +303,15 @@ export class SvgProjectionIndex {
     }
   }
 
-  private syncDragOverlay(nextDrag: NodeDragInteractionProjection | null): void {
+  private syncDragOverlay(nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null): void {
     this.dragNodes.clear();
     this.dragEdges.clear();
     if (!nextDrag) return;
+    if (nextDrag.type === 'node-resize') {
+      const base = this.baselineNodes.get(nextDrag.nodeId);
+      if (base) this.dragNodes.set(nextDrag.nodeId, { ...base, position: nextDrag.position, size: nextDrag.size });
+      return;
+    }
     const candidates = new Map<NodeId, Readonly<{ basePosition: Point; position: Point }>>();
     for (const candidate of nextDrag.nodes) {
       candidates.set(candidate.nodeId, candidate);
@@ -326,6 +336,9 @@ export class SvgProjectionIndex {
     for (const element of this.edgeEndpointElements.values()) {
       if (element.parentNode === interactionLayer) return element;
     }
+    for (const element of this.resizeHandleElements.values()) {
+      if (element.parentNode === interactionLayer) return element;
+    }
     return this.firstOverlayElement(interactionLayer);
   }
 
@@ -334,6 +347,7 @@ export class SvgProjectionIndex {
     if (this.boxSelectionElement?.parentNode === interactionLayer) return this.boxSelectionElement;
     if (this.transientOverlayElement?.parentNode === interactionLayer) return this.transientOverlayElement;
     if (this.alignmentGuidesElement?.parentNode === interactionLayer) return this.alignmentGuidesElement;
+    if (this.resizePreviewElement?.parentNode === interactionLayer) return this.resizePreviewElement;
     return null;
   }
 }

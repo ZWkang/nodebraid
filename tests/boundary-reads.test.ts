@@ -980,6 +980,19 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
                 context.setProjection(
                   t(
                     {
+                      type: 'node-resize' as const,
+                      nodeId: a,
+                      basePosition: { x: 10, y: 20 },
+                      baseSize: { width: 80, height: 40 },
+                      position: { x: 10, y: 20 },
+                      size: { width: 120, height: 60 },
+                    },
+                    'projection.nodeResize',
+                  ),
+                );
+                context.setProjection(
+                  t(
+                    {
                       type: 'connection-preview' as const,
                       source: { nodeId: a, role: 'source' as const },
                       pointerWorldPoint: { x: 50, y: 60 },
@@ -1062,6 +1075,10 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
   [
     'interactionPlugin alignmentSnap config',
     (t) => activateInteraction(t({ alignmentSnap: { enabled: true as const, threshold: 8 } }, 'config')),
+  ],
+  [
+    'interactionPlugin minNodeSize config',
+    (t) => activateInteraction(t({ minNodeSize: { width: 40, height: 30 } }, 'config')),
   ],
   [
     'interactionPlugin mode config',
@@ -1206,6 +1223,21 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         const plugin = createBasicCanvasPlugin(
           () => scanRenderer(),
           t({ interaction: { alignmentSnap: { enabled: true as const, threshold: 8 } } }, 'options'),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin minNodeSize config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t({ interaction: { minNodeSize: { width: 40, height: 30 } } }, 'options'),
         );
         await host.install(plugin).whenActive();
       } finally {

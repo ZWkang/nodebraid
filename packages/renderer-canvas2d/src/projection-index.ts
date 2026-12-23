@@ -1,4 +1,4 @@
-import type { NodeDragInteractionProjection } from '@nodebraid/interaction-api';
+import type { NodeDragInteractionProjection, NodeResizeInteractionProjection } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import type { NodePortSnapshot, PortSnapshot } from '@nodebraid/port-api';
 import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBounds } from '@nodebraid/spatial-index';
@@ -134,7 +134,7 @@ export class Canvas2dProjectionIndex {
   }
 
   applyDragDelta(
-    nextDrag: NodeDragInteractionProjection | null,
+    nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     nodeBounds: ReadonlyMap<NodeId, WorldBounds>,
@@ -168,7 +168,7 @@ export class Canvas2dProjectionIndex {
     changes: readonly GraphChange[],
     lanePlan: CommitLanePlan,
     nextPortsByNode: Map<NodeId, NodePortSnapshot>,
-    nextDrag: NodeDragInteractionProjection | null,
+    nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     nodeBounds: ReadonlyMap<NodeId, WorldBounds>,
@@ -253,10 +253,15 @@ export class Canvas2dProjectionIndex {
     }
   }
 
-  syncDragOverlay(nextDrag: NodeDragInteractionProjection | null): void {
+  syncDragOverlay(nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null): void {
     this.dragNodes.clear();
     this.dragEdges.clear();
     if (!nextDrag) return;
+    if (nextDrag.type === 'node-resize') {
+      const base = this.baselineNodes.get(nextDrag.nodeId);
+      if (base) this.dragNodes.set(nextDrag.nodeId, { ...base, position: nextDrag.position, size: nextDrag.size });
+      return;
+    }
     const candidates = new Map<NodeId, Readonly<{ basePosition: Point; position: Point }>>();
     for (const candidate of nextDrag.nodes) {
       candidates.set(candidate.nodeId, candidate);

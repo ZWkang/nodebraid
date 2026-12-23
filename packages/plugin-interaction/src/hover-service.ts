@@ -127,6 +127,13 @@ function captureHitResult(hit: HitResult): HitResult {
         endpoint: hit.endpoint,
         worldPoint,
       });
+    case 'resize-handle':
+      return Object.freeze({
+        type: 'resize-handle',
+        nodeId: hit.nodeId,
+        handle: hit.handle,
+        worldPoint,
+      });
     case 'port':
       return Object.freeze({
         type: 'port',
@@ -171,6 +178,10 @@ function hitResultsEqual(left: HitResult | null, right: HitResult | null): boole
     case 'edge-endpoint': {
       const other = right as Extract<HitResult, { type: 'edge-endpoint' }>;
       return left.edgeId === other.edgeId && left.endpoint === other.endpoint;
+    }
+    case 'resize-handle': {
+      const other = right as Extract<HitResult, { type: 'resize-handle' }>;
+      return left.nodeId === other.nodeId && left.handle === other.handle;
     }
     case 'port': {
       const other = right as Extract<HitResult, { type: 'port' }>;

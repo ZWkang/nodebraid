@@ -95,6 +95,7 @@ function createScene(
     edgeHitTolerance,
     connectionAnchorHitTolerance: 8,
     includeEdgeEndpoints: false,
+    includeResizeHandles: false,
     hierarchy: FLAT_NODE_HIERARCHY,
   };
 }

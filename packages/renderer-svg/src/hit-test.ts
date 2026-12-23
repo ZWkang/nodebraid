@@ -1,7 +1,7 @@
 import { distanceToEdgeRoute, type EdgeRouteBounds } from '@nodebraid/edge-routing';
 import type { CanvasEdge, CanvasNode, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
-import { RendererError, type HitResult, type ScreenPoint } from '@nodebraid/renderer-api';
+import { RendererError, type HitResult, type ResizeHandle, type ScreenPoint } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 import type { SpatialIndex, WorldBounds } from '@nodebraid/spatial-index';
 
@@ -35,6 +35,7 @@ export interface HitTestScene {
   readonly connectionAnchorHitTolerance: number;
   readonly edgeGeometries?: EdgeGeometries;
   readonly includeEdgeEndpoints: boolean;
+  readonly includeResizeHandles: boolean;
   readonly hierarchy: NodeHierarchy;
 }
 
@@ -57,6 +58,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
     connectionAnchorHitTolerance,
     edgeGeometries,
     includeEdgeEndpoints,
+    includeResizeHandles,
     hierarchy,
   } = scene;
   const viewport = sessionSnapshot.viewport;
@@ -138,6 +140,32 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
         const distance = Math.hypot(capturedPoint.x - handleScreenPoint.x, capturedPoint.y - handleScreenPoint.y);
         if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
           bestHandleHit = { type: 'edge-endpoint', edgeId: edge.id, endpoint, worldPoint };
+          bestHandleDistance = distance;
+        }
+      }
+    }
+  }
+  if (
+    includeResizeHandles &&
+    sessionSnapshot.selection.nodeIds.length === 1 &&
+    sessionSnapshot.selection.edgeIds.length === 0
+  ) {
+    const node = getNode(sessionSnapshot.selection.nodeIds[0]!);
+    if (node?.size && node.size.width > 0 && node.size.height > 0) {
+      const corners: readonly (readonly [ResizeHandle, number, number])[] = [
+        ['nw', node.position.x, node.position.y],
+        ['ne', node.position.x + node.size.width, node.position.y],
+        ['se', node.position.x + node.size.width, node.position.y + node.size.height],
+        ['sw', node.position.x, node.position.y + node.size.height],
+      ];
+      for (const [handle, hx, hy] of corners) {
+        const handleScreenPoint = {
+          x: worldToScreenAxis(hx, viewport.zoom, viewport.x),
+          y: worldToScreenAxis(hy, viewport.zoom, viewport.y),
+        };
+        const distance = Math.hypot(capturedPoint.x - handleScreenPoint.x, capturedPoint.y - handleScreenPoint.y);
+        if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
+          bestHandleHit = { type: 'resize-handle', nodeId: node.id, handle, worldPoint };
           bestHandleDistance = distance;
         }
       }

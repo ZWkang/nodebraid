@@ -1064,6 +1064,8 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             for (const candidate of acceptedInteraction.nodes) {
               if (afterNodesById.has(candidate.nodeId)) restoredDragNodeIds.add(candidate.nodeId);
             }
+          } else if (acceptedInteraction?.type === 'node-resize' && nextInteraction?.type !== 'node-resize') {
+            if (afterNodesById.has(acceptedInteraction.nodeId)) restoredDragNodeIds.add(acceptedInteraction.nodeId);
           }
 
           const dragNodeOverrides = new Map<NodeId, CanvasNode>();
@@ -1079,6 +1081,15 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               if (edge.waypoints === undefined || edge.waypoints.length === 0) continue;
               const translated = translateEdgeForDrag(edge, dragCandidates);
               if (translated !== edge) dragEdgeOverrides.set(edge.id, translated);
+            }
+          } else if (nextInteraction?.type === 'node-resize') {
+            const base = afterNodesById.get(nextInteraction.nodeId);
+            if (base) {
+              dragNodeOverrides.set(nextInteraction.nodeId, {
+                ...base,
+                position: nextInteraction.position,
+                size: nextInteraction.size,
+              });
             }
           }
 
@@ -1254,7 +1265,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             capturedCommit.changeSet.changes,
             lanePlan,
             nextPortsByNode,
-            nextInteraction?.type === 'node-drag' ? nextInteraction : null,
+            nextInteraction?.type === 'node-drag' || nextInteraction?.type === 'node-resize' ? nextInteraction : null,
             dirtyVisualNodeIds,
             dirtyEdgeIds,
             nextNodeBounds,
@@ -1393,6 +1404,11 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             const translated = translateEdgeForDrag(baseEdge, candidates);
             if (translated !== baseEdge) nextDragEdges.set(edgeId, translated);
           }
+        } else if (accepted?.type === 'node-resize') {
+          const base = projectionIndex.baselineNodes.get(accepted.nodeId);
+          if (base) {
+            nextDragNodes.set(accepted.nodeId, { ...base, position: accepted.position, size: accepted.size });
+          }
         }
 
         const effectiveNextNode = (id: NodeId): CanvasNode | undefined =>
@@ -1528,7 +1544,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             for (const [id, geometry] of dirtyEdgeGeometries) acceptedEdgeGeometries.set(id, geometry);
           }
           projectionIndex.applyDragDelta(
-            accepted?.type === 'node-drag' ? accepted : null,
+            accepted?.type === 'node-drag' || accepted?.type === 'node-resize' ? accepted : null,
             dirtyNodeIds,
             dirtyEdgeIds,
             nextNodeBounds,
@@ -1828,22 +1844,44 @@ function collectDirtyDragNodeIds(
   previous: InteractionProjection | null,
   next: InteractionProjection | null,
 ): Set<NodeId> {
-  const prevPositions = new Map<NodeId, Point>();
+  const prevState = new Map<NodeId, Readonly<{ x: number; y: number; width?: number; height?: number }>>();
   if (previous?.type === 'node-drag') {
-    for (const candidate of previous.nodes) prevPositions.set(candidate.nodeId, candidate.position);
+    for (const candidate of previous.nodes) {
+      prevState.set(candidate.nodeId, { x: candidate.position.x, y: candidate.position.y });
+    }
+  } else if (previous?.type === 'node-resize') {
+    prevState.set(previous.nodeId, {
+      x: previous.position.x,
+      y: previous.position.y,
+      width: previous.size.width,
+      height: previous.size.height,
+    });
   }
-  const nextPositions = new Map<NodeId, Point>();
+  const nextState = new Map<NodeId, Readonly<{ x: number; y: number; width?: number; height?: number }>>();
   if (next?.type === 'node-drag') {
-    for (const candidate of next.nodes) nextPositions.set(candidate.nodeId, candidate.position);
+    for (const candidate of next.nodes) {
+      nextState.set(candidate.nodeId, { x: candidate.position.x, y: candidate.position.y });
+    }
+  } else if (next?.type === 'node-resize') {
+    nextState.set(next.nodeId, {
+      x: next.position.x,
+      y: next.position.y,
+      width: next.size.width,
+      height: next.size.height,
+    });
   }
   const dirty = new Set<NodeId>();
-  for (const [id, prevPos] of prevPositions) {
-    const nextPos = nextPositions.get(id);
-    if (!nextPos || prevPos.x !== nextPos.x || prevPos.y !== nextPos.y) dirty.add(id);
+  for (const [id, prev] of prevState) {
+    const curr = nextState.get(id);
+    if (!curr || prev.x !== curr.x || prev.y !== curr.y || prev.width !== curr.width || prev.height !== curr.height) {
+      dirty.add(id);
+    }
   }
-  for (const [id, nextPos] of nextPositions) {
-    const prevPos = prevPositions.get(id);
-    if (!prevPos || prevPos.x !== nextPos.x || prevPos.y !== nextPos.y) dirty.add(id);
+  for (const [id, curr] of nextState) {
+    const prev = prevState.get(id);
+    if (!prev || prev.x !== curr.x || prev.y !== curr.y || prev.width !== curr.width || prev.height !== curr.height) {
+      dirty.add(id);
+    }
   }
   return dirty;
 }

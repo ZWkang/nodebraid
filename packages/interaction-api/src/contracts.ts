@@ -1,4 +1,4 @@
-import type { EdgeId, NodeId, Point } from '@nodebraid/kernel';
+import type { EdgeId, NodeId, Point, Size } from '@nodebraid/kernel';
 import type { ConnectionTargetReference } from '@nodebraid/port-api';
 import type { Viewport, WorldRect } from '@nodebraid/session-api';
 
@@ -82,6 +82,15 @@ export interface NodeDragInteractionProjection {
   readonly guides?: readonly AlignmentGuide[];
 }
 
+export interface NodeResizeInteractionProjection {
+  readonly type: 'node-resize';
+  readonly nodeId: NodeId;
+  readonly basePosition: Point;
+  readonly baseSize: Size;
+  readonly position: Point;
+  readonly size: Size;
+}
+
 export interface ViewportPanInteractionProjection {
   readonly type: 'viewport-pan';
   readonly baseViewport: Viewport;
@@ -101,6 +110,7 @@ export interface TransientPathOverlayProjection {
 
 export type InteractionProjection =
   | NodeDragInteractionProjection
+  | NodeResizeInteractionProjection
   | ViewportPanInteractionProjection
   | ConnectionPreviewInteractionProjection
   | EdgeReconnectionInteractionProjection

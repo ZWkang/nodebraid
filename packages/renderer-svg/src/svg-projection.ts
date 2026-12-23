@@ -5,11 +5,12 @@ import type {
   ConnectionPreviewInteractionProjection,
   EdgeReconnectionInteractionProjection,
   InteractionProjection,
+  NodeResizeInteractionProjection,
   TransientPathOverlayProjection,
 } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import type { PortRole, PortSide, PortSnapshot } from '@nodebraid/port-api';
-import { RendererError } from '@nodebraid/renderer-api';
+import { RendererError, type ResizeHandle } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 import type { WorldBounds } from '@nodebraid/spatial-index';
 
@@ -310,7 +311,7 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
       if (removedNodeIds.has(id) || addedNodes.has(id)) continue;
       const existing = projectionIndex.nodeElements.get(id);
       const effective = effectiveAfterNode(id);
-      if (existing && effective) updateNodePosition(existing, effective.position, journal);
+      if (existing && effective) updateNodePreviewGeometry(existing, effective, false, journal);
     }
     if (hierarchyChanged) {
       reconcileMountedNodeLayers({
@@ -557,6 +558,95 @@ export function updateDirtyDragConnectionTargets(
 /** @internal */
 export function showsEdgeEndpoints(interaction: InteractionProjection | null): boolean {
   return interaction === null || interaction.type === 'viewport-pan' || interaction.type === 'node-drag';
+}
+
+/** @internal */
+export function showsResizeHandles(interaction: InteractionProjection | null): boolean {
+  return interaction === null || interaction.type === 'node-resize';
+}
+
+const RESIZE_HANDLE_SIZE = 8;
+const RESIZE_HANDLE_HALF_SIZE = RESIZE_HANDLE_SIZE / 2;
+
+/** @internal */
+export function syncResizeHandles(
+  getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
+  session: SessionSnapshot,
+  interaction: InteractionProjection | null,
+  document: Document,
+  interactionLayer: SVGGElement,
+  existingResizeHandles: ReadonlyMap<string, SVGRectElement>,
+  trailingAnchor: Element | null,
+  journal: DomMutationJournal,
+  visibleNodeIds?: Readonly<{ has(id: NodeId): boolean }>,
+): Map<string, SVGRectElement> {
+  const showHandles = showsResizeHandles(interaction);
+  const existing: SVGRectElement[] = [];
+  const existingByKey = new Map<string, SVGRectElement>();
+  for (const [key, element] of existingResizeHandles) {
+    if (element.parentNode === interactionLayer) {
+      existing.push(element);
+      existingByKey.set(key, element);
+    }
+  }
+  const singleNodeId =
+    showHandles && session.selection.nodeIds.length === 1 && session.selection.edgeIds.length === 0
+      ? session.selection.nodeIds[0]
+      : undefined;
+  const node = singleNodeId !== undefined ? getEffectiveNode(singleNodeId) : undefined;
+  const isVisible = singleNodeId !== undefined && (visibleNodeIds === undefined || visibleNodeIds.has(singleNodeId));
+  if (!node?.size || node.size.width <= 0 || node.size.height <= 0 || !isVisible) {
+    if (existing.length > 0) {
+      journal.captureLayer(interactionLayer);
+      for (const element of existing) element.remove();
+    }
+    return new Map();
+  }
+
+  const corners: readonly (readonly [ResizeHandle, number, number])[] = [
+    ['nw', node.position.x, node.position.y],
+    ['ne', node.position.x + node.size.width, node.position.y],
+    ['se', node.position.x + node.size.width, node.position.y + node.size.height],
+    ['sw', node.position.x, node.position.y + node.size.height],
+  ];
+  const nextResizeHandles = new Map<string, SVGRectElement>();
+  const ordered: SVGRectElement[] = [];
+  let structuralChange = false;
+  for (const [handle, cx, cy] of corners) {
+    const key = JSON.stringify([node.id, handle]);
+    const x = String(cx - RESIZE_HANDLE_HALF_SIZE);
+    const y = String(cy - RESIZE_HANDLE_HALF_SIZE);
+    const reused = existingByKey.get(key);
+    if (reused) {
+      setElementAttribute(reused, 'x', x, journal);
+      setElementAttribute(reused, 'y', y, journal);
+      ordered.push(reused);
+      nextResizeHandles.set(key, reused);
+      existingByKey.delete(key);
+    } else {
+      structuralChange = true;
+      const element = createSvgElement(document, 'rect');
+      element.setAttribute('class', 'nodebraid-renderer-svg__resize-handle');
+      element.setAttribute('data-nodebraid-resize-handle-node-id', node.id);
+      element.setAttribute('data-nodebraid-resize-handle', handle);
+      element.setAttribute('x', x);
+      element.setAttribute('y', y);
+      element.setAttribute('width', String(RESIZE_HANDLE_SIZE));
+      element.setAttribute('height', String(RESIZE_HANDLE_SIZE));
+      ordered.push(element);
+      nextResizeHandles.set(key, element);
+    }
+  }
+  if (existingByKey.size > 0) {
+    structuralChange = true;
+    journal.captureLayer(interactionLayer);
+    for (const element of existingByKey.values()) element.remove();
+  }
+  if (structuralChange || !elementsAlreadyInOrder(existing, ordered)) {
+    journal.captureLayer(interactionLayer);
+    for (const element of ordered) interactionLayer.insertBefore(element, trailingAnchor);
+  }
+  return nextResizeHandles;
 }
 
 /** @internal */
@@ -1145,6 +1235,54 @@ export function clearAlignmentGuides(
   return null;
 }
 
+/** @internal */
+export function applyResizePreview(
+  resize: NodeResizeInteractionProjection,
+  interactionLayer: SVGGElement,
+  existingPreview: SVGRectElement | null,
+  journal: DomMutationJournal,
+): SVGRectElement {
+  const document = interactionLayer.ownerDocument;
+  const x = String(resize.position.x);
+  const y = String(resize.position.y);
+  const width = String(resize.size.width);
+  const height = String(resize.size.height);
+  if (existingPreview?.parentNode === interactionLayer) {
+    setElementAttribute(existingPreview, 'data-nodebraid-resize-preview-node-id', resize.nodeId, journal);
+    setElementAttribute(existingPreview, 'x', x, journal);
+    setElementAttribute(existingPreview, 'y', y, journal);
+    setElementAttribute(existingPreview, 'width', width, journal);
+    setElementAttribute(existingPreview, 'height', height, journal);
+    return existingPreview;
+  }
+  journal.captureLayer(interactionLayer);
+  const rect = createSvgElement(document, 'rect');
+  rect.setAttribute('class', 'nodebraid-renderer-svg__resize-preview');
+  rect.setAttribute('data-nodebraid-resize-preview', '');
+  rect.setAttribute('data-nodebraid-resize-preview-node-id', resize.nodeId);
+  rect.setAttribute('pointer-events', 'none');
+  rect.setAttribute('fill', 'none');
+  rect.setAttribute('x', x);
+  rect.setAttribute('y', y);
+  rect.setAttribute('width', width);
+  rect.setAttribute('height', height);
+  interactionLayer.append(rect);
+  return rect;
+}
+
+/** @internal */
+export function clearResizePreview(
+  existingPreview: SVGRectElement | null,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+): null {
+  if (existingPreview?.parentNode === interactionLayer) {
+    journal.captureLayer(interactionLayer);
+    existingPreview.remove();
+  }
+  return null;
+}
+
 function formatTransientOverlayPath(points: readonly Point[], closed: boolean): string {
   if (points.length === 0) return '';
   const [first, ...rest] = points;
@@ -1154,7 +1292,7 @@ function formatTransientOverlayPath(points: readonly Point[], closed: boolean): 
   return segments.join(' ');
 }
 
-/** Updates only dirty dragged nodes and their incident straight edges in O(|dirty|). */
+/** Updates only dirty dragged/resized nodes and their incident straight edges in O(|dirty|). */
 export function applyDirtyNodeDragProjection(
   dirtyNodeIds: ReadonlySet<NodeId>,
   dirtyEdgeIds: ReadonlySet<EdgeId>,
@@ -1169,13 +1307,14 @@ export function applyDirtyNodeDragProjection(
   journal: DomMutationJournal,
   skipStraightEdges: boolean,
   errorCode: EdgeGeometryErrorCode = 'INVALID_INTERACTION_PROJECTION',
+  isResize = false,
 ): Map<EdgeId, SVGElement> {
   const replacedEdges = new Map<EdgeId, SVGElement>();
   for (const nodeId of dirtyNodeIds) {
     const node = getEffectiveNode(nodeId);
     const element = nodeElements.get(nodeId);
     if (!node || !element) throwBaselineEntityConflict('node', nodeId, 'present', 'missing');
-    updateNodePosition(element, node.position, journal);
+    updateNodePreviewGeometry(element, node, isResize, journal);
   }
   if (skipStraightEdges) return replacedEdges;
   for (const edgeId of dirtyEdgeIds) {
@@ -1518,6 +1657,27 @@ export function updateNodePosition(
   } else {
     setElementAttribute(element, 'x', String(position.x), journal);
     setElementAttribute(element, 'y', String(position.y), journal);
+  }
+}
+
+/** @internal */
+export function updateNodePreviewGeometry(
+  element: SVGElement,
+  node: CanvasNode,
+  isResize: boolean,
+  journal?: DomMutationJournal,
+): void {
+  if (element.localName === 'rect') {
+    setElementAttribute(element, 'x', String(node.position.x), journal);
+    setElementAttribute(element, 'y', String(node.position.y), journal);
+    if (node.size) {
+      setElementAttribute(element, 'width', String(node.size.width), journal);
+      setElementAttribute(element, 'height', String(node.size.height), journal);
+    }
+    return;
+  }
+  if (!isResize) {
+    updateNodePosition(element, node.position, journal);
   }
 }
 
