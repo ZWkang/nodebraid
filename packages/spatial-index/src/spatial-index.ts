@@ -157,7 +157,13 @@ export function createSpatialIndex<Id extends string = string>(): SpatialIndex<I
     insertRecord(existing);
   };
 
-  const searchBox = (minX: number, minY: number, maxX: number, maxY: number): readonly Id[] => {
+  const searchBox = (
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    exactPoint?: { readonly x: number; readonly y: number; readonly tolerance: number },
+  ): readonly Id[] => {
     if (entries.size === 0) return Object.freeze([]);
     if (root.maxX < minX || root.minX > maxX || root.maxY < minY || root.minY > maxY) {
       return Object.freeze([]);
@@ -167,9 +173,25 @@ export function createSpatialIndex<Id extends string = string>(): SpatialIndex<I
     while (stack.length > 0) {
       const node = stack.pop()!;
       if (node.leaf) {
-        for (const child of node.children) {
-          if (child.minX <= maxX && child.maxX >= minX && child.minY <= maxY && child.maxY >= minY) {
-            matches.push(child.id);
+        if (exactPoint === undefined) {
+          for (const child of node.children) {
+            if (child.minX <= maxX && child.maxX >= minX && child.minY <= maxY && child.maxY >= minY) {
+              matches.push(child.id);
+            }
+          }
+        } else {
+          const { x, y, tolerance } = exactPoint;
+          for (const child of node.children) {
+            if (
+              child.minX <= maxX &&
+              child.maxX >= minX &&
+              child.minY <= maxY &&
+              child.maxY >= minY &&
+              withinAxisTolerance(x, child.minX, child.maxX, tolerance) &&
+              withinAxisTolerance(y, child.minY, child.maxY, tolerance)
+            ) {
+              matches.push(child.id);
+            }
           }
         }
       } else {
@@ -256,7 +278,14 @@ export function createSpatialIndex<Id extends string = string>(): SpatialIndex<I
       if (typeof tolerance !== 'number' || !Number.isFinite(tolerance) || tolerance < 0) {
         throw new RangeError('SpatialIndex queryPoint tolerance must be a finite non-negative number.');
       }
-      return searchBox(captured.x - tolerance, captured.y - tolerance, captured.x + tolerance, captured.y + tolerance);
+      if (tolerance === 0) {
+        return searchBox(captured.x, captured.y, captured.x, captured.y);
+      }
+      return searchBox(captured.x - tolerance, captured.y - tolerance, captured.x + tolerance, captured.y + tolerance, {
+        x: captured.x,
+        y: captured.y,
+        tolerance,
+      });
     },
     clear(): void {
       entries.clear();
@@ -540,6 +569,24 @@ function captureFiniteNumber(value: unknown, label: string): number {
     throw new RangeError(`SpatialIndex ${label} must be a finite number.`);
   }
   return value === 0 ? 0 : value;
+}
+
+function withinAxisTolerance(coord: number, min: number, max: number, tolerance: number): boolean {
+  if (coord < min) return exactDiffWithin(min, coord, tolerance);
+  if (coord > max) return exactDiffWithin(coord, max, tolerance);
+  return true;
+}
+
+// Exact check for (high - low) <= tolerance where high > low and tolerance >= 0 are finite float64s.
+function exactDiffWithin(high: number, low: number, tolerance: number): boolean {
+  const negLow = -low;
+  const sum = high + negLow;
+  if (!Number.isFinite(sum)) return false;
+  if (sum < tolerance) return true;
+  if (sum > tolerance) return false;
+  // Dekker FastTwoSum ordered by magnitude avoids intermediate overflow near Number.MAX_VALUE.
+  const error = Math.abs(high) >= Math.abs(negLow) ? negLow - (sum - high) : high - (sum - negLow);
+  return error <= 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -10,6 +10,33 @@ function boundsIntersect(left: WorldBounds, right: WorldBounds): boolean {
   return left.minX <= right.maxX && left.maxX >= right.minX && left.minY <= right.maxY && left.maxY >= right.minY;
 }
 
+const oracleFloatBuf = new ArrayBuffer(8);
+const oracleFloatView = new DataView(oracleFloatBuf);
+
+function toExactScaledBigInt(value: number): bigint {
+  if (value === 0) return 0n;
+  oracleFloatView.setFloat64(0, value, false);
+  const bits = oracleFloatView.getBigUint64(0, false);
+  const sign = bits >> 63n;
+  const rawExp = Number((bits >> 52n) & 0x7ffn);
+  const frac = bits & 0x000f_ffff_ffff_ffffn;
+  const mag = rawExp === 0 ? frac : (1n << 52n) | frac;
+  const shift = rawExp === 0 ? 0n : BigInt(rawExp - 1);
+  const scaled = mag << shift;
+  return sign === 1n ? -scaled : scaled;
+}
+
+function exactAxisWithin(coord: number, min: number, max: number, tolerance: number): boolean {
+  if (coord < min) return exactOracleDiffWithin(min, coord, tolerance);
+  if (coord > max) return exactOracleDiffWithin(coord, max, tolerance);
+  return true;
+}
+
+// Independent BigInt dyadic oracle (in units of 2^-1074) avoiding FastTwoSum duplication.
+function exactOracleDiffWithin(high: number, low: number, tolerance: number): boolean {
+  return toExactScaledBigInt(high) - toExactScaledBigInt(low) <= toExactScaledBigInt(tolerance);
+}
+
 function createBruteForceOracle() {
   const entries = new Map<string, WorldBounds>();
   return {
@@ -33,13 +60,16 @@ function createBruteForceOracle() {
       return result.sort(compareIds);
     },
     queryPoint(point: Readonly<{ x: number; y: number }>, tolerance = 0): string[] {
-      const rect: WorldBounds = {
-        minX: point.x - tolerance,
-        minY: point.y - tolerance,
-        maxX: point.x + tolerance,
-        maxY: point.y + tolerance,
-      };
-      return this.queryRect(rect);
+      const result: string[] = [];
+      for (const [id, bounds] of entries) {
+        if (
+          exactAxisWithin(point.x, bounds.minX, bounds.maxX, tolerance) &&
+          exactAxisWithin(point.y, bounds.minY, bounds.maxY, tolerance)
+        ) {
+          result.push(id);
+        }
+      }
+      return result.sort(compareIds);
     },
     clear() {
       entries.clear();
@@ -386,5 +416,61 @@ describe('@nodebraid/spatial-index', () => {
     index.bulkLoad(singleReadProxy);
     expect(lengthReads).toBe(1);
     expect(index.queryRect({ minX: -100, minY: -100, maxX: 100, maxY: 100 })).toEqual(['first', 'seed']);
+  });
+
+  test('queryPoint uses exact closed-interval distance without float64 outward-rounding false positives', () => {
+    const index = createSpatialIndex<string>();
+    const base = 2 ** 53;
+
+    // Populate >16 entries so multi-level BranchNode broad-phase traversal is also exercised.
+    for (let i = 0; i < 18; i += 1) {
+      index.insert({
+        id: `filler-${String(i).padStart(2, '0')}`,
+        bounds: { minX: i * 100, minY: i * 100, maxX: i * 100 + 10, maxY: i * 100 + 10 },
+      });
+    }
+    index.insert({ id: 'box-left', bounds: { minX: base - 10, minY: 0, maxX: base, maxY: 10 } });
+    index.insert({ id: 'box-right', bounds: { minX: base + 2, minY: 0, maxX: base + 10, maxY: 10 } });
+    index.insert({ id: 'y-low', bounds: { minX: 0, minY: base - 10, maxX: 10, maxY: base } });
+    index.insert({ id: 'y-high', bounds: { minX: 0, minY: base + 2, maxX: 10, maxY: base + 10 } });
+
+    // X-axis: exact distance is 2 (> 1 and > 1.5), even though (base + 2) - 1 rounds to base and base + 1.5 rounds to base + 2.
+    expect(index.queryPoint({ x: base + 2, y: 5 }, 1)).toEqual(['box-right']);
+    expect(index.queryPoint({ x: base, y: 5 }, 1.5)).toEqual(['box-left']);
+    expect(index.queryPoint({ x: base + 2, y: 5 }, 2)).toEqual(['box-left', 'box-right']);
+    expect(index.queryPoint({ x: base, y: 5 }, 2)).toEqual(['box-left', 'box-right']);
+
+    // Y-axis: symmetric ULP false-positive rejection and exact-distance inclusion.
+    expect(index.queryPoint({ x: 5, y: base + 2 }, 1)).toEqual(['y-high']);
+    expect(index.queryPoint({ x: 5, y: base }, 1.5)).toEqual(['y-low']);
+    expect(index.queryPoint({ x: 5, y: base + 2 }, 2)).toEqual(['y-high', 'y-low']);
+    expect(index.queryPoint({ x: 5, y: base }, 2)).toEqual(['y-high', 'y-low']);
+
+    // Discriminating FastTwoSum error > 0 case (passes broad-phase, fails naive float64 subtraction):
+    // exact (base - (-0.5)) = base + 0.5 > base, while float64 base - (-0.5) rounds down to base.
+    const roundingIndex = createSpatialIndex<string>();
+    roundingIndex.insert({ id: 'at-base', bounds: { minX: base, minY: 0, maxX: base, maxY: 0 } });
+    expect(roundingIndex.queryPoint({ x: -0.5, y: 0 }, base)).toEqual([]);
+    expect(roundingIndex.queryPoint({ x: 0.5, y: 0 }, base)).toEqual(['at-base']);
+
+    // Extreme opposite-sign coordinates near ±Number.MAX_VALUE exercise both FastTwoSum magnitude-ordering
+    // branches (|high| >= |low| and |low| > |high|) with sum === tolerance and error === +1 > 0, plus ±1e308 overflow.
+    const extreme = createSpatialIndex<string>();
+    extreme.insert({ id: 'neg-max', bounds: { minX: -Number.MAX_VALUE, minY: 0, maxX: -Number.MAX_VALUE, maxY: 0 } });
+    extreme.insert({ id: 'pos-max', bounds: { minX: Number.MAX_VALUE, minY: 0, maxX: Number.MAX_VALUE, maxY: 0 } });
+    extreme.insert({ id: 'neg-e308', bounds: { minX: -1e308, minY: 1e308, maxX: -1e308, maxY: 1e308 } });
+    extreme.insert({ id: 'pos-e308', bounds: { minX: 1e308, minY: -1e308, maxX: 1e308, maxY: -1e308 } });
+    // Exact distance from x=1 to -MAX_VALUE is MAX_VALUE + 1 > MAX_VALUE (must exclude neg-max; |low| > |high| branch).
+    expect(extreme.queryPoint({ x: 1, y: 0 }, Number.MAX_VALUE)).toEqual(['neg-e308', 'pos-e308', 'pos-max']);
+    // Exact distance from x=-1 to +MAX_VALUE is MAX_VALUE + 1 > MAX_VALUE (must exclude pos-max; |high| > |low| branch).
+    expect(extreme.queryPoint({ x: -1, y: 0 }, Number.MAX_VALUE)).toEqual(['neg-e308', 'neg-max', 'pos-e308']);
+    expect(extreme.queryPoint({ x: 0, y: 0 }, Number.MAX_VALUE)).toEqual([
+      'neg-e308',
+      'neg-max',
+      'pos-e308',
+      'pos-max',
+    ]);
+    // Exact distance between ±1e308 is 2e308 > MAX_VALUE (sum overflows to +Infinity -> must exclude opposite corner).
+    expect(extreme.queryPoint({ x: 1e308, y: -1e308 }, Number.MAX_VALUE)).toEqual(['pos-e308', 'pos-max']);
   });
 });
