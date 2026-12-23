@@ -31,6 +31,7 @@ import {
   collectReferenceNodeBounds,
   computeDraggedUnionBounds,
   resolveAlignmentSnapDeltas,
+  type AlignmentAxisBounds,
   type AlignmentSnap,
 } from './alignment-snap';
 import { computeAutoPanVelocity, createAutoPanController } from './auto-pan';
@@ -104,6 +105,8 @@ interface NodeDragGesture {
   active: boolean;
   moves?: readonly MoveNodeInput[];
   guides?: readonly AlignmentGuide[];
+  cachedReferenceRevision?: number;
+  cachedReferenceBounds?: readonly AlignmentAxisBounds[];
   selectOnActivate?: () => void;
   completeClick?: () => void;
 }
@@ -1780,7 +1783,11 @@ function computeNodeDragResult(
   const sizesById = new Map(gesture.nodes.map((node) => [node.nodeId, node.baseSize]));
 
   if (gesture.alignmentSnap.enabled && Number.isFinite(zoom) && zoom > 0) {
-    referenceBounds = collectReferenceNodeBounds(view.snapshot.nodes, gesture.nodeIdSet);
+    if (gesture.cachedReferenceRevision !== view.snapshot.revision || !gesture.cachedReferenceBounds) {
+      gesture.cachedReferenceRevision = view.snapshot.revision;
+      gesture.cachedReferenceBounds = collectReferenceNodeBounds(view.snapshot.nodes, gesture.nodeIdSet);
+    }
+    referenceBounds = gesture.cachedReferenceBounds;
     if (referenceBounds.length > 0) {
       const rawPositions = new Map<NodeId, Point>();
       for (const node of gesture.nodes) {

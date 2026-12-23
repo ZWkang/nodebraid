@@ -116,7 +116,7 @@ export function createAlignmentSnap(initial: AlignmentSnap, signal: AbortSignal,
   };
 }
 
-interface AxisBounds {
+export interface AlignmentAxisBounds {
   readonly minX: number;
   readonly maxX: number;
   readonly minY: number;
@@ -140,7 +140,7 @@ export function computeDraggedUnionBounds(
   nodes: readonly Readonly<{ nodeId: NodeId; basePosition: Point }>[],
   positionsByNodeId: (nodeId: NodeId) => Point,
   sizesByNodeId: (nodeId: NodeId) => Readonly<{ width: number; height: number }> | undefined,
-): AxisBounds | undefined {
+): AlignmentAxisBounds | undefined {
   let minX = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -170,8 +170,8 @@ export function computeDraggedUnionBounds(
 export function collectReferenceNodeBounds(
   allNodes: readonly CanvasNode[],
   excludedNodeIds: ReadonlySet<NodeId>,
-): readonly AxisBounds[] {
-  const result: AxisBounds[] = [];
+): readonly AlignmentAxisBounds[] {
+  const result: AlignmentAxisBounds[] = [];
   for (const node of allNodes) {
     if (excludedNodeIds.has(node.id)) continue;
     const width = node.size?.width ?? 0;
@@ -190,8 +190,8 @@ export function collectReferenceNodeBounds(
 
 /** @internal */
 export function resolveAlignmentSnapDeltas(
-  draggedBounds: AxisBounds,
-  referenceBounds: readonly AxisBounds[],
+  draggedBounds: AlignmentAxisBounds,
+  referenceBounds: readonly AlignmentAxisBounds[],
   worldThreshold: number,
   lockX: boolean,
   lockY: boolean,
@@ -215,72 +215,66 @@ export function resolveAlignmentSnapDeltas(
 
 /** @internal */
 export function buildAlignmentGuides(
-  finalDraggedBounds: AxisBounds,
-  referenceBounds: readonly AxisBounds[],
+  finalDraggedBounds: AlignmentAxisBounds,
+  referenceBounds: readonly AlignmentAxisBounds[],
   includeVertical: boolean,
   includeHorizontal: boolean,
 ): readonly AlignmentGuide[] | undefined {
   const guides: AlignmentGuide[] = [];
   if (includeVertical) {
-    const dragAnchors = axisAnchors(finalDraggedBounds.minX, finalDraggedBounds.maxX);
-    const merged = new Map<number, { start: number; end: number }>();
-    for (const ref of referenceBounds) {
-      const refAnchors = axisAnchors(ref.minX, ref.maxX);
-      for (const dragVal of dragAnchors) {
-        for (const refVal of refAnchors) {
-          if (!coordinatesAlign(dragVal, refVal)) continue;
-          const pos = normalizeZero(refVal);
-          const spanStart = Math.min(finalDraggedBounds.minY, ref.minY);
-          const spanEnd = Math.max(finalDraggedBounds.maxY, ref.maxY);
-          if (!Number.isFinite(pos) || !Number.isFinite(spanStart) || !Number.isFinite(spanEnd)) continue;
-          const existing = merged.get(pos);
-          if (existing) {
-            if (spanStart < existing.start) existing.start = spanStart;
-            if (spanEnd > existing.end) existing.end = spanEnd;
-          } else {
-            merged.set(pos, { start: spanStart, end: spanEnd });
-          }
-        }
-      }
-    }
-    for (const [position, span] of merged) {
-      guides.push(Object.freeze({ orientation: 'vertical', position, start: span.start, end: span.end }));
-    }
+    collectGuidesForOrientation('vertical', finalDraggedBounds, referenceBounds, guides);
   }
   if (includeHorizontal) {
-    const dragAnchors = axisAnchors(finalDraggedBounds.minY, finalDraggedBounds.maxY);
-    const merged = new Map<number, { start: number; end: number }>();
-    for (const ref of referenceBounds) {
-      const refAnchors = axisAnchors(ref.minY, ref.maxY);
-      for (const dragVal of dragAnchors) {
-        for (const refVal of refAnchors) {
-          if (!coordinatesAlign(dragVal, refVal)) continue;
-          const pos = normalizeZero(refVal);
-          const spanStart = Math.min(finalDraggedBounds.minX, ref.minX);
-          const spanEnd = Math.max(finalDraggedBounds.maxX, ref.maxX);
-          if (!Number.isFinite(pos) || !Number.isFinite(spanStart) || !Number.isFinite(spanEnd)) continue;
-          const existing = merged.get(pos);
-          if (existing) {
-            if (spanStart < existing.start) existing.start = spanStart;
-            if (spanEnd > existing.end) existing.end = spanEnd;
-          } else {
-            merged.set(pos, { start: spanStart, end: spanEnd });
-          }
-        }
-      }
-    }
-    for (const [position, span] of merged) {
-      guides.push(Object.freeze({ orientation: 'horizontal', position, start: span.start, end: span.end }));
-    }
+    collectGuidesForOrientation('horizontal', finalDraggedBounds, referenceBounds, guides);
   }
   if (guides.length === 0) return undefined;
   guides.sort(compareGuides);
   return Object.freeze(guides);
 }
 
+function collectGuidesForOrientation(
+  orientation: 'vertical' | 'horizontal',
+  finalDraggedBounds: AlignmentAxisBounds,
+  referenceBounds: readonly AlignmentAxisBounds[],
+  target: AlignmentGuide[],
+): void {
+  const isVertical = orientation === 'vertical';
+  const dragAnchors = isVertical
+    ? axisAnchors(finalDraggedBounds.minX, finalDraggedBounds.maxX)
+    : axisAnchors(finalDraggedBounds.minY, finalDraggedBounds.maxY);
+  const dragSpanStart = isVertical ? finalDraggedBounds.minY : finalDraggedBounds.minX;
+  const dragSpanEnd = isVertical ? finalDraggedBounds.maxY : finalDraggedBounds.maxX;
+  const merged = new Map<number, { start: number; end: number }>();
+
+  for (const ref of referenceBounds) {
+    const refAnchors = isVertical ? axisAnchors(ref.minX, ref.maxX) : axisAnchors(ref.minY, ref.maxY);
+    const refSpanStart = isVertical ? ref.minY : ref.minX;
+    const refSpanEnd = isVertical ? ref.maxY : ref.maxX;
+    for (const dragVal of dragAnchors) {
+      for (const refVal of refAnchors) {
+        if (!coordinatesAlign(dragVal, refVal)) continue;
+        const pos = normalizeZero(refVal);
+        const spanStart = Math.min(dragSpanStart, refSpanStart);
+        const spanEnd = Math.max(dragSpanEnd, refSpanEnd);
+        if (!Number.isFinite(pos) || !Number.isFinite(spanStart) || !Number.isFinite(spanEnd)) continue;
+        const existing = merged.get(pos);
+        if (existing) {
+          if (spanStart < existing.start) existing.start = spanStart;
+          if (spanEnd > existing.end) existing.end = spanEnd;
+        } else {
+          merged.set(pos, { start: spanStart, end: spanEnd });
+        }
+      }
+    }
+  }
+  for (const [position, span] of merged) {
+    target.push(Object.freeze({ orientation, position, start: span.start, end: span.end }));
+  }
+}
+
 function findBestAxisSnap(
-  dragged: AxisBounds,
-  references: readonly AxisBounds[],
+  dragged: AlignmentAxisBounds,
+  references: readonly AlignmentAxisBounds[],
   axis: 'x' | 'y',
   worldThreshold: number,
 ): AxisSnapMatch {
@@ -307,15 +301,18 @@ function findBestAxisSnap(
 }
 
 function axisAnchors(min: number, max: number): readonly number[] {
-  const center = min + (max - min) / 2;
   if (min === max) return [min];
+  const span = max - min;
+  const center = Number.isFinite(span) ? min + span / 2 : min / 2 + max / 2;
   return [min, center, max];
 }
 
 function coordinatesAlign(left: number, right: number): boolean {
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return false;
   const diff = Math.abs(left - right);
+  if (!Number.isFinite(diff)) return false;
   const scale = Math.max(1, Math.abs(left), Math.abs(right));
-  return diff <= 1e-6 * scale;
+  return diff <= Math.max(1e-6, 4 * Number.EPSILON * scale);
 }
 
 function compareGuides(left: AlignmentGuide, right: AlignmentGuide): number {

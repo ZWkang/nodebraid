@@ -296,6 +296,102 @@ test('stale commit and reset clear alignment guides cleanly', async () => {
   }
 });
 
+test('handles extreme-span center without overflow, avoids spurious guides at large coordinates, and respects Shift axis lock', async () => {
+  // 1. Extreme-span union (-1e308..1e308) must not overflow center to Infinity or flood bogus guides.
+  {
+    const f = await activateFixture({ alignmentSnap: { enabled: true, threshold: 6 } });
+    try {
+      f.kernel.transact((tx) => {
+        tx.nodes.replace(alphaId, {
+          ...tx.query.getNode(alphaId)!,
+          position: { x: -1e308, y: 0 },
+          size: { width: 0, height: 10 },
+        });
+        tx.nodes.replace(betaId, {
+          ...tx.query.getNode(betaId)!,
+          position: { x: 1e308, y: 0 },
+          size: { width: 0, height: 10 },
+        });
+        tx.nodes.replace(refId, {
+          ...tx.query.getNode(refId)!,
+          position: { x: 500, y: 500 },
+          size: { width: 100, height: 60 },
+        });
+      });
+      f.session.setSelection({ nodeIds: [alphaId, betaId], edgeIds: [] });
+      f.dragNode(alphaId, { x: 0, y: 0 }, { x: 10, y: 20 });
+      // Neither edge nor center (0) is within 6 of ref (500..600), so zero guides!
+      expect(f.lastNodeDrag()?.guides).toBeUndefined();
+    } finally {
+      await f.host.dispose();
+    }
+  }
+
+  // 2. Large world coordinates (1e8): a reference node 50 units away must NOT trigger a spurious guide.
+  {
+    const f = await activateFixture({ alignmentSnap: { enabled: true, threshold: 6 } });
+    try {
+      const base = 1e8;
+      f.kernel.transact((tx) => {
+        tx.nodes.replace(alphaId, {
+          ...tx.query.getNode(alphaId)!,
+          position: { x: base, y: 0 },
+          size: { width: 20, height: 20 },
+        });
+        tx.nodes.replace(betaId, {
+          ...tx.query.getNode(betaId)!,
+          position: { x: base + 50, y: 100 },
+          size: { width: 20, height: 20 },
+        });
+        tx.nodes.replace(refId, {
+          ...tx.query.getNode(refId)!,
+          position: { x: base + 200, y: 0 },
+          size: { width: 20, height: 20 },
+        });
+      });
+      // Drag alpha horizontally by (+10, 0) -> raw X = base + 10.
+      // Y aligns with ref (y=0), X is 40 away from beta (base+50) -> only horizontal guide, NO bogus vertical guide!
+      f.dragNode(alphaId, { x: 0, y: 0 }, { x: 10, y: 2 });
+      expect(f.lastNodeDrag()).toEqual({
+        nodes: [{ nodeId: alphaId, position: { x: base + 10, y: 0 } }],
+        guides: [
+          { orientation: 'horizontal', position: 0, start: base + 10, end: base + 220 },
+          { orientation: 'horizontal', position: 10, start: base + 10, end: base + 220 },
+          { orientation: 'horizontal', position: 20, start: base + 10, end: base + 220 },
+        ],
+      });
+    } finally {
+      await f.host.dispose();
+    }
+  }
+
+  // 3. Shift axis lock prevents snapping and guide emission on the locked axis while snapping the unlocked axis.
+  {
+    const f = await activateFixture({ alignmentSnap: { enabled: true, threshold: 6 } });
+    try {
+      // ref at (200, 300) size (100, 60). alpha at (0, 297) size (80, 40).
+      f.kernel.transact((tx) => {
+        tx.nodes.replace(alphaId, {
+          ...tx.query.getNode(alphaId)!,
+          position: { x: 0, y: 297 },
+          size: { width: 80, height: 40 },
+        });
+      });
+      // Horizontal-dominant drag with Shift locks Y at 297 (even though 297 is within 6px of ref top 300),
+      // while X moves to 196 and snaps to ref left 200!
+      f.renderer.nextHit = { type: 'node', nodeId: alphaId, worldPoint: { x: 10, y: 307 } };
+      f.renderer.pointer('pointer.down', { x: 10, y: 307 }, false);
+      f.renderer.pointer('pointer.move', { x: 206, y: 310 }, true);
+      expect(f.lastNodeDrag()).toEqual({
+        nodes: [{ nodeId: alphaId, position: { x: 200, y: 297 } }],
+        guides: [{ orientation: 'vertical', position: 200, start: 297, end: 360 }],
+      });
+    } finally {
+      await f.host.dispose();
+    }
+  }
+});
+
 async function activateFixture(config?: InteractionConfig) {
   let kernel: KernelService | undefined;
   let session: SessionService | undefined;
@@ -444,7 +540,11 @@ function createFakeRenderer(getViewport: () => Viewport) {
       nextHit = value;
     },
     toWorld,
-    pointer(type: 'pointer.down' | 'pointer.move' | 'pointer.up' | 'pointer.cancel', screenPoint: ScreenPoint) {
+    pointer(
+      type: 'pointer.down' | 'pointer.move' | 'pointer.up' | 'pointer.cancel',
+      screenPoint: ScreenPoint,
+      shift = false,
+    ) {
       emit({
         type,
         pointerId: 1,
@@ -453,7 +553,7 @@ function createFakeRenderer(getViewport: () => Viewport) {
         pressedButtons: type === 'pointer.up' || type === 'pointer.cancel' ? [] : ['primary'],
         screenPoint,
         worldPoint: toWorld(screenPoint),
-        modifiers: { alt: false, control: false, meta: false, shift: false },
+        modifiers: { alt: false, control: false, meta: false, shift },
       });
     },
     key(type: 'key.down' | 'key.up', { key, code }: { key: string; code: string }) {

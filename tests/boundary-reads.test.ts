@@ -965,6 +965,7 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
                           position: { x: 30, y: 40 },
                         },
                       ],
+                      guides: [{ orientation: 'vertical' as const, position: 30, start: 20, end: 80 }],
                     },
                     'projection.nodeDrag',
                   ),
