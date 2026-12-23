@@ -33,7 +33,14 @@ export function createDuplicateSelectionHandler(
       edgeIds: Object.freeze(sourceEdges.map((edge) => edge.id)),
     });
     const rawMaterialization = options.materializeIds(materializerInput);
-    if (isThenable(rawMaterialization)) throwInvalidMaterialization('Duplicate ID Materializer must be synchronous.');
+    if (isThenable(rawMaterialization)) {
+      try {
+        void Promise.prototype.then.call(rawMaterialization, undefined, () => undefined);
+      } catch {
+        // Non-native Promise objects and hostile Proxies cannot be assimilated via Promise.prototype.then.
+      }
+      throwInvalidMaterialization('Duplicate ID Materializer must be synchronous.');
+    }
     let duplicates;
     try {
       duplicates = materializeCanvasFragment(fragment, translateMaterialization(rawMaterialization), options.offset);
@@ -106,12 +113,50 @@ function translateMaterialization(value: unknown): CanvasFragmentIdMaterializati
 }
 
 function mapArrayValues<Value>(values: readonly unknown[], project: (value: unknown) => Value): Value[] {
-  const length = +values.length;
+  const length = coerceArrayLength(values.length);
   const mapped: Value[] = [];
   for (const index of Array.prototype.keys.call({ length })) {
     mapped.push(project(values[index]));
   }
   return mapped;
+}
+
+function coerceArrayLength(rawLength: unknown): number {
+  const primitive = toNumericPrimitive(rawLength);
+  if (typeof primitive === 'bigint' || typeof primitive === 'symbol') {
+    throwInvalidMaterialization('Duplicate ID Materialization array length is invalid.');
+  }
+  return +(primitive as number);
+}
+
+function isObjectLike(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
+function toNumericPrimitive(value: unknown): unknown {
+  if (!isObjectLike(value)) return value;
+  const record = value as Record<PropertyKey, unknown>;
+  const exotic = record[Symbol.toPrimitive];
+  if (exotic !== undefined && exotic !== null) {
+    if (typeof exotic !== 'function') {
+      throwInvalidMaterialization('Duplicate ID Materialization array length is invalid.');
+    }
+    const result = Reflect.apply(exotic, value, ['number']);
+    if (isObjectLike(result)) {
+      throwInvalidMaterialization('Duplicate ID Materialization array length is invalid.');
+    }
+    return result;
+  }
+  for (const methodName of ['valueOf', 'toString'] as const) {
+    const method = record[methodName];
+    if (typeof method === 'function') {
+      const result = Reflect.apply(method, value, []);
+      if (!isObjectLike(result)) {
+        return result;
+      }
+    }
+  }
+  throwInvalidMaterialization('Duplicate ID Materialization array length is invalid.');
 }
 
 function translateMapping<Id extends string>(
@@ -159,11 +204,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isThenable(value: unknown): boolean {
-  return (
-    (typeof value === 'object' || typeof value === 'function') &&
-    value !== null &&
-    typeof Reflect.get(value, 'then') === 'function'
-  );
+  return isObjectLike(value) && typeof Reflect.get(value, 'then') === 'function';
 }
 
 function throwInvalidMaterialization(message: string): never {
