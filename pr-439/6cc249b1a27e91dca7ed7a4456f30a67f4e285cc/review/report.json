@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "0ce7d912f2754923a72aa6a08f5c5108b2ca2751",
+    "expectedParent": "b3a70fe81ad77e6fb4e7f2f743e06e0e62520562",
+    "head": "6cc249b1a27e91dca7ed7a4456f30a67f4e285cc",
+    "tree": "7a866978bf10cb4869289e4d5b0abaf0c867257d",
+    "patch": "c313e9a614f365929b807769deba177c5c9b7d14491ed3728486bbf34fd443c9",
+    "localHead": "6cc249b1a27e91dca7ed7a4456f30a67f4e285cc"
+  },
+  "task": {
+    "run": "issue-432-r3b-20261224",
+    "repository": "ZWkang/nodebraid",
+    "source": {
+      "kind": "issue",
+      "number": 432
+    },
+    "request": "fix(plugin-validation,plugin-duplicate-selection): prevent unhandledRejection on rejected async/cross-realm Promises and guard BigInt/Symbol Proxy .length",
+    "plan": [
+      {
+        "id": "suppress-rejected-promises",
+        "title": "Unconditionally suppress rejected Promises via Promise.prototype.then.call",
+        "acceptance": "Both plugin-validation and plugin-duplicate-selection suppress same-realm and cross-realm rejected Promises without instanceof Promise or invoking custom .then",
+        "blockedBy": []
+      },
+      {
+        "id": "guard-proxy-length-coercion",
+        "title": "Guard BigInt/Symbol Proxy .length in duplicate-selection",
+        "acceptance": "mapArrayValues maps BigInt/Symbol/non-primitive coercion errors to DuplicateSelectionError(INVALID_MATERIALIZATION) while preserving ECMA-262 ToPrimitive and caller errors",
+        "blockedBy": [
+          "suppress-rejected-promises"
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "command": "bun run check",
+    "exitCode": 0,
+    "log": "logs/full-check.log",
+    "stable": true
+  },
+  "reviews": {
+    "standards": {
+      "verdict": "passed",
+      "head": "6cc249b1a27e91dca7ed7a4456f30a67f4e285cc",
+      "tree": "7a866978bf10cb4869289e4d5b0abaf0c867257d",
+      "patch": "c313e9a614f365929b807769deba177c5c9b7d14491ed3728486bbf34fd443c9",
+      "report": "Independent Standards review PASSED. Unconditional Promise.prototype.then.call suppression in both plugin-validation and plugin-duplicate-selection handles same-realm and cross-realm rejected Promises without invoking custom .then or Proxy getPrototypeOf traps. coerceArrayLength / toNumericPrimitive in duplicate-selection-command.ts implements ECMA-262 GetMethod/ToPrimitive (including [Symbol.toPrimitive]: null fallback to valueOf/toString), maps coercion-only TypeErrors to DuplicateSelectionError(INVALID_MATERIALIZATION), and preserves caller-thrown errors. Zero blocking findings, zero privacy violations.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework input-boundary implementation in packages/plugin-validation/src and packages/plugin-duplicate-selection/src (packages/*/src/ medium path floor) with no breaking API, permission, or workflow changes.",
+        "evidence": "Reviewed exact cumulative diff 0ce7d912f2754923a72aa6a08f5c5108b2ca2751..6cc249b1a27e91dca7ed7a4456f30a67f4e285cc (tree 7a866978bf10cb4869289e4d5b0abaf0c867257d, patch c313e9a614f365929b807769deba177c5c9b7d14491ed3728486bbf34fd443c9), full changed files, callers in validation-runtime.ts and duplicate-selection-plugin.ts, and git diff --check.",
+        "rollback": "Clean git revert of commits b3a70fe8 and 6cc249b1a27e91dca7ed7a4456f30a67f4e285cc (or merge commit); pure in-memory validation logic with no persisted state."
+      }
+    },
+    "spec": {
+      "verdict": "passed",
+      "head": "6cc249b1a27e91dca7ed7a4456f30a67f4e285cc",
+      "tree": "7a866978bf10cb4869289e4d5b0abaf0c867257d",
+      "patch": "c313e9a614f365929b807769deba177c5c9b7d14491ed3728486bbf34fd443c9",
+      "report": "Independent Spec review PASSED. All Issue #432 acceptance criteria verified across both packages: unconditional Promise.prototype.then.call suppression without instanceof Promise, ECMA-262 ToPrimitive array .length coercion rejecting BigInt/Symbol with DuplicateSelectionError(INVALID_MATERIALIZATION) while preserving [Symbol.toPrimitive]: null fallback and existing ToLength/oversized-Proxy-length tests, and regression tests covering all reproduced cases.",
+      "risk": {
+        "level": "medium",
+        "rationale": "Modifies public framework input-boundary coercion and async rejection handling in packages/plugin-validation/src and packages/plugin-duplicate-selection/src (medium path floor); localized and backwards-compatible on valid inputs.",
+        "evidence": "Inspected complete cumulative diff 0ce7d912f2754923a72aa6a08f5c5108b2ca2751..6cc249b1a27e91dca7ed7a4456f30a67f4e285cc (tree 7a866978bf10cb4869289e4d5b0abaf0c867257d, patch c313e9a614f365929b807769deba177c5c9b7d14491ed3728486bbf34fd443c9) and all 4 changed files against Issue #432.",
+        "rollback": "Clean git revert of commits b3a70fe8 and 6cc249b1a27e91dca7ed7a4456f30a67f4e285cc; no schema, storage, or irreversible state changes."
+      }
+    }
+  },
+  "changedFiles": [
+    "packages/plugin-duplicate-selection/src/duplicate-selection-command.ts",
+    "packages/plugin-duplicate-selection/tests/mapping-input.test.ts",
+    "packages/plugin-validation/src/validation-input.ts",
+    "packages/plugin-validation/tests/property-values.test.ts"
+  ],
+  "risk": {
+    "level": "medium",
+    "route": "quick-human",
+    "reasons": [
+      "standards: medium — Modifies public framework input-boundary implementation in packages/plugin-validation/src and packages/plugin-duplicate-selection/src (packages/*/src/ medium path floor) with no breaking API, permission, or workflow changes.",
+      "spec: medium — Modifies public framework input-boundary coercion and async rejection handling in packages/plugin-validation/src and packages/plugin-duplicate-selection/src (medium path floor); localized and backwards-compatible on valid inputs.",
+      "packages/plugin-duplicate-selection/src/duplicate-selection-command.ts: minimum medium risk.",
+      "packages/plugin-validation/src/validation-input.ts: minimum medium risk."
+    ]
+  },
+  "decisions": [],
+  "behaviorEvidence": null,
+  "artifacts": [
+    {
+      "path": "logs/full-check.log",
+      "kind": "log",
+      "sha256": "637cb39b79b180d9d24cceb191058b45101c9b7104bd75ab9e6129fb2efdd96b"
+    },
+    {
+      "path": "reviews/standards.md",
+      "kind": "report",
+      "sha256": "5d6aef2e6514c6d54c82919ed9a72ebebc43dbbf7d1a70204946983700b385df"
+    },
+    {
+      "path": "reviews/spec.md",
+      "kind": "report",
+      "sha256": "da9726669dc7206924b915be14bd6b356994e22c4a80fe8c332dc049ca483e3d"
+    },
+    {
+      "path": "report.md",
+      "kind": "report",
+      "sha256": "5de253504fb4fe54b53413aff24c37f768a2a0af29f013d9e62f6f4dc1e4cd50"
+    }
+  ]
+}
