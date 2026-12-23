@@ -43,6 +43,7 @@ import {
 import { historyPlugin } from '@nodebraid/plugin-history';
 import {
   defineInteractionShortcut,
+  alignmentSnapService,
   gridSnapService,
   interactionHoverService,
   interactionModeService,
@@ -50,6 +51,7 @@ import {
   interactionShortcutService,
   interactionToolService,
   reconnectEdgeCommand,
+  type AlignmentSnapService,
   type GridSnapService,
   type InteractionHoverService,
   type InteractionModeService,
@@ -201,6 +203,7 @@ async function activateInteraction(
   config: Parameters<ReturnType<typeof createPluginHost>['install']>[1],
   use?: (services: {
     readonly gridSnap: GridSnapService;
+    readonly alignmentSnap: AlignmentSnapService;
     readonly hover: InteractionHoverService;
     readonly mode: InteractionModeService;
     readonly shortcuts: InteractionShortcutService;
@@ -217,6 +220,7 @@ async function activateInteraction(
   });
   const renderer = scanRenderer();
   let gridSnap: GridSnapService | undefined;
+  let alignmentSnap: AlignmentSnapService | undefined;
   let hover: InteractionHoverService | undefined;
   let mode: InteractionModeService | undefined;
   let shortcuts: InteractionShortcutService | undefined;
@@ -232,6 +236,7 @@ async function activateInteraction(
       definePlugin({
         requires: {
           gridSnap: gridSnapService,
+          alignmentSnap: alignmentSnapService,
           hover: interactionHoverService,
           mode: interactionModeService,
           shortcuts: interactionShortcutService,
@@ -239,6 +244,7 @@ async function activateInteraction(
         },
         setup(context) {
           gridSnap = context.services.gridSnap;
+          alignmentSnap = context.services.alignmentSnap;
           hover = context.services.hover;
           mode = context.services.mode;
           shortcuts = context.services.shortcuts;
@@ -249,10 +255,10 @@ async function activateInteraction(
   ];
   try {
     await Promise.all(installations.map((installation) => installation.whenActive()));
-    if (!gridSnap || !hover || !mode || !shortcuts || !tools) {
-      throw new Error('Expected gridSnap, hover, mode, shortcuts, and tools services.');
+    if (!gridSnap || !alignmentSnap || !hover || !mode || !shortcuts || !tools) {
+      throw new Error('Expected gridSnap, alignmentSnap, hover, mode, shortcuts, and tools services.');
     }
-    use?.({ gridSnap, hover, mode, shortcuts, tools, emit: renderer.emit, setHit: renderer.setHit });
+    use?.({ gridSnap, alignmentSnap, hover, mode, shortcuts, tools, emit: renderer.emit, setHit: renderer.setHit });
   } finally {
     await host.dispose();
   }
@@ -869,6 +875,14 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       }),
   ],
   [
+    'alignmentSnapService.set',
+    (t) =>
+      activateInteraction(undefined, ({ alignmentSnap }) => {
+        alignmentSnap.set(t({ enabled: true as const, threshold: 8 }, 'enabled'));
+        alignmentSnap.set(t({ enabled: false as const }, 'disabled'));
+      }),
+  ],
+  [
     'interactionHoverService idle pointer.move',
     (t) =>
       activateInteraction(undefined, ({ hover, emit, setHit }) => {
@@ -1038,6 +1052,10 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
     (t) => activateInteraction(t({ gridSnap: { enabled: true as const, step: 16 } }, 'config')),
   ],
   [
+    'interactionPlugin alignmentSnap config',
+    (t) => activateInteraction(t({ alignmentSnap: { enabled: true as const, threshold: 8 } }, 'config')),
+  ],
+  [
     'interactionPlugin mode config',
     (t) =>
       activateInteraction(t({ mode: 'read-only' as const }, 'config'), ({ mode }) => {
@@ -1165,6 +1183,21 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         const plugin = createBasicCanvasPlugin(
           () => scanRenderer(),
           t({ interaction: { gridSnap: { enabled: true as const, step: 16 } } }, 'options'),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin alignmentSnap config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t({ interaction: { alignmentSnap: { enabled: true as const, threshold: 8 } } }, 'options'),
         );
         await host.install(plugin).whenActive();
       } finally {

@@ -47,6 +47,13 @@ export type {
   NodePlacementService,
 } from './node-placement';
 export { connectionFeedbackService, type ConnectionFeedbackService } from './connection-feedback';
+export {
+  alignmentSnapService,
+  DEFAULT_ALIGNMENT_SNAP_THRESHOLD,
+  type AlignmentSnap,
+  type AlignmentSnapConfig,
+  type AlignmentSnapService,
+} from './alignment-snap';
 export { gridSnapService, type GridSnap, type GridSnapService } from './grid-snap';
 export { interactionHoverService, type HoverSnapshot, type InteractionHoverService } from './hover-service';
 export { interactionModeService, type InteractionMode, type InteractionModeService } from './interaction-mode';

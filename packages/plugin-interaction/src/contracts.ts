@@ -12,6 +12,7 @@ import type {
 import type { PortSnapshot } from '@nodebraid/port-api';
 import type { SelectionSnapshot } from '@nodebraid/plugin-session';
 
+import type { AlignmentSnap, AlignmentSnapConfig } from './alignment-snap';
 import type { GridSnap } from './grid-snap';
 import type { InteractionMode } from './interaction-mode';
 
@@ -66,6 +67,7 @@ export interface InteractionConfig {
   readonly connectionRule?: ConnectionRule;
   readonly connection?: ConnectionConfig;
   readonly gridSnap?: GridSnap;
+  readonly alignmentSnap?: AlignmentSnapConfig;
   readonly mode?: InteractionMode;
   readonly autoPan?: AutoPanConfig;
   readonly boxSelection?: BoxSelectionConfig;
@@ -81,6 +83,7 @@ export interface EffectiveInteractionConfig {
   readonly connectionRule?: ConnectionRule;
   readonly connection?: ConnectionConfig;
   readonly gridSnap: GridSnap;
+  readonly alignmentSnap: AlignmentSnap;
   readonly mode: InteractionMode;
   readonly autoPan: Required<AutoPanConfig>;
   readonly boxSelection: Required<BoxSelectionConfig>;

@@ -197,6 +197,7 @@ const interactionConfigFieldMap = {
   connection: true,
   connectionRule: true,
   gridSnap: true,
+  alignmentSnap: true,
   mode: true,
   autoPan: true,
   boxSelection: true,
@@ -216,6 +217,7 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
   const connectionRule = Reflect.get(input, 'connectionRule') as InteractionConfig['connectionRule'];
   const dragThreshold = Reflect.get(input, 'dragThreshold') as InteractionConfig['dragThreshold'];
   const gridSnap = Reflect.get(input, 'gridSnap') as InteractionConfig['gridSnap'];
+  const alignmentSnap = Reflect.get(input, 'alignmentSnap') as InteractionConfig['alignmentSnap'];
   const mode = Reflect.get(input, 'mode') as InteractionConfig['mode'];
   const autoPan = Reflect.get(input, 'autoPan') as InteractionConfig['autoPan'];
   const boxSelection = Reflect.get(input, 'boxSelection') as InteractionConfig['boxSelection'];
@@ -235,6 +237,7 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
     mode,
     connection: snapshotConnectionConfig(connection),
     gridSnap: snapshotGridSnap(gridSnap),
+    alignmentSnap: snapshotAlignmentSnap(alignmentSnap),
     autoPan: snapshotAutoPanConfig(autoPan),
     boxSelection: snapshotBoxSelectionConfig(boxSelection),
   });
@@ -272,6 +275,28 @@ function snapshotGridSnap(gridSnap: InteractionConfig['gridSnap']): InteractionC
   }
   const step: unknown = Reflect.get(input, 'step');
   return Object.freeze({ enabled: true, step }) as unknown as InteractionConfig['gridSnap'];
+}
+
+function snapshotAlignmentSnap(alignmentSnap: InteractionConfig['alignmentSnap']): InteractionConfig['alignmentSnap'] {
+  const input: unknown = alignmentSnap;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return alignmentSnap;
+  let hasThreshold = false;
+  for (const key of Reflect.ownKeys(input)) {
+    if (key === 'threshold') hasThreshold = true;
+    else if (key !== 'enabled') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['alignmentSnap'];
+    }
+  }
+  const enabled: unknown = Reflect.get(input, 'enabled');
+  if (enabled !== true) {
+    const disabledSnapshot: Record<PropertyKey, unknown> = { enabled };
+    if (hasThreshold) disabledSnapshot.threshold = undefined;
+    return Object.freeze(disabledSnapshot) as unknown as InteractionConfig['alignmentSnap'];
+  }
+  const threshold: unknown = Reflect.get(input, 'threshold');
+  return Object.freeze(
+    threshold === undefined ? { enabled: true } : { enabled: true, threshold },
+  ) as unknown as InteractionConfig['alignmentSnap'];
 }
 
 function snapshotAutoPanConfig(autoPan: InteractionConfig['autoPan']): InteractionConfig['autoPan'] {

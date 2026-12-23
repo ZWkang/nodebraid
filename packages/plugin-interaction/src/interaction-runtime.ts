@@ -7,6 +7,7 @@ import { sessionService } from '@nodebraid/plugin-session';
 import { RendererError, type RendererInput } from '@nodebraid/renderer-api';
 import type { PluginContext } from '@nodebraid/runtime-cordis';
 
+import { createAlignmentSnap, type AlignmentSnapService } from './alignment-snap';
 import { createConnectionFeedback, type ConnectionFeedbackService } from './connection-feedback';
 import { ConnectionRules } from './connection-rule';
 import type { EffectiveInteractionConfig } from './contracts';
@@ -44,6 +45,7 @@ export function activateInteractionRuntime(
   readonly shortcuts: InteractionShortcutService;
   readonly placement: NodePlacementService;
   readonly gridSnap: GridSnapService;
+  readonly alignmentSnap: AlignmentSnapService;
   readonly hover: InteractionHoverService;
   readonly mode: InteractionModeService;
   readonly tools: InteractionToolService;
@@ -71,6 +73,9 @@ export function activateInteractionRuntime(
   );
   const gridSnap = createGridSnap(config.gridSnap, context.signal, (error) =>
     context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.gridSnapFault }),
+  );
+  const alignmentSnap = createAlignmentSnap(config.alignmentSnap, context.signal, (error) =>
+    context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.alignmentSnapFault }),
   );
   const hover = createHoverTracker(context.signal, (error) =>
     context.diagnostics.reportFault(error, { name: interactionDiagnosticEvents.hoverFault }),
@@ -110,6 +115,7 @@ export function activateInteractionRuntime(
     rules,
     publishFeedback: feedback.publish,
     getGridSnap: gridSnap.current,
+    getAlignmentSnap: alignmentSnap.current,
     getMode: mode.current,
     handleShortcutInput: shortcutRuntime.handleInput,
     isClosing: () => closing,
@@ -299,6 +305,7 @@ export function activateInteractionRuntime(
     shortcuts: shortcutRuntime.service,
     placement: selectMode.placement,
     gridSnap: gridSnap.service,
+    alignmentSnap: alignmentSnap.service,
     hover: hover.service,
     mode: mode.service,
     tools: toolHost.service,

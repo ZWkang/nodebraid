@@ -10,6 +10,7 @@ test('publishes the stable Interaction diagnostic event catalog', () => {
     connectionFeedbackFault: 'nodebraid.plugin.interaction.connection-feedback.fault',
     connectionMaterializerFault: 'nodebraid.plugin.interaction.connection-materializer.fault',
     gridSnapFault: 'nodebraid.plugin.interaction.grid-snap.fault',
+    alignmentSnapFault: 'nodebraid.plugin.interaction.alignment-snap.fault',
     hoverFault: 'nodebraid.plugin.interaction.hover.fault',
     modeFault: 'nodebraid.plugin.interaction.mode.fault',
     nodePlacementFault: 'nodebraid.plugin.interaction.node-placement.fault',

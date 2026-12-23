@@ -1,4 +1,5 @@
 import type {
+  AlignmentGuide,
   BoxSelectionInteractionProjection,
   ConnectionAnchorIdentity,
   ConnectionAnchorRole,
@@ -182,6 +183,7 @@ function acceptNodeDrag(
     }
     validatedCandidates.push({ nodeId, baseSource, positionSource, basePosition, position });
   }
+  const guides = acceptAlignmentGuides(value.guides);
   return Object.freeze({
     type: 'node-drag',
     nodes: Object.freeze(
@@ -193,7 +195,46 @@ function acceptNodeDrag(
         }),
       ),
     ),
+    ...(guides === undefined ? {} : { guides }),
   });
+}
+
+function acceptAlignmentGuides(rawGuides: unknown): readonly AlignmentGuide[] | undefined {
+  if (rawGuides === undefined) return undefined;
+  if (!Array.isArray(rawGuides)) throwInvalidProjectionStructure('guides');
+  const guides = captureIndexedArray(
+    rawGuides,
+    (candidate, index): AlignmentGuide => {
+      if (!isRecord(candidate)) throwInvalidProjectionStructure(`guides[${index}]`);
+      const orientation = candidate.orientation;
+      if (orientation !== 'vertical' && orientation !== 'horizontal') {
+        throwInvalidProjectionStructure(`guides[${index}].orientation`);
+      }
+      const position = candidate.position;
+      const start = candidate.start;
+      const end = candidate.end;
+      if (
+        typeof position !== 'number' ||
+        !Number.isFinite(position) ||
+        typeof start !== 'number' ||
+        !Number.isFinite(start) ||
+        typeof end !== 'number' ||
+        !Number.isFinite(end) ||
+        start > end
+      ) {
+        throwInvalidProjectionStructure(`guides[${index}]`);
+      }
+      return Object.freeze({
+        orientation,
+        position: position === 0 ? 0 : position,
+        start: start === 0 ? 0 : start,
+        end: end === 0 ? 0 : end,
+      });
+    },
+    () => throwInvalidProjectionStructure('guides'),
+    (index) => throwInvalidProjectionStructure(`guides[${index}]`),
+  );
+  return guides.length === 0 ? undefined : Object.freeze(guides);
 }
 
 function acceptViewportPan(value: Record<string, unknown>, session: SessionSnapshot): ViewportPanInteractionProjection {

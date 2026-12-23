@@ -1,6 +1,7 @@
 import type { PluginDiagnostics } from '@nodebraid/diagnostics';
 import {
   createWorldRect,
+  type AlignmentGuide,
   type ConnectionAnchorIdentity,
   type ConnectionAnchorRole,
   type ConnectionFeedbackSnapshot,
@@ -10,9 +11,11 @@ import {
   getNodeDescendants,
   type CanvasCommit,
   type CanvasNode,
+  type CanvasView,
   type EdgeId,
   type NodeId,
   type Point,
+  type Size,
 } from '@nodebraid/kernel';
 import { isConnectionTargetDefined } from '@nodebraid/port-api';
 import type { CommandService } from '@nodebraid/plugin-command';
@@ -23,6 +26,13 @@ import type { InteractionProjectionBinding, RendererService } from '@nodebraid/p
 import type { SessionService, Viewport } from '@nodebraid/plugin-session';
 import type { HitResult, InputDisposition, KeyboardInput, PointerType, RendererInput } from '@nodebraid/renderer-api';
 
+import {
+  buildAlignmentGuides,
+  collectReferenceNodeBounds,
+  computeDraggedUnionBounds,
+  resolveAlignmentSnapDeltas,
+  type AlignmentSnap,
+} from './alignment-snap';
 import { computeAutoPanVelocity, createAutoPanController } from './auto-pan';
 import { computeBoxSelection } from './box-selection';
 import { ConnectionRules } from './connection-rule';
@@ -83,10 +93,17 @@ interface NodeDragGesture {
   readonly anchorNodeId: NodeId;
   readonly anchorBasePosition: Point;
   readonly gridSnap: GridSnap;
-  readonly nodes: readonly Readonly<{ nodeId: NodeId; basePosition: Point; baseParentId: NodeId | undefined }>[];
+  readonly alignmentSnap: AlignmentSnap;
+  readonly nodes: readonly Readonly<{
+    nodeId: NodeId;
+    basePosition: Point;
+    baseParentId: NodeId | undefined;
+    baseSize: Size | undefined;
+  }>[];
   readonly nodeIdSet: ReadonlySet<NodeId>;
   active: boolean;
   moves?: readonly MoveNodeInput[];
+  guides?: readonly AlignmentGuide[];
   selectOnActivate?: () => void;
   completeClick?: () => void;
 }
@@ -176,6 +193,7 @@ export interface SelectModeOptions {
   readonly rules: ConnectionRules | undefined;
   readonly publishFeedback: (next: ConnectionFeedbackSnapshot) => void;
   readonly getGridSnap: () => GridSnap;
+  readonly getAlignmentSnap: () => AlignmentSnap;
   readonly getMode: () => InteractionMode;
   readonly handleShortcutInput: (input: KeyboardInput) => InputDisposition | undefined;
   readonly isClosing: () => boolean;
@@ -210,6 +228,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     rules,
     publishFeedback,
     getGridSnap,
+    getAlignmentSnap,
     getMode,
     handleShortcutInput,
     isClosing,
@@ -232,7 +251,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     };
     if (gesture.type === 'node-drag') {
       gesture.currentWorldPoint = worldPoint;
-      gesture.moves = computeNodeDragMoves(gesture, worldPoint);
+      const dragResult = computeNodeDragResult(gesture, worldPoint, kernel.read(), viewport.zoom);
+      gesture.moves = dragResult.moves;
+      gesture.guides = dragResult.guides;
       reapplyGestureProjection(gesture);
     } else if (gesture.type === 'box-selection') {
       gesture.rect = createWorldRect(gesture.startWorldPoint, worldPoint);
@@ -327,7 +348,11 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
 
   const reapplyGestureProjection = (gesture: ActiveGesture): void => {
     if (gesture.type === 'node-drag' && gesture.active && gesture.moves) {
-      projection.update({ type: 'node-drag', nodes: gesture.moves });
+      projection.update({
+        type: 'node-drag',
+        nodes: gesture.moves,
+        ...(gesture.guides && gesture.guides.length > 0 ? { guides: gesture.guides } : {}),
+      });
     } else if (
       (gesture.type === 'viewport-pan' || gesture.type === 'viewport-pinch') &&
       gesture.active &&
@@ -754,7 +779,14 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           if (activeGesture.shiftPressed !== nextShift) {
             activeGesture.shiftPressed = nextShift;
             if (activeGesture.active) {
-              activeGesture.moves = computeNodeDragMoves(activeGesture, activeGesture.currentWorldPoint);
+              const dragResult = computeNodeDragResult(
+                activeGesture,
+                activeGesture.currentWorldPoint,
+                kernel.read(),
+                session.getSnapshot().viewport.zoom,
+              );
+              activeGesture.moves = dragResult.moves;
+              activeGesture.guides = dragResult.guides;
               reapplyGestureProjection(activeGesture);
             }
           }
@@ -1166,7 +1198,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
                 const node = view.query.getNode(nodeId);
                 if (!node) throw new Error('Node Drag candidate must exist in the current Canvas View.');
                 if (nodeId === hit.nodeId) anchorBasePosition = node.position;
-                return { nodeId, basePosition: node.position, baseParentId: node.parentId };
+                return { nodeId, basePosition: node.position, baseParentId: node.parentId, baseSize: node.size };
               });
               if (!anchorBasePosition) throw new Error('Node Drag anchor must exist in the current Canvas View.');
               activeGesture = {
@@ -1181,6 +1213,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
                 anchorNodeId: hit.nodeId,
                 anchorBasePosition,
                 gridSnap: getGridSnap(),
+                alignmentSnap: getAlignmentSnap(),
                 nodes,
                 nodeIdSet: expandedIds,
                 active: false,
@@ -1314,7 +1347,14 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           }
           gesture.active = true;
           gesture.completeClick = undefined;
-          gesture.moves = computeNodeDragMoves(gesture, input.worldPoint);
+          const dragResult = computeNodeDragResult(
+            gesture,
+            input.worldPoint,
+            kernel.read(),
+            session.getSnapshot().viewport.zoom,
+          );
+          gesture.moves = dragResult.moves;
+          gesture.guides = dragResult.guides;
           reapplyGestureProjection(gesture);
           syncAutoPan();
         } else if (gesture.type === 'viewport-pan') {
@@ -1710,7 +1750,12 @@ function isAutoPanGesture(gesture: ActiveGesture): gesture is AutoPanGesture {
   );
 }
 
-function computeNodeDragMoves(gesture: NodeDragGesture, worldPoint: Point): readonly MoveNodeInput[] {
+function computeNodeDragResult(
+  gesture: NodeDragGesture,
+  worldPoint: Point,
+  view: CanvasView,
+  zoom: number,
+): { readonly moves: readonly MoveNodeInput[]; readonly guides?: readonly AlignmentGuide[] } {
   let lockX = false;
   let lockY = false;
   if (gesture.shiftPressed) {
@@ -1720,47 +1765,128 @@ function computeNodeDragMoves(gesture: NodeDragGesture, worldPoint: Point): read
       lockX = true;
     }
   }
-  if (gesture.gridSnap.enabled) {
-    const snappedAnchorX = lockX
-      ? gesture.anchorBasePosition.x
-      : snapCoordinate(
-          applyPointDeltaAxis(gesture.anchorBasePosition.x, gesture.startWorldPoint.x, worldPoint.x),
-          gesture.gridSnap.step,
+  const rawAnchorX = lockX
+    ? gesture.anchorBasePosition.x
+    : applyPointDeltaAxis(gesture.anchorBasePosition.x, gesture.startWorldPoint.x, worldPoint.x);
+  const rawAnchorY = lockY
+    ? gesture.anchorBasePosition.y
+    : applyPointDeltaAxis(gesture.anchorBasePosition.y, gesture.startWorldPoint.y, worldPoint.y);
+
+  let matchedAlignX = false;
+  let alignDeltaX = 0;
+  let matchedAlignY = false;
+  let alignDeltaY = 0;
+  let referenceBounds: ReturnType<typeof collectReferenceNodeBounds> | undefined;
+  const sizesById = new Map(gesture.nodes.map((node) => [node.nodeId, node.baseSize]));
+
+  if (gesture.alignmentSnap.enabled && Number.isFinite(zoom) && zoom > 0) {
+    referenceBounds = collectReferenceNodeBounds(view.snapshot.nodes, gesture.nodeIdSet);
+    if (referenceBounds.length > 0) {
+      const rawPositions = new Map<NodeId, Point>();
+      for (const node of gesture.nodes) {
+        rawPositions.set(
+          node.nodeId,
+          node.nodeId === gesture.anchorNodeId
+            ? { x: rawAnchorX, y: rawAnchorY }
+            : {
+                x: lockX
+                  ? node.basePosition.x
+                  : applyPointDeltaAxis(node.basePosition.x, gesture.anchorBasePosition.x, rawAnchorX),
+                y: lockY
+                  ? node.basePosition.y
+                  : applyPointDeltaAxis(node.basePosition.y, gesture.anchorBasePosition.y, rawAnchorY),
+              },
         );
-    const snappedAnchorY = lockY
-      ? gesture.anchorBasePosition.y
-      : snapCoordinate(
-          applyPointDeltaAxis(gesture.anchorBasePosition.y, gesture.startWorldPoint.y, worldPoint.y),
-          gesture.gridSnap.step,
+      }
+      const rawUnion = computeDraggedUnionBounds(
+        gesture.nodes,
+        (id) => rawPositions.get(id)!,
+        (id) => sizesById.get(id),
+      );
+      if (rawUnion) {
+        const resolved = resolveAlignmentSnapDeltas(
+          rawUnion,
+          referenceBounds,
+          gesture.alignmentSnap.threshold / zoom,
+          lockX,
+          lockY,
         );
-    return gesture.nodes.map((node) => ({
-      nodeId: node.nodeId,
-      basePosition: node.basePosition,
-      position:
-        node.nodeId === gesture.anchorNodeId
-          ? { x: snappedAnchorX, y: snappedAnchorY }
-          : {
-              x: lockX
-                ? node.basePosition.x
-                : applyPointDeltaAxis(node.basePosition.x, gesture.anchorBasePosition.x, snappedAnchorX),
-              y: lockY
-                ? node.basePosition.y
-                : applyPointDeltaAxis(node.basePosition.y, gesture.anchorBasePosition.y, snappedAnchorY),
-            },
-    }));
+        if (resolved.matchedX && Number.isFinite(rawAnchorX + resolved.deltaX)) {
+          matchedAlignX = true;
+          alignDeltaX = resolved.deltaX;
+        }
+        if (resolved.matchedY && Number.isFinite(rawAnchorY + resolved.deltaY)) {
+          matchedAlignY = true;
+          alignDeltaY = resolved.deltaY;
+        }
+      }
+    }
   }
-  return gesture.nodes.map((node) => ({
-    nodeId: node.nodeId,
-    basePosition: node.basePosition,
-    position: {
-      x: lockX
-        ? node.basePosition.x
-        : applyPointDeltaAxis(node.basePosition.x, gesture.startWorldPoint.x, worldPoint.x),
-      y: lockY
-        ? node.basePosition.y
-        : applyPointDeltaAxis(node.basePosition.y, gesture.startWorldPoint.y, worldPoint.y),
-    },
-  }));
+
+  let finalAnchorX: number;
+  if (lockX) {
+    finalAnchorX = gesture.anchorBasePosition.x;
+  } else if (matchedAlignX) {
+    finalAnchorX = normalizeZero(rawAnchorX + alignDeltaX);
+  } else if (gesture.gridSnap.enabled) {
+    finalAnchorX = snapCoordinate(rawAnchorX, gesture.gridSnap.step);
+  } else {
+    finalAnchorX = rawAnchorX;
+  }
+
+  let finalAnchorY: number;
+  if (lockY) {
+    finalAnchorY = gesture.anchorBasePosition.y;
+  } else if (matchedAlignY) {
+    finalAnchorY = normalizeZero(rawAnchorY + alignDeltaY);
+  } else if (gesture.gridSnap.enabled) {
+    finalAnchorY = snapCoordinate(rawAnchorY, gesture.gridSnap.step);
+  } else {
+    finalAnchorY = rawAnchorY;
+  }
+
+  const useAnchorTranslation = matchedAlignX || matchedAlignY || gesture.gridSnap.enabled;
+  const moves: readonly MoveNodeInput[] = useAnchorTranslation
+    ? gesture.nodes.map((node) => ({
+        nodeId: node.nodeId,
+        basePosition: node.basePosition,
+        position:
+          node.nodeId === gesture.anchorNodeId
+            ? { x: finalAnchorX, y: finalAnchorY }
+            : {
+                x: lockX
+                  ? node.basePosition.x
+                  : applyPointDeltaAxis(node.basePosition.x, gesture.anchorBasePosition.x, finalAnchorX),
+                y: lockY
+                  ? node.basePosition.y
+                  : applyPointDeltaAxis(node.basePosition.y, gesture.anchorBasePosition.y, finalAnchorY),
+              },
+      }))
+    : gesture.nodes.map((node) => ({
+        nodeId: node.nodeId,
+        basePosition: node.basePosition,
+        position: {
+          x: lockX
+            ? node.basePosition.x
+            : applyPointDeltaAxis(node.basePosition.x, gesture.startWorldPoint.x, worldPoint.x),
+          y: lockY
+            ? node.basePosition.y
+            : applyPointDeltaAxis(node.basePosition.y, gesture.startWorldPoint.y, worldPoint.y),
+        },
+      }));
+
+  if (!referenceBounds || (!matchedAlignX && !matchedAlignY)) {
+    return { moves };
+  }
+  const finalPositions = new Map(moves.map((move) => [move.nodeId, move.position]));
+  const finalUnion = computeDraggedUnionBounds(
+    gesture.nodes,
+    (id) => finalPositions.get(id)!,
+    (id) => sizesById.get(id),
+  );
+  if (!finalUnion) return { moves };
+  const guides = buildAlignmentGuides(finalUnion, referenceBounds, matchedAlignX, matchedAlignY);
+  return guides ? { moves, guides } : { moves };
 }
 
 function gesturePointerIds(gesture: ActiveGesture): readonly number[] {

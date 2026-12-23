@@ -1,5 +1,6 @@
 import { formatEdgeRouteSvgPath, type EdgeRouteBounds, type EdgeRouteObstacle } from '@nodebraid/edge-routing';
 import type {
+  AlignmentGuide,
   BoxSelectionInteractionProjection,
   ConnectionPreviewInteractionProjection,
   EdgeReconnectionInteractionProjection,
@@ -1082,6 +1083,64 @@ export function clearTransientOverlay(
   if (existingOverlay?.parentNode === interactionLayer) {
     journal.captureLayer(interactionLayer);
     existingOverlay.remove();
+  }
+  return null;
+}
+
+/** @internal */
+export function applyAlignmentGuides(
+  guides: readonly AlignmentGuide[] | undefined,
+  interactionLayer: SVGGElement,
+  existingGuides: SVGGElement | null,
+  journal: DomMutationJournal,
+): SVGGElement | null {
+  if (!guides || guides.length === 0) {
+    return clearAlignmentGuides(existingGuides, interactionLayer, journal);
+  }
+  const document = interactionLayer.ownerDocument;
+  const lineElements = guides.map((guide) => {
+    const line = createSvgElement(document, 'line');
+    line.setAttribute('class', 'nodebraid-renderer-svg__alignment-guide');
+    line.setAttribute('data-nodebraid-alignment-guide', '');
+    line.setAttribute('data-nodebraid-alignment-guide-orientation', guide.orientation);
+    line.setAttribute('pointer-events', 'none');
+    if (guide.orientation === 'vertical') {
+      line.setAttribute('x1', String(guide.position));
+      line.setAttribute('x2', String(guide.position));
+      line.setAttribute('y1', String(guide.start));
+      line.setAttribute('y2', String(guide.end));
+    } else {
+      line.setAttribute('x1', String(guide.start));
+      line.setAttribute('x2', String(guide.end));
+      line.setAttribute('y1', String(guide.position));
+      line.setAttribute('y2', String(guide.position));
+    }
+    return line;
+  });
+  let container = existingGuides?.parentNode === interactionLayer ? existingGuides : null;
+  if (!container) {
+    journal.captureLayer(interactionLayer);
+    container = createSvgElement(document, 'g');
+    container.setAttribute('class', 'nodebraid-renderer-svg__alignment-guides');
+    container.setAttribute('data-nodebraid-alignment-guides', '');
+    container.setAttribute('pointer-events', 'none');
+    container.replaceChildren(...lineElements);
+    interactionLayer.append(container);
+    return container;
+  }
+  journal.replaceChildren(container, lineElements);
+  return container;
+}
+
+/** @internal */
+export function clearAlignmentGuides(
+  existingGuides: SVGGElement | null,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+): null {
+  if (existingGuides?.parentNode === interactionLayer) {
+    journal.captureLayer(interactionLayer);
+    existingGuides.remove();
   }
   return null;
 }

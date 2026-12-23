@@ -11,6 +11,8 @@ const forbiddenPlatformType = /\b(?:HTMLElement|SVGElement|CanvasRenderingContex
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const indexDeclaration = await readFile(join(dist, 'index.d.ts'), 'utf8');
 assert.match(indexDeclaration, /InteractionProjection/);
+assert.match(indexDeclaration, /AlignmentGuide/);
+assert.match(indexDeclaration, /AlignmentGuideOrientation/);
 assert.match(indexDeclaration, /NodeDragInteractionProjection/);
 assert.match(indexDeclaration, /ViewportPanInteractionProjection/);
 assert.match(indexDeclaration, /ConnectionPreviewInteractionProjection/);
