@@ -28,7 +28,7 @@ History 不复制 Document，也不恢复旧 revision。Undo 和 Redo 都是新�
 
 - `historyPlugin`：观察 Kernel Commit，为每次 Activation 拥有独立 undo/redo entries，并支持可选 `HistoryConfig`（`maxEntries`、`shouldCoalesce`、`shouldRecord` 与可注入时钟 `now`）；
 - `historyService`：提供稳定 `HistorySnapshot` 与 future-change subscription；
-- `historyGroupService`：提供与当前 Activation 绑定的显式分组（`begin(): HistoryGroup`）与自动合并封口（`seal()`）；
+- `historyGroupService`：提供与当前 Activation 绑定的显式分组（`begin(options?): HistoryGroup`，含可选 `mergeRevision` 续接合并）与自动合并封口（`seal()`）；
 - `historySavepointService`：提供与当前 Activation 绑定的保存点标记（`markSaved(): void`），维护 `HistorySnapshot.isDirty`；
 - `undoCommand` / `redoCommand`：输入为 `void`、输出为实际 Replay `CanvasCommit`；
 - 新 Recordable Commit 自动清空 redo；被 `shouldRecord` 过滤的提交跳过撤销栈且不清空 redo；
@@ -79,6 +79,7 @@ import {
   type HistoryConfig,
   type HistoryErrorCode,
   type HistoryGroup,
+  type HistoryGroupOptions,
   type HistoryGroupService,
   type HistorySavepointService,
   type HistoryService,
@@ -120,7 +121,7 @@ Kernel replay error 保持原始身份，不会被包装为 History 成功。sub
 显式分组、封口与保存点通过同 Activation 生命周期的独立服务提供，以保持 `HistoryService` 只读且不依赖 Session：
 
 - `historyGroupService`：
-  - `begin(): HistoryGroup`：开启可嵌套的引用计数分组，复用 `@nodebraid/kernel` 的 `canvasNodesEqual` / `canvasEdgesEqual`（不透明 `data` 使用 `Object.is`）折叠最小净 `GraphChange[]`；空分组不入栈，净变化为空的折叠条目立即弹出；`close()` 幂等且在 Activation 释放后安全无操作；
+  - `begin(options?: HistoryGroupOptions): HistoryGroup`：开启可嵌套的引用计数分组，复用 `@nodebraid/kernel` 的 `canvasNodesEqual` / `canvasEdgesEqual`（不透明 `data` 使用 `Object.is`）折叠最小净 `GraphChange[]`；传入 `options.mergeRevision` 时，若当前未封口栈顶条目恰好终止于该 revision 且无插入提交，则将本次提交原地续接折叠并在 `close()` 后保持可续接状态（无须跨空闲时间持有打开分组，不阻塞即时 Undo/Redo 也不吸收外部提交）；空分组不入栈，净变化为空的折叠条目立即弹出；`close()` 幂等且在 Activation 释放后安全无操作；
   - `seal(): void`：显式封口当前栈顶条目，打断后续 `shouldCoalesce` 自动合并链，不拆分已打开的显式分组。
 - `historySavepointService`：
   - `markSaved(): void`：将当前已观察状态标为干净保存点（`isDirty: false`）并封口当前栈顶条目；撤销或重做回到保存点时恢复 `isDirty: false`，分叉写入、分组内原地折叠保存点条目或 `maxEntries` 淘汰保存点后保持 `isDirty: true`，直到再次调用 `markSaved()` 或成功执行 `establishHistoryBaselineCommand`。

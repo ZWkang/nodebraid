@@ -102,6 +102,8 @@ GitHub 写入使用已连接工具或已认证 `gh`／Git client，不复制订�
 - `bun run --filter '@nodebraid/plugin-duplicate-selection' build:test-dependencies`：在生产依赖之外生成 Duplicate Selection 公共 seam 测试所需的 History Plugin workspace 声明。
 - `bun run --filter '@nodebraid/plugin-clipboard' build:dependencies`：生成 Clipboard Behavior 与 Shortcut Plugin 构建所需的 Fragment、Command、Kernel、Session 与 Interaction workspace 声明。
 - `bun run --filter '@nodebraid/plugin-clipboard' build:test-dependencies`：在生产依赖之外生成 Clipboard 联合公共 seam 测试所需的 Duplicate Selection 与 History Plugin workspace 声明。
+- `bun run --filter '@nodebraid/plugin-arrange' build:dependencies`：生成 Arrange 与 Arrow Nudge Plugin 构建所需的 Diagnostics、Kernel、Command、History、Interaction、Kernel Plugin、Session Plugin 与 Runtime workspace 声明。
+- `bun run --filter '@nodebraid/plugin-arrange' build:test-dependencies`：在生产依赖之外生成 Arrange 与 Arrow Nudge 公共 seam 测试所需的 Port、Renderer Plugin 与 Preset Basic workspace 声明。
 - `bun run --filter '@nodebraid/renderer-svg' build:dependencies`：生成 SVG Renderer Provider 生产构建所需的 Renderer API 及其传递 workspace 声明。
 - `bun run --filter '@nodebraid/renderer-svg' build:test-dependencies`：生成 Renderer Plugin、Interaction、History 与 Renderer 公共 seam 浏览器场景所需的全部 workspace 声明。
 - `bun run --filter '@nodebraid/renderer-canvas2d' build:dependencies`：生成 Canvas 2D Renderer Provider 生产构建所需的 Renderer API 及其传递 workspace 声明。

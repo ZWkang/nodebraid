@@ -99,12 +99,17 @@ Activation-scoped services so `HistoryService` remains strictly read-only and
 Session-free:
 
 - `historyGroupService`:
-  - `begin(): HistoryGroup`: opens a nested, reference-counted group whose
+  - `begin(options?: HistoryGroupOptions): HistoryGroup`: opens a nested, reference-counted group whose
     Recordable Commits fold into a single minimal per-entity `GraphChange[]` using
     Kernel equality (`canvasNodesEqual` / `canvasEdgesEqual`, `Object.is` for opaque
-    `data`). Empty groups add no entry; net-zero folded entries are removed
-    immediately so `canUndo`, `undoCount`, and `isDirty` stay accurate. Handle
-    `close()` is idempotent and safe after Activation disposal.
+    `data`). When `options.mergeRevision` is supplied, the group attempts to fold its
+    first Commit into the current top unsealed History Entry only if that entry last
+    recorded that exact Kernel revision with no intervening Commit, leaving the entry
+    open to further revision-matched continuation after `close()` (while explicit
+    `seal()`, `markSaved()`, Undo/Redo, or any external Commit seals or supersedes it).
+    Empty groups add no entry; net-zero folded entries are removed immediately so
+    `canUndo`, `undoCount`, and `isDirty` stay accurate. Handle `close()` is
+    idempotent and safe after Activation disposal.
   - `seal(): void`: seals the current top entry so later commits do not
     automatically coalesce into it.
   - While a group is open, `undoCommand`, `redoCommand`, and

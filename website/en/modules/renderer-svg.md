@@ -36,7 +36,8 @@ If the product needs HTML/React component Nodes, arbitrary Port shapes/positions
 - Non-persistent runtime decoration projection (`updateDecorations(snapshot)`): updates entity decoration attributes, managed classes, and CSS custom properties in place with zero `createNodeContent` subtree rebuilds, while rendering node badges and world decorations in a non-interactive `.nodebraid-renderer-svg__decorations` layer;
 - Opt-in world-aligned background grid/dots (`SvgRendererConfig.background`) and extended edge styling (`dashed`, `animated`, `arrow`, and `labelStyle` multi-line / pill labels);
 - Atomic Document/Session updates, continuous revision validation, rollback on failure, and reset recovery;
-- Provider-specific `SvgRendererError` values plus the complete structured Renderer contract errors.
+- Provider-specific `SvgRendererError` values plus the complete structured Renderer contract errors;
+- Pure offscreen snapshot export APIs: `exportSvgSnapshot(input)` and `exportPngSnapshot(input)`, rendering standalone SVG strings or high-DPI PNG images directly from `CanvasView` plus optional `PortSnapshot`, `SvgEdgeConfig`, and `createNodeContent`, independent of whether the live renderer enables `viewportCulling`.
 
 The Provider manages only the projection subtree it creates under the Target. The caller retains ownership of existing SVG content; disposal removes only Provider-owned content.
 
@@ -44,14 +45,20 @@ The Provider manages only the projection subtree it creates under the Target. Th
 
 This package depends on the backend-neutral contract from [`@nodebraid/renderer-api`](/en/modules/renderer-api), [`@nodebraid/spatial-index`](/en/modules/spatial-index) for internal Node/Edge spatial hit-test broad-phase filtering, and the Kernel, Session, Port, Interaction Projection, and Diagnostics value contracts used by it. It does not depend on the Plugin Host, a framework adapter, the Interaction state machine, or `@nodebraid/core`.
 
-Applications can create the Renderer directly. To get Runtime lifecycle and Kernel/Session synchronization, pass `createSvgRenderer` to [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer). NodeBraid does not select this Provider by default, and `@nodebraid/core` does not re-export it.
+Applications can create the Renderer directly. To get Runtime lifecycle and Kernel/Session synchronization, pass `createSvgRenderer` to [`@nodebraid/plugin-renderer`](/en/modules/plugin-renderer). NodeBraid does not select this Provider by default, and `@nodebraid/core` does not re-export `createSvgRenderer` (it re-exports only the offscreen snapshot export APIs `exportSvgSnapshot`, `exportPngSnapshot`, and their error/types).
 
 ## Public entry points
 
 ```ts
 import {
   createSvgRenderer,
+  exportPngSnapshot,
+  exportSvgSnapshot,
   SvgRendererError,
+  type ExportPngSnapshotInput,
+  type ExportPngSnapshotResult,
+  type ExportSvgSnapshotInput,
+  type ExportSvgSnapshotResult,
   type SvgBackgroundConfig,
   type SvgBackgroundVariant,
   type SvgDomEventPolicy,
@@ -60,6 +67,7 @@ import {
   type SvgEdgeLabelStyle,
   type SvgEdgePath,
   type SvgEdgePresentation,
+  type SvgExportViewBox,
   type SvgInputPolicies,
   type SvgNodeContentContext,
   type SvgNodeContentFactory,
@@ -222,3 +230,12 @@ When omitted or `enabled: false`, the Provider preserves full SVG DOM mounting, 
 
 - **Runtime decorations (`updateDecorations`)**: consumes immutable `DecorationSnapshot` updates completely decoupled from `Document`, `History`, `Session`, and `InteractionProjection`. Mounted Node and Edge elements are updated in place via `data-nodebraid-decoration-*` attributes, managed classes, and `--nodebraid-decoration-highlight-color` without rebuilding `createNodeContent` subtrees or committing to Kernel. Node badges and world decorations (`cursor` / `badge`) mount in a dedicated non-interactive `.nodebraid-renderer-svg__decorations` layer (`pointer-events="none"`, unmounted when empty, excluded from `hitTest`), with full support for `viewportCulling`, nested containers, live `node-drag` badge tracking, `reset`, and atomic rollback.
 - **Opt-in background grid (`SvgRendererConfig.background`)**: disabled by default; configuring `SvgBackgroundConfig` (`variant: 'dots' | 'lines'`, optional positive finite `gap`, `size`, `minScreenGap`, and non-empty `color`) mounts a non-interactive `.nodebraid-renderer-svg__background` layer (`pointer-events="none"`) backed by an instance-scoped world-aligned `<pattern>` that updates atomically across pan, zoom, live `viewport-pan`, and `ResizeObserver`, automatically doubles its world step when zoomed out below `minScreenGap`, and never participates in `hitTest`.
+
+## Offscreen SVG / PNG snapshot export
+
+`exportSvgSnapshot(input)` renders a complete standalone SVG string and `viewBox` (plus `width`/`height`) offscreen directly from `CanvasView` and optional `PortSnapshot`, `SvgEdgeConfig`, `createNodeContent`, `padding`, `backgroundColor`, `styles`, and `document`:
+
+- Preserves `parentId` nested container layering and default export styling while stripping transient selection and interaction layers and sanitizing illegal XML 1.0 control characters;
+- Never reads live renderer DOM, so **all in-viewport and off-screen Nodes, nested containers, and Edges export identically even when the live renderer has `viewportCulling: { enabled: true }`**; runs headlessly without a DOM when `createNodeContent` is omitted.
+
+`exportPngSnapshot(input)` builds on `exportSvgSnapshot` with optional `scale` (default `2`, finite positive) and rasterizes in browser environments via offscreen `Image` + `<canvas>` into `{ blob, bytes, width, height, viewBox }`. Invalid options throw `SvgRendererError('INVALID_CONFIG')`, headless/non-rasterizable environments throw `SvgRendererError('EXPORT_UNAVAILABLE')`, and decode/encode failures throw `SvgRendererError('EXPORT_FAILED')`.

@@ -2,6 +2,7 @@ export type {
   HistoryCoalesceContext,
   HistoryConfig,
   HistoryGroup,
+  HistoryGroupOptions,
   HistoryGroupService,
   HistorySavepointService,
   HistoryService,

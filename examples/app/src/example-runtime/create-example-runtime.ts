@@ -1,5 +1,6 @@
 import { exampleConnectionRule } from './connection-rule';
 import {
+  arrangePlugin,
   commandService,
   connectionFeedbackService,
   type ConnectionFeedbackService,
@@ -21,7 +22,9 @@ import {
   kernelService,
   nodeId,
   nodePlacementService,
+  portService,
   rendererService,
+  type PortService,
   type RendererFactory,
   type RendererService,
   sessionService,
@@ -37,6 +40,7 @@ import {
   type LayoutCommandInput,
   type LayoutCommandResult,
   type SessionService,
+  type SvgEdgeConfig,
 } from '@nodebraid/core';
 import { dagreLayoutEngine, type DagreDirection, type DagreLayoutConfig } from '@nodebraid/layout-dagre';
 import { createCanvas2dRenderer } from '@nodebraid/renderer-canvas2d';
@@ -76,6 +80,7 @@ export interface ExampleRuntime {
   readonly commands: CommandService;
   readonly history: HistoryService;
   readonly kernel: KernelService;
+  readonly ports: PortService;
   readonly session: SessionService;
   readonly placement: NodePlacementService;
   materializeNode(type: ExampleNodeType, position: Point, label: string): CanvasNode;
@@ -87,12 +92,12 @@ export interface ExampleRuntime {
   dispose(): Promise<void>;
 }
 
-const exampleEdgeConfig = Object.freeze({
-  previewPath: 'bezier' as const,
-  resolve(edge: Readonly<{ type: string; data: unknown }>) {
+export const exampleEdgeConfig: SvgEdgeConfig = Object.freeze<SvgEdgeConfig>({
+  previewPath: 'bezier',
+  resolve(edge) {
     const data = acceptExampleData(edge.data);
     return {
-      path: edge.type === 'sequence' ? ('orthogonal' as const) : ('bezier' as const),
+      path: edge.type === 'sequence' ? 'orthogonal' : 'bezier',
       ...(data === null ? {} : { label: data.label }),
     };
   },
@@ -171,6 +176,7 @@ async function createSharedExampleRuntime<Config>(
   let commands: CommandService | undefined;
   let history: HistoryService | undefined;
   let kernel: KernelService | undefined;
+  let ports: PortService | undefined;
   let session: SessionService | undefined;
   let placement: NodePlacementService | undefined;
   const basicCanvasPlugin = createBasicCanvasPlugin(rendererFactory, {
@@ -229,6 +235,7 @@ async function createSharedExampleRuntime<Config>(
       commands: commandService,
       history: historyService,
       kernel: kernelService,
+      ports: portService,
       renderer: rendererService,
       session: sessionService,
       placement: nodePlacementService,
@@ -240,6 +247,7 @@ async function createSharedExampleRuntime<Config>(
       commands = context.services.commands;
       history = context.services.history;
       kernel = context.services.kernel;
+      ports = context.services.ports;
       session = context.services.session;
       placement = context.services.placement;
       feedback = context.services.feedback;
@@ -255,6 +263,7 @@ async function createSharedExampleRuntime<Config>(
   const duplicateSelectionShortcut = host.install(duplicateSelectionShortcutPlugin);
   const clipboard = host.install(clipboardPlugin);
   const clipboardShortcuts = host.install(clipboardShortcutPlugin);
+  const arrange = host.install(arrangePlugin);
   const arrowNudge = host.install(arrowNudgePlugin);
   const application = host.install(applicationPlugin);
 
@@ -267,6 +276,7 @@ async function createSharedExampleRuntime<Config>(
       duplicateSelectionShortcut.whenActive(),
       clipboard.whenActive(),
       clipboardShortcuts.whenActive(),
+      arrange.whenActive(),
       arrowNudge.whenActive(),
       application.whenActive(),
     ]);
@@ -274,6 +284,7 @@ async function createSharedExampleRuntime<Config>(
       !commands ||
       !history ||
       !kernel ||
+      !ports ||
       !session ||
       !placement ||
       !feedback ||
@@ -325,6 +336,7 @@ async function createSharedExampleRuntime<Config>(
       commands,
       history,
       kernel,
+      ports,
       session,
       placement,
       feedback,

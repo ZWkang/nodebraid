@@ -14,6 +14,7 @@ import {
   type HistoryCoalesceContext,
   type HistoryConfig,
   type HistoryGroup,
+  type HistoryGroupOptions,
   type HistoryGroupService,
   type HistorySavepointService,
   type HistoryService,
@@ -45,7 +46,12 @@ test('keeps the public History seam narrow and type-safe', () => {
     // @ts-expect-error Savepoint marking stays on historySavepointService rather than HistoryService.
     service.markSaved();
     const group: HistoryGroup = groupService.begin();
+    const mergeOptions: HistoryGroupOptions = { mergeRevision: 1 };
+    const mergedGroup: HistoryGroup = groupService.begin(mergeOptions);
+    // @ts-expect-error Unknown HistoryGroupOptions fields are rejected.
+    groupService.begin({ mergeRevision: 1, extra: true });
     group.close();
+    mergedGroup.close();
     groupService.seal();
     savepointService.markSaved();
     const undo: Command<void, CanvasCommit> = undoCommand;

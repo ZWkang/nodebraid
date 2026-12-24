@@ -41,11 +41,12 @@ If you are building an internal NodeBraid package or need only one narrow low-le
 - Port definition/Snapshot values from `@nodebraid/port-api` and the `@nodebraid/plugin-port` Runtime;
 - Graph validation value contracts from `@nodebraid/validation-api` and the `@nodebraid/plugin-validation` Runtime;
 - the NodeBraid-owned Plugin Host API from `@nodebraid/runtime-cordis`;
-- the Kernel, Port, Validation, Command, Node Editing (Node/Edge data editing), Node Grouping, Session, Renderer, Interaction (reconnection, connection rules/feedback, one-shot placement, shortcuts, grid snap, and extensible Tool Host), Duplicate Selection, Clipboard, and History (bounded stack, coalescing, and `historyGroupService`) Runtime Plugins;
+- the Kernel, Port, Validation, Command, Node Editing (Node/Edge data editing), Node Grouping, Session, Renderer, Interaction (reconnection, connection rules/feedback, one-shot placement, shortcuts, grid snap, and extensible Tool Host), Duplicate Selection, Clipboard, Arrange (6-way alignment, 2-way equal-gap distribution, and arrow-key nudge), and History (bounded stack, coalescing, and `historyGroupService`) Runtime Plugins;
+- the offscreen snapshot export APIs from `@nodebraid/renderer-svg` (`exportSvgSnapshot`, `exportPngSnapshot`, `SvgRendererError`, and export/SVG config types);
 - the backend-neutral Basic Canvas Composition from `@nodebraid/preset-basic`;
 - the generic Layout API and Layout Runtime Plugin.
 
-Concrete Layout Providers stay separate: `dagreLayoutEngine` and `elkLayoutEngine` are not part of the facade. `@nodebraid/renderer-svg` and `@nodebraid/renderer-canvas2d` are delivered as concrete Renderer Providers, but core still neither chooses nor re-exports them.
+Concrete Layout Providers stay separate: `dagreLayoutEngine` and `elkLayoutEngine` are not part of the facade. Concrete Renderer Provider factories (`createSvgRenderer` and `createCanvas2dRenderer` from `@nodebraid/renderer-canvas2d`) are also neither selected nor re-exported by core.
 
 ## Dependencies and composition
 
@@ -84,6 +85,8 @@ The package has one public subpath: `@nodebraid/core`. Representative public ent
 | Interaction  | `interactionPlugin`, `moveNodesCommand`, `createEdgeCommand`, `reconnectEdgeCommand`, `deleteSelectionCommand`, `selectAllCommand`, `connectionFeedbackService`, `gridSnapService`, `nodePlacementService`, `interactionShortcutService`, `defineInteractionShortcut`, `interactionToolService`, `InteractionError`, `interactionDiagnosticEvents` |
 | Duplicate    | `createDuplicateSelectionPlugin`, `createDuplicateSelectionShortcutPlugin`, `duplicateSelectionCommand`, `DuplicateSelectionError`                                                                                                                                                                                                                 |
 | Clipboard    | `captureCanvasFragment`, `materializeCanvasFragment`, `createClipboardPlugin`, `createClipboardShortcutPlugin`, `copySelectionToClipboardCommand`, `cutSelectionCommand`, `pasteClipboardCommand`                                                                                                                                                  |
+| Arrange      | `planNodeArrangement`, `arrangeNodesCommand`, `arrangePlugin`, `createArrowNudgePlugin`, `ArrangeError`                                                                                                                                                                                                                                            |
+| Export       | `exportSvgSnapshot`, `exportPngSnapshot`, `SvgRendererError`                                                                                                                                                                                                                                                                                       |
 | Composition  | `createBasicCanvasPlugin`, `BasicCanvasPluginOptions`                                                                                                                                                                                                                                                                                              |
 | Diagnostics  | `NodeBraidError`, `diagnosticEvents`, `describeError`                                                                                                                                                                                                                                                                                              |
 | Spatial      | `createSpatialIndex`, `WorldBounds`, `SpatialEntry`, `SpatialIndex`                                                                                                                                                                                                                                                                                |
@@ -108,7 +111,7 @@ Facade tests exercise the types and behavior of these objects through `@nodebrai
 - Does not install the Kernel, Command, Session, History, Interaction, Layout, or Renderer Plugin automatically.
 - Does not install the Basic Canvas Composition implicitly and does not select a default Renderer.
 - Does not re-export concrete Layout Providers such as Dagre or ELK.
-- Does not select or re-export concrete Renderer Providers such as `@nodebraid/renderer-svg` or `@nodebraid/renderer-canvas2d`.
+- Does not select or re-export concrete Renderer Provider factories (`createSvgRenderer`, `createCanvas2dRenderer`).
 - Does not provide framework Adapters, UI components, automatic/cloud persistence, or collaboration.
 - Does not expose Cordis types to applications.
 - Cannot currently be installed from npm as a NodeBraid package.

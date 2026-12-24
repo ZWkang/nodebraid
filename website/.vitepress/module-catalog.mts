@@ -291,6 +291,14 @@ export const capabilityGroups: readonly CapabilityGroup[] = Object.freeze([
           en: 'Explicit Clipboard Copy/Cut/Paste Behavior and Shortcut Plugins.',
         },
       },
+      {
+        name: '@nodebraid/plugin-arrange',
+        slug: 'plugin-arrange',
+        summary: {
+          zh: '6 向对齐、2 向等距分布与可配置方向键微调 Plugin。',
+          en: '6-way alignment, 2-way equal-gap distribution, and configurable arrow-key nudge Plugins.',
+        },
+      },
     ],
   },
   {

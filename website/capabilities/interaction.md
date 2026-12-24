@@ -17,6 +17,7 @@ Interaction 能力回答“用户输入怎样变成画布语义行为”。它�
 | Runtime 行为 | [`@nodebraid/plugin-interaction`](/modules/plugin-interaction)                 | Selection、Box Selection、Delete、Drag/网格吸附（`gridSnapService`）、Pan、Zoom、连线/改接、规则反馈、放置、快捷键与 Tool Host   |
 | 复制行为     | [`@nodebraid/plugin-duplicate-selection`](/modules/plugin-duplicate-selection) | 独立 Duplicate Command、ID materialization、子图复制与 Ctrl/Cmd+D Binding                                                        |
 | 剪贴板行为   | [`@nodebraid/plugin-clipboard`](/modules/plugin-clipboard)                     | 应用拥有 codec/transport 的 Copy/Cut/Paste Command 与 Ctrl/Cmd+C / Ctrl/Cmd+X / Ctrl/Cmd+V Binding                               |
+| 排列与微调   | [`@nodebraid/plugin-arrange`](/modules/plugin-arrange)                         | 6 向对齐、2 向等距分布（`planNodeArrangement` / `arrangeNodesCommand`）与方向键微调插件（`createArrowNudgePlugin`）              |
 | 投影中介     | [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)                       | 排他的 Interaction Projection Binding 与 Renderer 同步                                                                           |
 | 参考后端     | [`@nodebraid/renderer-svg`](/modules/renderer-svg)                             | 在真实 SVG Geometry 上显示 Preview（含改接手柄与瞬态路径覆盖），并统一 Hit/Input 坐标                                            |
 
@@ -42,6 +43,7 @@ Interaction Runtime (select / Tool Host)
 - Renderer 拥有 Focus 且没有 Active Gesture 时，Delete 执行 `interaction.selection.delete`：先删除显式或 incident Edge，再删除选中 Node，并自然形成一个可 Undo/Redo 的 History Entry。
 - 独立 Duplicate Selection Plugin 通过 `selection.duplicate` 复制 selected-Node induced subgraph；应用只提供完整 ID mapping，Ctrl/Cmd+D 通过 Interaction Shortcut Binding 接入同一 Command。
 - Clipboard Plugin 通过 [`@nodebraid/canvas-fragment`](/modules/canvas-fragment) 复用同一子图语义；Copy 捕获 committed Fragment，Cut 在捕获并成功写入剪贴板后原子删除所选子图，Paste 在一个 Transaction 中 materialize 后更新 Selection。文本 codec、`navigator.clipboard` Adapter 与 opaque data 规则由应用显式提供。
+- Arrange Plugin（[`@nodebraid/plugin-arrange`](/modules/plugin-arrange)）提供纯规划 `planNodeArrangement`、原子命令 `arrangeNodesCommand`（覆盖 6 向对齐与 2 向等距分布）与 `createArrowNudgePlugin`（方向键 / `Shift+方向键` 连发微调，可选跟随 `gridSnapService` 与按 `mergeWindowMs` 通过 `historyGroupService` 合并 Undo/Redo）；两者均按顶层选中祖先向传递子孙联动位移并受只读模式门控。
 - Middle button 或 Space+primary 可建立 Pan；Wheel Zoom 按 Screen Point 锚定并受显式配置约束（并支持 `wheelMode: 'pan-and-pinch'` 与可选 `touchGestures: true` 双指缩放/平移）。
 - 单指手势在同一 Activation 只有一个 Gesture Pointer（开启 `touchGestures: true` 时额外支持双指 `viewport-pinch`）；额外非法 Pointer、Gesture 中的 Wheel、pointercancel、lost capture 与 stale evidence 都有明确语义和诊断。
 - 依赖消失或 Plugin unload 会停止输入、清 Preview、撤回活跃自定义工具、释放 Capture、清本地状态并注销 Command；恢复后创建全新 idle Activation。

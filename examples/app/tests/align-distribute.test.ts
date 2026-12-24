@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import {
+  arrangePlugin,
   commandPlugin,
   commandService,
   createPluginHost,
@@ -88,6 +89,7 @@ async function createTestRuntime(nodes: readonly CanvasNode[], edges: readonly C
     host.install(sessionPlugin),
     host.install(createRendererPlugin(() => new HeadlessRenderer())),
     host.install(interactionPlugin),
+    host.install(arrangePlugin),
   ];
   await Promise.all(baseInstallations.map((installation) => installation.whenActive()));
 

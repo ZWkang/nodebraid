@@ -7,6 +7,7 @@ import type {
   HistoryCoalesceContext,
   HistoryConfig,
   HistoryGroup,
+  HistoryGroupOptions,
   HistoryGroupService,
   HistorySavepointService,
   HistoryService,
@@ -32,6 +33,8 @@ interface SubscriptionRegistration {
 
 interface HistoryGroupSpan {
   readonly startRevision: number;
+  readonly mergeRevision: number | undefined;
+  readonly keepMergeableOnClose: boolean;
   endRevision: number | undefined;
   entry: HistoryEntry | undefined;
 }
@@ -348,32 +351,58 @@ export const historyPlugin = definePlugin({
           return;
         }
       }
+      const foldOrPushIntoGroup = (
+        span: HistoryGroupSpan,
+        targetEntry: HistoryEntry,
+        nextChangeSet: ChangeSet,
+      ): void => {
+        const foldResult = foldIntoHistoryEntry(targetEntry, nextChangeSet, undefined);
+        if (foldResult === 'non-adjacent') {
+          sealHistoryEntry(targetEntry);
+          const entry = createHistoryEntry(nextChangeSet, undefined);
+          pushUndoEntry(entry);
+          span.entry = entry;
+          return;
+        }
+        if (cleanDepth === undoEntries.length) cleanDepth = null;
+        if (foldResult === 'net-zero') {
+          undoEntries.pop();
+          span.entry = undefined;
+          return;
+        }
+        span.entry = targetEntry;
+      };
+
       const groupSpan = findGroupSpanForRevision(changeSet.revision);
       if (groupSpan !== undefined) {
-        pendingSealRevisions.delete(changeSet.revision);
+        const sealedAtRevision = pendingSealRevisions.delete(changeSet.revision);
         clearRedoEntries();
         if (groupSpan.entry !== undefined) {
-          const foldResult = foldIntoHistoryEntry(groupSpan.entry, changeSet, undefined);
-          if (foldResult === 'non-adjacent') {
-            sealHistoryEntry(groupSpan.entry);
+          foldOrPushIntoGroup(groupSpan, groupSpan.entry, changeSet);
+        } else {
+          const previousTop = undoEntries.at(-1);
+          const canMergePrevious =
+            groupSpan.mergeRevision !== undefined &&
+            previousTop !== undefined &&
+            previousTop.mergeableRevision === groupSpan.mergeRevision &&
+            changeSet.beforeRevision === groupSpan.mergeRevision &&
+            !pendingSealRevisions.has(groupSpan.mergeRevision);
+          if (canMergePrevious) {
+            foldOrPushIntoGroup(groupSpan, previousTop, changeSet);
+          } else {
+            if (previousTop) sealHistoryEntry(previousTop);
             const entry = createHistoryEntry(changeSet, undefined);
             pushUndoEntry(entry);
             groupSpan.entry = entry;
-          } else {
-            if (cleanDepth === undoEntries.length) cleanDepth = null;
-            if (foldResult === 'net-zero') {
-              undoEntries.pop();
-              groupSpan.entry = undefined;
-            }
           }
-        } else {
-          const previousTop = undoEntries.at(-1);
-          if (previousTop) sealHistoryEntry(previousTop);
-          const entry = createHistoryEntry(changeSet, undefined);
-          pushUndoEntry(entry);
-          groupSpan.entry = entry;
+        }
+        if (sealedAtRevision && groupSpan.entry !== undefined) {
+          sealHistoryEntry(groupSpan.entry);
         }
         if (groupSpan.endRevision === changeSet.revision) {
+          if (groupSpan.entry !== undefined && !groupSpan.keepMergeableOnClose) {
+            sealHistoryEntry(groupSpan.entry);
+          }
           removeGroupSpan(groupSpan);
         }
         return;
@@ -427,12 +456,15 @@ export const historyPlugin = definePlugin({
         const foldResult = foldIntoHistoryEntry(previousTop, changeSet, nextCoalesce);
         if (foldResult !== 'non-adjacent') {
           if (foldResult === 'net-zero') undoEntries.pop();
+          else if (sealedAtRevision) sealHistoryEntry(previousTop);
           return;
         }
       }
 
+      const entry = createHistoryEntry(changeSet, nextCoalesce);
+      if (sealedAtRevision) sealHistoryEntry(entry);
       if (previousTop) sealHistoryEntry(previousTop);
-      pushUndoEntry(createHistoryEntry(changeSet, nextCoalesce));
+      pushUndoEntry(entry);
     };
 
     if (!disposed) {
@@ -668,12 +700,15 @@ export const historyPlugin = definePlugin({
       },
     });
     const groupService: HistoryGroupService = Object.freeze({
-      begin(): HistoryGroup {
+      begin(options?: HistoryGroupOptions): HistoryGroup {
         assertActive();
+        const mergeRevision = captureHistoryGroupMergeRevision(options);
         activeGroupDepth += 1;
         if (activeGroupDepth === 1) {
           const span: HistoryGroupSpan = {
             startRevision: kernel.read().snapshot.revision,
+            mergeRevision,
+            keepMergeableOnClose: mergeRevision !== undefined,
             endRevision: undefined,
             entry: undefined,
           };
@@ -693,7 +728,7 @@ export const historyPlugin = definePlugin({
               const endRevision = kernel.read().snapshot.revision;
               span.endRevision = endRevision;
               if (endRevision === span.startRevision || endRevision <= observedRevision) {
-                if (span.entry) sealHistoryEntry(span.entry);
+                if (span.entry && !span.keepMergeableOnClose) sealHistoryEntry(span.entry);
                 removeGroupSpan(span);
               }
             }
@@ -730,6 +765,28 @@ export const historyPlugin = definePlugin({
     return { history: service, group: groupService, savepoint: savepointService };
   },
 });
+
+function captureHistoryGroupMergeRevision(options: HistoryGroupOptions | undefined): number | undefined {
+  if (options === undefined) return undefined;
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+    throw new HistoryError('INVALID_CONFIG', 'History Group options must be an object.');
+  }
+  for (const key of Reflect.ownKeys(options)) {
+    if (key !== 'mergeRevision') {
+      throw new HistoryError('INVALID_CONFIG', 'History Group options contains an unknown field.', {
+        field: typeof key === 'string' ? key : '[symbol]',
+      });
+    }
+  }
+  const rawMergeRevision: unknown = Reflect.get(options, 'mergeRevision');
+  if (rawMergeRevision === undefined) return undefined;
+  if (typeof rawMergeRevision !== 'number' || !Number.isSafeInteger(rawMergeRevision) || rawMergeRevision < 0) {
+    throw new HistoryError('INVALID_CONFIG', 'History Group mergeRevision must be a non-negative safe integer.', {
+      field: 'mergeRevision',
+    });
+  }
+  return rawMergeRevision;
+}
 
 function createSnapshot(undoCount: number, redoCount: number, isDirty: boolean): HistorySnapshot {
   return Object.freeze({

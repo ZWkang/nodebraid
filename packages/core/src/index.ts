@@ -5,6 +5,7 @@ export * from '@nodebraid/edge-routing';
 export * from '@nodebraid/interaction-api';
 export * from '@nodebraid/kernel';
 export * from '@nodebraid/layout-api';
+export * from '@nodebraid/plugin-arrange';
 export * from '@nodebraid/plugin-command';
 export * from '@nodebraid/plugin-clipboard';
 export * from '@nodebraid/plugin-duplicate-selection';
@@ -21,6 +22,24 @@ export * from '@nodebraid/plugin-validation';
 export * from '@nodebraid/preset-basic';
 export * from '@nodebraid/port-api';
 export * from '@nodebraid/renderer-api';
+export {
+  exportPngSnapshot,
+  exportSvgSnapshot,
+  SvgRendererError,
+  type ExportPngSnapshotInput,
+  type ExportPngSnapshotResult,
+  type ExportSvgSnapshotInput,
+  type ExportSvgSnapshotResult,
+  type SvgEdgeArrow,
+  type SvgEdgeConfig,
+  type SvgEdgeLabelStyle,
+  type SvgEdgePath,
+  type SvgEdgePresentation,
+  type SvgExportViewBox,
+  type SvgNodeContentContext,
+  type SvgNodeContentFactory,
+  type SvgRendererErrorCode,
+} from '@nodebraid/renderer-svg';
 export * from '@nodebraid/runtime-cordis';
 export * from '@nodebraid/session-api';
 export * from '@nodebraid/spatial-index';

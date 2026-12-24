@@ -218,6 +218,16 @@ When `viewportCulling.enabled === true`:
 - **Runtime decorations (`updateDecorations`)**: consumes immutable `DecorationSnapshot` updates decoupled from Document, History, Session, and `InteractionProjection`. Node and Edge elements are updated in place via `data-nodebraid-decoration-*` attributes, managed classes, and `--nodebraid-decoration-highlight-color` without rebuilding `createNodeContent` subtrees or committing to Kernel. Node badges and world decorations (`cursor` / `badge`) render in a non-interactive `.nodebraid-renderer-svg__decorations` layer (`pointer-events="none"`, excluded from `hitTest` and unmounted when empty), compatible with `viewportCulling`, nested containers, `reset`, and atomic DOM rollback.
 - **Opt-in background grid (`SvgRendererConfig.background`)**: configure `SvgBackgroundConfig` (`variant: 'dots' | 'lines'`, optional `gap`, `size`, `color`, `minScreenGap`) to mount a non-interactive `.nodebraid-renderer-svg__background` layer (`pointer-events="none"`) backed by an instance-scoped world-aligned `<pattern>` whose world step automatically doubles when zoomed out below `minScreenGap`. Default off; never participates in `hitTest`.
 
+## Offscreen SVG / PNG snapshot export
+
+`exportSvgSnapshot(input)` renders a complete standalone SVG string and `viewBox` (`{ svg, viewBox, width, height }`) offscreen directly from `CanvasView` plus optional `PortSnapshot`, `SvgEdgeConfig`, `createNodeContent`, `padding`, `backgroundColor`, `styles`, and `document`:
+
+- Supports `parentId` nested container layering, strips transient selection/interaction state, and sanitizes XML 1.0 illegal control characters.
+- Never scrapes live Renderer DOM, so **all in-viewport and off-screen Nodes and Edges export identically even when the live SVG Renderer has `viewportCulling: { enabled: true }`**.
+- Runs headlessly without a DOM when `createNodeContent` is omitted.
+
+`exportPngSnapshot(input)` builds on `exportSvgSnapshot` with optional `scale` (default `2`, finite positive) and rasterizes via browser `Image` + `<canvas>` into `{ blob, bytes, width, height, viewBox }`. Invalid options fail with `SvgRendererError('INVALID_CONFIG')`, non-rasterizable/headless environments fail with `SvgRendererError('EXPORT_UNAVAILABLE')`, and decode/encode failures fail with `SvgRendererError('EXPORT_FAILED')`.
+
 ## Development
 
 Run package scripts from the monorepo root:
