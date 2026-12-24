@@ -1,7 +1,14 @@
 import type { Size } from '@nodebraid/kernel';
 
 import { captureAlignmentSnap, disabledAlignmentSnap } from './alignment-snap';
-import type { AutoPanConfig, BoxSelectionConfig, EffectiveInteractionConfig, InteractionConfig } from './contracts';
+import type {
+  AutoPanConfig,
+  BoxSelectionConfig,
+  EffectiveInteractionConfig,
+  InteractionConfig,
+  KeyboardNavigationConfig,
+  ZoomShortcutsConfig,
+} from './contracts';
 import { captureGridSnap, disabledGridSnap } from './grid-snap';
 import { InteractionError } from './interaction-error';
 import { captureInteractionMode, defaultInteractionMode } from './interaction-mode';
@@ -21,6 +28,8 @@ const configFields = new Set([
   'mode',
   'autoPan',
   'boxSelection',
+  'keyboardNavigation',
+  'zoomShortcuts',
   'minNodeSize',
 ]);
 
@@ -33,6 +42,16 @@ const defaultAutoPan: Required<AutoPanConfig> = Object.freeze({
 const defaultBoxSelection: Required<BoxSelectionConfig> = Object.freeze({
   mode: 'intersect',
   includeEdges: false,
+});
+
+const defaultKeyboardNavigation: EffectiveInteractionConfig['keyboardNavigation'] = Object.freeze({
+  enabled: true,
+});
+
+const defaultZoomShortcuts: Required<ZoomShortcutsConfig> = Object.freeze({
+  enabled: true,
+  zoomStep: 1.25,
+  fitPadding: 48,
 });
 
 export function isValidInteractionConfigObject(config: unknown): config is InteractionConfig {
@@ -74,6 +93,8 @@ export function resolveInteractionConfig(
   const maxZoomInput = config?.maxZoom;
   const autoPanInput = config?.autoPan;
   const boxSelectionInput = config?.boxSelection;
+  const keyboardNavigationInput = config?.keyboardNavigation;
+  const zoomShortcutsInput = config?.zoomShortcuts;
   const minNodeSizeInput = config?.minNodeSize;
   const resolved = {
     dragThreshold: dragThresholdInput === undefined ? 4 : dragThresholdInput,
@@ -89,6 +110,8 @@ export function resolveInteractionConfig(
     mode: modeInput === undefined ? defaultInteractionMode : modeInput,
     autoPan: defaultAutoPan,
     boxSelection: defaultBoxSelection,
+    keyboardNavigation: defaultKeyboardNavigation,
+    zoomShortcuts: defaultZoomShortcuts,
     minNodeSize: DEFAULT_MIN_NODE_SIZE,
   };
   if (!Number.isFinite(resolved.dragThreshold) || resolved.dragThreshold < 0) {
@@ -141,6 +164,12 @@ export function resolveInteractionConfig(
   }
   if (boxSelectionInput !== undefined) {
     resolved.boxSelection = captureBoxSelectionConfig(boxSelectionInput);
+  }
+  if (keyboardNavigationInput !== undefined) {
+    resolved.keyboardNavigation = captureKeyboardNavigationConfig(keyboardNavigationInput);
+  }
+  if (zoomShortcutsInput !== undefined) {
+    resolved.zoomShortcuts = captureZoomShortcutsConfig(zoomShortcutsInput);
   }
   if (minNodeSizeInput !== undefined) {
     resolved.minNodeSize = captureMinNodeSize(minNodeSizeInput);
@@ -226,6 +255,63 @@ function captureBoxSelectionConfig(value: unknown): Required<BoxSelectionConfig>
   return Object.freeze({
     mode: mode ?? defaultBoxSelection.mode,
     includeEdges: includeEdges ?? defaultBoxSelection.includeEdges,
+  });
+}
+
+function captureKeyboardNavigationConfig(value: unknown): EffectiveInteractionConfig['keyboardNavigation'] {
+  if (!isRecord(value)) {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction keyboardNavigation config must be an object.');
+  }
+  for (const field of Reflect.ownKeys(value)) {
+    if (field !== 'enabled' && field !== 'onActivate') {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction keyboardNavigation config contains an unknown field.');
+    }
+  }
+  const enabled: unknown = Reflect.get(value, 'enabled');
+  if (enabled !== undefined && typeof enabled !== 'boolean') {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction keyboardNavigation enabled must be a boolean.');
+  }
+  const onActivate: unknown = Reflect.get(value, 'onActivate');
+  if (onActivate !== undefined && typeof onActivate !== 'function') {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction keyboardNavigation onActivate must be a function.');
+  }
+  return Object.freeze({
+    enabled: enabled ?? defaultKeyboardNavigation.enabled,
+    ...(onActivate === undefined ? {} : { onActivate: onActivate as KeyboardNavigationConfig['onActivate'] }),
+  });
+}
+
+function captureZoomShortcutsConfig(value: unknown): Required<ZoomShortcutsConfig> {
+  if (!isRecord(value)) {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction zoomShortcuts config must be an object.');
+  }
+  for (const field of Reflect.ownKeys(value)) {
+    if (field !== 'enabled' && field !== 'zoomStep' && field !== 'fitPadding') {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction zoomShortcuts config contains an unknown field.');
+    }
+  }
+  const enabled: unknown = Reflect.get(value, 'enabled');
+  if (enabled !== undefined && typeof enabled !== 'boolean') {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction zoomShortcuts enabled must be a boolean.');
+  }
+  const zoomStep: unknown = Reflect.get(value, 'zoomStep');
+  if (zoomStep !== undefined && (typeof zoomStep !== 'number' || !Number.isFinite(zoomStep) || zoomStep <= 1)) {
+    throw new InteractionError(
+      'INVALID_CONFIG',
+      'Interaction zoomShortcuts zoomStep must be a finite number greater than 1.',
+    );
+  }
+  const fitPadding: unknown = Reflect.get(value, 'fitPadding');
+  if (fitPadding !== undefined && (typeof fitPadding !== 'number' || !Number.isFinite(fitPadding) || fitPadding < 0)) {
+    throw new InteractionError(
+      'INVALID_CONFIG',
+      'Interaction zoomShortcuts fitPadding must be a finite non-negative number.',
+    );
+  }
+  return Object.freeze({
+    enabled: enabled ?? defaultZoomShortcuts.enabled,
+    zoomStep: zoomStep ?? defaultZoomShortcuts.zoomStep,
+    fitPadding: fitPadding === undefined ? defaultZoomShortcuts.fitPadding : fitPadding === 0 ? 0 : fitPadding,
   });
 }
 

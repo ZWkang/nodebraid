@@ -222,11 +222,21 @@ When `viewportCulling.enabled === true`:
 
 `exportSvgSnapshot(input)` renders a complete standalone SVG string and `viewBox` (`{ svg, viewBox, width, height }`) offscreen directly from `CanvasView` plus optional `PortSnapshot`, `SvgEdgeConfig`, `createNodeContent`, `padding`, `backgroundColor`, `styles`, and `document`:
 
-- Supports `parentId` nested container layering, strips transient selection/interaction state, and sanitizes XML 1.0 illegal control characters.
+- Supports `parentId` nested container layering, strips transient selection/interaction state (including `aria-selected`), and sanitizes XML 1.0 illegal control characters.
 - Never scrapes live Renderer DOM, so **all in-viewport and off-screen Nodes and Edges export identically even when the live SVG Renderer has `viewportCulling: { enabled: true }`**.
 - Runs headlessly without a DOM when `createNodeContent` is omitted.
 
 `exportPngSnapshot(input)` builds on `exportSvgSnapshot` with optional `scale` (default `2`, finite positive) and rasterizes via browser `Image` + `<canvas>` into `{ blob, bytes, width, height, viewBox }`. Invalid options fail with `SvgRendererError('INVALID_CONFIG')`, non-rasterizable/headless environments fail with `SvgRendererError('EXPORT_UNAVAILABLE')`, and decode/encode failures fail with `SvgRendererError('EXPORT_FAILED')`.
+
+## Accessibility (`SvgAccessibilityConfig`, ADR-0125)
+
+Configure optional `accessibility` on `SvgRendererConfig`:
+
+- `rootTabIndex?: number` (default `0` when omitted and target has no `tabindex`, allowing keyboard `Tab` entry directly into the canvas; pass `-1` to restore legacy non-tabbable behavior).
+- `canvasLabel?: string` (default `'Canvas'`, mapped to root `<svg role="application" aria-label="...">` without clobbering caller-owned attributes).
+- `describeNode?: (node: Readonly<CanvasNode>) => string` and `describeEdge?: (edge: Readonly<CanvasEdge>) => string` (synchronous label resolvers with safe fallback to `Node <id>` / `Edge <id>`, updated in place on Commit).
+- `announceStatus?: boolean` (default `false`; mounts a visually hidden `aria-live="polite"` status announcer for selection and structural Commit changes, cleared on `reset` and removed on `dispose()`).
+- Nodes (`role="group"`), Edges (`role="img"`), and Ports (`aria-label`) maintain instance-scoped collision-free DOM `id`s and `aria-selected`, and root `aria-activedescendant` tracks the single mounted selected entity with zero dangling references across deselection, multi-selection, `viewportCulling`, `reset`, and `dispose()`.
 
 ## Development
 

@@ -223,6 +223,11 @@ assert.deepEqual(corePackage.DEFAULT_MIN_NODE_SIZE, { width: 24, height: 24 });
 assert.equal(corePackage.reconnectEdgeCommand.id, 'interaction.edge.reconnect');
 assert.equal(corePackage.selectAllCommand.id, 'interaction.selection.select-all');
 assert.equal(corePackage.interactionDiagnosticEvents.inputRejected, 'nodebraid.plugin.interaction.input.rejected');
+assert.equal(corePackage.interactionDiagnosticEvents.entityActivated, 'nodebraid.plugin.interaction.entity.activated');
+assert.equal(
+  corePackage.interactionDiagnosticEvents.keyboardNavigationFault,
+  'nodebraid.plugin.interaction.keyboard-navigation.fault',
+);
 assert.equal(corePackage.interactionDiagnosticEvents.modeFault, 'nodebraid.plugin.interaction.mode.fault');
 assert.equal(corePackage.undoCommand.id, 'history.undo');
 assert.equal(corePackage.redoCommand.id, 'history.redo');

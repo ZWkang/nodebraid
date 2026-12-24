@@ -58,6 +58,20 @@ export interface BoxSelectionConfig {
   readonly includeEdges?: boolean;
 }
 
+export type KeyboardActivationTarget =
+  Readonly<{ readonly kind: 'node'; readonly id: NodeId }> | Readonly<{ readonly kind: 'edge'; readonly id: EdgeId }>;
+
+export interface KeyboardNavigationConfig {
+  readonly enabled?: boolean;
+  readonly onActivate?: (target: KeyboardActivationTarget) => void;
+}
+
+export interface ZoomShortcutsConfig {
+  readonly enabled?: boolean;
+  readonly zoomStep?: number;
+  readonly fitPadding?: number;
+}
+
 export interface InteractionConfig {
   readonly dragThreshold?: number;
   readonly wheelZoomSensitivity?: number;
@@ -72,6 +86,8 @@ export interface InteractionConfig {
   readonly mode?: InteractionMode;
   readonly autoPan?: AutoPanConfig;
   readonly boxSelection?: BoxSelectionConfig;
+  readonly keyboardNavigation?: KeyboardNavigationConfig;
+  readonly zoomShortcuts?: ZoomShortcutsConfig;
   readonly minNodeSize?: Size;
 }
 
@@ -89,6 +105,11 @@ export interface EffectiveInteractionConfig {
   readonly mode: InteractionMode;
   readonly autoPan: Required<AutoPanConfig>;
   readonly boxSelection: Required<BoxSelectionConfig>;
+  readonly keyboardNavigation: Readonly<{
+    readonly enabled: boolean;
+    readonly onActivate?: (target: KeyboardActivationTarget) => void;
+  }>;
+  readonly zoomShortcuts: Required<ZoomShortcutsConfig>;
   readonly minNodeSize: Size;
 }
 

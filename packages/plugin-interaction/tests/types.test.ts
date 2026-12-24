@@ -41,6 +41,8 @@ import {
   type InteractionToolService,
   type InteractionToolSnapshot,
   type InteractionWheelMode,
+  type KeyboardActivationTarget,
+  type KeyboardNavigationConfig,
   type MoveNodesInput,
   type MoveNodesResult,
   type NodeMaterializer,
@@ -49,6 +51,7 @@ import {
   type NodePlacementService,
   type ReconnectEdgeInput,
   type ReconnectEdgeResult,
+  type ZoomShortcutsConfig,
 } from '../src';
 
 test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribution Service', () => {
@@ -157,13 +160,19 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
     autoPan: AutoPanConfig,
     boxSelectionMode: BoxSelectionMode,
     boxSelection: BoxSelectionConfig,
+    keyboardNavigation: KeyboardNavigationConfig,
+    zoomShortcuts: ZoomShortcutsConfig,
   ): InteractionConfig => ({
     wheelMode,
     touchGestures: true,
     mode,
     autoPan,
     boxSelection: { ...boxSelection, mode: boxSelectionMode },
+    keyboardNavigation,
+    zoomShortcuts,
   });
+  const verifyActivationTarget = (target: KeyboardActivationTarget): string =>
+    target.kind === 'node' ? target.id : target.id;
   const verifyInvalidNewConfig = (): readonly InteractionConfig[] => [
     {
       // @ts-expect-error autoPan.enabled is required and must be boolean.
@@ -173,8 +182,17 @@ test('publishes Interaction as a Runtime Plugin with a narrow Shortcut contribut
       // @ts-expect-error boxSelection.mode must be a supported BoxSelectionMode.
       boxSelection: { mode: 'overlap' },
     },
+    {
+      // @ts-expect-error keyboardNavigation.enabled must be boolean.
+      keyboardNavigation: { enabled: 'yes' },
+    },
+    {
+      // @ts-expect-error zoomShortcuts.zoomStep must be numeric.
+      zoomShortcuts: { zoomStep: '1.25' },
+    },
   ];
   void verifyConfig;
+  void verifyActivationTarget;
   void verifyInvalidNewConfig;
   void placementToken;
   void verifyPlacement;

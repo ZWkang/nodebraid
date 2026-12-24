@@ -46,6 +46,7 @@ Interaction Runtime (select / Tool Host)
 - Clipboard Plugin 通过 [`@nodebraid/canvas-fragment`](/modules/canvas-fragment) 复用同一子图语义；Copy 捕获 committed Fragment，Cut 在捕获并成功写入剪贴板后原子删除所选子图，Paste 在一个 Transaction 中 materialize 后更新 Selection。文本 codec、`navigator.clipboard` Adapter 与 opaque data 规则由应用显式提供。
 - Arrange Plugin（[`@nodebraid/plugin-arrange`](/modules/plugin-arrange)）提供纯规划 `planNodeArrangement`、原子命令 `arrangeNodesCommand`（覆盖 6 向对齐与 2 向等距分布）与 `createArrowNudgePlugin`（方向键 / `Shift+方向键` 连发微调，可选跟随 `gridSnapService` 与按 `mergeWindowMs` 通过 `historyGroupService` 合并 Undo/Redo）；两者均按顶层选中祖先向传递子孙联动位移并受只读模式门控。
 - Middle button 或 Space+primary 可建立 Pan；Wheel Zoom 按 Screen Point 锚定并受显式配置约束（并支持 `wheelMode: 'pan-and-pinch'` 与可选 `touchGestures: true` 双指缩放/平移）。
+- 键盘导航与视口缩放快捷键（ADR-0125）：默认启用 `keyboardNavigation`（`Tab` / `Shift+Tab` 按规范 Node→Edge ID 顺序遍历选中，空图不拦截 `Tab`；`Enter` 对单选实体发出 `entityActivated` 并触发 `onActivate` 回调）与 `zoomShortcuts`（`Mod+=`/`+`、`Mod+-`、`Mod+0`、`Mod+1` 中心缩放与适应视图，兼容只读模式与 `sessionService` 约束）；自定义快捷键优先，可按需配置禁用。
 - 单指手势在同一 Activation 只有一个 Gesture Pointer（开启 `touchGestures: true` 时额外支持双指 `viewport-pinch`）；额外非法 Pointer、Gesture 中的 Wheel、pointercancel、lost capture 与 stale evidence 都有明确语义和诊断。
 - 依赖消失或 Plugin unload 会停止输入、清 Preview、撤回活跃自定义工具、释放 Capture、清本地状态并注销 Command；恢复后创建全新 idle Activation。
 

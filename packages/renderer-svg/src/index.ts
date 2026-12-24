@@ -1,4 +1,5 @@
 export type {
+  SvgAccessibilityConfig,
   SvgBackgroundConfig,
   SvgBackgroundVariant,
   SvgDomEventPolicy,

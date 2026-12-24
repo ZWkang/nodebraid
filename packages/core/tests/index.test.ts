@@ -136,6 +136,8 @@ import {
   type InteractionModeService,
   type InteractionShortcutBinding,
   type KernelService,
+  type KeyboardActivationTarget,
+  type KeyboardNavigationConfig,
   type PluginInstallation,
   type PointerLeaveInput,
   type RendererCursor,
@@ -165,6 +167,7 @@ import {
   type WorldBounds,
   type WorldRect,
   type ZoomLimits,
+  type ZoomShortcutsConfig,
 } from '../src';
 
 describe('@nodebraid/core', () => {
@@ -774,5 +777,24 @@ describe('@nodebraid/core', () => {
     expect(exported.svg).toContain('data-nodebraid-node-id="b"');
     const pngInput: ExportPngSnapshotInput = { view, scale: -1 };
     await expect(exportPngSnapshot(pngInput)).rejects.toBeInstanceOf(SvgRendererError);
+  });
+
+  test('publishes KeyboardNavigationConfig, KeyboardActivationTarget, ZoomShortcutsConfig, and diagnostic events', () => {
+    const activated: KeyboardActivationTarget[] = [];
+    const keyboardNavigation: KeyboardNavigationConfig = {
+      enabled: true,
+      onActivate: (target) => {
+        activated.push(target);
+      },
+    };
+    const zoomShortcuts: ZoomShortcutsConfig = { enabled: true, zoomStep: 1.25, fitPadding: 48 };
+    const config: InteractionConfig = { keyboardNavigation, zoomShortcuts };
+    config.keyboardNavigation?.onActivate?.({ kind: 'node', id: nodeId('n1') });
+    expect(activated).toEqual([{ kind: 'node', id: nodeId('n1') }]);
+    expect(config.zoomShortcuts?.zoomStep).toBe(1.25);
+    expect(interactionDiagnosticEvents.entityActivated).toBe('nodebraid.plugin.interaction.entity.activated');
+    expect(interactionDiagnosticEvents.keyboardNavigationFault).toBe(
+      'nodebraid.plugin.interaction.keyboard-navigation.fault',
+    );
   });
 });

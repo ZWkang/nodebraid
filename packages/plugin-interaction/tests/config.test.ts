@@ -74,6 +74,13 @@ test('Interaction accepts explicit wheelMode, touchGestures, and mode config', a
     { boxSelection: { mode: 'contain' as const } },
     { boxSelection: { mode: 'directional' as const, includeEdges: true } },
     { boxSelection: { includeEdges: false } },
+    { keyboardNavigation: {} },
+    { keyboardNavigation: { enabled: false } },
+    { keyboardNavigation: { enabled: true, onActivate: () => undefined } },
+    { zoomShortcuts: {} },
+    { zoomShortcuts: { enabled: false } },
+    { zoomShortcuts: { enabled: true, zoomStep: 1.5, fitPadding: 0 } },
+    { zoomShortcuts: { enabled: true, zoomStep: 2, fitPadding: 64 } },
   ]) {
     const host = createPluginHost();
     const installations = [
@@ -220,6 +227,42 @@ test('Interaction rejects malformed numeric config without coercion', async () =
       boxSelection: {
         get mode(): never {
           throw new Error('Unknown boxSelection fields must be rejected before reading mode.');
+        },
+        unexpected: true,
+      },
+    },
+    { keyboardNavigation: null },
+    { keyboardNavigation: [] },
+    { keyboardNavigation: { enabled: 'true' } },
+    { keyboardNavigation: { onActivate: 'nope' } },
+    { keyboardNavigation: { enabled: true, unexpected: true } },
+    { keyboardNavigation: { enabled: true, [Symbol('extra')]: true } },
+    {
+      keyboardNavigation: {
+        get enabled(): never {
+          throw new Error('Unknown keyboardNavigation fields must be rejected before reading enabled.');
+        },
+        unexpected: true,
+      },
+    },
+    { zoomShortcuts: null },
+    { zoomShortcuts: [] },
+    { zoomShortcuts: { enabled: 'true' } },
+    { zoomShortcuts: { zoomStep: 1 } },
+    { zoomShortcuts: { zoomStep: 0.5 } },
+    { zoomShortcuts: { zoomStep: Number.NaN } },
+    { zoomShortcuts: { zoomStep: Number.POSITIVE_INFINITY } },
+    { zoomShortcuts: { zoomStep: '1.25' } },
+    { zoomShortcuts: { fitPadding: -1 } },
+    { zoomShortcuts: { fitPadding: Number.NaN } },
+    { zoomShortcuts: { fitPadding: Number.POSITIVE_INFINITY } },
+    { zoomShortcuts: { fitPadding: '48' } },
+    { zoomShortcuts: { enabled: true, unexpected: true } },
+    { zoomShortcuts: { enabled: true, [Symbol('extra')]: true } },
+    {
+      zoomShortcuts: {
+        get enabled(): never {
+          throw new Error('Unknown zoomShortcuts fields must be rejected before reading enabled.');
         },
         unexpected: true,
       },

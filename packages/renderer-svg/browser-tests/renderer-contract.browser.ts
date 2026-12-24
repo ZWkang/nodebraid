@@ -163,6 +163,84 @@ try {
   console.info(
     'SVG viewport culling: config validation, pan/zoom/resize convergence, cross-viewport edges, lazy content, live interactions and atomic rollback passed.',
   );
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgAccessibilityCases()', {
+    rootAttributes: {
+      defaultAttrs: {
+        tabindex: '0',
+        role: 'application',
+        ariaLabel: 'Canvas',
+        hasLiveRegion: false,
+      },
+      restoredDefaultAttrs: {
+        tabindex: null,
+        role: null,
+        ariaLabel: null,
+      },
+      customAttrs: {
+        tabindex: '-1',
+        role: 'region',
+        ariaLabel: 'Workflow canvas',
+        liveAttr: 'polite',
+      },
+      restoredCustomAttrs: {
+        tabindex: '3',
+        role: 'region',
+        ariaLabel: 'Caller label',
+        hasLiveRegion: false,
+      },
+    },
+    ariaLifecycle: {
+      initialState: {
+        distinctInstanceIds: true,
+        nodeRole: 'group',
+        nodeLabel: 'Start',
+        nodeSelected: 'true',
+        edgeRole: 'img',
+        edgeLabel: 'Primary path',
+        edgeSelected: 'false',
+        portLabel: 'Output (source, right)',
+        activeDescendantMatchesNode: true,
+        liveSelectionText: 'Selected Start.',
+      },
+      culledState: {
+        nodeMounted: false,
+        activeDescendant: null,
+      },
+      restoredAfterPan: {
+        nodeMounted: true,
+        activeDescendantMatchesNode: true,
+      },
+      updatedLabel: 'Renamed Start',
+      multiSelectActiveDescendant: null,
+      multiSelectLiveText: 'Selected 2 nodes.',
+      clearedState: {
+        nodeSelected: 'false',
+        activeDescendant: null,
+        liveText: 'Selection cleared.',
+      },
+      addAnnouncement: 'Added 1 node.',
+      afterReset: {
+        activeDescendant: null,
+        liveText: '',
+      },
+    },
+    keyboardAndZoom: {
+      tab1Prevented: true,
+      sel1: { nodeIds: ['n-a'], edgeIds: [] },
+      ad1Matches: true,
+      enter1Prevented: true,
+      activated: [{ kind: 'node', id: 'n-a' }],
+      emittedActivatedEvent: true,
+      selEdge: { nodeIds: [], edgeIds: ['e-1'] },
+      adEdgeMatches: true,
+      selBack: { nodeIds: ['n-b'], edgeIds: [] },
+      zoomInPrevented: true,
+      zoomAfterIn: 1.25,
+      zoomResetPrevented: true,
+      zoomAfterReset: 1,
+    },
+  });
+
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgOffscreenExportCases()', [
     'svg-export-parity-with-viewport-culling',
     'png-export-high-dpi-and-pixel-verification',
@@ -2685,7 +2763,7 @@ try {
   });
 
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgTicket09Focus()', {
-    addedTabIndex: '-1',
+    addedTabIndex: '0',
     active: true,
     scrollY: 0,
     restoredTabIndex: null,

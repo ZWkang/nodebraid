@@ -16,6 +16,8 @@ export type {
   EffectiveInteractionConfig,
   InteractionConfig,
   InteractionWheelMode,
+  KeyboardActivationTarget,
+  KeyboardNavigationConfig,
   MoveNodeInput,
   MoveNodesInput,
   MoveNodesResult,
@@ -23,6 +25,7 @@ export type {
   ReconnectEdgeResult,
   ResizeNodeInput,
   ResizeNodeResult,
+  ZoomShortcutsConfig,
 } from './contracts';
 export { createEdgeCommand } from './create-edge-command';
 export { deleteSelectionCommand } from './delete-selection-command';

@@ -114,6 +114,14 @@ Interaction 统一路由放置与普通手势。primary 点击在空白处开始
 
 通过 `connectionFeedbackService` 的 `getSnapshot()` 和 `subscribe(listener)` 读取 idle、preview 或 rejected。图或 Port 变化会刷新静止指针的候选。以纯文本展示 invalid 或 rejected 的 reason.message。订阅不立即调用；Activation 结束后重新获取服务。
 
+## 键盘导航与视口缩放快捷键（ADR-0125）
+
+通过 `InteractionConfig.keyboardNavigation`（`{ enabled?: boolean; onActivate?: (target: KeyboardActivationTarget) => void }`，默认 `{ enabled: true }`）与 `InteractionConfig.zoomShortcuts`（`{ enabled?: boolean; zoomStep?: number; fitPadding?: number }`，默认 `{ enabled: true, zoomStep: 1.25, fitPadding: 48 }`）提供纯键盘画布遍历、语义激活与缩放（`@nodebraid/preset-basic` 按单次读取快照透传）：
+
+- 非 IME 组合输入且无活跃手势时，`Tab` / `Shift+Tab` 按确定规范顺序（全部 Node 按 canonical ID 升序，随后全部 Edge 按 canonical ID 升序）循环移动单选焦点；图为空时不拦截 `Tab`，避免键盘焦点陷阱；
+- 非连发 `Enter` 对当前单选已提交实体发出 `interactionDiagnosticEvents.entityActivated` 并调用可选 `onActivate(target)`（`'edit'` 与 `'read-only'` 模式下均可用；回调抛错经 `keyboardNavigationFault` 隔离上报）；
+- `Mod+=`/`+`（放大）、`Mod+-`（缩小）、`Mod+0`（重置 100%）与 `Mod+1`（按 `fitPadding` 适应视图）围绕视口中心调用 `session.setViewport`，遵循 `minZoom`/`maxZoom` 与 `SessionConfig` 约束；通过 `interactionShortcutService` 注册的自定义快捷键优先于内置遍历与缩放。
+
 ## 非目标与验证
 
 当前不包含 self-loop（内置结构约束拒绝自环；业务连线规则由应用通过 `connectionRule` 注入）、Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 组合实现）、对象/辅助线对齐吸附、Clipboard、确认弹窗、soft delete、HTML overlay、内置文本编辑、协作 presence 或产品 UI。成功行为由真实 Chromium 中的完整 Runtime + SVG seam 与 package 单元测试验证。

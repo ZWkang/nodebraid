@@ -692,3 +692,15 @@ _Avoid_: Keyboard Drag, Shortcut Hack, Step Layout
 **Offscreen SVG / PNG Export**:
 由 `@nodebraid/renderer-svg` 提供（并由 `@nodebraid/core` 仅再导出快照导出契约）的离屏快照渲染能力（`exportSvgSnapshot` / `exportPngSnapshot`），直接基于 `CanvasView` 与可选 `PortSnapshot`、`SvgEdgeConfig`、`createNodeContent` 生成独立 SVG 字符串或高分辨率 PNG，不依赖实时 Renderer DOM，因此在开启 `viewportCulling` 时仍完整导出全部屏内外节点、嵌套容器与连线。
 _Avoid_: DOM Screenshot, Live SVG Clone, Canvas Recording
+
+**Keyboard Navigation**:
+由 `@nodebraid/plugin-interaction` 提供的无鼠标画布遍历与激活能力（`InteractionConfig.keyboardNavigation`）：按确定规范顺序（Node 按 canonical `NodeId` 升序，随后 Edge 按 canonical `EdgeId` 升序）响应 `Tab` / `Shift+Tab` 移动单选焦点（空图不拦截 `Tab` 避免焦点陷阱），并通过 `Enter` 对当前单选实体触发语义激活（发出 `entityActivated` 诊断事件并调用可选 `onActivate` 回调）；默认启用且可被自定义快捷键覆盖或显式关闭。
+_Avoid_: DOM Focus Ring Traversal, Tabindex Graph, Built-in Editor Trigger
+
+**Zoom Shortcuts**:
+由 `@nodebraid/plugin-interaction` 提供的标准视口缩放快捷键能力（`InteractionConfig.zoomShortcuts`）：响应 `Mod+=`/`+`、`Mod+-`、`Mod+0` 与 `Mod+1` 执行以视口中心为锚点的放大、缩小、重置 100% 与适应视图，复用 `sessionService` 视口边界与约束，支持在 `'edit'` 与 `'read-only'` 模式下运行并可配置禁用或自定义覆盖。
+_Avoid_: Browser Page Zoom, Renderer Zoom Handler, Viewport Command Bus
+
+**SVG Accessibility Contract**:
+由 `@nodebraid/renderer-svg` 提供的可配置、可回滚 ARIA 无障碍投影契约（`SvgRendererConfig.accessibility` / `SvgAccessibilityConfig`）：默认在根 `<svg>` 维护 `tabindex="0"`、`role="application"` 与 `aria-label="Canvas"`，为节点（`role="group"`）、连线（`role="img"`）与端口生成实例隔离的稳定 DOM `id`、`aria-label` 与 `aria-selected`，在选区变化、`viewportCulling` 与 `reset` 时同步维护无悬空引用的 `aria-activedescendant`，并支持可选隐藏 `aria-live="polite"` 状态播报区域。
+_Avoid_: Screen Reader Plugin, Global ARIA Registry, Accessibility Overlay

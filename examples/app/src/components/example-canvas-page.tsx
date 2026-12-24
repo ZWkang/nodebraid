@@ -246,7 +246,7 @@ export function ExampleCanvasPage({
             {backend === 'canvas2d' ? (
               <div ref={mount.ref} className="canvas-target" tabIndex={0} />
             ) : (
-              <svg ref={mount.ref} className="canvas-target" width="960" height="640" tabIndex={0} />
+              <svg ref={mount.ref} className="canvas-target" width="960" height="640" />
             )}
             {ready && <CanvasMinimap runtime={ready.runtime} lang={lang} />}
           </section>

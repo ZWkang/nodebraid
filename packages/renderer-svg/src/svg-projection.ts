@@ -46,6 +46,7 @@ import {
 } from './port-geometry';
 import type { CommitDomDelta, SvgProjectionIndex } from './projection-index';
 import { validateSessionSnapshot, type CapturedCanvasCommit, type ReadonlyEntityLookup } from './renderer-state';
+import { formatPortAriaLabel } from './svg-accessibility';
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
@@ -842,6 +843,10 @@ function createConnectionTargetElement(document: Document, descriptor: Connectio
     element.setAttribute('data-nodebraid-port-id', descriptor.portId);
     element.setAttribute('data-nodebraid-port-role', descriptor.role);
     element.setAttribute('data-nodebraid-port-side', descriptor.side);
+    element.setAttribute(
+      'aria-label',
+      formatPortAriaLabel(descriptor.portId, descriptor.role, descriptor.side, descriptor.label),
+    );
     element.setAttribute('cx', descriptor.cx);
     element.setAttribute('cy', descriptor.cy);
     if (descriptor.label !== undefined) {
@@ -904,11 +909,18 @@ function applyConnectionTargetDescriptorAttributes(
   setElementAttribute(target, 'cy', descriptor.cy, journal);
   if (descriptor.kind === 'port') {
     setElementAttribute(target, 'data-nodebraid-port-side', descriptor.side, journal);
+    setElementAttribute(
+      target,
+      'aria-label',
+      formatPortAriaLabel(descriptor.portId, descriptor.role, descriptor.side, descriptor.label),
+      journal,
+    );
     if (descriptor.label === undefined) removeElementAttribute(target, 'data-nodebraid-port-label', journal);
     else setElementAttribute(target, 'data-nodebraid-port-label', descriptor.label, journal);
   } else {
     removeElementAttribute(target, 'data-nodebraid-port-side', journal);
     removeElementAttribute(target, 'data-nodebraid-port-label', journal);
+    removeElementAttribute(target, 'aria-label', journal);
   }
 }
 
@@ -1475,7 +1487,14 @@ function replaceEdgeElement(
   journal: DomMutationJournal,
 ): SVGElement {
   journal.captureLayer(edgesLayer);
-  for (const attr of ['data-nodebraid-selected', 'data-nodebraid-reconnecting'] as const) {
+  for (const attr of [
+    'data-nodebraid-selected',
+    'data-nodebraid-reconnecting',
+    'id',
+    'role',
+    'aria-label',
+    'aria-selected',
+  ] as const) {
     const value = target.getAttribute(attr);
     if (value !== null) replacement.setAttribute(attr, value);
   }
@@ -1786,8 +1805,13 @@ export function createSvgElement<Name extends keyof SVGElementTagNameMap>(
 
 /** @internal */
 export function setSelected(element: SVGElement, selected: boolean, journal?: DomMutationJournal): void {
-  if (selected) setElementAttribute(element, 'data-nodebraid-selected', 'true', journal);
-  else removeElementAttribute(element, 'data-nodebraid-selected', journal);
+  if (selected) {
+    setElementAttribute(element, 'data-nodebraid-selected', 'true', journal);
+    setElementAttribute(element, 'aria-selected', 'true', journal);
+  } else {
+    removeElementAttribute(element, 'data-nodebraid-selected', journal);
+    setElementAttribute(element, 'aria-selected', 'false', journal);
+  }
 }
 
 function requireMapValue<Key, Value>(map: Readonly<{ get(key: Key): Value | undefined }>, key: Key): Value {
@@ -1839,7 +1863,7 @@ export class DomMutationJournal {
     element.removeAttribute(name);
   }
 
-  setTextContent(element: SVGElement, value: string): void {
+  setTextContent(element: Element, value: string): void {
     const previous = element.textContent;
     if (previous === value) return;
     this.#undos.push(() => {
