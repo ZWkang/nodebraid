@@ -25,6 +25,8 @@ const buildConfiguration = new Set([
   '.gitignore',
   '.prettierignore',
   '.editorconfig',
+  '.oxlintrc.json',
+  '.oxlintrc.jsonc',
 ]);
 
 export function validateRiskAssessment(value: unknown): asserts value is RiskAssessment {
@@ -45,7 +47,7 @@ function minimumRisk(path: string): RiskLevel {
     /(?:^|\/)(?:\.agents|\.claude|\.codebuddy|\.github|scripts)(?:\/|$)/.test(path) ||
     /(?:^|\/)docs\/agents(?:\/|$)/.test(path) ||
     /^packages\/[^/]+\/artifacts(?:\/|$)/.test(path) ||
-    /(?:^|\/)\.vitepress\/config\./.test(path) ||
+    /(?:^|\/)\.vitepress\/(?:config\.|.+\.[mc]?[jt]s$)/.test(path) ||
     buildConfiguration.has(name) ||
     name.startsWith('tsconfig') ||
     name.startsWith('.prettierrc') ||

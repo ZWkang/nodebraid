@@ -44,6 +44,15 @@ test.each([
   'packages/core/tsconfig.build.json',
   'examples/app/vite.config.ts',
   'website/.vitepress/config.mts',
+  'website/.vitepress/module-catalog.mts',
+  'website/.vitepress/search.mts',
+  'website/.vitepress/theme/index.ts',
+  'website/.vitepress/helper.mjs',
+  'website/.vitepress/helper.cjs',
+  '.oxlintrc.json',
+  '.oxlintrc.jsonc',
+  'packages/kernel/.oxlintrc.json',
+  'packages/kernel/.oxlintrc.jsonc',
   '.prettierignore',
 ])('control or verification path %s cannot be downgraded by low assessments', (path) => {
   expect(summarizeRisk(reviews, [path])).toMatchObject({ level: 'high', route: 'full-human' });
@@ -75,6 +84,12 @@ test('reviewer risk can raise a path minimum and missing assessments never infer
   });
   expect(summarizeRisk({ standards: {}, spec: {} }, ['docs/guide.md'])).toMatchObject({ level: 'unclassified' });
   expect(summarizeRisk(reviews, ['docs/a guide\nwith a newline.md'])).toMatchObject({ level: 'low' });
+  for (const path of [
+    'website/guide/getting-started.md',
+    'website/.vitepress/theme/custom.css',
+    'website/.vitepress/notes.md',
+  ])
+    expect(summarizeRisk(reviews, [path])).toMatchObject({ level: 'low', route: 'automatic' });
 });
 
 test('a symlink at a protected directory path retains that directory risk', () => {

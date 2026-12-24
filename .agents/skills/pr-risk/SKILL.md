@@ -27,7 +27,9 @@ green CI or one passing review do not establish low risk.
 Path floors can only raise risk. Agent instructions, skills/workflows,
 `docs/agents/`, `.github/`, `scripts/`, and dependency/build/validation/publication
 configuration have a minimum of `high`, including declaration validation tools
-in `packages/*/artifacts/`. Public framework implementation in
+in `packages/*/artifacts/`, Oxlint configs (`.oxlintrc.json`, `.oxlintrc.jsonc`),
+and executable VitePress modules under `website/.vitepress/` (`*.{m,c}?[jt]s`).
+Public framework implementation in
 `src/` and `packages/*/src/` has a minimum of `medium`. The CLI derives
 `changedFiles` from the same real Git comparison as the complete reviewed patch;
 renames must account for the old and new paths. A path outside these groups does
