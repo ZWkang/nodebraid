@@ -32,8 +32,17 @@ export interface HistoryGroup {
   close(): void;
 }
 
+export interface HistoryGroupOptions {
+  /**
+   * When set, attempts to fold commits in this group into the current top unsealed
+   * History Entry only if that entry last recorded this exact Kernel revision and no
+   * intervening commit occurred.
+   */
+  readonly mergeRevision?: number;
+}
+
 export interface HistoryGroupService {
-  begin(): HistoryGroup;
+  begin(options?: HistoryGroupOptions): HistoryGroup;
   seal(): void;
 }
 

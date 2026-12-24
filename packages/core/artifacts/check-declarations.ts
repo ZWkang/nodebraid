@@ -16,6 +16,7 @@ const edgeRoutingDist = fileURLToPath(new URL('../../edge-routing/dist/', import
 const interactionApiDist = fileURLToPath(new URL('../../interaction-api/dist/', import.meta.url));
 const kernelDist = fileURLToPath(new URL('../../kernel/dist/', import.meta.url));
 const layoutApiDist = fileURLToPath(new URL('../../layout-api/dist/', import.meta.url));
+const pluginArrangeDist = fileURLToPath(new URL('../../plugin-arrange/dist/', import.meta.url));
 const pluginCommandDist = fileURLToPath(new URL('../../plugin-command/dist/', import.meta.url));
 const pluginClipboardDist = fileURLToPath(new URL('../../plugin-clipboard/dist/', import.meta.url));
 const pluginDuplicateSelectionDist = fileURLToPath(new URL('../../plugin-duplicate-selection/dist/', import.meta.url));
@@ -32,6 +33,7 @@ const pluginValidationDist = fileURLToPath(new URL('../../plugin-validation/dist
 const presetBasicDist = fileURLToPath(new URL('../../preset-basic/dist/', import.meta.url));
 const portApiDist = fileURLToPath(new URL('../../port-api/dist/', import.meta.url));
 const rendererApiDist = fileURLToPath(new URL('../../renderer-api/dist/', import.meta.url));
+const rendererSvgDist = fileURLToPath(new URL('../../renderer-svg/dist/', import.meta.url));
 const runtimeDist = fileURLToPath(new URL('../../runtime-cordis/dist/', import.meta.url));
 const sessionApiDist = fileURLToPath(new URL('../../session-api/dist/', import.meta.url));
 const spatialIndexDist = fileURLToPath(new URL('../../spatial-index/dist/', import.meta.url));
@@ -46,6 +48,7 @@ const declarationFiles = await Promise.all([
   collectDeclarations(interactionApiDist),
   collectDeclarations(kernelDist),
   collectDeclarations(layoutApiDist),
+  collectDeclarations(pluginArrangeDist),
   collectDeclarations(pluginCommandDist),
   collectDeclarations(pluginClipboardDist),
   collectDeclarations(pluginDuplicateSelectionDist),
@@ -62,6 +65,7 @@ const declarationFiles = await Promise.all([
   collectDeclarations(presetBasicDist),
   collectDeclarations(portApiDist),
   collectDeclarations(rendererApiDist),
+  collectDeclarations(rendererSvgDist),
   collectDeclarations(runtimeDist),
   collectDeclarations(sessionApiDist),
   collectDeclarations(spatialIndexDist),
@@ -74,6 +78,7 @@ assert.match(coreDeclaration, /export \* from '@nodebraid\/edge-routing';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/interaction-api';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/kernel';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/layout-api';/);
+assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-arrange';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-command';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-clipboard';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/plugin-duplicate-selection';/);
@@ -98,7 +103,10 @@ assert.match(coreDeclaration, /export \* from '@nodebraid\/session-api';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/spatial-index';/);
 assert.match(coreDeclaration, /export \* from '@nodebraid\/validation-api';/);
 assert.doesNotMatch(coreDeclaration, /@nodebraid\/layout-(?:dagre|elk)/);
-assert.doesNotMatch(coreDeclaration, /@nodebraid\/renderer-svg/);
+assert.doesNotMatch(coreDeclaration, /export \* from '@nodebraid\/renderer-svg'/);
+assert.doesNotMatch(coreDeclaration, /\bcreateSvgRenderer\b/);
+assert.match(coreDeclaration, /exportSvgSnapshot/);
+assert.match(coreDeclaration, /exportPngSnapshot/);
 assert.doesNotMatch(coreDeclaration, /@nodebraid\/renderer-canvas2d/);
 for (const declaration of declarationFiles.flat()) {
   assert.doesNotMatch(declaration.contents, forbiddenCordisImport, declaration.path);
@@ -217,6 +225,16 @@ assert.equal(typeof corePackage.createLayoutPlugin, 'function');
 assert.equal('dagreLayoutEngine' in corePackage, false);
 assert.equal('elkLayoutEngine' in corePackage, false);
 assert.equal('createElkLayoutEngine' in corePackage, false);
+assert.equal('createSvgRenderer' in corePackage, false);
+assert.equal('createCanvas2dRenderer' in corePackage, false);
+assert.equal(typeof corePackage.planNodeArrangement, 'function');
+assert.equal(corePackage.arrangeNodesCommand.id, 'arrange.nodes');
+assert.ok(corePackage.arrangePlugin);
+assert.equal(typeof corePackage.createArrowNudgePlugin, 'function');
+assert.equal(typeof corePackage.ArrangeError, 'function');
+assert.equal(typeof corePackage.exportSvgSnapshot, 'function');
+assert.equal(typeof corePackage.exportPngSnapshot, 'function');
+assert.equal(typeof corePackage.SvgRendererError, 'function');
 const spatialIndex = corePackage.createSpatialIndex<string>();
 spatialIndex.insert({ id: 'node-a', bounds: { minX: 0, minY: 0, maxX: 10, maxY: 10 } });
 assert.deepEqual(spatialIndex.queryPoint({ x: 5, y: 5 }), ['node-a']);

@@ -41,11 +41,12 @@ description: NodeBraid 当前已交付公共能力的统一 facade。
 - `@nodebraid/port-api` 的 Port 定义/Snapshot 值与 `@nodebraid/plugin-port` Runtime；
 - `@nodebraid/validation-api` 的图级校验值契约与 `@nodebraid/plugin-validation` Runtime；
 - `@nodebraid/runtime-cordis` 的 NodeBraid-owned Plugin Host API；
-- Kernel、Port、Validation、Command、Node Editing（含 Node/Edge data 编辑）、Node Grouping、Session、Renderer、Interaction（含改接、连接规则与反馈、单次放置、快捷键、网格吸附与可扩展 Tool Host）、Duplicate Selection、Clipboard 与 History（含栈上限、提交合并与 `historyGroupService`）Runtime Plugin；
+- Kernel、Port、Validation、Command、Node Editing（含 Node/Edge data 编辑）、Node Grouping、Session、Renderer、Interaction（含改接、连接规则与反馈、单次放置、快捷键、网格吸附与可扩展 Tool Host）、Duplicate Selection、Clipboard、Arrange（6 向对齐、2 向等距分布与方向键微调）与 History（含栈上限、提交合并与 `historyGroupService`）Runtime Plugin；
+- `@nodebraid/renderer-svg` 的离屏快照导出 API（`exportSvgSnapshot`、`exportPngSnapshot`、`SvgRendererError` 及导出与样式配置类型）；
 - `@nodebraid/preset-basic` 的后端中立 Basic Canvas Composition；
 - 通用 Layout API 与 Layout Runtime Plugin。
 
-具体 Layout Provider 保持独立：`dagreLayoutEngine` 和 `elkLayoutEngine` 不在 facade 中。`@nodebraid/renderer-svg` 与 `@nodebraid/renderer-canvas2d` 已作为具体 Renderer Provider 交付，但同样不由 core 选择或重导出。
+具体 Layout Provider 保持独立：`dagreLayoutEngine` 和 `elkLayoutEngine` 不在 facade 中。具体 Renderer Provider 工厂（`createSvgRenderer` 与 `@nodebraid/renderer-canvas2d` 的 `createCanvas2dRenderer`）同样不由 core 选择或重导出。
 
 ## 依赖与组合
 
@@ -84,6 +85,8 @@ Package 只有一个公开子路径：`@nodebraid/core`。代表性的公共入�
 | Interaction  | `interactionPlugin`、`moveNodesCommand`、`createEdgeCommand`、`reconnectEdgeCommand`、`deleteSelectionCommand`、`selectAllCommand`、`connectionFeedbackService`、`gridSnapService`、`nodePlacementService`、`interactionShortcutService`、`defineInteractionShortcut`、`interactionToolService`、`InteractionError`、`interactionDiagnosticEvents` |
 | Duplicate    | `createDuplicateSelectionPlugin`、`createDuplicateSelectionShortcutPlugin`、`duplicateSelectionCommand`、`DuplicateSelectionError`                                                                                                                                                                                                                 |
 | Clipboard    | `captureCanvasFragment`、`materializeCanvasFragment`、`createClipboardPlugin`、`createClipboardShortcutPlugin`、`copySelectionToClipboardCommand`、`cutSelectionCommand`、`pasteClipboardCommand`                                                                                                                                                  |
+| Arrange      | `planNodeArrangement`、`arrangeNodesCommand`、`arrangePlugin`、`createArrowNudgePlugin`、`ArrangeError`                                                                                                                                                                                                                                            |
+| Export       | `exportSvgSnapshot`、`exportPngSnapshot`、`SvgRendererError`                                                                                                                                                                                                                                                                                       |
 | Composition  | `createBasicCanvasPlugin`、`BasicCanvasPluginOptions`                                                                                                                                                                                                                                                                                              |
 | Diagnostics  | `NodeBraidError`、`diagnosticEvents`、`describeError`                                                                                                                                                                                                                                                                                              |
 | Spatial      | `createSpatialIndex`、`WorldBounds`、`SpatialEntry`、`SpatialIndex`                                                                                                                                                                                                                                                                                |
@@ -108,7 +111,7 @@ Facade 测试会同时从 `@nodebraid/core` 验证这些对象的类型与行为
 - 不自动安装 Kernel、Command、Session、History、Interaction、Layout 或 Renderer Plugin。
 - 不隐式安装 Basic Canvas Composition，也不选择默认 Renderer。
 - 不重导出 Dagre、ELK 等具体 Layout Provider。
-- 不选择或重导出 `@nodebraid/renderer-svg`、`@nodebraid/renderer-canvas2d` 等 concrete Renderer Provider。
+- 不选择或重导出 concrete Renderer Provider 工厂（`createSvgRenderer`、`createCanvas2dRenderer`）。
 - 不提供框架 Adapter、UI 组件、自动/云端持久化或协作能力。
 - 不把 Cordis 类型暴露给应用。
 - 当前不能作为 NodeBraid package 从 npm 安装。

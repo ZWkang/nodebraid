@@ -191,7 +191,7 @@ try {
       rect.right <= rootRect.right &&
       rect.bottom <= rootRect.bottom;
     const viewBox = (root.getAttribute('viewBox') ?? '').trim().split(/\\s+/).map(Number);
-    const bg = document.querySelector('[data-export-background]');
+    const bg = document.querySelector('[data-nodebraid-export-background]');
     const firstNode = document.querySelector('[data-nodebraid-node-id]');
     const firstEdgePath = document.querySelector('[data-nodebraid-edge-path]');
     const firstArrow = document.querySelector('[data-nodebraid-edge-arrow]');

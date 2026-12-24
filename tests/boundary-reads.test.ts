@@ -30,6 +30,12 @@ import {
 import { createLayoutInput, defineLayoutEngine, validateLayoutProposal } from '@nodebraid/layout-api';
 import { dagreLayoutEngine } from '@nodebraid/layout-dagre';
 import { createElkLayoutEngine, elkLayoutEngine } from '@nodebraid/layout-elk';
+import {
+  arrangeNodesCommand,
+  arrangePlugin,
+  createArrowNudgePlugin,
+  planNodeArrangement,
+} from '@nodebraid/plugin-arrange';
 import { createClipboardPlugin, createClipboardShortcutPlugin } from '@nodebraid/plugin-clipboard';
 import { commandPlugin, commandService, defineCommand, type CommandService } from '@nodebraid/plugin-command';
 import { createDuplicateSelectionPlugin } from '@nodebraid/plugin-duplicate-selection';
@@ -40,7 +46,7 @@ import {
   reparentNodesCommand,
   ungroupNodeCommand,
 } from '@nodebraid/plugin-grouping';
-import { historyPlugin } from '@nodebraid/plugin-history';
+import { historyGroupService, historyPlugin, type HistoryGroupService } from '@nodebraid/plugin-history';
 import {
   defineInteractionShortcut,
   alignmentSnapService,
@@ -79,6 +85,7 @@ import type {
   RendererInputDispositionListener,
   RendererInputListener,
 } from '@nodebraid/renderer-api';
+import { exportPngSnapshot, exportSvgSnapshot, SvgRendererError } from '@nodebraid/renderer-svg';
 import { createPluginHost, definePlugin, type Plugin } from '@nodebraid/runtime-cordis';
 import {
   centerViewportOnPoint,
@@ -1894,6 +1901,173 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
         await registration.dispose();
       } finally {
         await host.dispose();
+      }
+    },
+  ],
+  [
+    'planNodeArrangement',
+    (t) => {
+      const currentView = view();
+      planNodeArrangement(currentView, t([a, b], 'nodeIds'), 'align-left');
+    },
+  ],
+  [
+    'arrangeNodesCommand',
+    async (t) => {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let commands!: CommandService;
+      const installations = [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(commandPlugin),
+        host.install(sessionPlugin),
+        host.install(createRendererPlugin(() => scanRenderer())),
+        host.install(interactionPlugin),
+        host.install(arrangePlugin),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService },
+            setup(context) {
+              kernel = context.services.kernel;
+              commands = context.services.commands;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+          tx.nodes.add({ ...node(b), position: { x: 140, y: 80 } });
+        });
+        await commands.execute(
+          arrangeNodesCommand,
+          t({ operation: 'align-left' as const, nodeIds: [a, b] }, 'arrange'),
+        );
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createArrowNudgePlugin',
+    async (t) => {
+      const host = createPluginHost();
+      const installations = [
+        host.install(createBasicCanvasPlugin(() => scanRenderer())),
+        host.install(
+          createArrowNudgePlugin(
+            t({ step: 8, shiftStep: 16, followGridSnap: true, mergeWindowMs: 250 }, 'arrowNudgeConfig'),
+          ),
+        ),
+      ];
+      try {
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'historyGroupService.begin(options)',
+    async (t) => {
+      const host = createPluginHost();
+      let historyGroup!: HistoryGroupService;
+      const installations = [
+        host.install(kernelPlugin),
+        host.install(commandPlugin),
+        host.install(historyPlugin),
+        host.install(
+          definePlugin({
+            requires: { historyGroup: historyGroupService },
+            setup(context) {
+              historyGroup = context.services.historyGroup;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installations.map((installation) => installation.whenActive()));
+        const group = historyGroup.begin(t({ mergeRevision: 0 }, 'historyGroupOptions'));
+        group.close();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'exportSvgSnapshot',
+    (t) => {
+      const currentView = view();
+      exportSvgSnapshot(
+        t(
+          {
+            view: {
+              snapshot: {
+                revision: currentView.snapshot.revision,
+                nodes: currentView.snapshot.nodes.map((item) => ({
+                  id: item.id,
+                  type: item.type,
+                  position: { x: item.position.x, y: item.position.y },
+                  size: { width: item.size!.width, height: item.size!.height },
+                  data: item.data,
+                })),
+                edges: currentView.snapshot.edges.map((item) => ({
+                  id: item.id,
+                  type: item.type,
+                  source: { nodeId: item.source.nodeId },
+                  target: { nodeId: item.target.nodeId },
+                  data: item.data,
+                })),
+              },
+              query: currentView.query,
+            },
+            ports: {
+              documentRevision: currentView.snapshot.revision,
+              generation: 1,
+              nodes: [
+                { nodeId: a, ports: [{ id: 'out', role: 'source' as const, side: 'right' as const }] },
+                { nodeId: b, ports: [{ id: 'in', role: 'target' as const, side: 'left' as const }] },
+              ],
+            },
+            edges: {
+              previewPath: 'bezier' as const,
+              resolve: () => ({ path: 'orthogonal' as const, label: 'Flow' }),
+            },
+            padding: 24,
+            backgroundColor: '#ffffff',
+            styles: '.custom { opacity: 1; }',
+          },
+          'svgExport',
+        ),
+      );
+    },
+  ],
+  [
+    'exportPngSnapshot',
+    async (t) => {
+      const currentView = view();
+      try {
+        await exportPngSnapshot(
+          t(
+            {
+              view: currentView,
+              ports: {
+                documentRevision: currentView.snapshot.revision,
+                generation: 1,
+                nodes: [{ nodeId: a, ports: [{ id: 'out', role: 'source' as const }] }],
+              },
+              padding: 24,
+              backgroundColor: '#ffffff',
+              styles: '.custom { opacity: 1; }',
+              scale: 2,
+            },
+            'pngExport',
+          ),
+        );
+      } catch (error) {
+        if (!(error instanceof SvgRendererError) || error.code !== 'EXPORT_UNAVAILABLE') throw error;
       }
     },
   ],

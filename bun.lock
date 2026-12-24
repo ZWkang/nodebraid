@@ -89,6 +89,7 @@
         "@nodebraid/interaction-api": "workspace:*",
         "@nodebraid/kernel": "workspace:*",
         "@nodebraid/layout-api": "workspace:*",
+        "@nodebraid/plugin-arrange": "workspace:*",
         "@nodebraid/plugin-clipboard": "workspace:*",
         "@nodebraid/plugin-command": "workspace:*",
         "@nodebraid/plugin-duplicate-selection": "workspace:*",
@@ -105,6 +106,7 @@
         "@nodebraid/port-api": "workspace:*",
         "@nodebraid/preset-basic": "workspace:*",
         "@nodebraid/renderer-api": "workspace:*",
+        "@nodebraid/renderer-svg": "workspace:*",
         "@nodebraid/runtime-cordis": "workspace:*",
         "@nodebraid/session-api": "workspace:*",
         "@nodebraid/spatial-index": "workspace:*",
@@ -166,6 +168,28 @@
       "dependencies": {
         "@nodebraid/layout-api": "workspace:*",
         "elkjs": "^0.12.0",
+      },
+    },
+    "packages/plugin-arrange": {
+      "name": "@nodebraid/plugin-arrange",
+      "version": "0.0.1",
+      "dependencies": {
+        "@nodebraid/diagnostics": "workspace:*",
+        "@nodebraid/kernel": "workspace:*",
+        "@nodebraid/plugin-command": "workspace:*",
+        "@nodebraid/plugin-history": "workspace:*",
+        "@nodebraid/plugin-interaction": "workspace:*",
+        "@nodebraid/plugin-kernel": "workspace:*",
+        "@nodebraid/plugin-session": "workspace:*",
+        "@nodebraid/runtime-cordis": "workspace:*",
+      },
+      "devDependencies": {
+        "@nodebraid/interaction-api": "workspace:*",
+        "@nodebraid/plugin-port": "workspace:*",
+        "@nodebraid/plugin-renderer": "workspace:*",
+        "@nodebraid/preset-basic": "workspace:*",
+        "@nodebraid/renderer-api": "workspace:*",
+        "@nodebraid/session-api": "workspace:*",
       },
     },
     "packages/plugin-clipboard": {
@@ -693,6 +717,8 @@
     "@nodebraid/layout-dagre": ["@nodebraid/layout-dagre@workspace:packages/layout-dagre"],
 
     "@nodebraid/layout-elk": ["@nodebraid/layout-elk@workspace:packages/layout-elk"],
+
+    "@nodebraid/plugin-arrange": ["@nodebraid/plugin-arrange@workspace:packages/plugin-arrange"],
 
     "@nodebraid/plugin-clipboard": ["@nodebraid/plugin-clipboard@workspace:packages/plugin-clipboard"],
 

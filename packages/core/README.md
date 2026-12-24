@@ -2,7 +2,7 @@
 
 > Documentation: [English](https://zwkang.github.io/nodebraid/en/modules/core) · [简体中文](https://zwkang.github.io/nodebraid/modules/core)
 
-Public NodeBraid facade for Kernel, Canvas Fragment, Interaction, Duplicate Selection, Clipboard Copy/Paste, provider-neutral Layout/Renderer contracts, Runtime Plugins, and Plugin Host APIs.
+Public NodeBraid facade for Kernel, Canvas Fragment, Interaction, Duplicate Selection, Clipboard Copy/Paste, Arrange & Arrow Nudge, offscreen SVG/PNG Snapshot Export, provider-neutral Layout/Renderer contracts, Runtime Plugins, and Plugin Host APIs.
 
 ```ts
 import {
@@ -42,9 +42,12 @@ The facade publishes `serializeCanvasDocument` / `deserializeCanvasDocument`,
 application Data Codec context and ascending version migration types from
 `@nodebraid/document`, plus
 `establishHistoryBaselineCommand` for atomic graph restoration with fresh History.
-It also publishes the pure `@nodebraid/canvas-fragment` value seam and
+It also publishes the pure `@nodebraid/canvas-fragment` value seam,
 the explicit `@nodebraid/plugin-clipboard` Behavior/Shortcut factories without
-selecting a text codec or browser transport.
+selecting a text codec or browser transport, the `@nodebraid/plugin-arrange`
+alignment/distribution planner, Command, and Arrow Nudge Plugin, and the
+offscreen SVG/PNG snapshot export APIs (`exportSvgSnapshot`, `exportPngSnapshot`,
+`SvgRendererError`, and export/SVG config types) from `@nodebraid/renderer-svg`.
 Cordis remains an implementation dependency and does not appear in the public
 NodeBraid types. Advanced consumers can import the narrow packages directly.
 
@@ -70,7 +73,8 @@ Kernel and Session Services while exposing only the narrow `RendererService`
 (including multi-contributor runtime Decoration layers via
 `registerDecorationLayer`, `getDecorationSnapshot`, and `subscribeDecorations`)
 to Interaction Plugins and runtime contributors. Core does not select or
-re-export concrete Renderer Providers.
+re-export concrete Renderer Provider factories (`createSvgRenderer`,
+`createCanvas2dRenderer`).
 
 `interactionPlugin` interprets normalized Renderer Input as Selection,
 Node Drag, Pan, Wheel Zoom, focused Delete Selection, independent Duplicate Selection, and optional Node-level Edge Connection. It keeps transient Preview in an exclusive

@@ -36,7 +36,8 @@ description: 将 NodeBraid Canvas 语义投影到现有 SVG Target 的参考级 
 - 非持久化运行态装饰层消费（`updateDecorations(snapshot)`）：原位更新实体装饰属性／受管类名／CSS 变量，零 `createNodeContent` 子树重建，并在非交互 `.nodebraid-renderer-svg__decorations` 层渲染节点徽标与世界坐标装饰；
 - 可选世界对齐背景网格／点阵层（`SvgRendererConfig.background`）与扩展边样式（`dashed`、`animated`、`arrow`、`labelStyle` 多行与胶囊标签）；
 - 原子 Document/Session 更新、连续 revision 校验、失败回滚与 reset 恢复；
-- Provider-specific 的 `SvgRendererError`，以及完整 Renderer contract 的结构化错误。
+- Provider-specific 的 `SvgRendererError`，以及完整 Renderer contract 的结构化错误；
+- 纯快照离屏导出 API：`exportSvgSnapshot(input)` 与 `exportPngSnapshot(input)`，直接基于 `CanvasView` 与可选 `PortSnapshot`、`SvgEdgeConfig`、`createNodeContent` 渲染独立 SVG 字符串或高分辨率 PNG，与实时渲染器是否开启 `viewportCulling` 无关。
 
 Provider 只管理自己在 Target 下创建的 projection subtree。调用方原有 SVG 内容由调用方继续拥有；释放 Renderer 时只移除 Provider-owned 内容。
 
@@ -44,14 +45,20 @@ Provider 只管理自己在 Target 下创建的 projection subtree。调用方�
 
 该 package 依赖 [`@nodebraid/renderer-api`](/modules/renderer-api) 的 backend-neutral contract、[`@nodebraid/spatial-index`](/modules/spatial-index)（用于内部 Node/Edge 空间命中粗筛），以及其使用的 Kernel、Session、Port、Interaction Projection 与 Diagnostics 值契约。它不依赖 Plugin Host、framework adapter、Interaction 状态机或 `@nodebraid/core`。
 
-应用可以直接创建 Renderer；需要 Runtime 生命周期与 Kernel/Session 同步时，把 `createSvgRenderer` 交给 [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)。NodeBraid 不会默认选择该 Provider，`@nodebraid/core` 也不会重导出它。
+应用可以直接创建 Renderer；需要 Runtime 生命周期与 Kernel/Session 同步时，把 `createSvgRenderer` 交给 [`@nodebraid/plugin-renderer`](/modules/plugin-renderer)。NodeBraid 不会默认选择该 Provider，`@nodebraid/core` 也不会重导出 `createSvgRenderer`（仅再导出离屏导出 API `exportSvgSnapshot`、`exportPngSnapshot` 与相关错误/类型）。
 
 ## 公共入口
 
 ```ts
 import {
   createSvgRenderer,
+  exportPngSnapshot,
+  exportSvgSnapshot,
   SvgRendererError,
+  type ExportPngSnapshotInput,
+  type ExportPngSnapshotResult,
+  type ExportSvgSnapshotInput,
+  type ExportSvgSnapshotResult,
   type SvgBackgroundConfig,
   type SvgBackgroundVariant,
   type SvgDomEventPolicy,
@@ -60,6 +67,7 @@ import {
   type SvgEdgeLabelStyle,
   type SvgEdgePath,
   type SvgEdgePresentation,
+  type SvgExportViewBox,
   type SvgInputPolicies,
   type SvgNodeContentContext,
   type SvgNodeContentFactory,
@@ -222,3 +230,12 @@ const renderer = createSvgRenderer({
 
 - **运行态装饰层（`updateDecorations`）**：接收与 `Document`、`History`、`Session` 及 `InteractionProjection` 完全解耦的不可变 `DecorationSnapshot`。对已挂载 Node 与 Edge 元素仅原位更新 `data-nodebraid-decoration-*` 属性、受管类名与 `--nodebraid-decoration-highlight-color` CSS 变量，**绝不销毁或重建 `createNodeContent` 子树**，也不触发 Document Commit；节点徽标与世界坐标项（`cursor` / `badge`）挂载于独立非交互图层 `.nodebraid-renderer-svg__decorations`（`pointer-events="none"`，无活动浮层项时自动卸载，绝不参与 `hitTest`），完整支持 `viewportCulling`、嵌套容器、`node-drag` 徽标跟随、`reset` 与原子回滚。
 - **可选背景网格（`SvgRendererConfig.background`）**：默认关闭；传入 `SvgBackgroundConfig`（`variant: 'dots' | 'lines'`，可选正有限数 `gap`、`size`、`minScreenGap` 与非空 `color`）后，在投影根最底层挂载非交互 `.nodebraid-renderer-svg__background`（`pointer-events="none"`），使用按实例隔离 ID 的世界坐标 `<pattern>` 随平移、缩放、实时 `viewport-pan` 与 `ResizeObserver` 原子对齐，缩放过密低于 `minScreenGap` 时按 2 的整数次幂自适应步长，且绝不参与 `hitTest`。
+
+## 离屏 SVG / PNG 快照导出
+
+`exportSvgSnapshot(input)` 直接基于完整 `CanvasView` 与可选 `PortSnapshot`、`SvgEdgeConfig`、`createNodeContent`、`padding`、`backgroundColor`、`styles`、`document` 离屏生成独立 SVG 字符串及 `viewBox`（含 `width`/`height`）：
+
+- 自动支持 `parentId` 嵌套容器层绘制顺序与默认导出样式，并剥离选中与交互层瞬态状态、清洗 XML 1.0 非法控制字符；
+- 不依赖实时渲染器 DOM，**即使实时渲染器开启 `viewportCulling: { enabled: true }` 也能完整导出全部屏内外节点与连线**；未传入 `createNodeContent` 时亦可在无 DOM 环境下运行。
+
+`exportPngSnapshot(input)` 基于 `exportSvgSnapshot` 并支持 `scale`（默认 `2`，有限正数），在浏览器环境中通过离屏 `Image` 与 `<canvas>` 产出 `{ blob, bytes, width, height, viewBox }`；非法参数抛出 `SvgRendererError('INVALID_CONFIG')`，无浏览器光栅化能力抛出 `SvgRendererError('EXPORT_UNAVAILABLE')`，解码或编码失败抛出 `SvgRendererError('EXPORT_FAILED')`。

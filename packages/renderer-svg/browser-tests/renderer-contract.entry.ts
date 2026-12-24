@@ -9,6 +9,7 @@ import { runTransientOverlayCases } from './transient-overlay.entry';
 import { runSemanticInputCursorCases } from './semantic-input-cursor.entry';
 import { runViewportCullingCases } from './viewport-culling.entry';
 import { runDecorationsBackgroundEdgeStyleCases } from './decorations-background-edge-style.entry';
+import { runOffscreenExportCases } from './offscreen-export.entry';
 import {
   readLiveNestedInteraction,
   redoLiveNestedInteraction,
@@ -73,6 +74,7 @@ declare global {
   var __nodebraidRendererSvgSemanticInputCursorCases: typeof runSemanticInputCursorCases;
   var __nodebraidRendererSvgViewportCullingCases: typeof runViewportCullingCases;
   var __nodebraidRendererSvgDecorationsBackgroundEdgeStyleCases: typeof runDecorationsBackgroundEdgeStyleCases;
+  var __nodebraidRendererSvgOffscreenExportCases: typeof runOffscreenExportCases;
   var __nodebraidRendererSvgNestedHierarchyCases: typeof runNestedHierarchyCases;
   var __nodebraidNestedLiveSetup: typeof setupLiveNestedInteraction;
   var __nodebraidNestedLiveRead: typeof readLiveNestedInteraction;
@@ -115,6 +117,7 @@ globalThis.__nodebraidRendererSvgTransientOverlayCases = runTransientOverlayCase
 globalThis.__nodebraidRendererSvgSemanticInputCursorCases = runSemanticInputCursorCases;
 globalThis.__nodebraidRendererSvgViewportCullingCases = runViewportCullingCases;
 globalThis.__nodebraidRendererSvgDecorationsBackgroundEdgeStyleCases = runDecorationsBackgroundEdgeStyleCases;
+globalThis.__nodebraidRendererSvgOffscreenExportCases = runOffscreenExportCases;
 globalThis.__nodebraidRendererSvgNestedHierarchyCases = runNestedHierarchyCases;
 globalThis.__nodebraidNestedLiveSetup = setupLiveNestedInteraction;
 globalThis.__nodebraidNestedLiveRead = readLiveNestedInteraction;

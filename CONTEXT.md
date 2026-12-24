@@ -662,7 +662,7 @@ _Avoid_: Initial Snapshot, Restored History, Revision Zero
 _Avoid_: Replay Commit, Ignored Commit, Restored Revision
 
 **History Group**:
-一次 History Activation 内由显式 `begin()`/`close()` 引用计数界定的连续 Recordable Commit 分组，将分组内的净变化折叠为单个 History Entry；打开期间拒绝撤销、重做与重建 Baseline。
+一次 History Activation 内由显式 `begin(options?)`/`close()` 引用计数界定的连续 Recordable Commit 分组，将分组内的净变化折叠为单个 History Entry（支持通过 `options.mergeRevision` 续接未封口且修订版精确匹配的栈顶条目而无须跨空闲时间持锁）；打开期间拒绝撤销、重做与重建 Baseline。
 _Avoid_: Transaction Batch, Macro Command, Nested Undo Stack
 
 **History Group Service**:
@@ -676,3 +676,15 @@ _Avoid_: Saved Revision, Document Checkpoint, Persistence Cursor
 **History Savepoint Service**:
 一次 Activation 内独立于只读 History Service 的保存点标记 Runtime Service（`markSaved(): void`），用于声明当前已观察状态为干净保存点并封口栈顶条目，不暴露栈内容或持久化逻辑。
 _Avoid_: Save Manager, Persistence Service, Dirty State Controller
+
+**Node Arrangement**:
+由 `@nodebraid/plugin-arrange` 提供的纯节点对齐/等距分布规划（`planNodeArrangement`）与原子命令（`arrangeNodesCommand` / `arrangePlugin`），覆盖 6 向对齐与 2 向等距分布，自动按顶层选中祖先向传递子孙联动位移并避免双重偏移，受可选只读交互模式门控。
+_Avoid_: Auto Layout, Layout Engine, Selection Transform
+
+**Arrow Nudge**:
+由 `@nodebraid/plugin-arrange` 的 `createArrowNudgePlugin` 提供的方向键微调快捷键能力，通过 `interactionShortcutService` 绑定 `Arrow*` / `Shift+Arrow*`（`allowRepeat: true`），支持可配置步长、可选跟随 `gridSnapService`、可选经 `historyGroupService` 按时间窗口合并为单步 Undo/Redo，并同步联动嵌套子孙且受只读门控。
+_Avoid_: Keyboard Drag, Shortcut Hack, Step Layout
+
+**Offscreen SVG / PNG Export**:
+由 `@nodebraid/renderer-svg` 提供（并由 `@nodebraid/core` 仅再导出快照导出契约）的离屏快照渲染能力（`exportSvgSnapshot` / `exportPngSnapshot`），直接基于 `CanvasView` 与可选 `PortSnapshot`、`SvgEdgeConfig`、`createNodeContent` 生成独立 SVG 字符串或高分辨率 PNG，不依赖实时 Renderer DOM，因此在开启 `viewportCulling` 时仍完整导出全部屏内外节点、嵌套容器与连线。
+_Avoid_: DOM Screenshot, Live SVG Clone, Canvas Recording

@@ -13,6 +13,7 @@ const pluginDeclaration = await readFile(join(pluginDist, 'index.d.ts'), 'utf8')
 assert.match(pluginDeclaration, /HistoryCoalesceContext/);
 assert.match(pluginDeclaration, /HistoryConfig/);
 assert.match(pluginDeclaration, /HistoryGroup/);
+assert.match(pluginDeclaration, /HistoryGroupOptions/);
 assert.match(pluginDeclaration, /HistoryGroupService/);
 assert.match(pluginDeclaration, /HistorySavepointService/);
 assert.match(pluginDeclaration, /HistoryService/);

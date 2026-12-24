@@ -157,6 +157,14 @@ try {
   console.info(
     'SVG viewport culling: config validation, pan/zoom/resize convergence, cross-viewport edges, lazy content, live interactions and atomic rollback passed.',
   );
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgOffscreenExportCases()', [
+    'svg-export-parity-with-viewport-culling',
+    'png-export-high-dpi-and-pixel-verification',
+    'png-export-invalid-options-in-browser',
+  ]);
+  console.info(
+    'SVG offscreen export: viewportCulling-independent SVG export, high-DPI PNG pixel rasterization, and error validation passed.',
+  );
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgTransientOverlayCases()', [
     'render-update-and-clear',
     'non-hittable',

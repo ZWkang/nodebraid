@@ -6,7 +6,9 @@ export type SvgRendererErrorCode =
   | 'TARGET_OCCUPIED'
   | 'TARGET_UNAVAILABLE'
   | 'INVALID_NODE_CONTENT'
-  | 'INVALID_EDGE_PRESENTATION';
+  | 'INVALID_EDGE_PRESENTATION'
+  | 'EXPORT_UNAVAILABLE'
+  | 'EXPORT_FAILED';
 
 export class SvgRendererError extends NodeBraidError<'renderer.svg', SvgRendererErrorCode> {
   override readonly name = 'SvgRendererError';

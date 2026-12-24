@@ -96,28 +96,7 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
       field: 'createNodeContent',
     });
   }
-  const edgeConfig = config.edges;
-  let edges: SvgEdgeConfig | undefined;
-  if (edgeConfig !== undefined) {
-    if (!isRecord(edgeConfig))
-      throw new SvgRendererError('INVALID_CONFIG', 'edges must be an object.', { field: 'edges' });
-    assertKnownConfigKeys(edgeConfig, ['resolve', 'previewPath'], 'edges');
-    const resolve = edgeConfig.resolve;
-    const previewPath = edgeConfig.previewPath;
-    if (typeof resolve !== 'function')
-      throw new SvgRendererError('INVALID_CONFIG', 'edges.resolve must be synchronous.', { field: 'edges.resolve' });
-    if (
-      previewPath !== 'straight' &&
-      previewPath !== 'orthogonal' &&
-      previewPath !== 'bezier' &&
-      previewPath !== 'orthogonal-avoid'
-    ) {
-      throw new SvgRendererError('INVALID_CONFIG', 'edges.previewPath must select a supported path.', {
-        field: 'edges.previewPath',
-      });
-    }
-    edges = Object.freeze({ resolve: resolve as SvgEdgeConfig['resolve'], previewPath });
-  }
+  const edges = normalizeEdgeConfig(config.edges);
   const viewportCulling = normalizeViewportCulling(config.viewportCulling);
   const background = normalizeBackgroundConfig(config.background);
   return {
@@ -178,6 +157,31 @@ export function normalizeBackgroundConfig(value: unknown): NormalizedBackgroundC
     color: color ?? DEFAULT_BACKGROUND_COLOR,
     minScreenGap: minScreenGap ?? DEFAULT_BACKGROUND_MIN_SCREEN_GAP,
   });
+}
+
+/** @internal */
+export function normalizeEdgeConfig(value: unknown): SvgEdgeConfig | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'edges must be an object.', { field: 'edges' });
+  }
+  assertKnownConfigKeys(value, ['resolve', 'previewPath'], 'edges');
+  const resolve = value.resolve;
+  const previewPath = value.previewPath;
+  if (typeof resolve !== 'function') {
+    throw new SvgRendererError('INVALID_CONFIG', 'edges.resolve must be synchronous.', { field: 'edges.resolve' });
+  }
+  if (
+    previewPath !== 'straight' &&
+    previewPath !== 'orthogonal' &&
+    previewPath !== 'bezier' &&
+    previewPath !== 'orthogonal-avoid'
+  ) {
+    throw new SvgRendererError('INVALID_CONFIG', 'edges.previewPath must select a supported path.', {
+      field: 'edges.previewPath',
+    });
+  }
+  return Object.freeze({ resolve: resolve as SvgEdgeConfig['resolve'], previewPath });
 }
 
 function normalizeViewportCulling(value: unknown): NormalizedViewportCullingConfig {

@@ -10,11 +10,14 @@ import {
   HistoryError,
   historyGroupService,
   historyPlugin,
+  historySavepointService,
   historyService,
   redoCommand,
   undoCommand,
   type HistoryConfig,
+  type HistoryGroupOptions,
   type HistoryGroupService,
+  type HistorySavepointService,
   type HistoryService,
 } from '../src';
 
@@ -784,6 +787,129 @@ describe('@nodebraid/plugin-history grouping and ChangeSet folding', () => {
       await host.dispose();
     }
   });
+
+  test('begin({ mergeRevision }) folds chained commits without holding an open group and honors seal, savepoints, external commits, and net-zero', async () => {
+    const { commands, history, historyGroup, historySavepoint, host, kernel } = await activateHistory();
+    try {
+      const target = nodeId('target');
+      const other = nodeId('other');
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: target, type: 'task', position: { x: 0, y: 0 }, data: null });
+        tx.nodes.add({ id: other, type: 'task', position: { x: 100, y: 0 }, data: null });
+      });
+      historySavepoint.markSaved();
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 1,
+        redoCount: 0,
+        isDirty: false,
+      });
+
+      // Invalid mergeRevision options reject cleanly without raising activeGroupDepth.
+      expect(() => historyGroup.begin(null as unknown as HistoryGroupOptions)).toThrow(HistoryError);
+      expect(() => historyGroup.begin({ mergeRevision: -1 })).toThrow(HistoryError);
+      expect(() => historyGroup.begin({ mergeRevision: 1.5 })).toThrow(HistoryError);
+      expect(() => historyGroup.begin({ mergeRevision: 1, extra: true } as unknown as HistoryGroupOptions)).toThrow(
+        HistoryError,
+      );
+
+      // Step 1 starts a new unsealed entry after the savepoint.
+      const commit1 = kernel.transact((tx) => {
+        const node = tx.query.getNode(target)!;
+        tx.nodes.replace(target, { ...node, position: { x: 8, y: 0 } });
+      })!;
+      expect(history.getSnapshot().undoCount).toBe(2);
+
+      // Step 2 and Step 3 fold into Step 1 via scoped begin({ mergeRevision }) and close immediately.
+      const g2 = historyGroup.begin({ mergeRevision: commit1.changeSet.revision });
+      const commit2 = kernel.transact((tx) => {
+        const node = tx.query.getNode(target)!;
+        tx.nodes.replace(target, { ...node, position: { x: 16, y: 0 } });
+      })!;
+      g2.close();
+
+      const g3 = historyGroup.begin({ mergeRevision: commit2.changeSet.revision });
+      const commit3 = kernel.transact((tx) => {
+        const node = tx.query.getNode(target)!;
+        tx.nodes.replace(target, { ...node, position: { x: 24, y: 0 } });
+      })!;
+      g3.close();
+
+      expect(history.getSnapshot()).toEqual({
+        canUndo: true,
+        canRedo: false,
+        undoCount: 2,
+        redoCount: 0,
+        isDirty: true,
+      });
+
+      // Undo works immediately (no open group lock) and reverts all 3 steps in one entry.
+      await commands.execute(undoCommand, undefined);
+      expect(kernel.read().query.getNode(target)?.position).toEqual({ x: 0, y: 0 });
+      expect(history.getSnapshot().isDirty).toBe(false);
+      await commands.execute(redoCommand, undefined);
+      expect(kernel.read().query.getNode(target)?.position).toEqual({ x: 24, y: 0 });
+
+      // Redo sealed the replayed entry, so passing commit3.revision starts a fresh entry.
+      const g4 = historyGroup.begin({ mergeRevision: commit3.changeSet.revision });
+      const commit4 = kernel.transact((tx) => {
+        const node = tx.query.getNode(target)!;
+        tx.nodes.replace(target, { ...node, position: { x: 32, y: 0 } });
+      })!;
+      g4.close();
+      expect(history.getSnapshot().undoCount).toBe(3);
+
+      // External commit is NOT absorbed because no group is open, and prevents stale mergeRevision from folding into it.
+      kernel.transact((tx) => {
+        const node = tx.query.getNode(other)!;
+        tx.nodes.replace(other, { ...node, data: 'external' });
+      });
+      expect(history.getSnapshot().undoCount).toBe(4);
+      const g5 = historyGroup.begin({ mergeRevision: commit4.changeSet.revision });
+      const commit5 = kernel.transact((tx) => {
+        const node = tx.query.getNode(target)!;
+        tx.nodes.replace(target, { ...node, position: { x: 40, y: 0 } });
+      })!;
+      g5.close();
+      expect(history.getSnapshot().undoCount).toBe(5);
+
+      // Explicit seal() prevents continuation on the matching revision.
+      historyGroup.seal();
+      const g6 = historyGroup.begin({ mergeRevision: commit5.changeSet.revision });
+      const commit6 = kernel.transact((tx) => {
+        const node = tx.query.getNode(target)!;
+        tx.nodes.replace(target, { ...node, position: { x: 48, y: 0 } });
+      })!;
+      g6.close();
+      expect(history.getSnapshot().undoCount).toBe(6);
+
+      // Net-zero continuation pops the top entry cleanly.
+      const g7 = historyGroup.begin({ mergeRevision: commit6.changeSet.revision });
+      kernel.transact((tx) => {
+        const node = tx.query.getNode(target)!;
+        tx.nodes.replace(target, { ...node, position: { x: 40, y: 0 } });
+      });
+      g7.close();
+      expect(history.getSnapshot().undoCount).toBe(5);
+
+      // Savepoint seals the top entry so mergeRevision does not fold into a saved entry.
+      historySavepoint.markSaved();
+      const savedRevision = kernel.read().snapshot.revision;
+      const g8 = historyGroup.begin({ mergeRevision: savedRevision });
+      kernel.transact((tx) => {
+        const node = tx.query.getNode(target)!;
+        tx.nodes.replace(target, { ...node, position: { x: 48, y: 0 } });
+      });
+      g8.close();
+      expect(history.getSnapshot().undoCount).toBe(6);
+      expect(history.getSnapshot().isDirty).toBe(true);
+      await commands.execute(undoCommand, undefined);
+      expect(history.getSnapshot().isDirty).toBe(false);
+    } finally {
+      await host.dispose();
+    }
+  });
 });
 
 function addNode(
@@ -798,6 +924,7 @@ async function activateHistory(config?: HistoryConfig) {
   let commands!: CommandService;
   let history!: HistoryService;
   let historyGroup!: HistoryGroupService;
+  let historySavepoint!: HistorySavepointService;
   let kernel!: KernelService;
   const host = createPluginHost();
   const consumer = definePlugin({
@@ -805,12 +932,14 @@ async function activateHistory(config?: HistoryConfig) {
       commands: commandService,
       history: historyService,
       historyGroup: historyGroupService,
+      historySavepoint: historySavepointService,
       kernel: kernelService,
     },
     setup(context) {
       commands = context.services.commands;
       history = context.services.history;
       historyGroup = context.services.historyGroup;
+      historySavepoint = context.services.historySavepoint;
       kernel = context.services.kernel;
     },
   });
@@ -821,5 +950,5 @@ async function activateHistory(config?: HistoryConfig) {
     host.install(consumer),
   ];
   await Promise.all(installations.map((installation) => installation.whenActive()));
-  return { commands, history, historyGroup, host, kernel };
+  return { commands, history, historyGroup, historySavepoint, host, kernel };
 }

@@ -19,7 +19,8 @@ NodeBraid 处于早期实现阶段，但已经形成一条可运行的 headless 
 - 通用节点创建与按精确源值保护的 Node/Edge 数据编辑（`createNodeCommand`、`updateNodeDataCommand`、`updateEdgeDataCommand`）；
 - Activation-scoped History（`undoCommand`、`redoCommand`、原子 `establishHistoryBaselineCommand`），以及可选 `HistoryConfig`（`maxEntries`、`shouldCoalesce`、`now`）与显式分组/封口 `historyGroupService`；
 - 纯内存 `@nodebraid/canvas-fragment`，以及应用拥有 codec/transport 的显式 Clipboard Copy/Cut/Paste Behavior（`copySelectionToClipboardCommand`、`cutSelectionCommand`、`pasteClipboardCommand`）；
-- 参考级 `@nodebraid/renderer-svg` 与零依赖原生 HTML5 `@nodebraid/renderer-canvas2d` 两个官方 Renderer Provider，以及真实 Chromium 中的 SVG / Canvas 2D projection、可读连线（正交/贝塞尔路径、方向箭头、标签、改接手柄）、自定义节点内容、HiDPI、context loss/restore、输入、Hit Test、lifecycle 与跨后端交互对等验证；
+- 独立 `@nodebraid/plugin-arrange`：6 向对齐与 2 向等距分布（`planNodeArrangement`、`arrangeNodesCommand`、`arrangePlugin`）及可配置方向键微调（`createArrowNudgePlugin`，支持 `followGridSnap`、`mergeWindowMs` 合并 Undo 与嵌套子孙联动）；
+- 参考级 `@nodebraid/renderer-svg`（含与 `viewportCulling` 无关的纯快照离屏 `exportSvgSnapshot` / `exportPngSnapshot` 导出）与零依赖原生 HTML5 `@nodebraid/renderer-canvas2d` 两个官方 Renderer Provider，以及真实 Chromium 中的 SVG / Canvas 2D projection、可读连线（正交/贝塞尔路径、方向箭头、标签、改接手柄）、自定义节点内容、HiDPI、context loss/restore、输入、Hit Test、lifecycle 与跨后端交互对等验证；
 - Layout Input/Engine/Proposal contract 与 Runtime Command integration；Dagre、ELK 均接受普通与 Port-qualified Edge 混合的 Node 拓扑，保留端口连接并支持单步 History，无需 Port Plugin；
 - Dagre full 与 subset（`subset`、`edgeRouting`）Layout Provider；
 - ELK full、incremental、subset、nested、Port-aware（`layered` 算法 `ports: true`）与 Fixed Node Layout Provider；

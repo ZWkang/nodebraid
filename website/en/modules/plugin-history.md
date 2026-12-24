@@ -28,7 +28,7 @@ This module is not suitable for undoing Selection, Viewport, Renderer state, ext
 
 - `historyPlugin`: observes Kernel Commits, owns independent undo/redo entries for each Activation, and accepts optional `HistoryConfig` (`maxEntries`, `shouldCoalesce`, `shouldRecord`, and injectable clock `now`);
 - `historyService`: provides a stable `HistorySnapshot` and future-change subscription;
-- `historyGroupService`: provides Activation-scoped explicit grouping (`begin(): HistoryGroup`) and coalescing barriers (`seal()`);
+- `historyGroupService`: provides Activation-scoped explicit grouping (`begin(options?): HistoryGroup`, with optional `mergeRevision` continuation) and coalescing barriers (`seal()`);
 - `historySavepointService`: provides Activation-scoped savepoint marking (`markSaved(): void`) backing `HistorySnapshot.isDirty`;
 - `undoCommand` / `redoCommand`: take `void` as input and return the actual Replay `CanvasCommit`;
 - A new recordable Commit automatically clears redo; commits filtered out by `shouldRecord` skip the undo stack and preserve redo;
@@ -79,6 +79,7 @@ import {
   type HistoryConfig,
   type HistoryErrorCode,
   type HistoryGroup,
+  type HistoryGroupOptions,
   type HistoryGroupService,
   type HistorySavepointService,
   type HistoryService,
@@ -120,7 +121,7 @@ Kernel Replay errors preserve their original identity and are not wrapped as His
 Explicit grouping, coalescing barriers, and savepoint marking live on sibling Activation-scoped services, keeping `HistoryService` read-only and Session-free:
 
 - `historyGroupService`:
-  - `begin(): HistoryGroup`: opens a nested, reference-counted group whose recordable Commits fold into a minimal per-entity `GraphChange[]` using `@nodebraid/kernel`'s `canvasNodesEqual` / `canvasEdgesEqual` (`Object.is` for opaque `data`); empty groups add no entry, net-zero folded entries are removed immediately, and `close()` is idempotent and safe after Activation disposal;
+  - `begin(options?: HistoryGroupOptions): HistoryGroup`: opens a nested, reference-counted group whose recordable Commits fold into a minimal per-entity `GraphChange[]` using `@nodebraid/kernel`'s `canvasNodesEqual` / `canvasEdgesEqual` (`Object.is` for opaque `data`); passing `options.mergeRevision` continues the current unsealed top entry only when it last recorded that exact Kernel revision with no intervening Commit and keeps it eligible for revision-matched continuation after `close()` (avoiding idle open-group locks, immediate Undo/Redo blocking, or absorbing external Commits); empty groups add no entry, net-zero folded entries are removed immediately, and `close()` is idempotent and safe after Activation disposal;
   - `seal(): void`: seals the current top entry so later commits do not automatically coalesce into it without splitting an active explicit group.
 - `historySavepointService`:
   - `markSaved(): void`: marks the current observed state as clean (`isDirty: false`) and seals the current top entry; undo/redo returning to the saved state restores `isDirty: false`, while diverging edits, in-place group folding of the saved entry, or `maxEntries` eviction past the saved state keep `isDirty: true` until a new `markSaved()` or successful `establishHistoryBaselineCommand`.

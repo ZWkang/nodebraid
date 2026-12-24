@@ -446,7 +446,7 @@ function CanvasToolbar({
           disabled={!hasNodes}
           onClick={() => {
             try {
-              downloadExampleSvg(runtime, target as SVGSVGElement);
+              downloadExampleSvg(runtime);
             } catch (error) {
               onFileError(error);
             }

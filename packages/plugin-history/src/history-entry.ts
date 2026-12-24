@@ -27,17 +27,21 @@ export interface HistoryEntry {
   state: EntryState;
   /** Present only while this entry remains eligible for automatic shouldCoalesce merging. */
   coalesce: CoalesceCursor | undefined;
+  /** Last Commit revision folded into this entry while unsealed for explicit continuation; undefined once sealed. */
+  mergeableRevision: number | undefined;
 }
 
 export function createHistoryEntry(changeSet: ChangeSet, coalesce: CoalesceCursor | undefined): HistoryEntry {
   return {
     state: { kind: 'materialized', changes: changeSet.changes },
     coalesce,
+    mergeableRevision: changeSet.revision,
   };
 }
 
 export function sealHistoryEntry(entry: HistoryEntry): void {
   entry.coalesce = undefined;
+  entry.mergeableRevision = undefined;
 }
 
 export type FoldHistoryEntryResult = 'folded' | 'net-zero' | 'non-adjacent';
@@ -110,6 +114,7 @@ export function foldIntoHistoryEntry(
   }
 
   entry.coalesce = coalesce;
+  entry.mergeableRevision = changeSet.revision;
   return nodes.size > 0 || edges.size > 0 ? 'folded' : 'net-zero';
 }
 

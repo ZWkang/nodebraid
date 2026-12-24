@@ -4,7 +4,7 @@ import {
   AlignStartVertical,
   AlignVerticalSpaceBetween,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 
 import { useSessionSnapshot } from '@nodebraid/adapter-react';
 
@@ -49,6 +49,8 @@ const labels: Readonly<Record<Language, Readonly<Record<SelectionArrangeOperatio
 
 export function SelectionArrange({ runtime, lang, onError }: SelectionArrangeProps) {
   const { selection } = useSessionSnapshot(runtime.session);
+  const interactionMode = useSyncExternalStore(runtime.interactionMode.subscribe, runtime.interactionMode.getSnapshot);
+  const isReadOnly = interactionMode === 'read-only';
   const selectedNodeCount = selection.nodeIds.length;
   const copy = labels[lang];
 
@@ -65,7 +67,7 @@ export function SelectionArrange({ runtime, lang, onError }: SelectionArrangePro
                   data-example-control
                   variant="outline"
                   size="icon"
-                  disabled={!canArrangeSelection(selectedNodeCount, operation)}
+                  disabled={isReadOnly || !canArrangeSelection(selectedNodeCount, operation)}
                   onClick={() => void arrangeSelectedNodes(runtime, operation).catch(onError)}
                 >
                   {icon}

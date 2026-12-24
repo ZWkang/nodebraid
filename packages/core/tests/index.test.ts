@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  ArrangeError,
   GroupingError,
   NodeBraidError,
   NodeEditingError,
@@ -8,6 +9,8 @@ import {
   RendererError,
   RendererPluginError,
   rendererDiagnosticEvents,
+  arrangeNodesCommand,
+  arrangePlugin,
   centerViewportOnPoint,
   clampViewport,
   commandPlugin,
@@ -17,6 +20,7 @@ import {
   createClipboardPlugin,
   createClipboardShortcutPlugin,
   createHistoryShortcutPlugin,
+  createArrowNudgePlugin,
   createCanvasKernel,
   createDuplicateSelectionPlugin,
   createDuplicateSelectionShortcutPlugin,
@@ -37,6 +41,8 @@ import {
   duplicateSelectionCommand,
   edgeId,
   EdgeRoutingError,
+  exportPngSnapshot,
+  exportSvgSnapshot,
   findDirectedCycles,
   fitViewport,
   fitViewportToRect,
@@ -74,6 +80,7 @@ import {
   portPlugin,
   portService,
   pasteClipboardCommand,
+  planNodeArrangement,
   reparentNodesCommand,
   screenToWorld,
   selectAllCommand,
@@ -81,6 +88,7 @@ import {
   sessionService,
   rendererService,
   routeEdge,
+  SvgRendererError,
   topologicalSort,
   ValidationError,
   validationDiagnosticEvents,
@@ -89,6 +97,8 @@ import {
   worldToScreen,
   zoomViewportAtCenter,
   zoomViewportAtPoint,
+  type ArrangeNodesInput,
+  type ArrowNudgeConfig,
   type AutoPanConfig,
   type BoxSelectionConfig,
   type BoxSelectionMode,
@@ -97,6 +107,9 @@ import {
   type CreateHistoryShortcutPluginOptions,
   type EdgeRouteResult,
   type EdgeRoutingStrategy,
+  type ExportPngSnapshotInput,
+  type ExportSvgSnapshotInput,
+  type NodeArrangeOperation,
   redoCommand,
   undoCommand,
   ungroupNodeCommand,
@@ -695,5 +708,35 @@ describe('@nodebraid/core', () => {
     );
     expect(new RendererPluginError('INVALID_DECORATION', 'bad decoration').code).toBe('INVALID_DECORATION');
     expect(new RendererError('INVALID_DECORATION_SNAPSHOT', 'bad snapshot').code).toBe('INVALID_DECORATION_SNAPSHOT');
+  });
+
+  test('publishes plugin-arrange and offscreen SVG/PNG export seams without re-export collisions', async () => {
+    const kernel = createCanvasKernel();
+    const a = nodeId('a');
+    const b = nodeId('b');
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: a, type: 'step', position: { x: 20, y: 40 }, size: { width: 100, height: 60 }, data: null });
+      tx.nodes.add({ id: b, type: 'step', position: { x: 200, y: 120 }, size: { width: 100, height: 60 }, data: null });
+    });
+    const view = kernel.read();
+    const operation: NodeArrangeOperation = 'align-left';
+    const arrangeInput: ArrangeNodesInput = { operation, nodeIds: [a, b] };
+    expect(arrangeInput.operation).toBe('align-left');
+    expect(arrangeNodesCommand.id).toBe('arrange.nodes');
+    expect(arrangePlugin.name).toBe('@nodebraid/plugin-arrange');
+    const nudgeConfig: ArrowNudgeConfig = { step: 8, shiftStep: 16, followGridSnap: true, mergeWindowMs: 250 };
+    expect(createArrowNudgePlugin(nudgeConfig).name).toBe('@nodebraid/plugin-arrange:arrow-nudge');
+    expect(new ArrangeError('READ_ONLY', 'locked').code).toBe('READ_ONLY');
+    expect(planNodeArrangement(view, [a, b], 'align-left')).toEqual([
+      { nodeId: b, basePosition: { x: 200, y: 120 }, position: { x: 20, y: 120 } },
+    ]);
+
+    const svgInput: ExportSvgSnapshotInput = { view, padding: 16, backgroundColor: '#ffffff' };
+    const exported = exportSvgSnapshot(svgInput);
+    expect(exported.svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(exported.svg).toContain('data-nodebraid-node-id="a"');
+    expect(exported.svg).toContain('data-nodebraid-node-id="b"');
+    const pngInput: ExportPngSnapshotInput = { view, scale: -1 };
+    await expect(exportPngSnapshot(pngInput)).rejects.toBeInstanceOf(SvgRendererError);
   });
 });
