@@ -29,7 +29,7 @@ description: 将 NodeBraid Canvas 语义投影到现有 SVG Target 的参考级 
 - 同步 `createSvgRenderer(config)` Factory，一次绑定一个现有 `SVGSVGElement`；
 - 通用矩形 Node、默认直线或显式正交/贝塞尔 Edge、方向箭头、应用文本标签、Selection 标记与 Viewport projection；
 - Pointer、Wheel、Keyboard、Focus 与 Pointer Capture 的真实 DOM bridge；
-- Node Drag、Viewport Pan、Box Selection marquee、Connection/Edge Reconnection Preview 与 `TransientPathOverlayProjection`，以及 Port、node-level source/target Anchor 与 selected-Edge endpoint Hit Result；
+- Node Drag、Node Resize（四角语义缩放手柄 `data-nodebraid-resize-handle-node-id` / `data-nodebraid-resize-handle` 与 `createNodeContent` 轻量预览外框 `data-nodebraid-resize-preview`）、Viewport Pan、Box Selection marquee、Connection/Edge Reconnection Preview 与 `TransientPathOverlayProjection`，以及 Port、node-level source/target Anchor、selected-Edge endpoint 与 single-selected Node 四角 Resize Handle Hit Result（端口/锚点在命中距离打平时优先于缩放手柄）；
 - source/target Port 的规范边界 Geometry、稳定 DOM seam 与 port-qualified Edge 端点；
 - 从 CSS screen pixel 到 SVG user space 的坐标转换、语义 Hit Test，以及基于 Effective Renderer State 的 `getProjectionSnapshot()`、`subscribeProjection()` 与 `resolveOverlayGeometry()`（支持 `node`、`edge-label`、`port` 及 `ResizeObserver` 尺寸变化通知）；
 - 稳定 class、`data-nodebraid-*` 属性（含 `data-nodebraid-node-type` / `data-nodebraid-edge-type`）、canonical layer order 与 keyed DOM identity；
@@ -199,7 +199,7 @@ Document 更新时捕获并验证应用结果；Session、Viewport、拖动与�
 
 `SvgRendererConfig.createNodeContent` 根据 `nodeId`、`type`、`size`、不透明 `data` 和 Target 所属 `document` 同步构造新、未挂载的 SVG 内容。应用解释自己的数据并使用 Node 局部坐标；Provider 拥有返回子树与稳定外层、位置、Selection、矩形命中和 Port。此入口不提供组件或事件资源生命周期。
 
-不配置时保留原矩形 DOM。reset 重建内容；普通提交只在新增或 type/size/data 变化时重建。拖动、位置、Selection 与 Viewport 改变保留内容。圆形外观仍使用矩形命中，不自动裁剪。
+不配置时保留原矩形 DOM。reset 重建内容；普通提交只在新增或 type/size/data 变化时重建。拖动、位置、Selection 与 Viewport 改变保留内容；交互 `node-resize` 期间仅在交互层显示轻量预览外框（`rect.nodebraid-renderer-svg__resize-preview[data-nodebraid-resize-preview]`）并同步更新端口、锚点、关联边与四角手柄，不反复重建自定义子树，提交时再调用一次 `createNodeContent`（ADR-0086）。圆形外观仍使用矩形命中，不自动裁剪。
 
 所有候选内容先构造再修改 live DOM，子树替换也参与回滚。非法输出和原始构造失败显式暴露。Renderer 原子性不能撤销 Runtime 已收到的 Kernel Commit；应用的数据校验应发生在提交前。
 

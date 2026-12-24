@@ -9,9 +9,9 @@ The package binds one existing `SVGSVGElement` to a synchronous
 interpret product Node types or data. NodeBraid does not select it as a default
 Renderer.
 
-The Provider applies Node Drag, Viewport Pan, Box Selection, Connection Preview, Edge Reconnection, and Transient Path Overlay (`transient-overlay`) projections over the same keyed
+The Provider applies Node Drag, Node Resize, Viewport Pan, Box Selection, Connection Preview, Edge Reconnection, and Transient Path Overlay (`transient-overlay`) projections over the same keyed
 geometry used by Hit Test, Input coordinate conversion, `getProjectionSnapshot()`, `subscribeProjection()`, and
-`resolveOverlayGeometry()` (`node`, `edge-label`, and `port` anchors in world and Target-local CSS screen coordinates). Transient path overlays render inside `interactionLayer` as non-hittable `g[data-nodebraid-transient-overlay]` / `path[data-nodebraid-transient-overlay-path]` elements with `pointer-events="none"`, participating in the same atomic DOM rollback journal and clearing on `null` or Document `reset`. It
+`resolveOverlayGeometry()` (`node`, `edge-label`, and `port` anchors in world and Target-local CSS screen coordinates). Single-selected sized Nodes project four semantic corner resize handles (`rect.nodebraid-renderer-svg__resize-handle[data-nodebraid-resize-handle-node-id][data-nodebraid-resize-handle="nw|ne|se|sw"]`) in `interactionLayer` where Ports and Connection Anchors win on hit-distance ties; custom `createNodeContent` Nodes render a lightweight `rect.nodebraid-renderer-svg__resize-preview[data-nodebraid-resize-preview]` outline during resize and only rebuild custom content once on Commit (ADR-0086). Transient path overlays render inside `interactionLayer` as non-hittable `g[data-nodebraid-transient-overlay]` / `path[data-nodebraid-transient-overlay-path]` elements with `pointer-events="none"`, participating in the same atomic DOM rollback journal and clearing on `null` or Document `reset`. It
 derives source/target Port Geometry for Nodes with Port definitions—honoring optional `side`
 (`top` / `right` / `bottom` / `left`, defaulting `target -> left` and
 `source -> right`) and normalized `offset` (`[0, 1]` or even distribution per

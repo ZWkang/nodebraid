@@ -29,7 +29,7 @@ If the product needs HTML/React component Nodes, arbitrary Port shapes/positions
 - A synchronous `createSvgRenderer(config)` Factory bound to one existing `SVGSVGElement`;
 - Generic rectangular Nodes, default straight or opt-in orthogonal/Bezier Edges, direction arrows, application text labels, Selection markers, and Viewport projection;
 - A real-DOM bridge for Pointer, Wheel, Keyboard, Focus, and Pointer Capture;
-- Node Drag, Viewport Pan, Box Selection marquee, Connection/Edge Reconnection Preview, and `TransientPathOverlayProjection` plus Port, Node-level source/target Anchor, and selected-Edge endpoint Hit Results;
+- Node Drag, Node Resize (semantic four-corner handles `data-nodebraid-resize-handle-node-id` / `data-nodebraid-resize-handle` and lightweight `data-nodebraid-resize-preview` outline for `createNodeContent`), Viewport Pan, Box Selection marquee, Connection/Edge Reconnection Preview, and `TransientPathOverlayProjection` plus Port, Node-level source/target Anchor, selected-Edge endpoint, and single-selected Node corner Resize Handle Hit Results (Ports and Anchors win on hit-distance ties);
 - canonical boundary Geometry, stable DOM seams, and port-qualified Edge endpoints for source/target Ports;
 - CSS-screen-pixel to SVG-user-space conversion, semantic Hit Testing, and Effective Renderer State queries via `getProjectionSnapshot()`, `subscribeProjection()`, and `resolveOverlayGeometry()` (`node`, `edge-label`, `port`, and `ResizeObserver` size updates);
 - Stable classes, `data-nodebraid-*` attributes (including `data-nodebraid-node-type` / `data-nodebraid-edge-type`), canonical layer order, and keyed DOM identity;
@@ -199,7 +199,7 @@ Omitting `edges` preserves the original `<line>`, center-based ordinary Endpoint
 
 `SvgRendererConfig.createNodeContent` synchronously constructs fresh, unattached SVG content from `nodeId`, `type`, `size`, opaque `data` and the target's `document`. The application interprets its own data and uses Node-local coordinates. The Provider owns the returned subtree and stable outer Node, positioning, Selection, rectangular hit bounds and Ports. There is no component or event-resource lifecycle.
 
-Without the callback the original rectangle DOM is retained. A reset reconstructs content; ordinary commits rebuild it only for new Nodes or type/size/data changes. Dragging, position, Selection and Viewport changes preserve content. Circle visuals still have rectangular hits. No automatic clipping is introduced.
+Without the callback the original rectangle DOM is retained. A reset reconstructs content; ordinary commits rebuild it only for new Nodes or type/size/data changes. Dragging, position, Selection and Viewport changes preserve content; during an active `node-resize` preview, only a lightweight outline (`rect.nodebraid-renderer-svg__resize-preview[data-nodebraid-resize-preview]`) renders in the interaction layer alongside live Ports, Anchors, incident Edges, and corner handles without rebuilding custom content until the final Commit (ADR-0086). Circle visuals still have rectangular hits. No automatic clipping is introduced.
 
 All candidate content is prepared before live DOM mutation, and child replacement participates in rollback. Invalid output and original callback failures are exposed. This Renderer atomicity cannot undo a Kernel Commit already consumed by Runtime; application validation belongs before data submission.
 
