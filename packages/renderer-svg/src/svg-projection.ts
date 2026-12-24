@@ -5,6 +5,7 @@ import type {
   ConnectionPreviewInteractionProjection,
   EdgeReconnectionInteractionProjection,
   InteractionProjection,
+  NodeDragDropTarget,
   NodeResizeInteractionProjection,
   TransientPathOverlayProjection,
 } from '@nodebraid/interaction-api';
@@ -1403,6 +1404,142 @@ export function clearAlignmentGuides(
   if (existingGuides?.parentNode === interactionLayer) {
     journal.captureLayer(interactionLayer);
     existingGuides.remove();
+  }
+  return null;
+}
+
+/** @internal */
+export function applyDropTargetHighlight(
+  dropTarget: NodeDragDropTarget | undefined,
+  getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
+  getEdgeElement: (id: EdgeId) => SVGElement | undefined,
+  interactionLayer: SVGGElement,
+  existingDropTarget: SVGElement | null,
+  journal: DomMutationJournal,
+): SVGElement | null {
+  if (!dropTarget) {
+    return clearDropTargetHighlight(existingDropTarget, interactionLayer, journal);
+  }
+  const document = interactionLayer.ownerDocument;
+  if (dropTarget.type === 'group') {
+    const node = getEffectiveNode(dropTarget.nodeId);
+    if (!node?.size || node.size.width <= 0 || node.size.height <= 0) {
+      return clearDropTargetHighlight(existingDropTarget, interactionLayer, journal);
+    }
+    const x = String(node.position.x);
+    const y = String(node.position.y);
+    const width = String(node.size.width);
+    const height = String(node.size.height);
+    if (existingDropTarget?.parentNode === interactionLayer && existingDropTarget.localName === 'rect') {
+      setElementAttribute(
+        existingDropTarget,
+        'class',
+        'nodebraid-renderer-svg__drop-target nodebraid-renderer-svg__drop-target--group',
+        journal,
+      );
+      setElementAttribute(existingDropTarget, 'data-nodebraid-drop-target', 'group', journal);
+      setElementAttribute(existingDropTarget, 'data-nodebraid-drop-target-id', dropTarget.nodeId, journal);
+      setElementAttribute(existingDropTarget, 'x', x, journal);
+      setElementAttribute(existingDropTarget, 'y', y, journal);
+      setElementAttribute(existingDropTarget, 'width', width, journal);
+      setElementAttribute(existingDropTarget, 'height', height, journal);
+      return existingDropTarget;
+    }
+    journal.captureLayer(interactionLayer);
+    if (existingDropTarget?.parentNode === interactionLayer) existingDropTarget.remove();
+    const rect = createSvgElement(document, 'rect');
+    rect.setAttribute('class', 'nodebraid-renderer-svg__drop-target nodebraid-renderer-svg__drop-target--group');
+    rect.setAttribute('data-nodebraid-drop-target', 'group');
+    rect.setAttribute('data-nodebraid-drop-target-id', dropTarget.nodeId);
+    rect.setAttribute('pointer-events', 'none');
+    rect.setAttribute('x', x);
+    rect.setAttribute('y', y);
+    rect.setAttribute('width', width);
+    rect.setAttribute('height', height);
+    rect.setAttribute('rx', '6');
+    interactionLayer.append(rect);
+    return rect;
+  }
+
+  const edgeElement = getEdgeElement(dropTarget.edgeId);
+  if (!edgeElement) {
+    return clearDropTargetHighlight(existingDropTarget, interactionLayer, journal);
+  }
+  if (edgeElement.localName === 'line') {
+    const x1 = edgeElement.getAttribute('x1') ?? '0';
+    const y1 = edgeElement.getAttribute('y1') ?? '0';
+    const x2 = edgeElement.getAttribute('x2') ?? '0';
+    const y2 = edgeElement.getAttribute('y2') ?? '0';
+    if (existingDropTarget?.parentNode === interactionLayer && existingDropTarget.localName === 'line') {
+      setElementAttribute(
+        existingDropTarget,
+        'class',
+        'nodebraid-renderer-svg__drop-target nodebraid-renderer-svg__drop-target--edge',
+        journal,
+      );
+      setElementAttribute(existingDropTarget, 'data-nodebraid-drop-target', 'edge', journal);
+      setElementAttribute(existingDropTarget, 'data-nodebraid-drop-target-id', dropTarget.edgeId, journal);
+      setElementAttribute(existingDropTarget, 'x1', x1, journal);
+      setElementAttribute(existingDropTarget, 'y1', y1, journal);
+      setElementAttribute(existingDropTarget, 'x2', x2, journal);
+      setElementAttribute(existingDropTarget, 'y2', y2, journal);
+      return existingDropTarget;
+    }
+    journal.captureLayer(interactionLayer);
+    if (existingDropTarget?.parentNode === interactionLayer) existingDropTarget.remove();
+    const line = createSvgElement(document, 'line');
+    line.setAttribute('class', 'nodebraid-renderer-svg__drop-target nodebraid-renderer-svg__drop-target--edge');
+    line.setAttribute('data-nodebraid-drop-target', 'edge');
+    line.setAttribute('data-nodebraid-drop-target-id', dropTarget.edgeId);
+    line.setAttribute('fill', 'none');
+    line.setAttribute('pointer-events', 'none');
+    line.setAttribute('x1', x1);
+    line.setAttribute('y1', y1);
+    line.setAttribute('x2', x2);
+    line.setAttribute('y2', y2);
+    interactionLayer.append(line);
+    return line;
+  }
+
+  const pathSource = edgeElement.localName === 'path' ? edgeElement : edgeElement.querySelector('path');
+  const d = pathSource?.getAttribute('d');
+  if (!d) {
+    return clearDropTargetHighlight(existingDropTarget, interactionLayer, journal);
+  }
+  if (existingDropTarget?.parentNode === interactionLayer && existingDropTarget.localName === 'path') {
+    setElementAttribute(
+      existingDropTarget,
+      'class',
+      'nodebraid-renderer-svg__drop-target nodebraid-renderer-svg__drop-target--edge',
+      journal,
+    );
+    setElementAttribute(existingDropTarget, 'data-nodebraid-drop-target', 'edge', journal);
+    setElementAttribute(existingDropTarget, 'data-nodebraid-drop-target-id', dropTarget.edgeId, journal);
+    setElementAttribute(existingDropTarget, 'd', d, journal);
+    return existingDropTarget;
+  }
+  journal.captureLayer(interactionLayer);
+  if (existingDropTarget?.parentNode === interactionLayer) existingDropTarget.remove();
+  const path = createSvgElement(document, 'path');
+  path.setAttribute('class', 'nodebraid-renderer-svg__drop-target nodebraid-renderer-svg__drop-target--edge');
+  path.setAttribute('data-nodebraid-drop-target', 'edge');
+  path.setAttribute('data-nodebraid-drop-target-id', dropTarget.edgeId);
+  path.setAttribute('fill', 'none');
+  path.setAttribute('pointer-events', 'none');
+  path.setAttribute('d', d);
+  interactionLayer.append(path);
+  return path;
+}
+
+/** @internal */
+export function clearDropTargetHighlight(
+  existingDropTarget: SVGElement | null,
+  interactionLayer: SVGGElement,
+  journal: DomMutationJournal,
+): null {
+  if (existingDropTarget?.parentNode === interactionLayer) {
+    journal.captureLayer(interactionLayer);
+    existingDropTarget.remove();
   }
   return null;
 }

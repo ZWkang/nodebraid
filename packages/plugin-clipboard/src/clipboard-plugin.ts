@@ -1,4 +1,4 @@
-import type { CanvasFragment } from '@nodebraid/canvas-fragment';
+import type { CanvasFragment, MissingParentPolicy } from '@nodebraid/canvas-fragment';
 import { commandService } from '@nodebraid/plugin-command';
 import { kernelService } from '@nodebraid/plugin-kernel';
 import { sessionService } from '@nodebraid/plugin-session';
@@ -11,9 +11,21 @@ import {
   createPasteClipboardHandler,
   cutSelectionCommand,
   pasteClipboardCommand,
+  type AcceptedClipboardPluginOptions,
 } from './clipboard-commands';
 import { ClipboardError } from './clipboard-error';
 import type { CreateClipboardPluginOptions } from './contracts';
+
+const allowedOptionKeys = new Set<PropertyKey>([
+  'transport',
+  'codec',
+  'materializeIds',
+  'offset',
+  'includeDescendants',
+  'missingParentPolicy',
+  'transformNodeData',
+  'transformEdgeData',
+]);
 
 export function createClipboardPlugin(options: CreateClipboardPluginOptions) {
   const accepted = acceptOptions(options);
@@ -40,12 +52,12 @@ export function createClipboardPlugin(options: CreateClipboardPluginOptions) {
   });
 }
 
-function acceptOptions(options: CreateClipboardPluginOptions): Readonly<Required<CreateClipboardPluginOptions>> {
+function acceptOptions(options: CreateClipboardPluginOptions): AcceptedClipboardPluginOptions {
   if (typeof options !== 'object' || options === null || Array.isArray(options)) {
     throw new ClipboardError('INVALID_CONFIG', 'Clipboard options must be an object.');
   }
   for (const key of Reflect.ownKeys(options)) {
-    if (key !== 'transport' && key !== 'codec' && key !== 'materializeIds' && key !== 'offset') {
+    if (!allowedOptionKeys.has(key)) {
       throw new ClipboardError('INVALID_CONFIG', 'Clipboard options contain an unknown field.');
     }
   }
@@ -89,6 +101,22 @@ function acceptOptions(options: CreateClipboardPluginOptions): Readonly<Required
   if (!Number.isFinite(y)) {
     throw new ClipboardError('INVALID_CONFIG', 'Clipboard offset must be a finite Point.');
   }
+  const includeDescendants = options.includeDescendants ?? false;
+  if (typeof includeDescendants !== 'boolean') {
+    throw new ClipboardError('INVALID_CONFIG', 'Clipboard includeDescendants must be a boolean.');
+  }
+  const missingParentPolicy: MissingParentPolicy = options.missingParentPolicy ?? 'reject';
+  if (missingParentPolicy !== 'reject' && missingParentPolicy !== 'detach') {
+    throw new ClipboardError('INVALID_CONFIG', "Clipboard missingParentPolicy must be 'reject' or 'detach'.");
+  }
+  const transformNodeData = options.transformNodeData;
+  if (transformNodeData !== undefined && typeof transformNodeData !== 'function') {
+    throw new ClipboardError('INVALID_CONFIG', 'Clipboard transformNodeData must be a function.');
+  }
+  const transformEdgeData = options.transformEdgeData;
+  if (transformEdgeData !== undefined && typeof transformEdgeData !== 'function') {
+    throw new ClipboardError('INVALID_CONFIG', 'Clipboard transformEdgeData must be a function.');
+  }
   return Object.freeze({
     transport: Object.freeze({
       readText: (signal: AbortSignal) => Reflect.apply(readText, transport, [signal]),
@@ -100,5 +128,9 @@ function acceptOptions(options: CreateClipboardPluginOptions): Readonly<Required
     }),
     materializeIds,
     offset: Object.freeze({ x, y }),
+    includeDescendants,
+    missingParentPolicy,
+    ...(transformNodeData === undefined ? {} : { transformNodeData }),
+    ...(transformEdgeData === undefined ? {} : { transformEdgeData }),
   });
 }

@@ -4,20 +4,34 @@ import { acceptCanvasFragment } from './accept-canvas-fragment';
 import { CanvasFragmentError } from './canvas-fragment-error';
 import type {
   CanvasFragment,
+  CanvasFragmentDataTransformContext,
+  CanvasFragmentEdgeDataTransformer,
   CanvasFragmentEdgeIdMapping,
   CanvasFragmentIdMaterialization,
+  CanvasFragmentNodeDataTransformer,
   CanvasFragmentNodeIdMapping,
+  MaterializeCanvasFragmentOptions,
   MaterializedCanvasFragment,
+  MissingParentPolicy,
 } from './contracts';
 import { mapArrayValues } from './map-array-values';
+
+interface AcceptedMaterializeOptions {
+  readonly missingParentPolicy: MissingParentPolicy;
+  readonly existingParentIds?: ReadonlySet<NodeId>;
+  readonly transformNodeData?: CanvasFragmentNodeDataTransformer;
+  readonly transformEdgeData?: CanvasFragmentEdgeDataTransformer;
+}
 
 export function materializeCanvasFragment(
   fragmentValue: CanvasFragment,
   materializationValue: CanvasFragmentIdMaterialization,
   offset: Point,
+  options?: MaterializeCanvasFragmentOptions,
 ): MaterializedCanvasFragment {
   const fragment = acceptCanvasFragment(fragmentValue);
   const acceptedOffset = acceptOffset(offset);
+  const acceptedOptions = acceptMaterializeOptions(options);
   const materialization = acceptMaterializationRecord(materializationValue);
   const nodeMappings = acceptMappings<NodeId, CanvasFragmentNodeIdMapping>(
     materialization.nodes,
@@ -32,21 +46,48 @@ export function materializeCanvasFragment(
   const nodeIds = new Map(nodeMappings.map((mapping) => [mapping.sourceId, mapping.materializedId]));
   const edgeIds = new Map(edgeMappings.map((mapping) => [mapping.sourceId, mapping.materializedId]));
   const materializedNodeIds = new Set(nodeIds.values());
+  const transformContext: CanvasFragmentDataTransformContext | undefined =
+    acceptedOptions.transformNodeData || acceptedOptions.transformEdgeData
+      ? Object.freeze({
+          nodeIdMap: new Map(nodeIds),
+          edgeIdMap: new Map(edgeIds),
+        })
+      : undefined;
   const nodes = fragment.nodes
     .map((node): CanvasNode => {
       const id = requireMappedId(nodeIds, node.id, 'Node');
       const mappedParentId = node.parentId === undefined ? undefined : nodeIds.get(node.parentId);
-      if (node.parentId !== undefined && mappedParentId === undefined && materializedNodeIds.has(node.parentId)) {
-        throwInvalid('Canvas Fragment materialized Node ID cannot collide with an external parent ID.');
+      let parentId: NodeId | undefined;
+      if (node.parentId === undefined) {
+        parentId = undefined;
+      } else if (mappedParentId !== undefined) {
+        parentId = mappedParentId;
+      } else if (
+        acceptedOptions.missingParentPolicy === 'detach' &&
+        !acceptedOptions.existingParentIds?.has(node.parentId)
+      ) {
+        parentId = undefined;
+      } else {
+        if (materializedNodeIds.has(node.parentId)) {
+          throwInvalid('Canvas Fragment materialized Node ID cannot collide with an external parent ID.');
+        }
+        parentId = node.parentId;
       }
-      const parentId = mappedParentId ?? node.parentId;
+      let data = node.data;
+      if (acceptedOptions.transformNodeData && transformContext) {
+        try {
+          data = acceptedOptions.transformNodeData(node, transformContext);
+        } catch {
+          throwInvalid('Canvas Fragment Node data transformer failed.');
+        }
+      }
       return Object.freeze({
         id,
         type: node.type,
         position: translatePoint(node.position, acceptedOffset, 'Node position'),
         ...(node.size === undefined ? {} : { size: Object.freeze({ ...node.size }) }),
         ...(parentId === undefined ? {} : { parentId }),
-        data: node.data,
+        data,
       });
     })
     .sort((left, right) => compareIds(left.id, right.id));
@@ -56,6 +97,14 @@ export function materializeCanvasFragment(
         edge.waypoints === undefined || edge.waypoints.length === 0
           ? undefined
           : Object.freeze(edge.waypoints.map((point) => translatePoint(point, acceptedOffset, 'Edge waypoint')));
+      let data = edge.data;
+      if (acceptedOptions.transformEdgeData && transformContext) {
+        try {
+          data = acceptedOptions.transformEdgeData(edge, transformContext);
+        } catch {
+          throwInvalid('Canvas Fragment Edge data transformer failed.');
+        }
+      }
       return Object.freeze({
         id: requireMappedId(edgeIds, edge.id, 'Edge'),
         type: edge.type,
@@ -68,7 +117,7 @@ export function materializeCanvasFragment(
           ...(edge.target.portId === undefined ? {} : { portId: edge.target.portId }),
         }),
         ...(waypoints === undefined ? {} : { waypoints }),
-        data: edge.data,
+        data,
       });
     })
     .sort((left, right) => compareIds(left.id, right.id));
@@ -83,6 +132,50 @@ export function materializeCanvasFragment(
         fragment.selection.edgeIds.map((id) => requireMappedId(edgeIds, id, 'Selection Edge')).sort(compareIds),
       ),
     }),
+  });
+}
+
+function acceptMaterializeOptions(options: MaterializeCanvasFragmentOptions | undefined): AcceptedMaterializeOptions {
+  if (options === undefined) {
+    return Object.freeze({ missingParentPolicy: 'reject' as const });
+  }
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+    throwInvalid('Canvas Fragment materialization options must be an object.');
+  }
+  for (const key of Reflect.ownKeys(options)) {
+    if (
+      key !== 'missingParentPolicy' &&
+      key !== 'existingParentIds' &&
+      key !== 'transformNodeData' &&
+      key !== 'transformEdgeData'
+    ) {
+      throwInvalid('Canvas Fragment materialization options contain an unknown field.');
+    }
+  }
+  const missingParentPolicy = options.missingParentPolicy ?? 'reject';
+  if (missingParentPolicy !== 'reject' && missingParentPolicy !== 'detach') {
+    throwInvalid("Canvas Fragment missingParentPolicy must be 'reject' or 'detach'.");
+  }
+  const existingParentIds = options.existingParentIds;
+  if (
+    existingParentIds !== undefined &&
+    (typeof existingParentIds !== 'object' || existingParentIds === null || typeof existingParentIds.has !== 'function')
+  ) {
+    throwInvalid('Canvas Fragment existingParentIds must be a ReadonlySet.');
+  }
+  const transformNodeData = options.transformNodeData;
+  if (transformNodeData !== undefined && typeof transformNodeData !== 'function') {
+    throwInvalid('Canvas Fragment transformNodeData must be a function.');
+  }
+  const transformEdgeData = options.transformEdgeData;
+  if (transformEdgeData !== undefined && typeof transformEdgeData !== 'function') {
+    throwInvalid('Canvas Fragment transformEdgeData must be a function.');
+  }
+  return Object.freeze({
+    missingParentPolicy,
+    ...(existingParentIds === undefined ? {} : { existingParentIds }),
+    ...(transformNodeData === undefined ? {} : { transformNodeData }),
+    ...(transformEdgeData === undefined ? {} : { transformEdgeData }),
   });
 }
 

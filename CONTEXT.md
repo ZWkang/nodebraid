@@ -704,3 +704,11 @@ _Avoid_: Browser Page Zoom, Renderer Zoom Handler, Viewport Command Bus
 **SVG Accessibility Contract**:
 由 `@nodebraid/renderer-svg` 提供的可配置、可回滚 ARIA 无障碍投影契约（`SvgRendererConfig.accessibility` / `SvgAccessibilityConfig`）：默认在根 `<svg>` 维护 `tabindex="0"`、`role="application"` 与 `aria-label="Canvas"`，为节点（`role="group"`）、连线（`role="img"`）与端口生成实例隔离的稳定 DOM `id`、`aria-label` 与 `aria-selected`，在选区变化、`viewportCulling` 与 `reset` 时同步维护无悬空引用的 `aria-activedescendant`，并支持可选隐藏 `aria-live="polite"` 状态播报区域。
 _Avoid_: Screen Reader Plugin, Global ARIA Registry, Accessibility Overlay
+
+**Cross-Document Clipboard Nesting Policy**:
+由 `@nodebraid/canvas-fragment` 与 `@nodebraid/plugin-clipboard` 提供的嵌套子树捕获与跨文档物化契约：支持 `includeDescendants`（默认 `false`）自动纳入选中祖先的传递子孙闭包、`missingParentPolicy: 'reject' | 'detach'`（默认 `'reject'`；`'detach'` 在目标文档与当前 Fragment 均缺失父节点时剥离 `parentId` 成为根节点）以及接收完整新旧 `nodeIdMap`/`edgeIdMap` 的 `transformNodeData` / `transformEdgeData` 钩子，保持单事务提交与单步 Undo/Redo。
+_Avoid_: Implicit Parent Auto-Create, Lossy Clipboard Fallback, Post-Commit ID Patch
+
+**Magnetic Connection & Workflow Drop Target**:
+由 `@nodebraid/interaction-api`、`@nodebraid/plugin-interaction` 与渲染器协同提供的工作流连线与拖放契约：`InteractionConfig.connection` 支持屏幕像素级 `magneticRadius`（按 `PortRole` 与 `connectionRule` 吸附最近合法端口且不被近处不兼容端口遮蔽）及非只读 `onDropOnCanvas` 空白画布释放回调；`InteractionConfig.nodeDrop` 支持 `reparentToGroup`（单事务原子更新 `position + parentId`，含防环与陈旧守卫）与单节点 `onDropOnEdge` 回调，并通过 `NodeDragInteractionProjection.dropTarget` 在 `interactionLayer` 渲染可回滚的非交互 `data-nodebraid-drop-target` 高亮。
+_Avoid_: Renderer-Owned Reparenting, Silent Connection Drop, Two-Transaction Drag Commit

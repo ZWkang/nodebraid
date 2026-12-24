@@ -1,7 +1,9 @@
 import type {
+  AlignmentGuide,
   ConnectionAnchorIdentity,
   ConnectionPreviewTarget,
   InteractionProjection,
+  NodeDragDropTarget,
   NodeDragProjectionNode,
   TransientOverlayPath,
 } from '@nodebraid/interaction-api';
@@ -165,7 +167,46 @@ export function captureInteractionProjection(value: InteractionProjection | null
           position: capturePoint(Reflect.get(candidate, 'position')),
         }) as NodeDragProjectionNode;
       });
-      return Object.freeze({ type: 'node-drag', nodes });
+      const rawGuides = Reflect.get(value, 'guides');
+      const guides =
+        rawGuides === undefined
+          ? undefined
+          : Array.isArray(rawGuides)
+            ? captureIndexedItems(rawGuides, (candidate) => {
+                if (!isObjectRecord(candidate)) return captureNonRecordValue(candidate) as AlignmentGuide;
+                return Object.freeze({
+                  orientation: Reflect.get(candidate, 'orientation'),
+                  position: Reflect.get(candidate, 'position'),
+                  start: Reflect.get(candidate, 'start'),
+                  end: Reflect.get(candidate, 'end'),
+                }) as AlignmentGuide;
+              })
+            : (captureNonArrayCollection(rawGuides) as readonly AlignmentGuide[]);
+      const rawDropTarget = Reflect.get(value, 'dropTarget');
+      const dropTarget =
+        rawDropTarget === undefined
+          ? undefined
+          : isObjectRecord(rawDropTarget)
+            ? Reflect.get(rawDropTarget, 'type') === 'group'
+              ? (Object.freeze({
+                  type: 'group',
+                  nodeId: Reflect.get(rawDropTarget, 'nodeId'),
+                }) as NodeDragDropTarget)
+              : Reflect.get(rawDropTarget, 'type') === 'edge'
+                ? (Object.freeze({
+                    type: 'edge',
+                    edgeId: Reflect.get(rawDropTarget, 'edgeId'),
+                  }) as NodeDragDropTarget)
+                : (Object.freeze({
+                    type: Reflect.get(rawDropTarget, 'type'),
+                  }) as unknown as NodeDragDropTarget)
+            : (captureNonRecordValue(rawDropTarget) as NodeDragDropTarget);
+      return Object.freeze({
+        type: 'node-drag',
+        nodes,
+        ...(guides === undefined ? {} : { guides }),
+        ...(dropTarget === undefined ? {} : { dropTarget }),
+      });
     }
     case 'node-resize':
       return Object.freeze({

@@ -206,6 +206,7 @@ const interactionConfigFieldMap = {
   keyboardNavigation: true,
   zoomShortcuts: true,
   minNodeSize: true,
+  nodeDrop: true,
 } as const satisfies Record<keyof InteractionConfig, true>;
 
 const interactionConfigFields = new Set<PropertyKey>(Object.keys(interactionConfigFieldMap));
@@ -229,6 +230,7 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
   const keyboardNavigation = Reflect.get(input, 'keyboardNavigation') as InteractionConfig['keyboardNavigation'];
   const zoomShortcuts = Reflect.get(input, 'zoomShortcuts') as InteractionConfig['zoomShortcuts'];
   const minNodeSize = Reflect.get(input, 'minNodeSize') as InteractionConfig['minNodeSize'];
+  const nodeDrop = Reflect.get(input, 'nodeDrop') as InteractionConfig['nodeDrop'];
   const wheelZoomSensitivity = Reflect.get(input, 'wheelZoomSensitivity') as InteractionConfig['wheelZoomSensitivity'];
   const minZoom = Reflect.get(input, 'minZoom') as InteractionConfig['minZoom'];
   const maxZoom = Reflect.get(input, 'maxZoom') as InteractionConfig['maxZoom'];
@@ -251,6 +253,7 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
     keyboardNavigation: snapshotKeyboardNavigationConfig(keyboardNavigation),
     zoomShortcuts: snapshotZoomShortcutsConfig(zoomShortcuts),
     minNodeSize: snapshotMinNodeSize(minNodeSize),
+    nodeDrop: snapshotNodeDropConfig(nodeDrop),
   });
 }
 
@@ -258,13 +261,74 @@ function snapshotConnectionConfig(connection: InteractionConfig['connection']): 
   const input: unknown = connection;
   if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return connection;
   for (const key of Reflect.ownKeys(input)) {
-    if (key !== 'materializeEdge') {
+    if (key !== 'materializeEdge' && key !== 'magneticRadius' && key !== 'onDropOnCanvas') {
       return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['connection'];
     }
   }
   const materializeEdge: unknown = Reflect.get(input, 'materializeEdge');
+  const magneticRadius: unknown = Reflect.get(input, 'magneticRadius');
+  const onDropOnCanvas: unknown = Reflect.get(input, 'onDropOnCanvas');
   return Object.freeze({
     materializeEdge: materializeEdge as NonNullable<InteractionConfig['connection']>['materializeEdge'],
+    ...(magneticRadius === undefined
+      ? {}
+      : { magneticRadius: magneticRadius as NonNullable<InteractionConfig['connection']>['magneticRadius'] }),
+    ...(onDropOnCanvas === undefined
+      ? {}
+      : { onDropOnCanvas: onDropOnCanvas as NonNullable<InteractionConfig['connection']>['onDropOnCanvas'] }),
+  });
+}
+
+function snapshotNodeDropConfig(nodeDrop: InteractionConfig['nodeDrop']): InteractionConfig['nodeDrop'] {
+  const input: unknown = nodeDrop;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return nodeDrop;
+  for (const key of Reflect.ownKeys(input)) {
+    if (key !== 'reparentToGroup' && key !== 'onDropOnEdge') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['nodeDrop'];
+    }
+  }
+  const reparentRaw: unknown = Reflect.get(input, 'reparentToGroup');
+  const onDropOnEdge: unknown = Reflect.get(input, 'onDropOnEdge');
+  let reparentToGroup: NonNullable<InteractionConfig['nodeDrop']>['reparentToGroup'];
+  if (
+    reparentRaw !== undefined &&
+    reparentRaw !== null &&
+    typeof reparentRaw === 'object' &&
+    !Array.isArray(reparentRaw)
+  ) {
+    let invalidKey: PropertyKey | undefined;
+    for (const key of Reflect.ownKeys(reparentRaw)) {
+      if (key !== 'enabled' && key !== 'isGroupNode') {
+        invalidKey = key;
+        break;
+      }
+    }
+    if (invalidKey !== undefined) {
+      reparentToGroup = Object.freeze({
+        [invalidKey]: undefined,
+      }) as unknown as NonNullable<InteractionConfig['nodeDrop']>['reparentToGroup'];
+    } else {
+      const enabled: unknown = Reflect.get(reparentRaw, 'enabled');
+      const isGroupNode: unknown = Reflect.get(reparentRaw, 'isGroupNode');
+      reparentToGroup = Object.freeze({
+        enabled: enabled as boolean,
+        ...(isGroupNode === undefined
+          ? {}
+          : {
+              isGroupNode: isGroupNode as NonNullable<
+                NonNullable<InteractionConfig['nodeDrop']>['reparentToGroup']
+              >['isGroupNode'],
+            }),
+      });
+    }
+  } else {
+    reparentToGroup = reparentRaw as NonNullable<InteractionConfig['nodeDrop']>['reparentToGroup'];
+  }
+  return Object.freeze({
+    ...(reparentToGroup === undefined ? {} : { reparentToGroup }),
+    ...(onDropOnEdge === undefined
+      ? {}
+      : { onDropOnEdge: onDropOnEdge as NonNullable<InteractionConfig['nodeDrop']>['onDropOnEdge'] }),
   });
 }
 

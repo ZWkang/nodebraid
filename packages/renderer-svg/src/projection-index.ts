@@ -58,6 +58,7 @@ export class SvgProjectionIndex {
   boxSelectionElement: SVGRectElement | null = null;
   transientOverlayElement: SVGGElement | null = null;
   alignmentGuidesElement: SVGGElement | null = null;
+  dropTargetElement: SVGElement | null = null;
   resizePreviewElement: SVGRectElement | null = null;
   selectedNodeIds = new Set<NodeId>();
   selectedEdgeIds = new Set<EdgeId>();
@@ -129,6 +130,7 @@ export class SvgProjectionIndex {
     this.boxSelectionElement = null;
     this.transientOverlayElement = null;
     this.alignmentGuidesElement = null;
+    this.dropTargetElement = null;
     this.resizePreviewElement = null;
     this.selectedNodeIds = new Set(selectedNodeIds ?? []);
     this.selectedEdgeIds = new Set(selectedEdgeIds ?? []);
@@ -374,6 +376,7 @@ export class SvgProjectionIndex {
     if (this.boxSelectionElement?.parentNode === interactionLayer) return this.boxSelectionElement;
     if (this.transientOverlayElement?.parentNode === interactionLayer) return this.transientOverlayElement;
     if (this.alignmentGuidesElement?.parentNode === interactionLayer) return this.alignmentGuidesElement;
+    if (this.dropTargetElement?.parentNode === interactionLayer) return this.dropTargetElement;
     if (this.resizePreviewElement?.parentNode === interactionLayer) return this.resizePreviewElement;
     return null;
   }

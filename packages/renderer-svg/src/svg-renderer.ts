@@ -97,12 +97,14 @@ import {
   applyCommit,
   applyConnectionPreview,
   applyDirtyNodeDragProjection,
+  applyDropTargetHighlight,
   applyEdgeReconnectionPreview,
   applyResizePreview,
   applyTransientOverlay,
   clearAlignmentGuides,
   clearBoxSelection,
   clearConnectionPreview,
+  clearDropTargetHighlight,
   clearResizePreview,
   clearTransientOverlay,
   createSvgElement,
@@ -1308,6 +1310,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           let nextBoxEl = projectionIndex.boxSelectionElement;
           let nextTransientOverlayEl = projectionIndex.transientOverlayElement;
           let nextAlignmentGuidesEl = projectionIndex.alignmentGuidesElement;
+          let nextDropTargetEl = projectionIndex.dropTargetElement;
           let nextResizePreviewEl = projectionIndex.resizePreviewElement;
           const completeCommitProjection = (
             journal: DomMutationJournal,
@@ -1392,6 +1395,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             }
             if (acceptedInteraction?.type === 'node-drag' && nextInteraction?.type !== 'node-drag') {
               nextAlignmentGuidesEl = clearAlignmentGuides(nextAlignmentGuidesEl, interactionLayer, journal);
+              nextDropTargetEl = clearDropTargetHighlight(nextDropTargetEl, interactionLayer, journal);
             }
             if (acceptedInteraction?.type === 'node-resize' && nextInteraction?.type !== 'node-resize') {
               nextResizePreviewEl = clearResizePreview(nextResizePreviewEl, interactionLayer, journal);
@@ -1402,6 +1406,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               nextBoxEl,
               nextTransientOverlayEl,
               nextAlignmentGuidesEl,
+              nextDropTargetEl,
               nextResizePreviewEl,
             );
             nextEdgeEndpoints = syncEdgeEndpoints(
@@ -1490,6 +1495,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                   nextInteraction.guides,
                   interactionLayer,
                   nextAlignmentGuidesEl,
+                  journal,
+                );
+                nextDropTargetEl = applyDropTargetHighlight(
+                  nextInteraction.dropTarget,
+                  effectiveAfterNode,
+                  resolveEdgeEl,
+                  interactionLayer,
+                  nextDropTargetEl,
                   journal,
                 );
                 break;
@@ -1601,6 +1614,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           projectionIndex.boxSelectionElement = nextBoxEl;
           projectionIndex.transientOverlayElement = nextTransientOverlayEl;
           projectionIndex.alignmentGuidesElement = nextAlignmentGuidesEl;
+          projectionIndex.dropTargetElement = nextDropTargetEl;
           projectionIndex.resizePreviewElement = nextResizePreviewEl;
           projectionIndex.reconnectingEdgeId =
             nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
@@ -1951,6 +1965,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         let nextBoxEl = projectionIndex.boxSelectionElement;
         let nextTransientOverlayEl = projectionIndex.transientOverlayElement;
         let nextAlignmentGuidesEl = projectionIndex.alignmentGuidesElement;
+        let nextDropTargetEl = projectionIndex.dropTargetElement;
         let nextResizePreviewEl = projectionIndex.resizePreviewElement;
         let replacedDragEdges: Map<EdgeId, SVGElement> | undefined;
         let culledDragResult: ReturnType<typeof applyCulledDragProjection> | undefined;
@@ -2134,6 +2149,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           }
           if (previous?.type === 'node-drag' && accepted?.type !== 'node-drag') {
             nextAlignmentGuidesEl = clearAlignmentGuides(nextAlignmentGuidesEl, interactionLayer, journal);
+            nextDropTargetEl = clearDropTargetHighlight(nextDropTargetEl, interactionLayer, journal);
           }
           if (previous?.type === 'node-resize' && accepted?.type !== 'node-resize') {
             nextResizePreviewEl = clearResizePreview(nextResizePreviewEl, interactionLayer, journal);
@@ -2145,6 +2161,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             nextBoxEl,
             nextTransientOverlayEl,
             nextAlignmentGuidesEl,
+            nextDropTargetEl,
             nextResizePreviewEl,
           );
           const endpointsAffected =
@@ -2277,6 +2294,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 nextAlignmentGuidesEl,
                 journal,
               );
+              nextDropTargetEl = applyDropTargetHighlight(
+                accepted.dropTarget,
+                projectionIndex.getEffectiveNode,
+                (id) => replacedDragEdges?.get(id) ?? projectionIndex.edgeElements.get(id),
+                interactionLayer,
+                nextDropTargetEl,
+                journal,
+              );
               break;
             case 'node-resize':
               if (createNodeContent) {
@@ -2317,6 +2342,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         projectionIndex.boxSelectionElement = nextBoxEl;
         projectionIndex.transientOverlayElement = nextTransientOverlayEl;
         projectionIndex.alignmentGuidesElement = nextAlignmentGuidesEl;
+        projectionIndex.dropTargetElement = nextDropTargetEl;
         projectionIndex.resizePreviewElement = nextResizePreviewEl;
         projectionIndex.reconnectingEdgeId = nextReconnectingEdgeId;
         if (worldChanged) {

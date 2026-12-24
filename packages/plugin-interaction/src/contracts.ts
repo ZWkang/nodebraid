@@ -2,6 +2,7 @@ import type { ConnectionAnchorIdentity } from '@nodebraid/interaction-api';
 import type {
   CanvasCommit,
   CanvasEdge,
+  CanvasNode,
   CanvasSnapshot,
   CanvasView,
   EdgeEndpoint,
@@ -12,6 +13,8 @@ import type {
 } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import type { SelectionSnapshot } from '@nodebraid/plugin-session';
+import type { InputModifiers } from '@nodebraid/renderer-api';
+import type { ScreenPoint } from '@nodebraid/session-api';
 
 import type { AlignmentSnap, AlignmentSnapConfig } from './alignment-snap';
 import type { GridSnap } from './grid-snap';
@@ -39,8 +42,35 @@ export interface ConnectionMaterializationInput {
 
 export type ConnectionMaterializer = (input: ConnectionMaterializationInput) => CanvasEdge;
 
+export interface ConnectionCanvasDropContext {
+  readonly source: ConnectionAnchorIdentity;
+  readonly worldPoint: Point;
+  readonly screenPoint: ScreenPoint;
+  readonly modifiers: InputModifiers;
+}
+
 export interface ConnectionConfig {
   readonly materializeEdge: ConnectionMaterializer;
+  readonly magneticRadius?: number;
+  readonly onDropOnCanvas?: (context: ConnectionCanvasDropContext) => void;
+}
+
+export interface NodeReparentToGroupConfig {
+  readonly enabled: boolean;
+  readonly isGroupNode?: (node: Readonly<CanvasNode>) => boolean;
+}
+
+export interface NodeEdgeDropContext {
+  readonly nodeId: NodeId;
+  readonly edgeId: EdgeId;
+  readonly worldPoint: Point;
+  readonly screenPoint: ScreenPoint;
+  readonly modifiers: InputModifiers;
+}
+
+export interface NodeDropConfig {
+  readonly reparentToGroup?: NodeReparentToGroupConfig;
+  readonly onDropOnEdge?: (context: NodeEdgeDropContext) => void;
 }
 
 export type InteractionWheelMode = 'zoom' | 'pan-and-pinch';
@@ -89,6 +119,7 @@ export interface InteractionConfig {
   readonly keyboardNavigation?: KeyboardNavigationConfig;
   readonly zoomShortcuts?: ZoomShortcutsConfig;
   readonly minNodeSize?: Size;
+  readonly nodeDrop?: NodeDropConfig;
 }
 
 export interface EffectiveInteractionConfig {
@@ -99,7 +130,11 @@ export interface EffectiveInteractionConfig {
   readonly wheelMode: InteractionWheelMode;
   readonly touchGestures: boolean;
   readonly connectionRule?: ConnectionRule;
-  readonly connection?: ConnectionConfig;
+  readonly connection?: Readonly<{
+    readonly materializeEdge: ConnectionMaterializer;
+    readonly magneticRadius: number;
+    readonly onDropOnCanvas?: (context: ConnectionCanvasDropContext) => void;
+  }>;
   readonly gridSnap: GridSnap;
   readonly alignmentSnap: AlignmentSnap;
   readonly mode: InteractionMode;
@@ -111,12 +146,21 @@ export interface EffectiveInteractionConfig {
   }>;
   readonly zoomShortcuts: Required<ZoomShortcutsConfig>;
   readonly minNodeSize: Size;
+  readonly nodeDrop: Readonly<{
+    readonly reparentToGroup: Readonly<{
+      readonly enabled: boolean;
+      readonly isGroupNode?: (node: Readonly<CanvasNode>) => boolean;
+    }>;
+    readonly onDropOnEdge?: (context: NodeEdgeDropContext) => void;
+  }>;
 }
 
 export interface MoveNodeInput {
   readonly nodeId: NodeId;
   readonly basePosition: Point;
   readonly position: Point;
+  readonly baseParentId?: NodeId;
+  readonly parentId?: NodeId | null;
 }
 
 export interface MoveNodesInput {

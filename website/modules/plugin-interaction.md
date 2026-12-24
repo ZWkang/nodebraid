@@ -127,6 +127,11 @@ Interaction 统一路由放置与普通手势。primary 点击在空白处开始
 - 非连发 `Enter` 对当前单选已提交实体发出 `interactionDiagnosticEvents.entityActivated` 并调用可选 `onActivate(target)`（`'edit'` 与 `'read-only'` 模式下均可用；回调抛错经 `keyboardNavigationFault` 隔离上报）；
 - `Mod+=`/`+`（放大）、`Mod+-`（缩小）、`Mod+0`（重置 100%）与 `Mod+1`（按 `fitPadding` 适应视图）围绕视口中心调用 `session.setViewport`，遵循 `minZoom`/`maxZoom` 与 `SessionConfig` 约束；通过 `interactionShortcutService` 注册的自定义快捷键优先于内置遍历与缩放。
 
+## 工作流连线磁吸与拖放目标检测（ADR-0126）
+
+- `InteractionConfig.connection` 支持可选 `magneticRadius?: number`（屏幕像素半径，默认 `0` 关闭）与 `onDropOnCanvas?: (context: ConnectionCanvasDropContext) => void`（仅非只读模式）：未直接命中合法端口时在半径内按 `PortRole` 与 `connectionRule` 吸附最近合法端口且不被近处不兼容端口遮蔽；拖至空白画布松手且未吸附时触发 `onDropOnCanvas` 供应用快捷建点并连接。
+- `InteractionConfig.nodeDrop` 支持可选 `reparentToGroup?: { enabled: boolean; isGroupNode?: (node: Readonly<CanvasNode>) => boolean }` 与 `onDropOnEdge?: (context: NodeEdgeDropContext) => void`：拖拽节点进入合法目标分组容器或靠近非关联连线时通过 `NodeDragInteractionProjection.dropTarget` 发布非交互高亮（SVG 渲染器渲染 `data-nodebraid-drop-target`）；松手时在单次 `moveNodesCommand` 事务内原子更新 `position + parentId`（含防环与陈旧守卫、单步 Undo/Redo），并在单节点拖放至连线上提交完成后触发 `onDropOnEdge`。
+
 ## 非目标与验证
 
 当前不包含 self-loop（内置结构约束拒绝自环；业务连线规则由应用通过 `connectionRule` 注入）、Port 框选、内置套索工具（自定义工具可通过 `interactionToolService` 组合实现）、对象/辅助线对齐吸附、Clipboard、确认弹窗、soft delete、HTML overlay、内置文本编辑、协作 presence 或产品 UI。成功行为由真实 Chromium 中的完整 Runtime + SVG seam 与 package 单元测试验证。
