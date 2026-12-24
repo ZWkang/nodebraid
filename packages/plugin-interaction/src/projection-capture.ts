@@ -5,7 +5,7 @@ import type {
   NodeDragProjectionNode,
   TransientOverlayPath,
 } from '@nodebraid/interaction-api';
-import type { Point } from '@nodebraid/kernel';
+import type { Point, Size } from '@nodebraid/kernel';
 import type { Viewport } from '@nodebraid/plugin-session';
 
 const EMPTY_FROZEN_ARRAY: readonly never[] = Object.freeze([]);
@@ -40,6 +40,14 @@ function capturePoint(value: unknown): Point {
   return Object.freeze({
     x: Reflect.get(value, 'x') as number,
     y: Reflect.get(value, 'y') as number,
+  });
+}
+
+function captureSize(value: unknown): Size {
+  if (!isObjectRecord(value)) return captureNonRecordValue(value) as Size;
+  return Object.freeze({
+    width: Reflect.get(value, 'width') as number,
+    height: Reflect.get(value, 'height') as number,
   });
 }
 
@@ -159,6 +167,15 @@ export function captureInteractionProjection(value: InteractionProjection | null
       });
       return Object.freeze({ type: 'node-drag', nodes });
     }
+    case 'node-resize':
+      return Object.freeze({
+        type: 'node-resize',
+        nodeId: Reflect.get(value, 'nodeId'),
+        basePosition: capturePoint(Reflect.get(value, 'basePosition')),
+        baseSize: captureSize(Reflect.get(value, 'baseSize')),
+        position: capturePoint(Reflect.get(value, 'position')),
+        size: captureSize(Reflect.get(value, 'size')),
+      }) as InteractionProjection;
     case 'connection-preview':
       return Object.freeze({
         type: 'connection-preview',

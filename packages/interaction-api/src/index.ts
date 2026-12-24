@@ -13,6 +13,7 @@ export type {
   InteractionProjection,
   NodeDragInteractionProjection,
   NodeDragProjectionNode,
+  NodeResizeInteractionProjection,
   TransientOverlayPath,
   TransientPathOverlayProjection,
   ViewportPanInteractionProjection,

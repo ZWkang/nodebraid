@@ -1,6 +1,7 @@
 import { runBoundaryCaptureCases } from './boundary-capture.entry';
 import { runLifecycleHardeningCases } from './lifecycle-hardening.entry';
 import { runNodeContentCases } from './node-content.entry';
+import { runNodeResizeCases } from './node-resize.entry';
 import { runEdgePresentationCases } from './edge-presentation.entry';
 import { runLargeGraphIndexingCases } from './large-graph-indexing.entry';
 import { runOverlayProjectionCases } from './overlay-projection.entry';
@@ -66,6 +67,7 @@ declare global {
   var __nodebraidRendererSvgBoundaryCaptureCases: typeof runBoundaryCaptureCases;
   var __nodebraidRendererSvgLifecycleHardeningCases: typeof runLifecycleHardeningCases;
   var __nodebraidRendererSvgNodeContentCases: typeof runNodeContentCases;
+  var __nodebraidRendererSvgNodeResizeCases: typeof runNodeResizeCases;
   var __nodebraidRendererSvgEdgePresentationCases: typeof runEdgePresentationCases;
   var __nodebraidRendererSvgLargeGraphIndexingCases: typeof runLargeGraphIndexingCases;
   var __nodebraidRendererSvgOverlayProjectionCases: typeof runOverlayProjectionCases;
@@ -109,6 +111,7 @@ declare global {
 globalThis.__nodebraidRendererSvgBoundaryCaptureCases = runBoundaryCaptureCases;
 globalThis.__nodebraidRendererSvgLifecycleHardeningCases = runLifecycleHardeningCases;
 globalThis.__nodebraidRendererSvgNodeContentCases = runNodeContentCases;
+globalThis.__nodebraidRendererSvgNodeResizeCases = runNodeResizeCases;
 globalThis.__nodebraidRendererSvgEdgePresentationCases = runEdgePresentationCases;
 globalThis.__nodebraidRendererSvgLargeGraphIndexingCases = runLargeGraphIndexingCases;
 globalThis.__nodebraidRendererSvgOverlayProjectionCases = runOverlayProjectionCases;

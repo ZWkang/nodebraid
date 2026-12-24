@@ -8,6 +8,7 @@ import type {
   EdgeId,
   NodeId,
   Point,
+  Size,
 } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import type { SelectionSnapshot } from '@nodebraid/plugin-session';
@@ -71,6 +72,7 @@ export interface InteractionConfig {
   readonly mode?: InteractionMode;
   readonly autoPan?: AutoPanConfig;
   readonly boxSelection?: BoxSelectionConfig;
+  readonly minNodeSize?: Size;
 }
 
 export interface EffectiveInteractionConfig {
@@ -87,6 +89,7 @@ export interface EffectiveInteractionConfig {
   readonly mode: InteractionMode;
   readonly autoPan: Required<AutoPanConfig>;
   readonly boxSelection: Required<BoxSelectionConfig>;
+  readonly minNodeSize: Size;
 }
 
 export interface MoveNodeInput {
@@ -100,6 +103,16 @@ export interface MoveNodesInput {
 }
 
 export type MoveNodesResult = CanvasCommit | null;
+
+export interface ResizeNodeInput {
+  readonly nodeId: NodeId;
+  readonly basePosition: Point;
+  readonly baseSize: Size;
+  readonly position: Point;
+  readonly size: Size;
+}
+
+export type ResizeNodeResult = CanvasCommit | null;
 
 export interface CreateEdgeInput {
   readonly edge: CanvasEdge;

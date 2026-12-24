@@ -19,6 +19,7 @@ import { createHoverTracker, type InteractionHoverService } from './hover-servic
 import { InteractionError } from './interaction-error';
 import { createInteractionMode, type InteractionModeService } from './interaction-mode';
 import { createMoveNodesHandler, moveNodesCommand } from './move-nodes-command';
+import { createResizeNodeHandler, resizeNodeCommand } from './resize-node-command';
 import type { NodePlacementService } from './node-placement';
 import { createReconnectEdgeHandler, reconnectEdgeCommand } from './reconnect-edge-command';
 import { createSelectAllHandler, selectAllCommand } from './select-all-command';
@@ -59,6 +60,7 @@ export function activateInteractionRuntime(
 
   let closing = false;
   let moveRegistration: CommandRegistration | undefined;
+  let resizeRegistration: CommandRegistration | undefined;
   let createEdgeRegistration: CommandRegistration | undefined;
   let reconnectEdgeRegistration: CommandRegistration | undefined;
   let deleteSelectionRegistration: CommandRegistration | undefined;
@@ -180,6 +182,7 @@ export function activateInteractionRuntime(
     selectMode.dispose(cleanupErrors);
     for (const registration of [
       moveRegistration,
+      resizeRegistration,
       createEdgeRegistration,
       reconnectEdgeRegistration,
       deleteSelectionRegistration,
@@ -198,6 +201,7 @@ export function activateInteractionRuntime(
   });
 
   moveRegistration = commands.register(moveNodesCommand, createMoveNodesHandler(kernel));
+  resizeRegistration = commands.register(resizeNodeCommand, createResizeNodeHandler(kernel, config.minNodeSize));
   createEdgeRegistration = commands.register(createEdgeCommand, createEdgeHandler(kernel, ports, rules));
   reconnectEdgeRegistration = commands.register(reconnectEdgeCommand, createReconnectEdgeHandler(kernel, ports, rules));
   deleteSelectionRegistration = commands.register(deleteSelectionCommand, createDeleteSelectionHandler(kernel));

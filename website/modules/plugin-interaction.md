@@ -16,8 +16,9 @@ Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Pl
 ## 提供的能力
 
 - `interactionPlugin`：拥有单一输入与投影 authority，并在同一 Activation 内提供 `connectionFeedbackService`、`interactionShortcutService`、`nodePlacementService`、`gridSnapService`、`interactionHoverService`、`interactionModeService` 与 `interactionToolService`；
-- `InteractionConfig` / `EffectiveInteractionConfig`：`dragThreshold`（默认 `4`）、`wheelZoomSensitivity`（默认 `0.002`）、`minZoom`（默认 `0.1`）、`maxZoom`（默认 `8`）、`wheelMode`（`'zoom' | 'pan-and-pinch'`，默认 `'zoom'`）、`touchGestures`（默认 `false`，开启后支持双指 `viewport-pinch` 缩放平移及单指 touch/pen 交互）、可选同步 `connectionRule`（`ConnectionRule`、`ConnectionRuleContext`、`ConnectionRuleReason`、`ConnectionDecision`）、可选 `connection`（`ConnectionConfig`：`materializeEdge: ConnectionMaterializer`，输入 `ConnectionMaterializationInput`）、可选初始 `gridSnap`（`GridSnap`，默认 `{ enabled: false }`）、可选初始 `mode`（`InteractionMode`，默认 `'edit'`）、可选 `autoPan`（`AutoPanConfig`，默认禁用，`edgeMargin` 默认 `36`、`maxSpeed` 默认 `640`）与可选 `boxSelection`（`BoxSelectionConfig`、`BoxSelectionMode`，默认 `{ mode: 'intersect', includeEdges: false }`）；
+- `InteractionConfig` / `EffectiveInteractionConfig`：`dragThreshold`（默认 `4`）、`wheelZoomSensitivity`（默认 `0.002`）、`minZoom`（默认 `0.1`）、`maxZoom`（默认 `8`）、`wheelMode`（`'zoom' | 'pan-and-pinch'`，默认 `'zoom'`）、`touchGestures`（默认 `false`，开启后支持双指 `viewport-pinch` 缩放平移及单指 touch/pen 交互）、可选同步 `connectionRule`（`ConnectionRule`、`ConnectionRuleContext`、`ConnectionRuleReason`、`ConnectionDecision`）、可选 `connection`（`ConnectionConfig`：`materializeEdge: ConnectionMaterializer`，输入 `ConnectionMaterializationInput`）、可选初始 `gridSnap`（`GridSnap`，默认 `{ enabled: false }`）、可选初始 `mode`（`InteractionMode`，默认 `'edit'`）、可选 `autoPan`（`AutoPanConfig`，默认禁用，`edgeMargin` 默认 `36`、`maxSpeed` 默认 `640`）、可选 `boxSelection`（`BoxSelectionConfig`、`BoxSelectionMode`，默认 `{ mode: 'intersect', includeEdges: false }`）与可选 `minNodeSize`（`Size`，默认 `DEFAULT_MIN_NODE_SIZE` 即 `{ width: 24, height: 24 }`）；
 - `moveNodesCommand`：ID 为 `interaction.nodes.move`（`MoveNodeInput`、`MoveNodesInput`、`MoveNodesResult`），一次同步 Transaction 更新全部目标 Node；
+- `resizeNodeCommand`：ID 为 `interaction.node.resize`（`ResizeNodeInput`、`ResizeNodeResult`、`DEFAULT_MIN_NODE_SIZE`），在一次同步 Transaction 中原子提交单个 Node 的 `position + size`，零净变化返回 `null` 不增加历史，位置/尺寸并发变更或删除时以 `STALE_GESTURE` 拒绝（无关提交与同节点 `data` 修改不误阻塞）；
 - `createEdgeCommand`：ID 为 `interaction.edge.create`（`CreateEdgeInput`、`CreateEdgeResult`），一次同步 Transaction 创建完整 Edge；
 - `reconnectEdgeCommand`：ID 为 `interaction.edge.reconnect`（`ReconnectEdgeInput`、`ReconnectEdgeResult`），一次同步 Transaction 改接已有 Edge 的一端并保留 Edge ID、type、opaque data 与另一端；
 - `deleteSelectionCommand`：ID 为 `interaction.selection.delete`（`DeleteSelectionInput`、`DeleteSelectionResult`），一次同步 Transaction 删除规范目标闭包；
@@ -29,7 +30,7 @@ Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Pl
 - `interactionHoverService`（`HoverSnapshot`、`InteractionHoverService`）：读取与订阅当前悬停目标快照；
 - `interactionModeService`（`InteractionMode`、`InteractionModeService`）：读取、订阅与动态切换 `'edit' | 'read-only'` 交互模式；
 - `interactionToolService`（`InteractionTool`、`InteractionToolCancelReason`、`InteractionToolContext`、`InteractionToolRegistration`、`InteractionToolService`、`InteractionToolSnapshot`）：在单一投影权威下注册与切换互斥自定义工具（ADR-0097）；
-- `InteractionError` / `InteractionErrorCode`（共 27 个结构化错误码，见下表）；
+- `InteractionError` / `InteractionErrorCode`（共 30 个结构化错误码，含 `INVALID_RESIZE`，见下表）；
 - `interactionDiagnosticEvents`：`pointerRejected`、`inputRejected`、`gestureCancelled`、`connectionFeedbackFault`、`connectionMaterializerFault`、`gridSnapFault`、`hoverFault`、`modeFault`、`nodePlacementFault`、`toolFault`、`commandFault`。
 
 Shortcut consumer Plugin 可以注册不可变 physical-code + modifier alternatives 与无输入 typed Command，并可显式声明 `allowInReadOnly`（默认 `false`）与 `allowRepeat`（默认 `false`）。Interaction 统一处理 Binding 冲突、连发策略、只读写门控、Active Gesture、capability unavailable、execution abort 与 Input Disposition；consumer 不直接订阅 Renderer。
@@ -56,26 +57,30 @@ Pointermove 只替换 Interaction Projection。pointerup 先清 Preview 并回�
 
 单指手势在同一 Activation 下仅由一个 Gesture Pointer 拥有；开启 `touchGestures: true` 时额外支持双指 `viewport-pinch` 缩放/平移及单指 touch/pen 手势，同时 `wheelMode: 'pan-and-pinch'` 支持触控板平移与双指捏合缩放。额外非法 Pointer 与 Gesture 中的 Wheel 有稳定诊断；pointercancel、lost capture、stale Node/Viewport、Plugin unload 或依赖丢失都不会提交 Preview。复合 cleanup 停止订阅、清 Binding、释放 Capture、撤回活跃自定义工具、清状态并等待 Command Registration；并列失败以 `AggregateError` 完整暴露。依赖恢复创建全新 idle Activation。
 
-| Code                                                                     | 触发场景                                                              |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `INVALID_CONFIG`                                                         | `InteractionConfig` 字段未知或阈值、缩放、规则、materializer/吸附非法 |
-| `INVALID_MOVE` / `INVALID_CONNECTION` / `INVALID_DELETE`                 | Move、Create/Reconnect Edge 或 Delete Selection Command 输入结构非法  |
-| `CONNECTION_REJECTED` / `INVALID_CONNECTION_DECISION`                    | 同步 `connectionRule` 拒绝连线或返回非法决策对象                      |
-| `CONNECTION_FEEDBACK_DISPOSED`                                           | 在 Activation 结束后读取或订阅旧 `connectionFeedbackService`          |
-| `INVALID_SHORTCUT` / `SHORTCUT_ALREADY_REGISTERED` / `SHORTCUT_DISPOSED` | 快捷键定义非法、组合冲突或在 Activation 结束后注册                    |
-| `INVALID_NODE_PLACEMENT` / `PLACEMENT_BUSY` / `PLACEMENT_DISPOSED`       | 放置 materializer 非法、存在活动手势冲突或 Activation 已结束          |
-| `INVALID_GRID_SNAP` / `GRID_SNAP_DISPOSED`                               | `gridSnapService.set()` 参数非法或在 Activation 结束后访问服务        |
-| `INVALID_INTERACTION_MODE` / `INTERACTION_MODE_DISPOSED` / `READ_ONLY`   | 交互模式值非法、Activation 结束后访问模式服务或在只读模式下拒绝写操作 |
-| `HOVER_DISPOSED`                                                         | 在 Activation 结束后读取或订阅旧 `interactionHoverService`            |
-| `INVALID_TOOL` / `RESERVED_TOOL_ID` / `TOOL_ALREADY_REGISTERED`          | 工具定义非法、尝试注册保留 ID `'select'` 或重复注册同 ID 工具         |
-| `TOOL_NOT_FOUND` / `TOOL_INACTIVE` / `TOOL_DISPOSED`                     | 切换未知工具、非活跃工具调用上下文或工具注册/Activation 已释放        |
-| `STALE_GESTURE` / `STALE_SELECTION`                                      | 提交时 Node/Edge 起点或 Selection 证据已被竞争 Commit 替换            |
+| Code                                                                        | 触发场景                                                                          |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `INVALID_CONFIG`                                                            | `InteractionConfig` 字段未知或阈值、缩放、规则、materializer/吸附非法             |
+| `INVALID_MOVE` / `INVALID_RESIZE` / `INVALID_CONNECTION` / `INVALID_DELETE` | Move、Resize Node、Create/Reconnect Edge 或 Delete Selection Command 输入结构非法 |
+| `CONNECTION_REJECTED` / `INVALID_CONNECTION_DECISION`                       | 同步 `connectionRule` 拒绝连线或返回非法决策对象                                  |
+| `CONNECTION_FEEDBACK_DISPOSED`                                              | 在 Activation 结束后读取或订阅旧 `connectionFeedbackService`                      |
+| `INVALID_SHORTCUT` / `SHORTCUT_ALREADY_REGISTERED` / `SHORTCUT_DISPOSED`    | 快捷键定义非法、组合冲突或在 Activation 结束后注册                                |
+| `INVALID_NODE_PLACEMENT` / `PLACEMENT_BUSY` / `PLACEMENT_DISPOSED`          | 放置 materializer 非法、存在活动手势冲突或 Activation 已结束                      |
+| `INVALID_GRID_SNAP` / `GRID_SNAP_DISPOSED`                                  | `gridSnapService.set()` 参数非法或在 Activation 结束后访问服务                    |
+| `INVALID_INTERACTION_MODE` / `INTERACTION_MODE_DISPOSED` / `READ_ONLY`      | 交互模式值非法、Activation 结束后访问模式服务或在只读模式下拒绝写操作             |
+| `HOVER_DISPOSED`                                                            | 在 Activation 结束后读取或订阅旧 `interactionHoverService`                        |
+| `INVALID_TOOL` / `RESERVED_TOOL_ID` / `TOOL_ALREADY_REGISTERED`             | 工具定义非法、尝试注册保留 ID `'select'` 或重复注册同 ID 工具                     |
+| `TOOL_NOT_FOUND` / `TOOL_INACTIVE` / `TOOL_DISPOSED`                        | 切换未知工具、非活跃工具调用上下文或工具注册/Activation 已释放                    |
+| `STALE_GESTURE` / `STALE_SELECTION`                                         | 提交时 Node/Edge 起点或 Selection 证据已被竞争 Commit 替换                        |
 
 ## 网格吸附（`gridSnapService`）
 
 `GridSnap` 为 `{ readonly enabled: false } | { readonly enabled: true; readonly step: number }`（启用时 `step` 必须是有限正数，禁用时不得携带 `step`）。可通过 `InteractionConfig.gridSnap` 提供初始值（默认关闭），或在 Activation 期间通过 `gridSnapService.set(next)`、`getSnapshot()` 与 `subscribe(listener)` 动态切换和订阅。
 
 节点拖动开始时捕获当前 `GridSnap` 快照：启用时将拖动锚点 Node 的候选世界坐标对齐到 `step` 的整数倍，并把同一吸附位移应用到所有随动选中 Node，保持多选相对间距。活跃 `node-drag` 期间按住 `Shift`（实时响应 `pointer.move` 与 `ShiftLeft`/`ShiftRight` `key.down`/`key.up`）可将位移锁定到主轴（`|dx| >= |dy|` 锁 Y 轴，否则锁 X 轴），松开 `Shift` 立即恢复自由二维移动，且被锁定轴保持精确 `basePosition` 不发生网格吸附漂移。非法配置抛出 `INVALID_GRID_SNAP`，Activation 结束后访问抛出 `GRID_SNAP_DISPOSED`，订阅回调抛错经 `interactionDiagnosticEvents.gridSnapFault` 上报。
+
+## 节点缩放（`resizeNodeCommand`）
+
+单选带显式尺寸的 Node 时，拖动 Renderer 报告的 `resize-handle`（`nw` / `ne` / `se` / `sw`）超过 `dragThreshold` 后会实时发布 `NodeResizeInteractionProjection`，受手势起点 `gridSnapService` 快照与 `InteractionConfig.minNodeSize`（默认 `24×24`）钳制且不翻转越过对边。松手后清除预览并经 `resizeNodeCommand`（`interaction.node.resize`）单次原子提交 `position + size`，一步 Undo/Redo 完整恢复；零净变化返回 `null` 不产生历史条目；`Escape`、`pointer.cancel`、切 `'read-only'` 模式或并发改动目标节点位置/尺寸（或删除节点）均取消手势并还原原几何，而无关提交与同节点 `data` 修改不误阻塞。`'read-only'` 模式下按下缩放手柄发出 `inputRejected`（`gestureType: 'node-resize'`、`reason: 'read-only'`）。
 
 ## 边缘自动平移（`autoPan`，ADR-0122）
 

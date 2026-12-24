@@ -201,6 +201,7 @@ const interactionConfigFieldMap = {
   mode: true,
   autoPan: true,
   boxSelection: true,
+  minNodeSize: true,
 } as const satisfies Record<keyof InteractionConfig, true>;
 
 const interactionConfigFields = new Set<PropertyKey>(Object.keys(interactionConfigFieldMap));
@@ -221,6 +222,7 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
   const mode = Reflect.get(input, 'mode') as InteractionConfig['mode'];
   const autoPan = Reflect.get(input, 'autoPan') as InteractionConfig['autoPan'];
   const boxSelection = Reflect.get(input, 'boxSelection') as InteractionConfig['boxSelection'];
+  const minNodeSize = Reflect.get(input, 'minNodeSize') as InteractionConfig['minNodeSize'];
   const wheelZoomSensitivity = Reflect.get(input, 'wheelZoomSensitivity') as InteractionConfig['wheelZoomSensitivity'];
   const minZoom = Reflect.get(input, 'minZoom') as InteractionConfig['minZoom'];
   const maxZoom = Reflect.get(input, 'maxZoom') as InteractionConfig['maxZoom'];
@@ -240,6 +242,7 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
     alignmentSnap: snapshotAlignmentSnap(alignmentSnap),
     autoPan: snapshotAutoPanConfig(autoPan),
     boxSelection: snapshotBoxSelectionConfig(boxSelection),
+    minNodeSize: snapshotMinNodeSize(minNodeSize),
   });
 }
 
@@ -332,5 +335,21 @@ function snapshotBoxSelectionConfig(
   return Object.freeze({
     mode: mode as BoxSelectionConfig['mode'],
     includeEdges: includeEdges as BoxSelectionConfig['includeEdges'],
+  });
+}
+
+function snapshotMinNodeSize(minNodeSize: InteractionConfig['minNodeSize']): InteractionConfig['minNodeSize'] {
+  const input: unknown = minNodeSize;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return minNodeSize;
+  for (const key of Reflect.ownKeys(input)) {
+    if (key !== 'width' && key !== 'height') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['minNodeSize'];
+    }
+  }
+  const width: unknown = Reflect.get(input, 'width');
+  const height: unknown = Reflect.get(input, 'height');
+  return Object.freeze({
+    width: width as NonNullable<InteractionConfig['minNodeSize']>['width'],
+    height: height as NonNullable<InteractionConfig['minNodeSize']>['height'],
   });
 }

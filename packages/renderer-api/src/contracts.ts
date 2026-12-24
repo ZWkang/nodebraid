@@ -113,6 +113,8 @@ export interface InputDisposition {
 export type RendererInputListener = (input: RendererInput) => void | InputDisposition;
 export type RendererInputDispositionListener = (input: RendererInput) => void | InputDisposition;
 
+export type ResizeHandle = 'nw' | 'ne' | 'se' | 'sw';
+
 export type HitResult =
   | { readonly type: 'canvas'; readonly worldPoint: Point }
   | { readonly type: 'node'; readonly nodeId: NodeId; readonly worldPoint: Point }
@@ -121,6 +123,12 @@ export type HitResult =
       readonly type: 'edge-endpoint';
       readonly edgeId: EdgeId;
       readonly endpoint: 'source' | 'target';
+      readonly worldPoint: Point;
+    }
+  | {
+      readonly type: 'resize-handle';
+      readonly nodeId: NodeId;
+      readonly handle: ResizeHandle;
       readonly worldPoint: Point;
     }
   | {

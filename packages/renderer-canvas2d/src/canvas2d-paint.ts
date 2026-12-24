@@ -564,6 +564,7 @@ function paintInteractionLayer(
       break;
     }
     case 'node-drag':
+    case 'node-resize':
     case 'viewport-pan':
       break;
   }

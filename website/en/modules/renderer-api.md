@@ -34,7 +34,7 @@ Ordinary applications interact with this seam directly only when selecting or im
 - `RendererInput`: a discriminated union of `PointerInput`, `PointerLeaveInput`, `DoubleClickInput`, `ContextMenuInput`, `WheelInput`, `KeyboardInput`, and `FocusInput`;
 - `InputDisposition`: lets a dedicated control listener synchronously prevent the current backend default action before behavior is queued, without receiving a native Event;
 - `ScreenPoint` (re-exported in place from `@nodebraid/session-api`), `InputModifiers`, `PointerButton`, and `PointerType`;
-- `HitResult`: a semantic Canvas, Node, Edge, Port, Node-level Connection Anchor, or Edge Endpoint target plus a World Point;
+- `HitResult`: a semantic Canvas, Node, Edge, Port, Node-level Connection Anchor, Edge Endpoint, or four-corner Resize Handle (`type: 'resize-handle'`, `handle: ResizeHandle`) target plus a World Point;
 - `RendererError`: stable error identity for Provider contract failures.
 
 When a Document update call returns, the Renderer's logical state must have accepted the update so a subsequent Hit Test can observe the new state. The Provider may still batch the actual pixel drawing.
@@ -77,6 +77,7 @@ import {
   type RendererInputDispositionListener,
   type RendererInputListener,
   type RendererProjectionSnapshot,
+  type ResizeHandle,
   type ScreenPoint,
   type ScreenRect,
   type WheelInput,

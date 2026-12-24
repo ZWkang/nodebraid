@@ -20,6 +20,7 @@ assert.match(indexDeclaration, /RendererFactory/);
 assert.match(indexDeclaration, /InputDisposition/);
 assert.match(indexDeclaration, /RendererInputDispositionListener/);
 assert.match(indexDeclaration, /RendererProjectionSnapshot/);
+assert.match(indexDeclaration, /ResizeHandle/);
 assert.match(indexDeclaration, /OverlayAnchorTarget/);
 assert.match(indexDeclaration, /OverlayGeometry/);
 assert.match(indexDeclaration, /ScreenRect/);

@@ -14,6 +14,7 @@ assert.match(indexDeclaration, /InteractionProjection/);
 assert.match(indexDeclaration, /AlignmentGuide/);
 assert.match(indexDeclaration, /AlignmentGuideOrientation/);
 assert.match(indexDeclaration, /NodeDragInteractionProjection/);
+assert.match(indexDeclaration, /NodeResizeInteractionProjection/);
 assert.match(indexDeclaration, /ViewportPanInteractionProjection/);
 assert.match(indexDeclaration, /ConnectionPreviewInteractionProjection/);
 assert.match(indexDeclaration, /EdgeReconnectionInteractionProjection/);

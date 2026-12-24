@@ -21,6 +21,8 @@ export type {
   MoveNodesResult,
   ReconnectEdgeInput,
   ReconnectEdgeResult,
+  ResizeNodeInput,
+  ResizeNodeResult,
 } from './contracts';
 export { createEdgeCommand } from './create-edge-command';
 export { deleteSelectionCommand } from './delete-selection-command';
@@ -38,6 +40,7 @@ export { interactionShortcutService } from './shortcut-service';
 export { defineInteractionShortcut } from './shortcut-value';
 export { InteractionError, type InteractionErrorCode } from './interaction-error';
 export { moveNodesCommand } from './move-nodes-command';
+export { DEFAULT_MIN_NODE_SIZE, resizeNodeCommand } from './resize-node-command';
 export { nodePlacementService } from './node-placement';
 export type {
   NodeMaterializationInput,

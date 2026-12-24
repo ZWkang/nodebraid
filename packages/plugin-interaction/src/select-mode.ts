@@ -24,7 +24,14 @@ import { createNodeCommand } from '@nodebraid/plugin-node-editing';
 import type { PortService } from '@nodebraid/plugin-port';
 import type { InteractionProjectionBinding, RendererService } from '@nodebraid/plugin-renderer';
 import type { SessionService, Viewport } from '@nodebraid/plugin-session';
-import type { HitResult, InputDisposition, KeyboardInput, PointerType, RendererInput } from '@nodebraid/renderer-api';
+import type {
+  HitResult,
+  InputDisposition,
+  KeyboardInput,
+  PointerType,
+  RendererInput,
+  ResizeHandle,
+} from '@nodebraid/renderer-api';
 
 import {
   buildAlignmentGuides,
@@ -37,12 +44,13 @@ import {
 import { computeAutoPanVelocity, createAutoPanController } from './auto-pan';
 import { computeBoxSelection } from './box-selection';
 import { ConnectionRules } from './connection-rule';
-import type { EffectiveInteractionConfig, MoveNodeInput } from './contracts';
+import type { EffectiveInteractionConfig, MoveNodeInput, ResizeNodeInput } from './contracts';
 import { interactionDiagnosticEvents } from './diagnostic-events';
 import { snapCoordinate, type GridSnap } from './grid-snap';
 import { InteractionError } from './interaction-error';
 import type { InteractionMode } from './interaction-mode';
 import type { NodeMaterializer, NodePlacementResult, NodePlacementService } from './node-placement';
+import { computeNodeResizeGeometry } from './resize-node-command';
 import {
   connectionAnchorAvailable,
   emitGestureCancellation,
@@ -52,6 +60,7 @@ import {
   executeDeleteSelection,
   executeMoveNodes,
   executeReconnectEdge,
+  executeResizeNode,
   executeSelectAll,
   invalidSelfLoop,
   isEdgeEndpointHit,
@@ -109,6 +118,22 @@ interface NodeDragGesture {
   cachedReferenceBounds?: readonly AlignmentAxisBounds[];
   selectOnActivate?: () => void;
   completeClick?: () => void;
+}
+
+interface NodeResizeGesture {
+  readonly type: 'node-resize';
+  readonly pointerId: number;
+  readonly pointerType: PointerType;
+  readonly startScreenPoint: Point;
+  currentScreenPoint: Point;
+  readonly startWorldPoint: Point;
+  readonly nodeId: NodeId;
+  readonly handle: ResizeHandle;
+  readonly basePosition: Point;
+  readonly baseSize: Size;
+  readonly gridSnap: GridSnap;
+  active: boolean;
+  resize?: ResizeNodeInput;
 }
 
 interface ViewportPanGesture {
@@ -175,6 +200,7 @@ interface NodePlacementGesture {
 type ActiveGesture =
   | SelectionGesture
   | NodeDragGesture
+  | NodeResizeGesture
   | ViewportPanGesture
   | ViewportPinchGesture
   | BoxSelectionGesture
@@ -355,6 +381,15 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         type: 'node-drag',
         nodes: gesture.moves,
         ...(gesture.guides && gesture.guides.length > 0 ? { guides: gesture.guides } : {}),
+      });
+    } else if (gesture.type === 'node-resize' && gesture.active && gesture.resize) {
+      projection.update({
+        type: 'node-resize',
+        nodeId: gesture.resize.nodeId,
+        basePosition: gesture.resize.basePosition,
+        baseSize: gesture.resize.baseSize,
+        position: gesture.resize.position,
+        size: gesture.resize.size,
       });
     } else if (
       (gesture.type === 'viewport-pan' || gesture.type === 'viewport-pinch') &&
@@ -682,6 +717,17 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         });
         if (stale) cancelGesture(gesture, 'stale', true);
         else reapplyGestureProjection(gesture);
+      } else if (gesture.type === 'node-resize') {
+        const node = commit.after.query.getNode(gesture.nodeId);
+        const stale =
+          !node ||
+          !node.size ||
+          node.position.x !== gesture.basePosition.x ||
+          node.position.y !== gesture.basePosition.y ||
+          node.size.width !== gesture.baseSize.width ||
+          node.size.height !== gesture.baseSize.height;
+        if (stale) cancelGesture(gesture, 'stale', true);
+        else reapplyGestureProjection(gesture);
       } else if (gesture.type === 'viewport-pan' || gesture.type === 'viewport-pinch') {
         reapplyGestureProjection(gesture);
       } else if (gesture.type === 'connection' || gesture.type === 'edge-reconnection') {
@@ -737,6 +783,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         }
       } else if (
         gesture.type === 'node-drag' ||
+        gesture.type === 'node-resize' ||
         gesture.type === 'connection' ||
         gesture.type === 'edge-reconnection'
       ) {
@@ -1024,13 +1071,17 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         const additive = input.modifiers.shift || input.modifiers.meta || input.modifiers.control;
         const connectionHit = toConnectionAnchor(hit);
         const edgeEndpointHit = isEdgeEndpointHit(hit) ? hit : undefined;
-        const readOnlyPointerRejection = (): 'connection' | 'edge-reconnection' | undefined => {
+        const resizeHandleHit = hit.type === 'resize-handle' ? hit : undefined;
+        const readOnlyPointerRejection = (): 'connection' | 'edge-reconnection' | 'node-resize' | undefined => {
           if (getMode() !== 'read-only' || additive || input.button !== 'primary' || spacePressed) return undefined;
           if (connectionHit?.role === 'source' && config.connection) return 'connection';
           if (edgeEndpointHit) return 'edge-reconnection';
+          if (resizeHandleHit) return 'node-resize';
           return undefined;
         };
-        const emitReadOnlyPointerRejection = (gestureType: 'connection' | 'edge-reconnection'): void => {
+        const emitReadOnlyPointerRejection = (
+          gestureType: 'connection' | 'edge-reconnection' | 'node-resize',
+        ): void => {
           diagnostics.emit({
             name: interactionDiagnosticEvents.inputRejected,
             level: 'info',
@@ -1124,6 +1175,28 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             latestConnection = gesture;
             activeGesture = gesture;
             reapplyGestureProjection(gesture);
+            return;
+          }
+          if (resizeHandleHit && !additive && input.button === 'primary') {
+            const view = kernel.read();
+            const targetNode = view.query.getNode(resizeHandleHit.nodeId);
+            if (!targetNode?.size) {
+              throw new Error('Node Resize target must exist and have a size in the current Canvas View.');
+            }
+            activeGesture = {
+              type: 'node-resize',
+              pointerId: input.pointerId,
+              pointerType: input.pointerType,
+              startScreenPoint: input.screenPoint,
+              currentScreenPoint: input.screenPoint,
+              startWorldPoint: input.worldPoint,
+              nodeId: targetNode.id,
+              handle: resizeHandleHit.handle,
+              basePosition: targetNode.position,
+              baseSize: targetNode.size,
+              gridSnap: getGridSnap(),
+              active: false,
+            };
             return;
           }
           if (edgeEndpointHit && !additive && input.button === 'primary') {
@@ -1360,6 +1433,32 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           gesture.guides = dragResult.guides;
           reapplyGestureProjection(gesture);
           syncAutoPan();
+        } else if (gesture.type === 'node-resize') {
+          gesture.currentScreenPoint = input.screenPoint;
+          if (
+            !gesture.active &&
+            isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
+          ) {
+            return;
+          }
+          gesture.active = true;
+          const next = computeNodeResizeGeometry({
+            handle: gesture.handle,
+            basePosition: gesture.basePosition,
+            baseSize: gesture.baseSize,
+            startWorldPoint: gesture.startWorldPoint,
+            worldPoint: input.worldPoint,
+            gridSnap: gesture.gridSnap,
+            minNodeSize: config.minNodeSize,
+          });
+          gesture.resize = {
+            nodeId: gesture.nodeId,
+            basePosition: gesture.basePosition,
+            baseSize: gesture.baseSize,
+            position: next.position,
+            size: next.size,
+          };
+          reapplyGestureProjection(gesture);
         } else if (gesture.type === 'viewport-pan') {
           gesture.currentScreenPoint = input.screenPoint;
           if (
@@ -1609,6 +1708,12 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           } else if (gesture.moves) {
             executeMoveNodes(commands, diagnostics, gesture.moves, isClosing);
           }
+        } else if (gesture.type === 'node-resize' && gesture.active) {
+          if (getMode() === 'read-only') {
+            emitGestureCancellation(diagnostics, 'node-resize', 'read-only');
+          } else if (gesture.resize) {
+            executeResizeNode(commands, diagnostics, gesture.resize, isClosing);
+          }
         } else if (gesture.type === 'viewport-pan' && gesture.active) {
           if (gesture.viewport) session.setViewport(gesture.viewport);
         } else if (gesture.type === 'box-selection' && gesture.active) {
@@ -1622,7 +1727,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
               endWorldPoint: input.worldPoint,
             }),
           );
-        } else if (gesture.type !== 'viewport-pan') {
+        } else if (gesture.type !== 'viewport-pan' && gesture.type !== 'node-resize') {
           gesture.completeClick?.();
         }
       } else if (input.type === 'pointer.cancel' && gesture && gestureOwnsPointer(gesture, input.pointerId)) {
@@ -1652,6 +1757,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       if (
         gesture &&
         (gesture.type === 'node-drag' ||
+          gesture.type === 'node-resize' ||
           gesture.type === 'connection' ||
           gesture.type === 'edge-reconnection' ||
           gesture.type === 'node-placement')
@@ -2121,6 +2227,7 @@ function selectionTargetEntity(hit: HitResult): SelectionTargetEntity | undefine
     case 'node':
     case 'port':
     case 'connection-anchor':
+    case 'resize-handle':
       return { kind: 'node', id: hit.nodeId };
     case 'edge':
     case 'edge-endpoint':
@@ -2135,7 +2242,8 @@ function isEscapeCancellableGesture(gesture: ActiveGesture | undefined): gesture
     gesture?.type === 'connection' ||
     gesture?.type === 'edge-reconnection' ||
     gesture?.type === 'box-selection' ||
-    gesture?.type === 'node-drag'
+    gesture?.type === 'node-drag' ||
+    gesture?.type === 'node-resize'
   );
 }
 
@@ -2144,6 +2252,7 @@ function hasPreview(gesture: ActiveGesture): boolean {
     gesture.type === 'connection' ||
     gesture.type === 'edge-reconnection' ||
     ((gesture.type === 'node-drag' ||
+      gesture.type === 'node-resize' ||
       gesture.type === 'viewport-pan' ||
       gesture.type === 'viewport-pinch' ||
       gesture.type === 'box-selection') &&

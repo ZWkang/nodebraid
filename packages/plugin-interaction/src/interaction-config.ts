@@ -1,8 +1,11 @@
+import type { Size } from '@nodebraid/kernel';
+
 import { captureAlignmentSnap, disabledAlignmentSnap } from './alignment-snap';
 import type { AutoPanConfig, BoxSelectionConfig, EffectiveInteractionConfig, InteractionConfig } from './contracts';
 import { captureGridSnap, disabledGridSnap } from './grid-snap';
 import { InteractionError } from './interaction-error';
 import { captureInteractionMode, defaultInteractionMode } from './interaction-mode';
+import { DEFAULT_MIN_NODE_SIZE } from './resize-node-command';
 
 const configFields = new Set([
   'dragThreshold',
@@ -18,6 +21,7 @@ const configFields = new Set([
   'mode',
   'autoPan',
   'boxSelection',
+  'minNodeSize',
 ]);
 
 const defaultAutoPan: Required<AutoPanConfig> = Object.freeze({
@@ -70,6 +74,7 @@ export function resolveInteractionConfig(
   const maxZoomInput = config?.maxZoom;
   const autoPanInput = config?.autoPan;
   const boxSelectionInput = config?.boxSelection;
+  const minNodeSizeInput = config?.minNodeSize;
   const resolved = {
     dragThreshold: dragThresholdInput === undefined ? 4 : dragThresholdInput,
     wheelZoomSensitivity: wheelZoomSensitivityInput === undefined ? 0.002 : wheelZoomSensitivityInput,
@@ -84,6 +89,7 @@ export function resolveInteractionConfig(
     mode: modeInput === undefined ? defaultInteractionMode : modeInput,
     autoPan: defaultAutoPan,
     boxSelection: defaultBoxSelection,
+    minNodeSize: DEFAULT_MIN_NODE_SIZE,
   };
   if (!Number.isFinite(resolved.dragThreshold) || resolved.dragThreshold < 0) {
     throw new InteractionError('INVALID_CONFIG', 'Interaction dragThreshold must be a finite non-negative number.');
@@ -136,7 +142,37 @@ export function resolveInteractionConfig(
   if (boxSelectionInput !== undefined) {
     resolved.boxSelection = captureBoxSelectionConfig(boxSelectionInput);
   }
+  if (minNodeSizeInput !== undefined) {
+    resolved.minNodeSize = captureMinNodeSize(minNodeSizeInput);
+  }
   return Object.freeze(resolved);
+}
+
+function captureMinNodeSize(value: unknown): Size {
+  if (!isRecord(value)) {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction minNodeSize must be an object.');
+  }
+  for (const field of Reflect.ownKeys(value)) {
+    if (field !== 'width' && field !== 'height') {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction minNodeSize contains an unknown field.');
+    }
+  }
+  const width: unknown = Reflect.get(value, 'width');
+  const height: unknown = Reflect.get(value, 'height');
+  if (
+    typeof width !== 'number' ||
+    !Number.isFinite(width) ||
+    width <= 0 ||
+    typeof height !== 'number' ||
+    !Number.isFinite(height) ||
+    height <= 0
+  ) {
+    throw new InteractionError(
+      'INVALID_CONFIG',
+      'Interaction minNodeSize width and height must be finite positive numbers.',
+    );
+  }
+  return Object.freeze({ width, height });
 }
 
 function captureAutoPanConfig(value: unknown): Required<AutoPanConfig> {

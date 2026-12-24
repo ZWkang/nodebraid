@@ -1,5 +1,5 @@
 import type { InteractionProjection } from '@nodebraid/interaction-api';
-import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, NodeId, Point, Size } from '@nodebraid/kernel';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, NodeId, Size } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import {
   RendererError,
@@ -85,10 +85,12 @@ import {
   applyConnectionPreview,
   applyDirtyNodeDragProjection,
   applyEdgeReconnectionPreview,
+  applyResizePreview,
   applyTransientOverlay,
   clearAlignmentGuides,
   clearBoxSelection,
   clearConnectionPreview,
+  clearResizePreview,
   clearTransientOverlay,
   createSvgElement,
   DomMutationJournal,
@@ -98,7 +100,9 @@ import {
   setReconnectingEdge,
   setSelected,
   showsEdgeEndpoints,
+  showsResizeHandles,
   syncEdgeEndpoints,
+  syncResizeHandles,
   translateEdgeForDrag,
   updateDirtyDragConnectionTargets,
   validateCommitAgainstBaseline,
@@ -388,6 +392,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     readonly nextCullingBounds: WorldBounds | undefined;
     readonly cullingResult: ReturnType<typeof syncViewportCulling> | undefined;
     readonly nextEdgeEndpoints: Map<string, SVGCircleElement>;
+    readonly nextResizeHandles: Map<string, SVGRectElement>;
   }> => {
     const session = acceptedSession!;
     const ports = acceptedPorts!;
@@ -398,18 +403,15 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
       nextCullingBounds !== undefined && !worldBoundsEqual(projectionIndex.lastCullingBounds, nextCullingBounds);
     let cullingResult: ReturnType<typeof syncViewportCulling> | undefined;
     let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
+    let nextResizeHandles = projectionIndex.resizeHandleElements;
     if (shouldSyncCulling) updatingProjection = true;
     try {
       if (shouldSyncCulling) {
         cullingResult = syncCullingForProjection(nextCullingBounds, ports, journal);
         applyDecorationsToMountedNodes(cullingResult.domDelta.addedNodes, journal);
         applyDecorationsToMountedEdges(cullingResult.domDelta.addedEdges, journal);
-        syncDecorationsOverlay(
-          projectionIndex.getEffectiveNode,
-          createMountedNodeLookup(projectionIndex.nodeElements, cullingResult.domDelta),
-          nextCullingBounds,
-          journal,
-        );
+        const mountedNodes = createMountedNodeLookup(projectionIndex.nodeElements, cullingResult.domDelta);
+        syncDecorationsOverlay(projectionIndex.getEffectiveNode, mountedNodes, nextCullingBounds, journal);
         if (session.selection.edgeIds.length > 0) {
           nextEdgeEndpoints = syncEdgeEndpoints(
             projectionIndex.getEffectiveNode,
@@ -431,12 +433,23 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             },
           );
         }
+        nextResizeHandles = syncResizeHandles(
+          projectionIndex.getEffectiveNode,
+          session,
+          acceptedInteraction,
+          document,
+          interactionLayer,
+          projectionIndex.resizeHandleElements,
+          projectionIndex.firstOverlayElement(interactionLayer),
+          journal,
+          mountedNodes,
+        );
       }
       applyViewportTransform(effectiveViewport, journal, targetMetrics);
     } finally {
       if (shouldSyncCulling) updatingProjection = false;
     }
-    return { nextSnapshot, nextCullingBounds, cullingResult, nextEdgeEndpoints };
+    return { nextSnapshot, nextCullingBounds, cullingResult, nextEdgeEndpoints, nextResizeHandles };
   };
 
   const refreshProjectionMapping = (): AffineMatrix => {
@@ -459,6 +472,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
     if (result.cullingResult && result.nextCullingBounds) {
       projectionIndex.applyDomDelta(result.cullingResult.domDelta, result.nextCullingBounds);
       projectionIndex.edgeEndpointElements = result.nextEdgeEndpoints;
+      projectionIndex.resizeHandleElements = result.nextResizeHandles;
     }
     if (commitProjectionSnapshot(result.nextSnapshot)) notifyProjectionListeners();
     return targetMetrics.matrix;
@@ -813,6 +827,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           const journal = new DomMutationJournal();
           let dom: ReturnType<typeof renderReset>;
           let nextEdgeEndpoints = new Map<string, SVGCircleElement>();
+          let nextResizeHandles = new Map<string, SVGRectElement>();
           try {
             dom = resetSpatialEntries
               ? renderCulledReset(
@@ -885,6 +900,17 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                     : undefined,
                 );
               }
+              nextResizeHandles = syncResizeHandles(
+                (id) => nextNodesById.get(id),
+                acceptedSession,
+                null,
+                document,
+                interactionLayer,
+                nextResizeHandles,
+                null,
+                journal,
+                nextCullingBounds ? dom.nodeElements : undefined,
+              );
             }
           } catch (error) {
             const rollbackErrors = journal.rollback();
@@ -911,6 +937,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             nextEdgeEndpoints,
             {
               hierarchy: nextHierarchy,
+              resizeHandleElements: nextResizeHandles,
               ...(resetSpatialEntries
                 ? {
                     cullingBounds: nextCullingBounds,
@@ -997,6 +1024,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 restoredDragNodeIds.add(candidate.nodeId);
               }
             }
+          } else if (
+            acceptedInteraction?.type === 'node-resize' &&
+            nextInteraction === null &&
+            !changedNodeIds.has(acceptedInteraction.nodeId) &&
+            afterNodesById.has(acceptedInteraction.nodeId)
+          ) {
+            restoredDragNodeIds.add(acceptedInteraction.nodeId);
           }
           const dirtyVisualNodeIds = new Set<NodeId>([
             ...changedNodeIds,
@@ -1008,9 +1042,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             nextInteraction?.type === 'node-drag'
               ? new Map(nextInteraction.nodes.map((candidate) => [candidate.nodeId, candidate]))
               : undefined;
+          const nextResizeInteraction = nextInteraction?.type === 'node-resize' ? nextInteraction : undefined;
           const effectiveAfterNode = (id: NodeId): CanvasNode | undefined => {
             const base = afterNodesById.get(id);
             if (!base) return undefined;
+            if (nextResizeInteraction && nextResizeInteraction.nodeId === id) {
+              return { ...base, position: nextResizeInteraction.position, size: nextResizeInteraction.size };
+            }
             const dragged = nextDragCandidates?.get(id);
             return dragged ? { ...base, position: dragged.position } : base;
           };
@@ -1092,10 +1130,12 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           let culledNodeBounds: ReadonlyMap<NodeId, WorldBounds> | undefined;
           let culledEdgeBounds: ReadonlyMap<EdgeId, WorldBounds> | undefined;
           let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
+          let nextResizeHandles = projectionIndex.resizeHandleElements;
           let nextPreviewEl = projectionIndex.connectionPreviewElement;
           let nextBoxEl = projectionIndex.boxSelectionElement;
           let nextTransientOverlayEl = projectionIndex.transientOverlayElement;
           let nextAlignmentGuidesEl = projectionIndex.alignmentGuidesElement;
+          let nextResizePreviewEl = projectionIndex.resizePreviewElement;
           const completeCommitProjection = (
             journal: DomMutationJournal,
             delta: ReturnType<typeof applyCommit>,
@@ -1152,6 +1192,17 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             if (acceptedInteraction?.type === 'node-drag' && nextInteraction?.type !== 'node-drag') {
               nextAlignmentGuidesEl = clearAlignmentGuides(nextAlignmentGuidesEl, interactionLayer, journal);
             }
+            if (acceptedInteraction?.type === 'node-resize' && nextInteraction?.type !== 'node-resize') {
+              nextResizePreviewEl = clearResizePreview(nextResizePreviewEl, interactionLayer, journal);
+            }
+            const overlayAnchor = firstLiveElement(
+              interactionLayer,
+              nextPreviewEl,
+              nextBoxEl,
+              nextTransientOverlayEl,
+              nextAlignmentGuidesEl,
+              nextResizePreviewEl,
+            );
             nextEdgeEndpoints = syncEdgeEndpoints(
               effectiveAfterNode,
               effectiveAfterEdge,
@@ -1162,13 +1213,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               document,
               interactionLayer,
               nextEdgeEndpoints,
-              firstLiveElement(
-                interactionLayer,
-                nextPreviewEl,
-                nextBoxEl,
-                nextTransientOverlayEl,
-                nextAlignmentGuidesEl,
-              ),
+              overlayAnchor,
               journal,
               geometriesOverlay,
               nextCullingBounds && visibleEdgeIds
@@ -1178,6 +1223,17 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                     selectedEdgeIdSet: projectionIndex.selectedEdgeIds,
                   }
                 : undefined,
+            );
+            nextResizeHandles = syncResizeHandles(
+              effectiveAfterNode,
+              session,
+              nextInteraction,
+              document,
+              interactionLayer,
+              nextResizeHandles,
+              overlayAnchor,
+              journal,
+              nextCullingBounds ? createMountedNodeLookup(projectionIndex.nodeElements, delta) : undefined,
             );
             switch (nextInteraction?.type) {
               case 'connection-preview':
@@ -1215,6 +1271,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                   nextAlignmentGuidesEl,
                   journal,
                 );
+                break;
+              case 'node-resize':
+                if (createNodeContent) {
+                  nextResizePreviewEl = applyResizePreview(
+                    nextInteraction,
+                    interactionLayer,
+                    nextResizePreviewEl,
+                    journal,
+                  );
+                }
                 break;
               case 'box-selection':
                 nextBoxEl = applyBoxSelection(nextInteraction, interactionLayer, nextBoxEl, journal);
@@ -1259,6 +1325,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 selectedNodeIds: projectionIndex.selectedNodeIds,
                 selectedEdgeIds: projectionIndex.selectedEdgeIds,
                 nextReconnectingEdgeId: nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null,
+                resizingNodeId: nextResizeInteraction?.nodeId,
                 completeProjection: completeCommitProjection,
               });
               domDelta = culledResult.domDelta;
@@ -1285,6 +1352,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 restoredDragNodeIds,
                 effectiveAfterNode,
                 effectiveAfterEdge,
+                resizingNodeId: nextResizeInteraction?.nodeId,
                 completeProjection: completeCommitProjection,
               });
             }
@@ -1306,10 +1374,12 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           acceptedEdgePresentations = nextPresentations;
           acceptedInteraction = nextInteraction;
           projectionIndex.edgeEndpointElements = nextEdgeEndpoints;
+          projectionIndex.resizeHandleElements = nextResizeHandles;
           projectionIndex.connectionPreviewElement = nextPreviewEl;
           projectionIndex.boxSelectionElement = nextBoxEl;
           projectionIndex.transientOverlayElement = nextTransientOverlayEl;
           projectionIndex.alignmentGuidesElement = nextAlignmentGuidesEl;
+          projectionIndex.resizePreviewElement = nextResizePreviewEl;
           projectionIndex.reconnectingEdgeId =
             nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
           projectionIndex.applyCommitDelta(
@@ -1318,7 +1388,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             lanePlan,
             nextPorts,
             portDelta,
-            nextInteraction?.type === 'node-drag' ? nextInteraction : null,
+            nextInteraction?.type === 'node-drag' || nextInteraction?.type === 'node-resize' ? nextInteraction : null,
             dirtyVisualNodeIds,
             dirtyEdgeIds,
             acceptedEdgeGeometries,
@@ -1392,6 +1462,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         const journal = new DomMutationJournal();
         let cullingResult: ReturnType<typeof syncViewportCulling> | undefined;
         let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
+        let nextResizeHandles = projectionIndex.resizeHandleElements;
         try {
           if (shouldSyncCulling) {
             cullingResult = syncCullingForProjection(nextCullingBounds, acceptedPorts, journal, {
@@ -1440,6 +1511,19 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 }
               : undefined,
           );
+          nextResizeHandles = syncResizeHandles(
+            projectionIndex.getEffectiveNode,
+            accepted,
+            nextInteraction,
+            document,
+            interactionLayer,
+            projectionIndex.resizeHandleElements,
+            projectionIndex.firstOverlayElement(interactionLayer),
+            journal,
+            nextCullingBounds
+              ? createMountedNodeLookup(projectionIndex.nodeElements, cullingResult?.domDelta)
+              : undefined,
+          );
         } catch (error) {
           const rollbackErrors = journal.rollback();
           if (rollbackErrors.length > 0) {
@@ -1457,6 +1541,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           projectionIndex.applyDomDelta(cullingResult.domDelta, nextCullingBounds);
         }
         projectionIndex.edgeEndpointElements = nextEdgeEndpoints;
+        projectionIndex.resizeHandleElements = nextResizeHandles;
         projectionIndex.setSelection(nextSelectedNodeIds, nextSelectedEdgeIds);
         const snapshotChanged = commitProjectionSnapshot(nextSnapshot);
         shouldNotify = sessionChanged || interactionChanged || snapshotChanged;
@@ -1493,7 +1578,11 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         const nextSnapshot = buildProjectionSnapshot(baselineSnapshot, acceptedSession, accepted, targetMetrics.size);
         const previous = acceptedInteraction;
         const worldChanged =
-          previous !== accepted && (previous?.type === 'node-drag' || accepted?.type === 'node-drag');
+          previous !== accepted &&
+          (previous?.type === 'node-drag' ||
+            accepted?.type === 'node-drag' ||
+            previous?.type === 'node-resize' ||
+            accepted?.type === 'node-resize');
 
         const dirtyNodeIds = worldChanged ? collectDirtyDragNodeIds(previous, accepted) : new Set<NodeId>();
         const dirtyEdgeIds =
@@ -1508,9 +1597,13 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           accepted?.type === 'node-drag'
             ? new Map(accepted.nodes.map((candidate) => [candidate.nodeId, candidate]))
             : undefined;
+        const nextResizeInteraction = accepted?.type === 'node-resize' ? accepted : undefined;
         const nextEffectiveNode = (id: NodeId): CanvasNode | undefined => {
           const base = projectionIndex.baselineNodes.get(id);
           if (!base) return undefined;
+          if (nextResizeInteraction && nextResizeInteraction.nodeId === id) {
+            return { ...base, position: nextResizeInteraction.position, size: nextResizeInteraction.size };
+          }
           const dragged = nextDragCandidates?.get(id);
           return dragged ? { ...base, position: dragged.position } : base;
         };
@@ -1551,10 +1644,12 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
 
         const journal = new DomMutationJournal();
         let nextEdgeEndpoints = projectionIndex.edgeEndpointElements;
+        let nextResizeHandles = projectionIndex.resizeHandleElements;
         let nextPreviewEl = projectionIndex.connectionPreviewElement;
         let nextBoxEl = projectionIndex.boxSelectionElement;
         let nextTransientOverlayEl = projectionIndex.transientOverlayElement;
         let nextAlignmentGuidesEl = projectionIndex.alignmentGuidesElement;
+        let nextResizePreviewEl = projectionIndex.resizePreviewElement;
         let replacedDragEdges: Map<EdgeId, SVGElement> | undefined;
         let culledDragResult: ReturnType<typeof applyCulledDragProjection> | undefined;
         let cullingSyncResult: ReturnType<typeof syncViewportCulling> | undefined;
@@ -1584,6 +1679,8 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 trailingConnectionTargetAnchor: projectionIndex.firstTransientInteractionElement(interactionLayer),
                 journal,
                 errorCode: 'INVALID_INTERACTION_PROJECTION',
+                isResize: accepted?.type === 'node-resize',
+                resizingNodeId: nextResizeInteraction?.nodeId,
               });
               visibleEdgeIds = culledDragResult.visibleEdgeIds;
               applyDecorationsToMountedNodes(culledDragResult.domDelta.addedNodes, journal);
@@ -1627,6 +1724,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 journal,
                 acceptedEdgePresentations !== undefined,
                 'INVALID_INTERACTION_PROJECTION',
+                accepted?.type === 'node-resize',
               );
               applyDecorationsToMountedEdges(replacedDragEdges, journal);
               if (dirtyEdgeGeometries) {
@@ -1674,7 +1772,18 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           if (previous?.type === 'node-drag' && accepted?.type !== 'node-drag') {
             nextAlignmentGuidesEl = clearAlignmentGuides(nextAlignmentGuidesEl, interactionLayer, journal);
           }
+          if (previous?.type === 'node-resize' && accepted?.type !== 'node-resize') {
+            nextResizePreviewEl = clearResizePreview(nextResizePreviewEl, interactionLayer, journal);
+          }
 
+          const overlayAnchor = firstLiveElement(
+            interactionLayer,
+            nextPreviewEl,
+            nextBoxEl,
+            nextTransientOverlayEl,
+            nextAlignmentGuidesEl,
+            nextResizePreviewEl,
+          );
           const endpointsAffected =
             acceptedSession.selection.edgeIds.length > 0 &&
             (showsEdgeEndpoints(previous) !== showsEdgeEndpoints(accepted) ||
@@ -1696,13 +1805,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
               document,
               interactionLayer,
               nextEdgeEndpoints,
-              firstLiveElement(
-                interactionLayer,
-                nextPreviewEl,
-                nextBoxEl,
-                nextTransientOverlayEl,
-                nextAlignmentGuidesEl,
-              ),
+              overlayAnchor,
               journal,
               geometriesOverlay,
               nextCullingBounds && visibleEdgeIds
@@ -1711,6 +1814,33 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                     visibleEdgeIds,
                     selectedEdgeIdSet: projectionIndex.selectedEdgeIds,
                   }
+                : undefined,
+            );
+          }
+          const singleSelectedNodeId =
+            acceptedSession.selection.nodeIds.length === 1 && acceptedSession.selection.edgeIds.length === 0
+              ? acceptedSession.selection.nodeIds[0]
+              : undefined;
+          const resizeHandlesAffected =
+            singleSelectedNodeId !== undefined &&
+            (showsResizeHandles(previous) !== showsResizeHandles(accepted) ||
+              cullingBoundsChanged ||
+              (worldChanged && dirtyNodeIds.has(singleSelectedNodeId)));
+          if (resizeHandlesAffected) {
+            nextResizeHandles = syncResizeHandles(
+              nextEffectiveNode,
+              acceptedSession,
+              accepted,
+              document,
+              interactionLayer,
+              nextResizeHandles,
+              overlayAnchor,
+              journal,
+              nextCullingBounds
+                ? createMountedNodeLookup(
+                    projectionIndex.nodeElements,
+                    culledDragResult?.domDelta ?? cullingSyncResult?.domDelta,
+                  )
                 : undefined,
             );
           }
@@ -1752,6 +1882,11 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 journal,
               );
               break;
+            case 'node-resize':
+              if (createNodeContent) {
+                nextResizePreviewEl = applyResizePreview(accepted, interactionLayer, nextResizePreviewEl, journal);
+              }
+              break;
             case 'box-selection':
               nextBoxEl = applyBoxSelection(accepted, interactionLayer, nextBoxEl, journal);
               break;
@@ -1780,17 +1915,19 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           for (const [id, element] of replacedDragEdges) projectionIndex.edgeElements.set(id, element);
         }
         projectionIndex.edgeEndpointElements = nextEdgeEndpoints;
+        projectionIndex.resizeHandleElements = nextResizeHandles;
         projectionIndex.connectionPreviewElement = nextPreviewEl;
         projectionIndex.boxSelectionElement = nextBoxEl;
         projectionIndex.transientOverlayElement = nextTransientOverlayEl;
         projectionIndex.alignmentGuidesElement = nextAlignmentGuidesEl;
+        projectionIndex.resizePreviewElement = nextResizePreviewEl;
         projectionIndex.reconnectingEdgeId = nextReconnectingEdgeId;
         if (worldChanged) {
           if (acceptedEdgeGeometries && dirtyEdgeGeometries) {
             for (const [id, geometry] of dirtyEdgeGeometries) acceptedEdgeGeometries.set(id, geometry);
           }
           projectionIndex.applyDragDelta(
-            accepted?.type === 'node-drag' ? accepted : null,
+            accepted?.type === 'node-drag' || accepted?.type === 'node-resize' ? accepted : null,
             dirtyNodeIds,
             dirtyEdgeIds,
             acceptedPorts,
@@ -1965,6 +2102,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         connectionAnchorHitTolerance,
         edgeGeometries: acceptedEdgeGeometries,
         includeEdgeEndpoints: showsEdgeEndpoints(acceptedInteraction),
+        includeResizeHandles: showsResizeHandles(acceptedInteraction),
         hierarchy: projectionIndex.hierarchy,
       });
     },
@@ -2052,22 +2190,44 @@ function collectDirtyDragNodeIds(
   previous: InteractionProjection | null,
   next: InteractionProjection | null,
 ): Set<NodeId> {
-  const prevPositions = new Map<NodeId, Point>();
+  const prevState = new Map<NodeId, Readonly<{ x: number; y: number; width?: number; height?: number }>>();
   if (previous?.type === 'node-drag') {
-    for (const candidate of previous.nodes) prevPositions.set(candidate.nodeId, candidate.position);
+    for (const candidate of previous.nodes) {
+      prevState.set(candidate.nodeId, { x: candidate.position.x, y: candidate.position.y });
+    }
+  } else if (previous?.type === 'node-resize') {
+    prevState.set(previous.nodeId, {
+      x: previous.position.x,
+      y: previous.position.y,
+      width: previous.size.width,
+      height: previous.size.height,
+    });
   }
-  const nextPositions = new Map<NodeId, Point>();
+  const nextState = new Map<NodeId, Readonly<{ x: number; y: number; width?: number; height?: number }>>();
   if (next?.type === 'node-drag') {
-    for (const candidate of next.nodes) nextPositions.set(candidate.nodeId, candidate.position);
+    for (const candidate of next.nodes) {
+      nextState.set(candidate.nodeId, { x: candidate.position.x, y: candidate.position.y });
+    }
+  } else if (next?.type === 'node-resize') {
+    nextState.set(next.nodeId, {
+      x: next.position.x,
+      y: next.position.y,
+      width: next.size.width,
+      height: next.size.height,
+    });
   }
   const dirty = new Set<NodeId>();
-  for (const [id, prevPos] of prevPositions) {
-    const nextPos = nextPositions.get(id);
-    if (!nextPos || prevPos.x !== nextPos.x || prevPos.y !== nextPos.y) dirty.add(id);
+  for (const [id, prev] of prevState) {
+    const curr = nextState.get(id);
+    if (!curr || prev.x !== curr.x || prev.y !== curr.y || prev.width !== curr.width || prev.height !== curr.height) {
+      dirty.add(id);
+    }
   }
-  for (const [id, nextPos] of nextPositions) {
-    const prevPos = prevPositions.get(id);
-    if (!prevPos || prevPos.x !== nextPos.x || prevPos.y !== nextPos.y) dirty.add(id);
+  for (const [id, curr] of nextState) {
+    const prev = prevState.get(id);
+    if (!prev || prev.x !== curr.x || prev.y !== curr.y || prev.width !== curr.width || prev.height !== curr.height) {
+      dirty.add(id);
+    }
   }
   return dirty;
 }

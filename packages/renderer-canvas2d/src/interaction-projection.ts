@@ -8,6 +8,7 @@ import type {
   EdgeReconnectionInteractionProjection,
   InteractionProjection,
   NodeDragInteractionProjection,
+  NodeResizeInteractionProjection,
   TransientOverlayPath,
   TransientPathOverlayProjection,
   ViewportPanInteractionProjection,
@@ -20,6 +21,7 @@ import {
   type EdgeId,
   type NodeId,
   type Point,
+  type Size,
 } from '@nodebraid/kernel';
 import { isConnectionTargetDefined, type NodePortSnapshot, type PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
@@ -46,6 +48,8 @@ export function acceptInteractionProjection(
   switch (value.type) {
     case 'node-drag':
       return acceptNodeDrag(value, document, lookup?.nodesById);
+    case 'node-resize':
+      return acceptNodeResize(value, document, lookup?.nodesById);
     case 'viewport-pan':
       return acceptViewportPan(value, session);
     case 'connection-preview':
@@ -91,6 +95,19 @@ export function isInteractionCompatibleWithDocument(
     return (
       interaction.target.type === 'none' ||
       connectionAnchorAvailable(interaction.target.anchor, document, ports, lookup)
+    );
+  }
+  if (interaction?.type === 'node-resize') {
+    const node = lookup?.nodesById
+      ? lookup.nodesById.get(interaction.nodeId)
+      : document.nodes.find((candidate) => candidate.id === interaction.nodeId);
+    return (
+      node !== undefined &&
+      node.size !== undefined &&
+      node.position.x === interaction.basePosition.x &&
+      node.position.y === interaction.basePosition.y &&
+      node.size.width === interaction.baseSize.width &&
+      node.size.height === interaction.baseSize.height
     );
   }
   if (interaction?.type !== 'node-drag') return true;
@@ -199,6 +216,64 @@ function acceptNodeDrag(
       ),
     ),
     ...(guides === undefined ? {} : { guides }),
+  });
+}
+
+function acceptNodeResize(
+  value: Record<string, unknown>,
+  document: CanvasSnapshot,
+  nodesById?: ReadonlyMap<NodeId, CanvasNode>,
+): NodeResizeInteractionProjection {
+  const nodeIdValue = value.nodeId;
+  if (typeof nodeIdValue !== 'string' || nodeIdValue.length === 0) {
+    throwInvalidProjectionStructure('nodeId');
+  }
+  const basePositionSource = value.basePosition;
+  if (!isRecord(basePositionSource)) throwInvalidProjectionStructure('basePosition');
+  const baseSizeSource = value.baseSize;
+  if (!isRecord(baseSizeSource)) throwInvalidProjectionStructure('baseSize');
+  const positionSource = value.position;
+  if (!isRecord(positionSource)) throwInvalidProjectionStructure('position');
+  const sizeSource = value.size;
+  if (!isRecord(sizeSource)) throwInvalidProjectionStructure('size');
+
+  const nodeId = nodeIdValue as NodeId;
+  const basePosition = capturePoint('basePosition', basePositionSource as unknown as Point);
+  const baseSize = captureSize('baseSize', baseSizeSource as unknown as Size);
+  const position = capturePoint('position', positionSource as unknown as Point);
+  const size = captureSize('size', sizeSource as unknown as Size);
+
+  if (
+    !Number.isFinite(basePosition.x + baseSize.width) ||
+    !Number.isFinite(basePosition.y + baseSize.height) ||
+    !Number.isFinite(position.x + size.width) ||
+    !Number.isFinite(position.y + size.height)
+  ) {
+    throwInvalidProjectionStructure('size');
+  }
+
+  const node = nodesById ? nodesById.get(nodeId) : document.nodes.find((candidate) => candidate.id === nodeId);
+  if (
+    !node ||
+    !node.size ||
+    node.position.x !== basePosition.x ||
+    node.position.y !== basePosition.y ||
+    node.size.width !== baseSize.width ||
+    node.size.height !== baseSize.height
+  ) {
+    throw new RendererError('INTERACTION_OUT_OF_SYNC', 'Node Resize Interaction Projection baseline is stale.', {
+      issue: 'NODE_MISMATCH',
+      nodeId,
+    });
+  }
+
+  return Object.freeze({
+    type: 'node-resize',
+    nodeId,
+    basePosition: ownGeometry(basePositionSource, basePosition),
+    baseSize: ownGeometry(baseSizeSource, baseSize),
+    position: ownGeometry(positionSource, position),
+    size: ownGeometry(sizeSource, size),
   });
 }
 
@@ -450,6 +525,22 @@ function capturePoint(field: string, point: Point): Point {
     });
   };
   return { x: read('x'), y: read('y') };
+}
+
+function captureSize(field: string, size: Size): Size {
+  const read = (dimension: 'width' | 'height'): number => {
+    const value = size[dimension];
+    if (Number.isFinite(value) && value >= 0) return value;
+    throw new RendererError(
+      'INVALID_INTERACTION_PROJECTION',
+      'Interaction Projection Size must be finite and non-negative.',
+      {
+        issue: 'INVALID_SIZE',
+        field: field + '.' + dimension,
+      },
+    );
+  };
+  return { width: read('width'), height: read('height') };
 }
 
 function captureViewport(
