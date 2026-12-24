@@ -9,7 +9,13 @@ import type { CommandService } from '@nodebraid/plugin-command';
 import type { PortService } from '@nodebraid/plugin-port';
 import type { HitResult } from '@nodebraid/renderer-api';
 
-import type { ConnectionMaterializer, DeleteSelectionInput, MoveNodeInput, ResizeNodeInput } from './contracts';
+import type {
+  ConnectionMaterializer,
+  DeleteSelectionInput,
+  MoveNodeInput,
+  ResizeNodeInput,
+  UpdateEdgeWaypointsInput,
+} from './contracts';
 import { RejectedConnection, StaleConnection } from './connection-rule';
 import { createEdgeCommand, creationFailures } from './create-edge-command';
 import { deleteSelectionCommand } from './delete-selection-command';
@@ -20,6 +26,7 @@ import { moveNodesCommand } from './move-nodes-command';
 import { reconnectEdgeCommand, reconnectionFailures } from './reconnect-edge-command';
 import { resizeNodeCommand } from './resize-node-command';
 import { selectAllCommand } from './select-all-command';
+import { updateEdgeWaypointsCommand } from './update-edge-waypoints-command';
 
 /** @internal */
 export interface ConnectionGesture {
@@ -104,6 +111,25 @@ export function isEdgeEndpointHit(hit: unknown): hit is Readonly<{
     typeof Reflect.get(hit, 'edgeId') === 'string' &&
     (Reflect.get(hit, 'edgeId') as string).length > 0 &&
     (Reflect.get(hit, 'endpoint') === 'source' || Reflect.get(hit, 'endpoint') === 'target')
+  );
+}
+
+/** @internal */
+export function isEdgeWaypointHit(hit: unknown): hit is Readonly<{
+  type: 'edge-waypoint';
+  edgeId: EdgeId;
+  index: number;
+  worldPoint: Point;
+}> {
+  if (typeof hit !== 'object' || hit === null || Reflect.get(hit, 'type') !== 'edge-waypoint') return false;
+  const edgeId = Reflect.get(hit, 'edgeId');
+  const index = Reflect.get(hit, 'index');
+  return (
+    typeof edgeId === 'string' &&
+    edgeId.length > 0 &&
+    typeof index === 'number' &&
+    Number.isInteger(index) &&
+    index >= 0
   );
 }
 
@@ -230,6 +256,26 @@ export function executeResizeNode(
     diagnostics.reportFault(error, {
       name: interactionDiagnosticEvents.commandFault,
       attributes: { gestureType: 'node-resize' },
+    });
+  });
+}
+
+/** @internal */
+export function executeUpdateEdgeWaypoints(
+  commands: CommandService,
+  diagnostics: PluginDiagnostics,
+  input: UpdateEdgeWaypointsInput,
+  isClosing: () => boolean,
+): void {
+  void commands.execute(updateEdgeWaypointsCommand, input).catch((error) => {
+    if (isClosing()) return;
+    if (error instanceof InteractionError && error.code === 'STALE_GESTURE') {
+      emitGestureCancellation(diagnostics, 'edge-waypoint-drag', 'stale');
+      return;
+    }
+    diagnostics.reportFault(error, {
+      name: interactionDiagnosticEvents.commandFault,
+      attributes: { gestureType: 'edge-waypoint-drag' },
     });
   });
 }

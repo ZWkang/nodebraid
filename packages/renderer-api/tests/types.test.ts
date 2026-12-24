@@ -68,6 +68,11 @@ test('keeps Renderer construction and updates strongly typed', () => {
     if (hit?.type === 'edge-endpoint') {
       const endpoint: 'source' | 'target' = hit.endpoint;
       void endpoint;
+    } else if (hit?.type === 'edge-waypoint') {
+      const waypointEdgeId: EdgeId = hit.edgeId;
+      const waypointIndex: number = hit.index;
+      void waypointEdgeId;
+      void waypointIndex;
     } else if (hit?.type === 'resize-handle') {
       const handle: ResizeHandle = hit.handle;
       const resizedNodeId: NodeId = hit.nodeId;

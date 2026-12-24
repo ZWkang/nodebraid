@@ -84,6 +84,9 @@ export function createHoverTracker(signal: AbortSignal, report: (error: unknown)
 
   return {
     service,
+    getTarget(): HitResult | null {
+      return disposed || signal.aborted ? null : snapshot.target;
+    },
     update(target: HitResult | null, screenPoint: ScreenPoint): void {
       if (disposed || signal.aborted) return;
       if (target === null) {
@@ -125,6 +128,13 @@ function captureHitResult(hit: HitResult): HitResult {
         type: 'edge-endpoint',
         edgeId: hit.edgeId,
         endpoint: hit.endpoint,
+        worldPoint,
+      });
+    case 'edge-waypoint':
+      return Object.freeze({
+        type: 'edge-waypoint',
+        edgeId: hit.edgeId,
+        index: hit.index,
         worldPoint,
       });
     case 'resize-handle':
@@ -178,6 +188,10 @@ function hitResultsEqual(left: HitResult | null, right: HitResult | null): boole
     case 'edge-endpoint': {
       const other = right as Extract<HitResult, { type: 'edge-endpoint' }>;
       return left.edgeId === other.edgeId && left.endpoint === other.endpoint;
+    }
+    case 'edge-waypoint': {
+      const other = right as Extract<HitResult, { type: 'edge-waypoint' }>;
+      return left.edgeId === other.edgeId && left.index === other.index;
     }
     case 'resize-handle': {
       const other = right as Extract<HitResult, { type: 'resize-handle' }>;

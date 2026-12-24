@@ -1,4 +1,8 @@
-import type { NodeDragInteractionProjection, NodeResizeInteractionProjection } from '@nodebraid/interaction-api';
+import type {
+  EdgeWaypointDragInteractionProjection,
+  NodeDragInteractionProjection,
+  NodeResizeInteractionProjection,
+} from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import type { NodePortSnapshot, PortSnapshot } from '@nodebraid/port-api';
 import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBounds } from '@nodebraid/spatial-index';
@@ -48,6 +52,7 @@ export class SvgProjectionIndex {
   edgeElements = new Map<EdgeId, SVGElement>();
   connectionTargetElements = new Map<NodeId, SVGCircleElement[]>();
   edgeEndpointElements = new Map<string, SVGCircleElement>();
+  edgeWaypointElements = new Map<string, SVGCircleElement>();
   resizeHandleElements = new Map<string, SVGRectElement>();
   connectionPreviewElement: SVGElement | null = null;
   boxSelectionElement: SVGRectElement | null = null;
@@ -110,6 +115,7 @@ export class SvgProjectionIndex {
       readonly nodeEntries?: readonly SpatialEntry<NodeId>[];
       readonly edgeEntries?: readonly SpatialEntry<EdgeId>[];
       readonly hierarchy?: NodeHierarchy;
+      readonly edgeWaypointElements?: Map<string, SVGCircleElement>;
       readonly resizeHandleElements?: Map<string, SVGRectElement>;
     }>,
   ): void {
@@ -117,6 +123,7 @@ export class SvgProjectionIndex {
     this.edgeElements = dom.edgeElements;
     this.connectionTargetElements = dom.connectionTargetElements;
     this.edgeEndpointElements = edgeEndpointElements ?? new Map();
+    this.edgeWaypointElements = options?.edgeWaypointElements ?? new Map();
     this.resizeHandleElements = options?.resizeHandleElements ?? new Map();
     this.connectionPreviewElement = null;
     this.boxSelectionElement = null;
@@ -175,7 +182,8 @@ export class SvgProjectionIndex {
   }
 
   applyDragDelta(
-    nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null,
+    nextDrag:
+      NodeDragInteractionProjection | NodeResizeInteractionProjection | EdgeWaypointDragInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     ports: PortSnapshot,
@@ -222,7 +230,8 @@ export class SvgProjectionIndex {
     lanePlan: CommitLanePlan,
     nextPorts: PortSnapshot,
     portDelta: PortSnapshotDelta,
-    nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null,
+    nextDrag:
+      NodeDragInteractionProjection | NodeResizeInteractionProjection | EdgeWaypointDragInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     edgeGeometries?: EdgeGeometries,
@@ -303,13 +312,28 @@ export class SvgProjectionIndex {
     }
   }
 
-  private syncDragOverlay(nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null): void {
+  private syncDragOverlay(
+    nextDrag:
+      NodeDragInteractionProjection | NodeResizeInteractionProjection | EdgeWaypointDragInteractionProjection | null,
+  ): void {
     this.dragNodes.clear();
     this.dragEdges.clear();
     if (!nextDrag) return;
     if (nextDrag.type === 'node-resize') {
       const base = this.baselineNodes.get(nextDrag.nodeId);
       if (base) this.dragNodes.set(nextDrag.nodeId, { ...base, position: nextDrag.position, size: nextDrag.size });
+      return;
+    }
+    if (nextDrag.type === 'edge-waypoint-drag') {
+      const base = this.baselineEdges.get(nextDrag.edgeId);
+      if (base) {
+        this.dragEdges.set(
+          nextDrag.edgeId,
+          nextDrag.waypoints.length > 0
+            ? { ...base, waypoints: nextDrag.waypoints }
+            : { id: base.id, type: base.type, source: base.source, target: base.target, data: base.data },
+        );
+      }
       return;
     }
     const candidates = new Map<NodeId, Readonly<{ basePosition: Point; position: Point }>>();
@@ -334,6 +358,9 @@ export class SvgProjectionIndex {
 
   firstTransientInteractionElement(interactionLayer: SVGGElement): Element | null {
     for (const element of this.edgeEndpointElements.values()) {
+      if (element.parentNode === interactionLayer) return element;
+    }
+    for (const element of this.edgeWaypointElements.values()) {
       if (element.parentNode === interactionLayer) return element;
     }
     for (const element of this.resizeHandleElements.values()) {

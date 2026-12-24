@@ -153,6 +153,14 @@ export interface ReconnectEdgeInput {
 
 export type ReconnectEdgeResult = CanvasCommit | null;
 
+export interface UpdateEdgeWaypointsInput {
+  readonly edgeId: EdgeId;
+  readonly baseWaypoints: readonly Point[] | undefined;
+  readonly waypoints: readonly Point[] | undefined;
+}
+
+export type UpdateEdgeWaypointsResult = CanvasCommit | null;
+
 export interface DeleteSelectionInput {
   readonly selection: SelectionSnapshot;
   /** Exact source Snapshot; unchanged target entity roots retain identity across unrelated Commits. */

@@ -6,6 +6,7 @@ import type {
   ConnectionPreviewInteractionProjection,
   ConnectionPreviewTarget,
   EdgeReconnectionInteractionProjection,
+  EdgeWaypointDragInteractionProjection,
   InteractionProjection,
   NodeDragInteractionProjection,
   NodeResizeInteractionProjection,
@@ -56,6 +57,8 @@ export function acceptInteractionProjection(
       return acceptConnectionPreview(value, document, ports, lookup);
     case 'edge-reconnection':
       return acceptEdgeReconnection(value, document, ports, lookup);
+    case 'edge-waypoint-drag':
+      return acceptEdgeWaypointDrag(value, document, lookup?.edgesById);
     case 'box-selection':
       return acceptBoxSelection(value);
     case 'transient-overlay':
@@ -97,6 +100,12 @@ export function isInteractionCompatibleWithDocument(
       connectionAnchorAvailable(interaction.target.anchor, document, ports, lookup)
     );
   }
+  if (interaction?.type === 'edge-waypoint-drag') {
+    const edge = lookup?.edgesById
+      ? lookup.edgesById.get(interaction.edgeId)
+      : document.edges.find((candidate) => candidate.id === interaction.edgeId);
+    return edge !== undefined && waypointsEqual(edge.waypoints, interaction.baseWaypoints);
+  }
   if (interaction?.type === 'node-resize') {
     const node = lookup?.nodesById
       ? lookup.nodesById.get(interaction.nodeId)
@@ -118,6 +127,62 @@ export function isInteractionCompatibleWithDocument(
       node !== undefined && node.position.x === candidate.basePosition.x && node.position.y === candidate.basePosition.y
     );
   });
+}
+
+function acceptEdgeWaypointDrag(
+  value: Record<string, unknown>,
+  document: CanvasSnapshot,
+  edgesById?: ReadonlyMap<EdgeId, CanvasEdge>,
+): EdgeWaypointDragInteractionProjection {
+  const rawEdgeId = value.edgeId;
+  if (typeof rawEdgeId !== 'string' || rawEdgeId.length === 0) throwInvalidProjectionStructure('edgeId');
+  const rawBaseWaypoints = value.baseWaypoints;
+  if (!Array.isArray(rawBaseWaypoints)) throwInvalidProjectionStructure('baseWaypoints');
+  const rawWaypoints = value.waypoints;
+  if (!Array.isArray(rawWaypoints)) throwInvalidProjectionStructure('waypoints');
+  const baseWaypoints = captureIndexedArray(
+    rawBaseWaypoints,
+    (raw, index): Point => {
+      if (!isRecord(raw)) throwInvalidProjectionStructure(`baseWaypoints[${index}]`);
+      return Object.freeze(capturePoint(`baseWaypoints[${index}]`, raw as unknown as Point));
+    },
+    () => throwInvalidProjectionStructure('baseWaypoints'),
+    (index) => throwInvalidProjectionStructure(`baseWaypoints[${index}]`),
+  );
+  const waypoints = captureIndexedArray(
+    rawWaypoints,
+    (raw, index): Point => {
+      if (!isRecord(raw)) throwInvalidProjectionStructure(`waypoints[${index}]`);
+      return Object.freeze(capturePoint(`waypoints[${index}]`, raw as unknown as Point));
+    },
+    () => throwInvalidProjectionStructure('waypoints'),
+    (index) => throwInvalidProjectionStructure(`waypoints[${index}]`),
+  );
+  const id = createEdgeId(rawEdgeId);
+  const edge = edgesById ? edgesById.get(id) : document.edges.find((candidate) => candidate.id === id);
+  if (!edge || !waypointsEqual(edge.waypoints, baseWaypoints)) {
+    throw new RendererError('INTERACTION_OUT_OF_SYNC', 'Edge Waypoint Drag base waypoints are out of sync.', {
+      issue: 'EDGE_WAYPOINTS_OUT_OF_SYNC',
+    });
+  }
+  return Object.freeze({
+    type: 'edge-waypoint-drag',
+    edgeId: id,
+    baseWaypoints: Object.freeze(baseWaypoints),
+    waypoints: Object.freeze(waypoints),
+  });
+}
+
+function waypointsEqual(left: readonly Point[] | undefined, right: readonly Point[] | undefined): boolean {
+  const leftLen = left?.length ?? 0;
+  const rightLen = right?.length ?? 0;
+  if (leftLen !== rightLen) return false;
+  for (let index = 0; index < leftLen; index += 1) {
+    const a = left![index]!;
+    const b = right![index]!;
+    if (a.x !== b.x || a.y !== b.y) return false;
+  }
+  return true;
 }
 
 function acceptNodeDrag(

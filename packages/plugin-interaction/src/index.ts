@@ -25,6 +25,8 @@ export type {
   ReconnectEdgeResult,
   ResizeNodeInput,
   ResizeNodeResult,
+  UpdateEdgeWaypointsInput,
+  UpdateEdgeWaypointsResult,
   ZoomShortcutsConfig,
 } from './contracts';
 export { createEdgeCommand } from './create-edge-command';
@@ -44,6 +46,7 @@ export { defineInteractionShortcut } from './shortcut-value';
 export { InteractionError, type InteractionErrorCode } from './interaction-error';
 export { moveNodesCommand } from './move-nodes-command';
 export { DEFAULT_MIN_NODE_SIZE, resizeNodeCommand } from './resize-node-command';
+export { updateEdgeWaypointsCommand } from './update-edge-waypoints-command';
 export { nodePlacementService } from './node-placement';
 export type {
   NodeMaterializationInput,

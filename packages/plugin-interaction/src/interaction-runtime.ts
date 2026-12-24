@@ -20,6 +20,7 @@ import { InteractionError } from './interaction-error';
 import { createInteractionMode, type InteractionModeService } from './interaction-mode';
 import { createMoveNodesHandler, moveNodesCommand } from './move-nodes-command';
 import { createResizeNodeHandler, resizeNodeCommand } from './resize-node-command';
+import { createUpdateEdgeWaypointsHandler, updateEdgeWaypointsCommand } from './update-edge-waypoints-command';
 import type { NodePlacementService } from './node-placement';
 import { createReconnectEdgeHandler, reconnectEdgeCommand } from './reconnect-edge-command';
 import { createSelectAllHandler, selectAllCommand } from './select-all-command';
@@ -61,6 +62,7 @@ export function activateInteractionRuntime(
   let closing = false;
   let moveRegistration: CommandRegistration | undefined;
   let resizeRegistration: CommandRegistration | undefined;
+  let updateEdgeWaypointsRegistration: CommandRegistration | undefined;
   let createEdgeRegistration: CommandRegistration | undefined;
   let reconnectEdgeRegistration: CommandRegistration | undefined;
   let deleteSelectionRegistration: CommandRegistration | undefined;
@@ -118,6 +120,7 @@ export function activateInteractionRuntime(
     publishFeedback: feedback.publish,
     getGridSnap: gridSnap.current,
     getAlignmentSnap: alignmentSnap.current,
+    getHoverTarget: hover.getTarget,
     getMode: mode.current,
     handleShortcutInput: shortcutRuntime.handleInput,
     isClosing: () => closing,
@@ -183,6 +186,7 @@ export function activateInteractionRuntime(
     for (const registration of [
       moveRegistration,
       resizeRegistration,
+      updateEdgeWaypointsRegistration,
       createEdgeRegistration,
       reconnectEdgeRegistration,
       deleteSelectionRegistration,
@@ -202,6 +206,10 @@ export function activateInteractionRuntime(
 
   moveRegistration = commands.register(moveNodesCommand, createMoveNodesHandler(kernel));
   resizeRegistration = commands.register(resizeNodeCommand, createResizeNodeHandler(kernel, config.minNodeSize));
+  updateEdgeWaypointsRegistration = commands.register(
+    updateEdgeWaypointsCommand,
+    createUpdateEdgeWaypointsHandler(kernel),
+  );
   createEdgeRegistration = commands.register(createEdgeCommand, createEdgeHandler(kernel, ports, rules));
   reconnectEdgeRegistration = commands.register(reconnectEdgeCommand, createReconnectEdgeHandler(kernel, ports, rules));
   deleteSelectionRegistration = commands.register(deleteSelectionCommand, createDeleteSelectionHandler(kernel));

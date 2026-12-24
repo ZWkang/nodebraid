@@ -64,6 +64,11 @@ try {
     'custom-node-content-adr-0086',
   ]);
   console.info('SVG node resize handles, hit-test priority, live preview, and ADR-0086 cases passed.');
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgEdgeWaypointsCases()', [
+    'handles-and-hit-test-priority',
+    'live-preview-and-end-to-end-commit',
+  ]);
+  console.info('SVG edge waypoint handles, hit-test priority, live preview, and commit cases passed.');
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgDecorationsBackgroundEdgeStyleCases()', [
     'high-frequency-decorations-zero-rebuild-zero-history',
     'multi-contributor-coexistence-hit-test-and-cleanup',

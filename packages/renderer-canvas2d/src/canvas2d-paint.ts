@@ -565,6 +565,7 @@ function paintInteractionLayer(
     }
     case 'node-drag':
     case 'node-resize':
+    case 'edge-waypoint-drag':
     case 'viewport-pan':
       break;
   }

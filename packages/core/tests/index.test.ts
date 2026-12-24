@@ -79,6 +79,7 @@ import {
   DEFAULT_MIN_NODE_SIZE,
   moveNodesCommand,
   resizeNodeCommand,
+  updateEdgeWaypointsCommand,
   portPlugin,
   portService,
   pasteClipboardCommand,
@@ -146,10 +147,13 @@ import {
   type InteractionToolContext,
   type InteractionToolRegistration,
   type InteractionToolSnapshot,
+  type EdgeWaypointDragInteractionProjection,
   type NodeResizeInteractionProjection,
   type ResizeHandle,
   type ResizeNodeInput,
   type ResizeNodeResult,
+  type UpdateEdgeWaypointsInput,
+  type UpdateEdgeWaypointsResult,
   type ScreenPoint,
   type SessionConfig,
   type SessionService,
@@ -694,6 +698,28 @@ describe('@nodebraid/core', () => {
     expect(resizeNodeCommand.id).toBe('interaction.node.resize');
     expect(DEFAULT_MIN_NODE_SIZE).toEqual({ width: 24, height: 24 });
     expect(new InteractionError('INVALID_RESIZE', 'bad resize').code).toBe('INVALID_RESIZE');
+  });
+
+  test('publishes Edge Waypoint command, projection, and hit seams without re-export collisions', () => {
+    const targetEdgeId = edgeId('routed');
+    const projection: EdgeWaypointDragInteractionProjection = {
+      type: 'edge-waypoint-drag',
+      edgeId: targetEdgeId,
+      baseWaypoints: [{ x: 100, y: 120 }],
+      waypoints: [{ x: 140, y: 160 }],
+    };
+    const input: UpdateEdgeWaypointsInput = {
+      edgeId: targetEdgeId,
+      baseWaypoints: projection.baseWaypoints,
+      waypoints: projection.waypoints,
+    };
+    const result: UpdateEdgeWaypointsResult = null;
+    const unionProjection: InteractionProjection = projection;
+    expect(unionProjection.type).toBe('edge-waypoint-drag');
+    expect(input.waypoints).toEqual([{ x: 140, y: 160 }]);
+    expect(result).toBeNull();
+    expect(updateEdgeWaypointsCommand.id).toBe('interaction.edge.waypoints.update');
+    expect(new InteractionError('INVALID_WAYPOINTS', 'bad waypoints').code).toBe('INVALID_WAYPOINTS');
   });
 
   test('publishes runtime Decoration contracts and Renderer Plugin error/diagnostic seams without re-export collisions', () => {

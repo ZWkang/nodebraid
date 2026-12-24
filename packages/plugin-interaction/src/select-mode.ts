@@ -12,6 +12,7 @@ import {
   type CanvasCommit,
   type CanvasNode,
   type CanvasView,
+  type EdgeEndpoint,
   type EdgeId,
   type NodeId,
   type Point,
@@ -52,6 +53,7 @@ import type { InteractionMode } from './interaction-mode';
 import { decideKeyboardNavigationDisposition, handleKeyboardNavigationInput } from './keyboard-navigation';
 import type { NodeMaterializer, NodePlacementResult, NodePlacementService } from './node-placement';
 import { computeNodeResizeGeometry } from './resize-node-command';
+import { computeSnappedWaypoint, resolveWaypointInsertIndex, waypointsEqual } from './update-edge-waypoints-command';
 import {
   connectionAnchorAvailable,
   emitGestureCancellation,
@@ -63,8 +65,10 @@ import {
   executeReconnectEdge,
   executeResizeNode,
   executeSelectAll,
+  executeUpdateEdgeWaypoints,
   invalidSelfLoop,
   isEdgeEndpointHit,
+  isEdgeWaypointHit,
   reconnectionEndpoints,
   sameAnchor,
   toConnectionAnchor,
@@ -138,6 +142,25 @@ interface NodeResizeGesture {
   resize?: ResizeNodeInput;
 }
 
+interface EdgeWaypointDragGesture {
+  readonly type: 'edge-waypoint-drag';
+  readonly pointerId: number;
+  readonly pointerType: PointerType;
+  readonly startScreenPoint: Point;
+  currentScreenPoint: Point;
+  readonly startWorldPoint: Point;
+  readonly edgeId: EdgeId;
+  readonly mode: 'move' | 'insert';
+  readonly waypointIndex: number;
+  readonly baseSource: EdgeEndpoint;
+  readonly baseTarget: EdgeEndpoint;
+  readonly baseWaypoints: readonly Point[];
+  readonly gridSnap: GridSnap;
+  active: boolean;
+  waypoints?: readonly Point[];
+  completeClick?: () => void;
+}
+
 interface ViewportPanGesture {
   readonly type: 'viewport-pan';
   readonly pointerId: number;
@@ -203,6 +226,7 @@ type ActiveGesture =
   | SelectionGesture
   | NodeDragGesture
   | NodeResizeGesture
+  | EdgeWaypointDragGesture
   | ViewportPanGesture
   | ViewportPinchGesture
   | BoxSelectionGesture
@@ -225,6 +249,7 @@ export interface SelectModeOptions {
   readonly publishFeedback: (next: ConnectionFeedbackSnapshot) => void;
   readonly getGridSnap: () => GridSnap;
   readonly getAlignmentSnap: () => AlignmentSnap;
+  readonly getHoverTarget: () => HitResult | null;
   readonly getMode: () => InteractionMode;
   readonly handleShortcutInput: (input: KeyboardInput) => InputDisposition | undefined;
   readonly isClosing: () => boolean;
@@ -260,6 +285,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     publishFeedback,
     getGridSnap,
     getAlignmentSnap,
+    getHoverTarget,
     getMode,
     handleShortcutInput,
     isClosing,
@@ -268,6 +294,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
   } = options;
 
   let activeGesture: ActiveGesture | undefined;
+  let focusedWaypoint: Readonly<{ edgeId: EdgeId; index: number }> | undefined;
   let placementRequest: NodePlacementRequest | undefined;
   let latestConnection: ConnectionLikeGesture | undefined;
   let spacePressed = false;
@@ -392,6 +419,13 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         baseSize: gesture.resize.baseSize,
         position: gesture.resize.position,
         size: gesture.resize.size,
+      });
+    } else if (gesture.type === 'edge-waypoint-drag' && gesture.active && gesture.waypoints) {
+      projection.update({
+        type: 'edge-waypoint-drag',
+        edgeId: gesture.edgeId,
+        baseWaypoints: gesture.baseWaypoints,
+        waypoints: gesture.waypoints,
       });
     } else if (
       (gesture.type === 'viewport-pan' || gesture.type === 'viewport-pinch') &&
@@ -699,6 +733,12 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       return activeGesture?.type;
     },
     onKernelCommit(commit: CanvasCommit): void {
+      if (focusedWaypoint) {
+        const focusedEdge = commit.after.query.getEdge(focusedWaypoint.edgeId);
+        if (!focusedEdge || focusedWaypoint.index >= (focusedEdge.waypoints?.length ?? 0)) {
+          focusedWaypoint = undefined;
+        }
+      }
       if (isClosing() || !activeGesture || graphChangedDuringEvaluation(activeGesture)) return;
       const gesture = activeGesture;
       if (gesture.type === 'node-drag') {
@@ -730,6 +770,15 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           node.size.height !== gesture.baseSize.height;
         if (stale) cancelGesture(gesture, 'stale', true);
         else reapplyGestureProjection(gesture);
+      } else if (gesture.type === 'edge-waypoint-drag') {
+        const edge = commit.after.query.getEdge(gesture.edgeId);
+        const stale =
+          !edge ||
+          !endpointsEqual(edge.source, gesture.baseSource) ||
+          !endpointsEqual(edge.target, gesture.baseTarget) ||
+          !waypointsEqual(edge.waypoints, gesture.baseWaypoints);
+        if (stale) cancelGesture(gesture, 'stale', true);
+        else reapplyGestureProjection(gesture);
       } else if (gesture.type === 'viewport-pan' || gesture.type === 'viewport-pinch') {
         reapplyGestureProjection(gesture);
       } else if (gesture.type === 'connection' || gesture.type === 'edge-reconnection') {
@@ -752,6 +801,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       else reapplyGestureProjection(gesture);
     },
     onSessionChanged(): void {
+      if (focusedWaypoint && !session.getSnapshot().selection.edgeIds.includes(focusedWaypoint.edgeId)) {
+        focusedWaypoint = undefined;
+      }
       if (
         isClosing() ||
         !activeGesture ||
@@ -786,6 +838,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       } else if (
         gesture.type === 'node-drag' ||
         gesture.type === 'node-resize' ||
+        gesture.type === 'edge-waypoint-drag' ||
         gesture.type === 'connection' ||
         gesture.type === 'edge-reconnection'
       ) {
@@ -834,6 +887,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           if (!isDeleteSelectionKey(input) && isEscapeCancellableGesture(activeGesture)) {
             cancelGesture(activeGesture, 'escape', true);
             return preventDefaultDisposition;
+          }
+          if (focusedWaypoint) {
+            focusedWaypoint = undefined;
           }
         }
         const shortcutDisposition = handleShortcutInput(input);
@@ -898,8 +954,32 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             return;
           }
           const selection = session.getSnapshot().selection;
+          const view = kernel.read();
+          const deleteTargetWaypoint = resolveDeletableWaypoint(
+            focusedWaypoint,
+            getHoverTarget(),
+            selection.edgeIds,
+            view,
+          );
+          if (deleteTargetWaypoint) {
+            focusedWaypoint = undefined;
+            const remaining = deleteTargetWaypoint.edge.waypoints!.filter(
+              (_, idx) => idx !== deleteTargetWaypoint.index,
+            );
+            executeUpdateEdgeWaypoints(
+              commands,
+              diagnostics,
+              {
+                edgeId: deleteTargetWaypoint.edge.id,
+                baseWaypoints: deleteTargetWaypoint.edge.waypoints,
+                waypoints: remaining.length > 0 ? Object.freeze(remaining) : undefined,
+              },
+              isClosing,
+            );
+            return;
+          }
           if (selection.nodeIds.length === 0 && selection.edgeIds.length === 0) return;
-          executeDeleteSelection(commands, diagnostics, { selection, evidence: kernel.read().snapshot }, isClosing);
+          executeDeleteSelection(commands, diagnostics, { selection, evidence: view.snapshot }, isClosing);
           return;
         }
         if (isSpacePanKeyDown(input)) {
@@ -935,15 +1015,71 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       }
       if (input.type === 'focus.lost') {
         spacePressed = false;
+        focusedWaypoint = undefined;
         autoPan.stop();
         return;
       }
-      if (
-        input.type === 'focus.gained' ||
-        input.type === 'pointer.leave' ||
-        input.type === 'double-click' ||
-        input.type === 'context-menu'
-      ) {
+      if (input.type === 'double-click') {
+        if (activeGesture || input.button !== 'primary') return;
+        const hit = renderer.hitTest(input.screenPoint);
+        if (!hit) return;
+        const selection = session.getSnapshot().selection;
+        if (isEdgeWaypointHit(hit) && selection.edgeIds.includes(hit.edgeId)) {
+          if (getMode() === 'read-only') {
+            diagnostics.emit({
+              name: interactionDiagnosticEvents.inputRejected,
+              level: 'info',
+              attributes: { inputType: 'double-click', gestureType: 'edge-waypoint-drag', reason: 'read-only' },
+            });
+            return;
+          }
+          const edge = kernel.read().query.getEdge(hit.edgeId);
+          if (!edge?.waypoints || hit.index >= edge.waypoints.length) return;
+          focusedWaypoint = undefined;
+          const remaining = edge.waypoints.filter((_, idx) => idx !== hit.index);
+          executeUpdateEdgeWaypoints(
+            commands,
+            diagnostics,
+            {
+              edgeId: edge.id,
+              baseWaypoints: edge.waypoints,
+              waypoints: remaining.length > 0 ? Object.freeze(remaining) : undefined,
+            },
+            isClosing,
+          );
+          return;
+        }
+        if (hit.type === 'edge' && selection.edgeIds.includes(hit.edgeId)) {
+          if (getMode() === 'read-only') {
+            diagnostics.emit({
+              name: interactionDiagnosticEvents.inputRejected,
+              level: 'info',
+              attributes: { inputType: 'double-click', gestureType: 'edge-waypoint-drag', reason: 'read-only' },
+            });
+            return;
+          }
+          const view = kernel.read();
+          const edge = view.query.getEdge(hit.edgeId);
+          if (!edge) return;
+          const baseWaypoints = edge.waypoints ?? EMPTY_WAYPOINTS;
+          const insertIndex = resolveWaypointInsertIndex(edge, view, ports.snapshot(view.snapshot), hit.worldPoint);
+          const snapped = computeSnappedWaypoint(hit.worldPoint, getGridSnap());
+          const nextWaypoints = [...baseWaypoints.slice(0, insertIndex), snapped, ...baseWaypoints.slice(insertIndex)];
+          focusedWaypoint = Object.freeze({ edgeId: edge.id, index: insertIndex });
+          executeUpdateEdgeWaypoints(
+            commands,
+            diagnostics,
+            {
+              edgeId: edge.id,
+              baseWaypoints: edge.waypoints,
+              waypoints: Object.freeze(nextWaypoints),
+            },
+            isClosing,
+          );
+        }
+        return;
+      }
+      if (input.type === 'focus.gained' || input.type === 'pointer.leave' || input.type === 'context-menu') {
         return;
       }
       if (input.type === 'wheel') {
@@ -1107,16 +1243,19 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         const additive = input.modifiers.shift || input.modifiers.meta || input.modifiers.control;
         const connectionHit = toConnectionAnchor(hit);
         const edgeEndpointHit = isEdgeEndpointHit(hit) ? hit : undefined;
+        const edgeWaypointHit = isEdgeWaypointHit(hit) ? hit : undefined;
         const resizeHandleHit = hit.type === 'resize-handle' ? hit : undefined;
-        const readOnlyPointerRejection = (): 'connection' | 'edge-reconnection' | 'node-resize' | undefined => {
+        const readOnlyPointerRejection = ():
+          'connection' | 'edge-reconnection' | 'edge-waypoint-drag' | 'node-resize' | undefined => {
           if (getMode() !== 'read-only' || additive || input.button !== 'primary' || spacePressed) return undefined;
           if (connectionHit?.role === 'source' && config.connection) return 'connection';
           if (edgeEndpointHit) return 'edge-reconnection';
+          if (edgeWaypointHit) return 'edge-waypoint-drag';
           if (resizeHandleHit) return 'node-resize';
           return undefined;
         };
         const emitReadOnlyPointerRejection = (
-          gestureType: 'connection' | 'edge-reconnection' | 'node-resize',
+          gestureType: 'connection' | 'edge-reconnection' | 'edge-waypoint-drag' | 'node-resize',
         ): void => {
           diagnostics.emit({
             name: interactionDiagnosticEvents.inputRejected,
@@ -1235,6 +1374,31 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             };
             return;
           }
+          if (edgeWaypointHit && !additive && input.button === 'primary') {
+            const view = kernel.read();
+            const edge = view.query.getEdge(edgeWaypointHit.edgeId);
+            if (edge?.waypoints && edgeWaypointHit.index < edge.waypoints.length) {
+              focusedWaypoint = Object.freeze({ edgeId: edge.id, index: edgeWaypointHit.index });
+              activeGesture = {
+                type: 'edge-waypoint-drag',
+                pointerId: input.pointerId,
+                pointerType: input.pointerType,
+                startScreenPoint: input.screenPoint,
+                currentScreenPoint: input.screenPoint,
+                startWorldPoint: input.worldPoint,
+                edgeId: edge.id,
+                mode: 'move',
+                waypointIndex: edgeWaypointHit.index,
+                baseSource: edge.source,
+                baseTarget: edge.target,
+                baseWaypoints: edge.waypoints,
+                gridSnap: getGridSnap(),
+                active: false,
+              };
+              return;
+            }
+          }
+          focusedWaypoint = undefined;
           if (edgeEndpointHit && !additive && input.button === 'primary') {
             const view = kernel.read();
             const edge = view.query.getEdge(edgeEndpointHit.edgeId);
@@ -1285,6 +1449,41 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             selectionGesture.completeClick = () =>
               session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, true));
             return;
+          }
+          if (hit.type === 'edge' && !additive && input.button === 'primary') {
+            const selection = session.getSnapshot().selection;
+            if (selection.edgeIds.includes(hit.edgeId) && getMode() !== 'read-only') {
+              const view = kernel.read();
+              const edge = view.query.getEdge(hit.edgeId);
+              if (edge) {
+                const baseWaypoints = edge.waypoints ?? EMPTY_WAYPOINTS;
+                const insertIndex = resolveWaypointInsertIndex(
+                  edge,
+                  view,
+                  ports.snapshot(view.snapshot),
+                  input.worldPoint,
+                );
+                activeGesture = {
+                  type: 'edge-waypoint-drag',
+                  pointerId: input.pointerId,
+                  pointerType: input.pointerType,
+                  startScreenPoint: input.screenPoint,
+                  currentScreenPoint: input.screenPoint,
+                  startWorldPoint: input.worldPoint,
+                  edgeId: edge.id,
+                  mode: 'insert',
+                  waypointIndex: insertIndex,
+                  baseSource: edge.source,
+                  baseTarget: edge.target,
+                  baseWaypoints,
+                  gridSnap: getGridSnap(),
+                  active: false,
+                  completeClick: () =>
+                    session.setSelection(computeClickSelection(session.getSnapshot().selection, hit, false)),
+                };
+                return;
+              }
+            }
           }
           if (hit.type === 'node') {
             if (getMode() === 'read-only') {
@@ -1494,6 +1693,26 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
             position: next.position,
             size: next.size,
           };
+          reapplyGestureProjection(gesture);
+        } else if (gesture.type === 'edge-waypoint-drag') {
+          gesture.currentScreenPoint = input.screenPoint;
+          if (
+            !gesture.active &&
+            isBelowDragThreshold(gesture.startScreenPoint, input.screenPoint, config.dragThreshold)
+          ) {
+            return;
+          }
+          gesture.active = true;
+          const snapped = computeSnappedWaypoint(input.worldPoint, gesture.gridSnap);
+          const nextWaypoints =
+            gesture.mode === 'move'
+              ? gesture.baseWaypoints.map((point, idx) => (idx === gesture.waypointIndex ? snapped : point))
+              : [
+                  ...gesture.baseWaypoints.slice(0, gesture.waypointIndex),
+                  snapped,
+                  ...gesture.baseWaypoints.slice(gesture.waypointIndex),
+                ];
+          gesture.waypoints = Object.freeze(nextWaypoints);
           reapplyGestureProjection(gesture);
         } else if (gesture.type === 'viewport-pan') {
           gesture.currentScreenPoint = input.screenPoint;
@@ -1750,6 +1969,22 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           } else if (gesture.resize) {
             executeResizeNode(commands, diagnostics, gesture.resize, isClosing);
           }
+        } else if (gesture.type === 'edge-waypoint-drag' && gesture.active) {
+          if (getMode() === 'read-only') {
+            emitGestureCancellation(diagnostics, 'edge-waypoint-drag', 'read-only');
+          } else if (gesture.waypoints) {
+            focusedWaypoint = Object.freeze({ edgeId: gesture.edgeId, index: gesture.waypointIndex });
+            executeUpdateEdgeWaypoints(
+              commands,
+              diagnostics,
+              {
+                edgeId: gesture.edgeId,
+                baseWaypoints: gesture.baseWaypoints.length > 0 ? gesture.baseWaypoints : undefined,
+                waypoints: gesture.waypoints,
+              },
+              isClosing,
+            );
+          }
         } else if (gesture.type === 'viewport-pan' && gesture.active) {
           if (gesture.viewport) session.setViewport(gesture.viewport);
         } else if (gesture.type === 'box-selection' && gesture.active) {
@@ -1794,6 +2029,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         gesture &&
         (gesture.type === 'node-drag' ||
           gesture.type === 'node-resize' ||
+          gesture.type === 'edge-waypoint-drag' ||
           gesture.type === 'connection' ||
           gesture.type === 'edge-reconnection' ||
           gesture.type === 'node-placement')
@@ -1807,6 +2043,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     },
     cancelForToolSwitch(): void {
       spacePressed = false;
+      focusedWaypoint = undefined;
       rejectedPointerIds.clear();
       const errors: unknown[] = [];
       const attempt = (operation: () => void): void => {
@@ -2267,6 +2504,7 @@ function selectionTargetEntity(hit: HitResult): SelectionTargetEntity | undefine
       return { kind: 'node', id: hit.nodeId };
     case 'edge':
     case 'edge-endpoint':
+    case 'edge-waypoint':
       return { kind: 'edge', id: hit.edgeId };
     case 'canvas':
       return undefined;
@@ -2279,7 +2517,8 @@ function isEscapeCancellableGesture(gesture: ActiveGesture | undefined): gesture
     gesture?.type === 'edge-reconnection' ||
     gesture?.type === 'box-selection' ||
     gesture?.type === 'node-drag' ||
-    gesture?.type === 'node-resize'
+    gesture?.type === 'node-resize' ||
+    gesture?.type === 'edge-waypoint-drag'
   );
 }
 
@@ -2289,11 +2528,28 @@ function hasPreview(gesture: ActiveGesture): boolean {
     gesture.type === 'edge-reconnection' ||
     ((gesture.type === 'node-drag' ||
       gesture.type === 'node-resize' ||
+      gesture.type === 'edge-waypoint-drag' ||
       gesture.type === 'viewport-pan' ||
       gesture.type === 'viewport-pinch' ||
       gesture.type === 'box-selection') &&
       gesture.active)
   );
+}
+
+const EMPTY_WAYPOINTS: readonly Point[] = Object.freeze([]);
+
+function resolveDeletableWaypoint(
+  focused: Readonly<{ edgeId: EdgeId; index: number }> | undefined,
+  hovered: HitResult | null,
+  selectedEdgeIds: readonly EdgeId[],
+  view: CanvasView,
+): Readonly<{ edge: NonNullable<ReturnType<CanvasView['query']['getEdge']>>; index: number }> | undefined {
+  const candidate =
+    focused ?? (hovered?.type === 'edge-waypoint' ? { edgeId: hovered.edgeId, index: hovered.index } : undefined);
+  if (!candidate || !selectedEdgeIds.includes(candidate.edgeId)) return undefined;
+  const edge = view.query.getEdge(candidate.edgeId);
+  if (!edge?.waypoints || candidate.index < 0 || candidate.index >= edge.waypoints.length) return undefined;
+  return { edge, index: candidate.index };
 }
 
 function isBelowDragThreshold(start: Point, current: Point, threshold: number): boolean {

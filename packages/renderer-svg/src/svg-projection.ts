@@ -568,6 +568,16 @@ export function showsEdgeEndpoints(interaction: InteractionProjection | null): b
 }
 
 /** @internal */
+export function showsEdgeWaypoints(interaction: InteractionProjection | null): boolean {
+  return (
+    interaction === null ||
+    interaction.type === 'viewport-pan' ||
+    interaction.type === 'node-drag' ||
+    interaction.type === 'edge-waypoint-drag'
+  );
+}
+
+/** @internal */
 export function showsResizeHandles(interaction: InteractionProjection | null): boolean {
   return interaction === null || interaction.type === 'node-resize';
 }
@@ -756,6 +766,150 @@ export function syncEdgeEndpoints(
     for (const element of ordered) interactionLayer.insertBefore(element, trailingAnchor);
   }
   return nextEdgeEndpoints;
+}
+
+/** @internal */
+export function syncEdgeWaypoints(
+  getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
+  getEdge: (id: EdgeId) => CanvasEdge | undefined,
+  ports: PortSnapshot,
+  portsByNode: PortsByNode,
+  session: SessionSnapshot,
+  interaction: InteractionProjection | null,
+  document: Document,
+  interactionLayer: SVGGElement,
+  existingEdgeWaypoints: ReadonlyMap<string, SVGCircleElement>,
+  trailingAnchor: Element | null,
+  journal: DomMutationJournal,
+  culling?: EdgeEndpointCullingOptions,
+): Map<string, SVGCircleElement> {
+  const showHandles = showsEdgeWaypoints(interaction);
+  const showMidpoints = interaction === null;
+  const existing: SVGCircleElement[] = [];
+  const existingByKey = new Map<string, SVGCircleElement>();
+  for (const [key, element] of existingEdgeWaypoints) {
+    if (element.parentNode === interactionLayer) {
+      existing.push(element);
+      existingByKey.set(key, element);
+    }
+  }
+  if (!showHandles || session.selection.edgeIds.length === 0) {
+    if (existing.length > 0) {
+      journal.captureLayer(interactionLayer);
+      for (const element of existing) element.remove();
+    }
+    return new Map();
+  }
+  const candidateEdgeIds = selectEndpointCandidateEdgeIds(
+    session.selection.edgeIds,
+    culling?.visibleEdgeIds,
+    culling?.selectedEdgeIdSet,
+  );
+  const nextEdgeWaypoints = new Map<string, SVGCircleElement>();
+  const ordered: SVGCircleElement[] = [];
+  let structuralChange = false;
+  for (const edgeId of candidateEdgeIds) {
+    const edge = getEdge(edgeId);
+    if (!edge) continue;
+    const waypoints = edge.waypoints ?? [];
+    if (showMidpoints) {
+      const isSelfLoop = edge.source.nodeId === edge.target.nodeId;
+      const sourcePoint = resolveEdgeEndpointPoint(
+        getEffectiveNode,
+        ports,
+        edge.source,
+        'source',
+        edge.id,
+        isSelfLoop,
+        portsByNode,
+      );
+      const targetPoint = resolveEdgeEndpointPoint(
+        getEffectiveNode,
+        ports,
+        edge.target,
+        'target',
+        edge.id,
+        isSelfLoop,
+        portsByNode,
+      );
+      const vertices: Point[] = [sourcePoint, ...waypoints, targetPoint];
+      for (let segIndex = 0; segIndex < vertices.length - 1; segIndex += 1) {
+        const a = vertices[segIndex]!;
+        const b = vertices[segIndex + 1]!;
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        if (!Number.isFinite(mx) || !Number.isFinite(my)) continue;
+        if (
+          culling &&
+          (mx < culling.bounds.minX || mx > culling.bounds.maxX || my < culling.bounds.minY || my > culling.bounds.maxY)
+        ) {
+          continue;
+        }
+        const key = JSON.stringify(['mid', edge.id, segIndex]);
+        const reused = existingByKey.get(key);
+        if (reused) {
+          setElementAttribute(reused, 'cx', String(mx), journal);
+          setElementAttribute(reused, 'cy', String(my), journal);
+          ordered.push(reused);
+          nextEdgeWaypoints.set(key, reused);
+          existingByKey.delete(key);
+        } else {
+          structuralChange = true;
+          const element = createSvgElement(document, 'circle');
+          element.setAttribute('class', 'nodebraid-renderer-svg__edge-waypoint-midpoint');
+          element.setAttribute('data-nodebraid-edge-waypoint-midpoint-edge-id', edge.id);
+          element.setAttribute('data-nodebraid-edge-waypoint-midpoint-index', String(segIndex));
+          element.setAttribute('cx', String(mx));
+          element.setAttribute('cy', String(my));
+          element.setAttribute('r', '4');
+          ordered.push(element);
+          nextEdgeWaypoints.set(key, element);
+        }
+      }
+    }
+    for (let wpIndex = 0; wpIndex < waypoints.length; wpIndex += 1) {
+      const point = waypoints[wpIndex]!;
+      if (
+        culling &&
+        (point.x < culling.bounds.minX ||
+          point.x > culling.bounds.maxX ||
+          point.y < culling.bounds.minY ||
+          point.y > culling.bounds.maxY)
+      ) {
+        continue;
+      }
+      const key = JSON.stringify(['wp', edge.id, wpIndex]);
+      const reused = existingByKey.get(key);
+      if (reused) {
+        setElementAttribute(reused, 'cx', String(point.x), journal);
+        setElementAttribute(reused, 'cy', String(point.y), journal);
+        ordered.push(reused);
+        nextEdgeWaypoints.set(key, reused);
+        existingByKey.delete(key);
+      } else {
+        structuralChange = true;
+        const element = createSvgElement(document, 'circle');
+        element.setAttribute('class', 'nodebraid-renderer-svg__edge-waypoint');
+        element.setAttribute('data-nodebraid-edge-waypoint-edge-id', edge.id);
+        element.setAttribute('data-nodebraid-edge-waypoint-index', String(wpIndex));
+        element.setAttribute('cx', String(point.x));
+        element.setAttribute('cy', String(point.y));
+        element.setAttribute('r', '5');
+        ordered.push(element);
+        nextEdgeWaypoints.set(key, element);
+      }
+    }
+  }
+  if (existingByKey.size > 0) {
+    structuralChange = true;
+    journal.captureLayer(interactionLayer);
+    for (const element of existingByKey.values()) element.remove();
+  }
+  if (structuralChange || !elementsAlreadyInOrder(existing, ordered)) {
+    journal.captureLayer(interactionLayer);
+    for (const element of ordered) interactionLayer.insertBefore(element, trailingAnchor);
+  }
+  return nextEdgeWaypoints;
 }
 
 /** @internal */

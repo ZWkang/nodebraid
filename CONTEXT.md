@@ -406,7 +406,7 @@ _Avoid_: Global Mode Store, Tool Broadcast Bus, Second Projection Writer
 _Avoid_: Hover Store, DOM Hover Listener, Pointer Target Cache
 
 **Interaction Mode**:
-Interaction 解释用户输入时的写门控模式（`'edit' | 'read-only'`），默认 `'edit'`；`'read-only'` 模式下允许平移、缩放、选择、框选、全选与显式标记只读安全的快捷键（如复制），同时阻断拖拽、节点缩放、连线、改接、放置节点、删除与默认写入快捷键，但不阻断宿主直接调用 `kernel.transact` 或 `commands.execute`。
+Interaction 解释用户输入时的写门控模式（`'edit' | 'read-only'`），默认 `'edit'`；`'read-only'` 模式下允许平移、缩放、选择、框选、全选与显式标记只读安全的快捷键（如复制），同时阻断拖拽、节点缩放、连线、改接、折点编辑、放置节点、删除与默认写入快捷键，但不阻断宿主直接调用 `kernel.transact` 或 `commands.execute`。
 _Avoid_: Session Mode, Document Lock, Canvas Readonly Flag
 
 **Interaction Mode Service**:
@@ -430,7 +430,7 @@ _Avoid_: Marquee Filter, Renderer Region Query, Preselection Mode
 _Avoid_: Bounding Box Grip, DOM Resizer, Transform Widget
 
 **Projection Baseline**:
-Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Node Resize 使用目标 Node 的起点 position 与 size，Viewport Pan 与 Box Selection 使用起点 Viewport（启用 Auto-Pan 时 Box Selection 仅随自身自动平移同步推进视口基线，外部 Viewport 变化仍判定 stale），Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，各变体都不把无关的全局 revision 或同节点 `data` 修改当作失效条件。
+Interaction Projection 所依赖的最小稳定状态证据；Node Drag 使用每个 Node 的起点 position，Node Resize 使用目标 Node 的起点 position 与 size，Edge Waypoint Drag 使用目标 Edge 的起点 `baseWaypoints`，Viewport Pan 与 Box Selection 使用起点 Viewport（启用 Auto-Pan 时 Box Selection 仅随自身自动平移同步推进视口基线，外部 Viewport 变化仍判定 stale），Connection Preview 依赖 source 与可选 target Connection Anchor 所属 Node 及对应 Port 定义仍可用，各变体都不把无关的全局 revision 或同节点 `data` 修改当作失效条件。
 _Avoid_: Source Revision, Renderer Baseline, Full Session Snapshot
 
 **Effective Renderer State**:

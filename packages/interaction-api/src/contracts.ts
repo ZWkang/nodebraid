@@ -56,6 +56,13 @@ export interface EdgeReconnectionInteractionProjection {
   readonly target: ConnectionPreviewTarget;
 }
 
+export interface EdgeWaypointDragInteractionProjection {
+  readonly type: 'edge-waypoint-drag';
+  readonly edgeId: EdgeId;
+  readonly baseWaypoints: readonly Point[];
+  readonly waypoints: readonly Point[];
+}
+
 export interface BoxSelectionInteractionProjection {
   readonly type: 'box-selection';
   readonly rect: WorldRect;
@@ -114,5 +121,6 @@ export type InteractionProjection =
   | ViewportPanInteractionProjection
   | ConnectionPreviewInteractionProjection
   | EdgeReconnectionInteractionProjection
+  | EdgeWaypointDragInteractionProjection
   | BoxSelectionInteractionProjection
   | TransientPathOverlayProjection;

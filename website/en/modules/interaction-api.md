@@ -15,7 +15,7 @@ Transient Drag, Resize, Pan, box selection, connection/reconnection previews, an
 
 ## What it provides
 
-- `InteractionProjection`: a 7-variant discriminated union of `node-drag | node-resize | viewport-pan | connection-preview | edge-reconnection | box-selection | transient-overlay`;
+- `InteractionProjection`: an 8-variant discriminated union of `node-drag | node-resize | viewport-pan | connection-preview | edge-reconnection | edge-waypoint-drag | box-selection | transient-overlay`;
 - `NodeDragInteractionProjection` and `NodeDragProjectionNode`: canonical Node IDs, base positions, and absolute candidate positions;
 - `NodeResizeInteractionProjection` (`type: 'node-resize'`): carries single-Node interactive resize `nodeId`, `basePosition`, `baseSize`, `position`, and `size`;
 - `ViewportPanInteractionProjection`: a base Viewport and absolute candidate Viewport;
@@ -23,6 +23,7 @@ Transient Drag, Resize, Pan, box selection, connection/reconnection previews, an
 - `ConnectionAnchorRole` (`'source' | 'target'`) and `ConnectionAnchorIdentity` (extending `ConnectionTargetReference` from `@nodebraid/port-api` with `role`);
 - `ConnectionPreviewInteractionProjection` (`type: 'connection-preview'`) and `ConnectionPreviewTarget` (`none | valid | invalid`, with optional `ConnectionFeedbackReason` on `invalid`);
 - `EdgeReconnectionInteractionProjection` (`type: 'edge-reconnection'`): carries `edgeId`, moving `endpoint`, `fixedAnchor`, `pointerWorldPoint`, and candidate `target`;
+- `EdgeWaypointDragInteractionProjection` (`type: 'edge-waypoint-drag'`): carries interactive Edge waypoint editing `edgeId`, `baseWaypoints`, and candidate `waypoints`;
 - `TransientPathOverlayProjection` (`type: 'transient-overlay'`) and `TransientOverlayPath` (`{ points, closed?, kind }`): lets custom tools (such as lasso selection) express controlled semantic path overlays without leaking generic drawing instructions (ADR-0097);
 - `ConnectionFeedbackReason` (`{ origin: 'structure' | 'rule'; code; message }`), `ConnectionFeedbackTarget`, and `ConnectionFeedbackSnapshot` (`idle | preview | rejected`, with optional `edgeId` and `endpoint` during reconnection).
 
@@ -44,4 +45,4 @@ The package depends only on `EdgeId`, `NodeId`, `Point`, and `Size` from `@nodeb
 
 ## Limits and verification
 
-The current contract covers Node Drag, Node Resize, Viewport Pan, Box Selection, Connection Preview and Edge Reconnection with optional `portId`, controlled `TransientPathOverlayProjection`, and `ConnectionFeedbackSnapshot`. As a pure value contract it owns no Port Runtime registration, grid-snap policy, Interaction Tool Host registration/switching, hover, or backend handles — those Runtime responsibilities belong to `@nodebraid/plugin-port` and `@nodebraid/plugin-interaction`. Type and declaration checks reject Renderer, DOM, and concrete Provider leakage.
+The current contract covers Node Drag, Node Resize, Edge Waypoint Drag, Viewport Pan, Box Selection, Connection Preview and Edge Reconnection with optional `portId`, controlled `TransientPathOverlayProjection`, and `ConnectionFeedbackSnapshot`. As a pure value contract it owns no Port Runtime registration, grid-snap policy, Interaction Tool Host registration/switching, hover, or backend handles — those Runtime responsibilities belong to `@nodebraid/plugin-port` and `@nodebraid/plugin-interaction`. Type and declaration checks reject Renderer, DOM, and concrete Provider leakage.
