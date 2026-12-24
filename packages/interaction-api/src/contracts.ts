@@ -83,10 +83,14 @@ export interface NodeDragProjectionNode {
   readonly position: Point;
 }
 
+export type NodeDragDropTarget =
+  { readonly type: 'group'; readonly nodeId: NodeId } | { readonly type: 'edge'; readonly edgeId: EdgeId };
+
 export interface NodeDragInteractionProjection {
   readonly type: 'node-drag';
   readonly nodes: readonly NodeDragProjectionNode[];
   readonly guides?: readonly AlignmentGuide[];
+  readonly dropTarget?: NodeDragDropTarget;
 }
 
 export interface NodeResizeInteractionProjection {

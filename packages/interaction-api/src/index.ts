@@ -12,6 +12,7 @@ export type {
   EdgeReconnectionInteractionProjection,
   EdgeWaypointDragInteractionProjection,
   InteractionProjection,
+  NodeDragDropTarget,
   NodeDragInteractionProjection,
   NodeDragProjectionNode,
   NodeResizeInteractionProjection,

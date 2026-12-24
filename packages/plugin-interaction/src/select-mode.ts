@@ -5,6 +5,7 @@ import {
   type ConnectionAnchorIdentity,
   type ConnectionAnchorRole,
   type ConnectionFeedbackSnapshot,
+  type NodeDragDropTarget,
   type WorldRect,
 } from '@nodebraid/interaction-api';
 import {
@@ -80,6 +81,7 @@ import {
   type SelectGestureCancellationReason,
 } from './select-connection-helpers';
 import { computeClickSelection } from './selection-transition';
+import { findMagneticConnectionAnchor, resolveNodeDragDropTarget } from './workflow-drop-helpers';
 import { decideZoomShortcutDisposition, handleZoomShortcutInput } from './zoom-shortcuts';
 
 type SelectionTargetEntity =
@@ -120,6 +122,8 @@ interface NodeDragGesture {
   active: boolean;
   moves?: readonly MoveNodeInput[];
   guides?: readonly AlignmentGuide[];
+  dropTarget?: NodeDragDropTarget;
+  containingGroupId?: NodeId;
   cachedReferenceRevision?: number;
   cachedReferenceBounds?: readonly AlignmentAxisBounds[];
   selectOnActivate?: () => void;
@@ -302,6 +306,40 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
   let pendingRefresh: ConnectionLikeGesture | undefined;
   let autoPanPendingViewportUpdate = false;
 
+  const magneticRadius = config.connection?.magneticRadius ?? 0;
+  const nodeDropEnabled = config.nodeDrop.reparentToGroup.enabled || config.nodeDrop.onDropOnEdge !== undefined;
+
+  const updateNodeDragDropState = (gesture: NodeDragGesture, view: CanvasView, viewport: Viewport): void => {
+    if (!nodeDropEnabled) {
+      gesture.dropTarget = undefined;
+      gesture.containingGroupId = undefined;
+      return;
+    }
+    const draggedTopLevelNodes = gesture.nodes.filter(
+      (node) => node.baseParentId === undefined || !gesture.nodeIdSet.has(node.baseParentId),
+    );
+    const resolved = resolveNodeDragDropTarget({
+      view,
+      ports: ports.snapshot(view.snapshot),
+      viewport,
+      worldPoint: gesture.currentWorldPoint,
+      draggedNodeIds: gesture.nodeIdSet,
+      draggedTopLevelNodes,
+      reparentEnabled: config.nodeDrop.reparentToGroup.enabled,
+      isGroupNode: config.nodeDrop.reparentToGroup.isGroupNode,
+      edgeDropEnabled: config.nodeDrop.onDropOnEdge !== undefined,
+      singleDraggedNodeId: gesture.nodes.length === 1 ? gesture.anchorNodeId : undefined,
+      onPredicateFault: (error) => {
+        diagnostics.reportFault(error, {
+          name: interactionDiagnosticEvents.commandFault,
+          attributes: { gestureType: 'node-drag' },
+        });
+      },
+    });
+    gesture.dropTarget = resolved.dropTarget;
+    gesture.containingGroupId = resolved.containingGroupId;
+  };
+
   const updateGestureAfterAutoPan = (gesture: AutoPanGesture, viewport: Viewport): void => {
     const worldPoint: Point = {
       x: screenToWorldAxis(gesture.currentScreenPoint.x, viewport.x, viewport.zoom),
@@ -309,9 +347,11 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
     };
     if (gesture.type === 'node-drag') {
       gesture.currentWorldPoint = worldPoint;
-      const dragResult = computeNodeDragResult(gesture, worldPoint, kernel.read(), viewport.zoom);
+      const view = kernel.read();
+      const dragResult = computeNodeDragResult(gesture, worldPoint, view, viewport.zoom);
       gesture.moves = dragResult.moves;
       gesture.guides = dragResult.guides;
+      updateNodeDragDropState(gesture, view, viewport);
       reapplyGestureProjection(gesture);
     } else if (gesture.type === 'box-selection') {
       gesture.rect = createWorldRect(gesture.startWorldPoint, worldPoint);
@@ -320,13 +360,13 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       const hit = renderer.hitTest(gesture.currentScreenPoint);
       if (isClosing() || activeGesture !== gesture) return;
       updateConnectionGesture(gesture, worldPoint, hit);
-      if (rules) refreshActiveConnection(gesture);
+      if (rules || magneticRadius > 0) refreshActiveConnection(gesture);
       else reapplyGestureProjection(gesture);
     } else {
       const hit = renderer.hitTest(gesture.currentScreenPoint);
       if (isClosing() || activeGesture !== gesture) return;
       updateReconnectionGesture(gesture, worldPoint, hit);
-      if (rules) refreshActiveConnection(gesture);
+      if (rules || magneticRadius > 0) refreshActiveConnection(gesture);
       else reapplyGestureProjection(gesture);
     }
   };
@@ -410,6 +450,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         type: 'node-drag',
         nodes: gesture.moves,
         ...(gesture.guides && gesture.guides.length > 0 ? { guides: gesture.guides } : {}),
+        ...(gesture.dropTarget ? { dropTarget: gesture.dropTarget } : {}),
       });
     } else if (gesture.type === 'node-resize' && gesture.active && gesture.resize) {
       projection.update({
@@ -656,6 +697,25 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
                 ? { type: 'valid', anchor: candidate }
                 : { type: 'invalid', anchor: candidate, reason: Object.freeze({ origin: 'rule', ...decision.reason }) };
           }
+          if (gesture.target.type !== 'valid' && magneticRadius > 0) {
+            const magneticAnchor = findMagneticConnectionAnchor({
+              view: evidence.view,
+              ports: evidence.ports,
+              viewport: session.getSnapshot().viewport,
+              pointerScreenPoint: gesture.currentScreenPoint,
+              radius: magneticRadius,
+              requiredRole: gesture.endpoint,
+              excludedNodeId: gesture.fixedAnchor.nodeId,
+              isAllowed: (anchor) => {
+                if (sameAnchor(anchor, gesture.originalMovingAnchor)) return true;
+                const { source, target: nextTarget } = reconnectionEndpoints(gesture, anchor);
+                return evidence.decide(source, nextTarget, gesture.edgeId).type === 'allow';
+              },
+            });
+            if (magneticAnchor) {
+              gesture.target = { type: 'valid', anchor: magneticAnchor };
+            }
+          }
           return true;
         }
         if (!exists(gesture.source)) return false;
@@ -668,10 +728,26 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
               ? { type: 'valid', anchor: candidate }
               : { type: 'invalid', anchor: candidate, reason: Object.freeze({ origin: 'rule', ...decision.reason }) };
         }
+        if (gesture.target.type !== 'valid' && magneticRadius > 0) {
+          const magneticAnchor = findMagneticConnectionAnchor({
+            view: evidence.view,
+            ports: evidence.ports,
+            viewport: session.getSnapshot().viewport,
+            pointerScreenPoint: gesture.currentScreenPoint,
+            radius: magneticRadius,
+            requiredRole: 'target',
+            excludedNodeId: gesture.source.nodeId,
+            isAllowed: (anchor) => evidence.decide(gesture.source, anchor).type === 'allow',
+          });
+          if (magneticAnchor) {
+            gesture.target = { type: 'valid', anchor: magneticAnchor };
+          }
+        }
         return true;
       });
     }
     const view = kernel.read();
+    const portSnapshot = magneticRadius > 0 ? ports.snapshot(view.snapshot) : undefined;
     if (gesture.type === 'edge-reconnection') {
       const edge = view.query.getEdge(gesture.edgeId);
       if (
@@ -685,11 +761,39 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       if (candidate && !connectionAnchorAvailable(ports, candidate, view.query.getNode(candidate.nodeId))) {
         gesture.target = { type: 'none' };
       }
+      if (gesture.target.type !== 'valid' && magneticRadius > 0 && portSnapshot) {
+        const magneticAnchor = findMagneticConnectionAnchor({
+          view,
+          ports: portSnapshot,
+          viewport: session.getSnapshot().viewport,
+          pointerScreenPoint: gesture.currentScreenPoint,
+          radius: magneticRadius,
+          requiredRole: gesture.endpoint,
+          excludedNodeId: gesture.fixedAnchor.nodeId,
+        });
+        if (magneticAnchor) {
+          gesture.target = { type: 'valid', anchor: magneticAnchor };
+        }
+      }
       return true;
     }
     if (!connectionAnchorAvailable(ports, gesture.source, view.query.getNode(gesture.source.nodeId))) return false;
     if (candidate && !connectionAnchorAvailable(ports, candidate, view.query.getNode(candidate.nodeId))) {
       gesture.target = { type: 'none' };
+    }
+    if (gesture.target.type !== 'valid' && magneticRadius > 0 && portSnapshot) {
+      const magneticAnchor = findMagneticConnectionAnchor({
+        view,
+        ports: portSnapshot,
+        viewport: session.getSnapshot().viewport,
+        pointerScreenPoint: gesture.currentScreenPoint,
+        radius: magneticRadius,
+        requiredRole: 'target',
+        excludedNodeId: gesture.source.nodeId,
+      });
+      if (magneticAnchor) {
+        gesture.target = { type: 'valid', anchor: magneticAnchor };
+      }
     }
     return true;
   }
@@ -758,7 +862,12 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           return false;
         });
         if (stale) cancelGesture(gesture, 'stale', true);
-        else reapplyGestureProjection(gesture);
+        else {
+          if (gesture.active) {
+            updateNodeDragDropState(gesture, commit.after, session.getSnapshot().viewport);
+          }
+          reapplyGestureProjection(gesture);
+        }
       } else if (gesture.type === 'node-resize') {
         const node = commit.after.query.getNode(gesture.nodeId);
         const stale =
@@ -1658,14 +1767,12 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           }
           gesture.active = true;
           gesture.completeClick = undefined;
-          const dragResult = computeNodeDragResult(
-            gesture,
-            input.worldPoint,
-            kernel.read(),
-            session.getSnapshot().viewport.zoom,
-          );
+          const view = kernel.read();
+          const viewport = session.getSnapshot().viewport;
+          const dragResult = computeNodeDragResult(gesture, input.worldPoint, view, viewport.zoom);
           gesture.moves = dragResult.moves;
           gesture.guides = dragResult.guides;
+          updateNodeDragDropState(gesture, view, viewport);
           reapplyGestureProjection(gesture);
           syncAutoPan();
         } else if (gesture.type === 'node-resize') {
@@ -1734,7 +1841,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           const hit = renderer.hitTest(input.screenPoint);
           if (activeGesture !== gesture) return;
           updateConnectionGesture(gesture, input.worldPoint, hit);
-          if (rules) refreshActiveConnection(gesture);
+          if (rules || magneticRadius > 0) refreshActiveConnection(gesture);
           else reapplyGestureProjection(gesture);
           syncAutoPan();
         } else if (gesture.type === 'edge-reconnection') {
@@ -1742,7 +1849,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           const hit = renderer.hitTest(input.screenPoint);
           if (activeGesture !== gesture) return;
           updateReconnectionGesture(gesture, input.worldPoint, hit);
-          if (rules) refreshActiveConnection(gesture);
+          if (rules || magneticRadius > 0) refreshActiveConnection(gesture);
           else reapplyGestureProjection(gesture);
           syncAutoPan();
         } else if (gesture.type === 'box-selection') {
@@ -1822,9 +1929,25 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         if (gesture.type === 'connection') {
           activeGesture = undefined;
           const terminalErrors: unknown[] = [...stopAutoPanErrors];
+          let releaseHit: HitResult | null = null;
+          let sourceAvailable = true;
           try {
-            updateConnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
-            if (rules && !refreshConnection(gesture)) gesture.target = { type: 'none' };
+            gesture.currentScreenPoint = input.screenPoint;
+            releaseHit = renderer.hitTest(input.screenPoint);
+            updateConnectionGesture(gesture, input.worldPoint, releaseHit);
+            if (rules || magneticRadius > 0) {
+              if (!refreshConnection(gesture)) {
+                gesture.target = { type: 'none' };
+                sourceAvailable = false;
+              }
+            } else {
+              const currentView = kernel.read();
+              sourceAvailable = connectionAnchorAvailable(
+                ports,
+                gesture.source,
+                currentView.query.getNode(gesture.source.nodeId),
+              );
+            }
           } catch (error) {
             terminalErrors.push(error);
           }
@@ -1868,8 +1991,32 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
                 }
               },
             );
+          } else if (
+            sourceAvailable &&
+            gesture.target.type === 'none' &&
+            releaseHit?.type === 'canvas' &&
+            config.connection?.onDropOnCanvas
+          ) {
+            const onDropOnCanvas = config.connection.onDropOnCanvas;
+            try {
+              onDropOnCanvas(
+                Object.freeze({
+                  source: gesture.source,
+                  worldPoint: Object.freeze({ x: input.worldPoint.x, y: input.worldPoint.y }),
+                  screenPoint: Object.freeze({ x: input.screenPoint.x, y: input.screenPoint.y }),
+                  modifiers: Object.freeze({ ...input.modifiers }),
+                }),
+              );
+            } catch (error) {
+              if (!isClosing()) {
+                diagnostics.reportFault(error, {
+                  name: interactionDiagnosticEvents.commandFault,
+                  attributes: { gestureType: 'connection' },
+                });
+              }
+            }
           } else {
-            emitGestureCancellation(diagnostics, 'connection', 'invalid-target');
+            emitGestureCancellation(diagnostics, 'connection', sourceAvailable ? 'invalid-target' : 'stale');
           }
           return;
         }
@@ -1877,8 +2024,9 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           activeGesture = undefined;
           const terminalErrors: unknown[] = [...stopAutoPanErrors];
           try {
+            gesture.currentScreenPoint = input.screenPoint;
             updateReconnectionGesture(gesture, input.worldPoint, renderer.hitTest(input.screenPoint));
-            if (rules && !refreshConnection(gesture)) gesture.target = { type: 'none' };
+            if ((rules || magneticRadius > 0) && !refreshConnection(gesture)) gesture.target = { type: 'none' };
           } catch (error) {
             terminalErrors.push(error);
           }
@@ -1961,7 +2109,56 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
           if (getMode() === 'read-only') {
             emitGestureCancellation(diagnostics, 'node-drag', 'read-only');
           } else if (gesture.moves) {
-            executeMoveNodes(commands, diagnostics, gesture.moves, isClosing);
+            let finalMoves = gesture.moves;
+            if (config.nodeDrop.reparentToGroup.enabled) {
+              const targetParentId = gesture.containingGroupId;
+              const evidenceById = new Map(gesture.nodes.map((node) => [node.nodeId, node]));
+              finalMoves = gesture.moves.map((move) => {
+                const evidence = evidenceById.get(move.nodeId);
+                if (!evidence) return move;
+                const isTopLevel = evidence.baseParentId === undefined || !gesture.nodeIdSet.has(evidence.baseParentId);
+                if (!isTopLevel || evidence.baseParentId === targetParentId) return move;
+                return Object.freeze({
+                  ...move,
+                  ...(evidence.baseParentId === undefined ? {} : { baseParentId: evidence.baseParentId }),
+                  parentId: targetParentId ?? null,
+                });
+              });
+            }
+            const edgeDropTarget = gesture.dropTarget?.type === 'edge' ? gesture.dropTarget : undefined;
+            const onDropOnEdge = config.nodeDrop.onDropOnEdge;
+            const onCommitted =
+              edgeDropTarget && onDropOnEdge
+                ? () => {
+                    if (getMode() === 'read-only') return;
+                    const currentView = kernel.read();
+                    if (
+                      !currentView.query.getNode(gesture.anchorNodeId) ||
+                      !currentView.query.getEdge(edgeDropTarget.edgeId)
+                    ) {
+                      return;
+                    }
+                    try {
+                      onDropOnEdge(
+                        Object.freeze({
+                          nodeId: gesture.anchorNodeId,
+                          edgeId: edgeDropTarget.edgeId,
+                          worldPoint: Object.freeze({ x: input.worldPoint.x, y: input.worldPoint.y }),
+                          screenPoint: Object.freeze({ x: input.screenPoint.x, y: input.screenPoint.y }),
+                          modifiers: Object.freeze({ ...input.modifiers }),
+                        }),
+                      );
+                    } catch (error) {
+                      if (!isClosing()) {
+                        diagnostics.reportFault(error, {
+                          name: interactionDiagnosticEvents.commandFault,
+                          attributes: { gestureType: 'node-drag' },
+                        });
+                      }
+                    }
+                  }
+                : undefined;
+            executeMoveNodes(commands, diagnostics, finalMoves, isClosing, onCommitted);
           }
         } else if (gesture.type === 'node-resize' && gesture.active) {
           if (getMode() === 'read-only') {

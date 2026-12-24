@@ -615,6 +615,23 @@ h1 {
   pointer-events: none;
 }
 
+.nodebraid-renderer-svg__drop-target--group {
+  fill: rgb(36 72 198 / 10%);
+  stroke: #2448c6;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+
+.nodebraid-renderer-svg__drop-target--edge {
+  fill: none;
+  stroke: #2448c6;
+  stroke-width: 4;
+  stroke-linecap: round;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
 .canvas-minimap {
   position: absolute;
   right: 12px;
@@ -743,6 +760,15 @@ h1 {
   .nodebraid-renderer-svg__resize-preview {
     fill: rgb(138 164 255 / 12%);
     stroke: #b7c6ff;
+  }
+
+  .nodebraid-renderer-svg__drop-target--group {
+    fill: rgb(138 164 255 / 14%);
+    stroke: #8aa4ff;
+  }
+
+  .nodebraid-renderer-svg__drop-target--edge {
+    stroke: #8aa4ff;
   }
 
   .nodebraid-renderer-svg__box-selection {

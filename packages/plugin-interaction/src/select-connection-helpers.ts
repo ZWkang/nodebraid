@@ -226,18 +226,25 @@ export function executeMoveNodes(
   diagnostics: PluginDiagnostics,
   moves: readonly MoveNodeInput[],
   isClosing: () => boolean,
+  onCommitted?: () => void,
 ): void {
-  void commands.execute(moveNodesCommand, { moves }).catch((error) => {
-    if (isClosing()) return;
-    if (error instanceof InteractionError && error.code === 'STALE_GESTURE') {
-      emitGestureCancellation(diagnostics, 'node-drag', 'stale');
-      return;
-    }
-    diagnostics.reportFault(error, {
-      name: interactionDiagnosticEvents.commandFault,
-      attributes: { gestureType: 'node-drag' },
-    });
-  });
+  void commands.execute(moveNodesCommand, { moves }).then(
+    () => {
+      if (isClosing()) return;
+      onCommitted?.();
+    },
+    (error: unknown) => {
+      if (isClosing()) return;
+      if (error instanceof InteractionError && error.code === 'STALE_GESTURE') {
+        emitGestureCancellation(diagnostics, 'node-drag', 'stale');
+        return;
+      }
+      diagnostics.reportFault(error, {
+        name: interactionDiagnosticEvents.commandFault,
+        attributes: { gestureType: 'node-drag' },
+      });
+    },
+  );
 }
 
 /** @internal */

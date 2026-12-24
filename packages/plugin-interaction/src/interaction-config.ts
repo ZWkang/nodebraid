@@ -4,9 +4,13 @@ import { captureAlignmentSnap, disabledAlignmentSnap } from './alignment-snap';
 import type {
   AutoPanConfig,
   BoxSelectionConfig,
+  ConnectionCanvasDropContext,
   EffectiveInteractionConfig,
   InteractionConfig,
   KeyboardNavigationConfig,
+  NodeDropConfig,
+  NodeEdgeDropContext,
+  NodeReparentToGroupConfig,
   ZoomShortcutsConfig,
 } from './contracts';
 import { captureGridSnap, disabledGridSnap } from './grid-snap';
@@ -31,6 +35,7 @@ const configFields = new Set([
   'keyboardNavigation',
   'zoomShortcuts',
   'minNodeSize',
+  'nodeDrop',
 ]);
 
 const defaultAutoPan: Required<AutoPanConfig> = Object.freeze({
@@ -52,6 +57,10 @@ const defaultZoomShortcuts: Required<ZoomShortcutsConfig> = Object.freeze({
   enabled: true,
   zoomStep: 1.25,
   fitPadding: 48,
+});
+
+const defaultNodeDrop: EffectiveInteractionConfig['nodeDrop'] = Object.freeze({
+  reparentToGroup: Object.freeze({ enabled: false }),
 });
 
 export function isValidInteractionConfigObject(config: unknown): config is InteractionConfig {
@@ -96,7 +105,26 @@ export function resolveInteractionConfig(
   const keyboardNavigationInput = config?.keyboardNavigation;
   const zoomShortcutsInput = config?.zoomShortcuts;
   const minNodeSizeInput = config?.minNodeSize;
-  const resolved = {
+  const nodeDropInput = config?.nodeDrop;
+  const resolved: {
+    dragThreshold: number;
+    wheelZoomSensitivity: number;
+    minZoom: number;
+    maxZoom: number;
+    wheelMode: EffectiveInteractionConfig['wheelMode'];
+    touchGestures: boolean;
+    connectionRule: EffectiveInteractionConfig['connectionRule'];
+    connection: EffectiveInteractionConfig['connection'];
+    gridSnap: EffectiveInteractionConfig['gridSnap'];
+    alignmentSnap: EffectiveInteractionConfig['alignmentSnap'];
+    mode: EffectiveInteractionConfig['mode'];
+    autoPan: EffectiveInteractionConfig['autoPan'];
+    boxSelection: EffectiveInteractionConfig['boxSelection'];
+    keyboardNavigation: EffectiveInteractionConfig['keyboardNavigation'];
+    zoomShortcuts: EffectiveInteractionConfig['zoomShortcuts'];
+    minNodeSize: Size;
+    nodeDrop: EffectiveInteractionConfig['nodeDrop'];
+  } = {
     dragThreshold: dragThresholdInput === undefined ? 4 : dragThresholdInput,
     wheelZoomSensitivity: wheelZoomSensitivityInput === undefined ? 0.002 : wheelZoomSensitivityInput,
     minZoom: minZoomInput === undefined ? 0.1 : minZoomInput,
@@ -104,7 +132,7 @@ export function resolveInteractionConfig(
     wheelMode: wheelModeInput === undefined ? 'zoom' : wheelModeInput,
     touchGestures: touchGesturesInput === undefined ? false : touchGesturesInput,
     connectionRule,
-    connection: config?.connection,
+    connection: undefined,
     gridSnap: disabledGridSnap,
     alignmentSnap: disabledAlignmentSnap,
     mode: modeInput === undefined ? defaultInteractionMode : modeInput,
@@ -113,6 +141,7 @@ export function resolveInteractionConfig(
     keyboardNavigation: defaultKeyboardNavigation,
     zoomShortcuts: defaultZoomShortcuts,
     minNodeSize: DEFAULT_MIN_NODE_SIZE,
+    nodeDrop: defaultNodeDrop,
   };
   if (!Number.isFinite(resolved.dragThreshold) || resolved.dragThreshold < 0) {
     throw new InteractionError('INVALID_CONFIG', 'Interaction dragThreshold must be a finite non-negative number.');
@@ -137,20 +166,42 @@ export function resolveInteractionConfig(
   }
   if (resolved.connectionRule !== undefined && typeof resolved.connectionRule !== 'function')
     throw new InteractionError('INVALID_CONFIG', 'Expected a synchronous connection rule function.');
-  if (resolved.connection !== undefined) {
-    if (!isRecord(resolved.connection)) {
+  if (config?.connection !== undefined) {
+    const rawConnection: unknown = config.connection;
+    if (!isRecord(rawConnection)) {
       throw new InteractionError('INVALID_CONFIG', 'Interaction connection config must be an object.');
     }
-    for (const field of Reflect.ownKeys(resolved.connection)) {
-      if (field !== 'materializeEdge') {
+    for (const field of Reflect.ownKeys(rawConnection)) {
+      if (field !== 'materializeEdge' && field !== 'magneticRadius' && field !== 'onDropOnCanvas') {
         throw new InteractionError('INVALID_CONFIG', 'Interaction connection config contains an unknown field.');
       }
     }
-    const materializeEdge = resolved.connection.materializeEdge;
+    const materializeEdge = Reflect.get(rawConnection, 'materializeEdge');
     if (typeof materializeEdge !== 'function') {
       throw new InteractionError('INVALID_CONFIG', 'Interaction connection materializeEdge must be a function.');
     }
-    resolved.connection = Object.freeze({ materializeEdge });
+    const magneticRadius: unknown = Reflect.get(rawConnection, 'magneticRadius');
+    if (
+      magneticRadius !== undefined &&
+      (typeof magneticRadius !== 'number' || !Number.isFinite(magneticRadius) || magneticRadius < 0)
+    ) {
+      throw new InteractionError(
+        'INVALID_CONFIG',
+        'Interaction connection magneticRadius must be a finite non-negative number.',
+      );
+    }
+    const onDropOnCanvas: unknown = Reflect.get(rawConnection, 'onDropOnCanvas');
+    if (onDropOnCanvas !== undefined && typeof onDropOnCanvas !== 'function') {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction connection onDropOnCanvas must be a function.');
+    }
+    const normalizedRadius = magneticRadius === undefined || magneticRadius === 0 ? 0 : magneticRadius;
+    resolved.connection = Object.freeze({
+      materializeEdge: materializeEdge as NonNullable<InteractionConfig['connection']>['materializeEdge'],
+      magneticRadius: normalizedRadius,
+      ...(onDropOnCanvas === undefined
+        ? {}
+        : { onDropOnCanvas: onDropOnCanvas as (context: ConnectionCanvasDropContext) => void }),
+    });
   }
   if (gridSnapInput !== undefined) {
     resolved.gridSnap = captureGridSnap(gridSnapInput, 'INVALID_CONFIG');
@@ -174,7 +225,56 @@ export function resolveInteractionConfig(
   if (minNodeSizeInput !== undefined) {
     resolved.minNodeSize = captureMinNodeSize(minNodeSizeInput);
   }
+  if (nodeDropInput !== undefined) {
+    resolved.nodeDrop = captureNodeDropConfig(nodeDropInput);
+  }
   return Object.freeze(resolved);
+}
+
+function captureNodeDropConfig(value: unknown): EffectiveInteractionConfig['nodeDrop'] {
+  if (!isRecord(value)) {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction nodeDrop config must be an object.');
+  }
+  for (const field of Reflect.ownKeys(value)) {
+    if (field !== 'reparentToGroup' && field !== 'onDropOnEdge') {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction nodeDrop config contains an unknown field.');
+    }
+  }
+  const reparentRaw: unknown = Reflect.get(value, 'reparentToGroup');
+  let reparentToGroup: EffectiveInteractionConfig['nodeDrop']['reparentToGroup'] = defaultNodeDrop.reparentToGroup;
+  if (reparentRaw !== undefined) {
+    if (!isRecord(reparentRaw)) {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction nodeDrop reparentToGroup must be an object.');
+    }
+    for (const field of Reflect.ownKeys(reparentRaw)) {
+      if (field !== 'enabled' && field !== 'isGroupNode') {
+        throw new InteractionError('INVALID_CONFIG', 'Interaction nodeDrop reparentToGroup contains an unknown field.');
+      }
+    }
+    const enabled: unknown = Reflect.get(reparentRaw, 'enabled');
+    if (typeof enabled !== 'boolean') {
+      throw new InteractionError('INVALID_CONFIG', 'Interaction nodeDrop reparentToGroup enabled must be a boolean.');
+    }
+    const isGroupNode: unknown = Reflect.get(reparentRaw, 'isGroupNode');
+    if (isGroupNode !== undefined && typeof isGroupNode !== 'function') {
+      throw new InteractionError(
+        'INVALID_CONFIG',
+        'Interaction nodeDrop reparentToGroup isGroupNode must be a function.',
+      );
+    }
+    reparentToGroup = Object.freeze({
+      enabled,
+      ...(isGroupNode === undefined ? {} : { isGroupNode: isGroupNode as NodeReparentToGroupConfig['isGroupNode'] }),
+    });
+  }
+  const onDropOnEdge: unknown = Reflect.get(value, 'onDropOnEdge');
+  if (onDropOnEdge !== undefined && typeof onDropOnEdge !== 'function') {
+    throw new InteractionError('INVALID_CONFIG', 'Interaction nodeDrop onDropOnEdge must be a function.');
+  }
+  return Object.freeze({
+    reparentToGroup,
+    ...(onDropOnEdge === undefined ? {} : { onDropOnEdge: onDropOnEdge as (context: NodeEdgeDropContext) => void }),
+  }) as EffectiveInteractionConfig['nodeDrop'] & Partial<NodeDropConfig>;
 }
 
 function captureMinNodeSize(value: unknown): Size {

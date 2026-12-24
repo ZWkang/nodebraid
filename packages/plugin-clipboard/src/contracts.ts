@@ -1,7 +1,10 @@
 import type {
   CanvasFragment,
+  CanvasFragmentEdgeDataTransformer,
   CanvasFragmentIdMaterialization,
+  CanvasFragmentNodeDataTransformer,
   CanvasFragmentSelection,
+  MissingParentPolicy,
 } from '@nodebraid/canvas-fragment';
 import type { CanvasCommit, Point } from '@nodebraid/kernel';
 import type { InteractionKeyboardShortcut } from '@nodebraid/plugin-interaction';
@@ -28,6 +31,10 @@ export interface CreateClipboardPluginOptions {
   readonly codec: CanvasFragmentTextCodec;
   readonly materializeIds: ClipboardIdMaterializer;
   readonly offset?: Point;
+  readonly includeDescendants?: boolean;
+  readonly missingParentPolicy?: MissingParentPolicy;
+  readonly transformNodeData?: CanvasFragmentNodeDataTransformer;
+  readonly transformEdgeData?: CanvasFragmentEdgeDataTransformer;
 }
 
 export interface CreateClipboardShortcutPluginOptions {

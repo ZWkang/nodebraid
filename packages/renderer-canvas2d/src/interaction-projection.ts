@@ -8,6 +8,7 @@ import type {
   EdgeReconnectionInteractionProjection,
   EdgeWaypointDragInteractionProjection,
   InteractionProjection,
+  NodeDragDropTarget,
   NodeDragInteractionProjection,
   NodeResizeInteractionProjection,
   TransientOverlayPath,
@@ -48,7 +49,7 @@ export function acceptInteractionProjection(
   if (!isRecord(value)) throwInvalidProjectionType();
   switch (value.type) {
     case 'node-drag':
-      return acceptNodeDrag(value, document, lookup?.nodesById);
+      return acceptNodeDrag(value, document, lookup?.nodesById, lookup?.edgesById);
     case 'node-resize':
       return acceptNodeResize(value, document, lookup?.nodesById);
     case 'viewport-pan':
@@ -121,12 +122,24 @@ export function isInteractionCompatibleWithDocument(
   }
   if (interaction?.type !== 'node-drag') return true;
   const nodes = lookup?.nodesById ?? new Map(document.nodes.map((node) => [node.id, node]));
-  return interaction.nodes.every((candidate) => {
+  const nodesValid = interaction.nodes.every((candidate) => {
     const node = nodes.get(candidate.nodeId);
     return (
       node !== undefined && node.position.x === candidate.basePosition.x && node.position.y === candidate.basePosition.y
     );
   });
+  if (!nodesValid) return false;
+  if (interaction.dropTarget?.type === 'group') {
+    return nodes.get(interaction.dropTarget.nodeId) !== undefined;
+  }
+  if (interaction.dropTarget?.type === 'edge') {
+    const targetEdgeId = interaction.dropTarget.edgeId;
+    const edge = lookup?.edgesById
+      ? lookup.edgesById.get(targetEdgeId)
+      : document.edges.find((candidate) => candidate.id === targetEdgeId);
+    return edge !== undefined;
+  }
+  return true;
 }
 
 function acceptEdgeWaypointDrag(
@@ -189,6 +202,7 @@ function acceptNodeDrag(
   value: Record<string, unknown>,
   document: CanvasSnapshot,
   nodesById?: ReadonlyMap<NodeId, CanvasNode>,
+  edgesById?: ReadonlyMap<EdgeId, CanvasEdge>,
 ): NodeDragInteractionProjection {
   const rawNodes = value.nodes;
   if (!Array.isArray(rawNodes)) throwInvalidProjectionStructure('nodes');
@@ -269,6 +283,7 @@ function acceptNodeDrag(
     validatedCandidates.push({ nodeId, baseSource, positionSource, basePosition, position });
   }
   const guides = acceptAlignmentGuides(value.guides);
+  const dropTarget = acceptNodeDragDropTarget(value.dropTarget, seenNodeIds, nodes, document, edgesById);
   return Object.freeze({
     type: 'node-drag',
     nodes: Object.freeze(
@@ -281,7 +296,54 @@ function acceptNodeDrag(
       ),
     ),
     ...(guides === undefined ? {} : { guides }),
+    ...(dropTarget === undefined ? {} : { dropTarget }),
   });
+}
+
+function acceptNodeDragDropTarget(
+  rawDropTarget: unknown,
+  draggedNodeIds: ReadonlySet<string>,
+  nodes: ReadonlyMap<NodeId, CanvasNode>,
+  document: CanvasSnapshot,
+  edgesById?: ReadonlyMap<EdgeId, CanvasEdge>,
+): NodeDragDropTarget | undefined {
+  if (rawDropTarget === undefined) return undefined;
+  if (!isRecord(rawDropTarget)) throwInvalidProjectionStructure('dropTarget');
+  if (rawDropTarget.type === 'group') {
+    const rawNodeId = rawDropTarget.nodeId;
+    if (typeof rawNodeId !== 'string' || rawNodeId.length === 0) {
+      throwInvalidProjectionStructure('dropTarget.nodeId');
+    }
+    if (draggedNodeIds.has(rawNodeId)) {
+      throw new RendererError(
+        'INVALID_INTERACTION_PROJECTION',
+        'Node Drag drop target cannot be one of the dragged Nodes.',
+        { issue: 'INVALID_DROP_TARGET' },
+      );
+    }
+    const targetId = rawNodeId as NodeId;
+    if (!nodes.get(targetId)) {
+      throw new RendererError('INTERACTION_OUT_OF_SYNC', 'Node Drag drop target group is unavailable.', {
+        issue: 'DROP_TARGET_UNAVAILABLE',
+      });
+    }
+    return Object.freeze({ type: 'group', nodeId: targetId });
+  }
+  if (rawDropTarget.type === 'edge') {
+    const rawEdgeId = rawDropTarget.edgeId;
+    if (typeof rawEdgeId !== 'string' || rawEdgeId.length === 0) {
+      throwInvalidProjectionStructure('dropTarget.edgeId');
+    }
+    const targetId = createEdgeId(rawEdgeId);
+    const edge = edgesById ? edgesById.get(targetId) : document.edges.find((candidate) => candidate.id === targetId);
+    if (!edge) {
+      throw new RendererError('INTERACTION_OUT_OF_SYNC', 'Node Drag drop target edge is unavailable.', {
+        issue: 'DROP_TARGET_UNAVAILABLE',
+      });
+    }
+    return Object.freeze({ type: 'edge', edgeId: targetId });
+  }
+  throwInvalidProjectionStructure('dropTarget.type');
 }
 
 function acceptNodeResize(

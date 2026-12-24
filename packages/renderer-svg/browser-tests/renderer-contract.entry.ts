@@ -13,6 +13,7 @@ import { runViewportCullingCases } from './viewport-culling.entry';
 import { runDecorationsBackgroundEdgeStyleCases } from './decorations-background-edge-style.entry';
 import { runOffscreenExportCases } from './offscreen-export.entry';
 import { runAccessibilityCases } from './accessibility.entry';
+import { runWorkflowDragConnectCases } from './workflow-drag-connect.entry';
 import {
   readLiveNestedInteraction,
   redoLiveNestedInteraction,
@@ -81,6 +82,7 @@ declare global {
   var __nodebraidRendererSvgDecorationsBackgroundEdgeStyleCases: typeof runDecorationsBackgroundEdgeStyleCases;
   var __nodebraidRendererSvgOffscreenExportCases: typeof runOffscreenExportCases;
   var __nodebraidRendererSvgAccessibilityCases: typeof runAccessibilityCases;
+  var __nodebraidRendererSvgWorkflowDragConnectCases: typeof runWorkflowDragConnectCases;
   var __nodebraidRendererSvgNestedHierarchyCases: typeof runNestedHierarchyCases;
   var __nodebraidNestedLiveSetup: typeof setupLiveNestedInteraction;
   var __nodebraidNestedLiveRead: typeof readLiveNestedInteraction;
@@ -127,6 +129,7 @@ globalThis.__nodebraidRendererSvgViewportCullingCases = runViewportCullingCases;
 globalThis.__nodebraidRendererSvgDecorationsBackgroundEdgeStyleCases = runDecorationsBackgroundEdgeStyleCases;
 globalThis.__nodebraidRendererSvgOffscreenExportCases = runOffscreenExportCases;
 globalThis.__nodebraidRendererSvgAccessibilityCases = runAccessibilityCases;
+globalThis.__nodebraidRendererSvgWorkflowDragConnectCases = runWorkflowDragConnectCases;
 globalThis.__nodebraidRendererSvgNestedHierarchyCases = runNestedHierarchyCases;
 globalThis.__nodebraidNestedLiveSetup = setupLiveNestedInteraction;
 globalThis.__nodebraidNestedLiveRead = readLiveNestedInteraction;

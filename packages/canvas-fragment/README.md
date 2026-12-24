@@ -2,9 +2,12 @@
 
 Pure, backend-neutral in-memory Canvas Fragment values for NodeBraid.
 
-The package captures a selected-Node induced subgraph, validates a decoded
-Fragment shell, and materializes it with an application-owned complete fresh-ID
-mapping. It preserves canonical ordering, explicit Selection membership,
+The package captures a selected-Node induced subgraph (with optional
+`includeDescendants` closure expansion), validates a decoded Fragment shell,
+and materializes it with an application-owned complete fresh-ID mapping,
+optional `missingParentPolicy` (`'reject' | 'detach'`), and optional
+`transformNodeData` / `transformEdgeData` hooks receiving complete `nodeIdMap`
+and `edgeIdMap`. It preserves canonical ordering, explicit Selection membership,
 nested parent remapping, port-qualified Endpoints, self-loops, parallel Edges,
 and opaque `data` references.
 

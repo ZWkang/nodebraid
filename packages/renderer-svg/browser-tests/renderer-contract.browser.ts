@@ -254,6 +254,13 @@ try {
   console.info(
     'SVG offscreen export: viewportCulling-independent SVG export, high-DPI PNG pixel rasterization, and error validation passed.',
   );
+  await assertBrowserScenario('globalThis.__nodebraidRendererSvgWorkflowDragConnectCases()', [
+    'magnetic-connection-and-canvas-drop',
+    'group-reparent-and-edge-drop-highlight',
+  ]);
+  console.info(
+    'SVG workflow drag/connect: magnetic connection snap, blank canvas drop, group reparent highlight, and edge drop passed.',
+  );
   await assertBrowserScenario('globalThis.__nodebraidRendererSvgTransientOverlayCases()', [
     'render-update-and-clear',
     'non-hittable',

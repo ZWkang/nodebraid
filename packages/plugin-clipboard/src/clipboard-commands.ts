@@ -5,7 +5,12 @@ import {
   materializeCanvasFragment,
   type CanvasFragment,
 } from '@nodebraid/canvas-fragment';
-import type { CanvasCommit, CanvasEdge, EdgeId, NodeId } from '@nodebraid/kernel';
+import type {
+  CanvasFragmentEdgeDataTransformer,
+  CanvasFragmentNodeDataTransformer,
+  MissingParentPolicy,
+} from '@nodebraid/canvas-fragment';
+import type { CanvasCommit, CanvasEdge, EdgeId, NodeId, Point } from '@nodebraid/kernel';
 import { defineCommand, type CommandHandler } from '@nodebraid/plugin-command';
 import type { KernelService } from '@nodebraid/plugin-kernel';
 import type { SessionService } from '@nodebraid/plugin-session';
@@ -18,6 +23,17 @@ import type {
   CreateClipboardPluginOptions,
 } from './contracts';
 
+export interface AcceptedClipboardPluginOptions {
+  readonly transport: CreateClipboardPluginOptions['transport'];
+  readonly codec: CreateClipboardPluginOptions['codec'];
+  readonly materializeIds: CreateClipboardPluginOptions['materializeIds'];
+  readonly offset: Point;
+  readonly includeDescendants: boolean;
+  readonly missingParentPolicy: MissingParentPolicy;
+  readonly transformNodeData?: CanvasFragmentNodeDataTransformer;
+  readonly transformEdgeData?: CanvasFragmentEdgeDataTransformer;
+}
+
 export const copySelectionToClipboardCommand = defineCommand<void, ClipboardCopyResult>('clipboard.copy');
 export const cutSelectionCommand = defineCommand<void, ClipboardCutResult>('clipboard.cut');
 export const pasteClipboardCommand = defineCommand<void, CanvasCommit>('clipboard.paste');
@@ -25,12 +41,14 @@ export const pasteClipboardCommand = defineCommand<void, CanvasCommit>('clipboar
 export function createCopySelectionToClipboardHandler(
   kernel: KernelService,
   session: SessionService,
-  options: Readonly<Required<CreateClipboardPluginOptions>>,
+  options: AcceptedClipboardPluginOptions,
 ): CommandHandler<void, ClipboardCopyResult> {
   return async (_input, execution) => {
     execution.signal.throwIfAborted();
     const selection = session.getSnapshot().selection;
-    const fragment = captureCanvasFragment(kernel.read(), selection);
+    const fragment = captureCanvasFragment(kernel.read(), selection, {
+      includeDescendants: options.includeDescendants,
+    });
     if (!fragment) return null;
     await encodeAndWriteFragment(fragment, options, execution.signal);
     return fragment;
@@ -40,13 +58,15 @@ export function createCopySelectionToClipboardHandler(
 export function createCutSelectionHandler(
   kernel: KernelService,
   session: SessionService,
-  options: Readonly<Required<CreateClipboardPluginOptions>>,
+  options: AcceptedClipboardPluginOptions,
 ): CommandHandler<void, ClipboardCutResult> {
   return async (_input, execution) => {
     execution.signal.throwIfAborted();
     const selection = session.getSnapshot().selection;
     const sourceView = kernel.read();
-    const fragment = captureCanvasFragment(sourceView, selection);
+    const fragment = captureCanvasFragment(sourceView, selection, {
+      includeDescendants: options.includeDescendants,
+    });
     if (!fragment) return null;
 
     const selectedNodes = fragment.nodes;
@@ -127,7 +147,7 @@ export function createCutSelectionHandler(
 
 async function encodeAndWriteFragment(
   fragment: CanvasFragment,
-  options: Readonly<Required<CreateClipboardPluginOptions>>,
+  options: AcceptedClipboardPluginOptions,
   signal: AbortSignal,
 ): Promise<void> {
   let text: string;
@@ -166,7 +186,7 @@ async function encodeAndWriteFragment(
 export function createPasteClipboardHandler(
   kernel: KernelService,
   session: SessionService,
-  options: Readonly<Required<CreateClipboardPluginOptions>>,
+  options: AcceptedClipboardPluginOptions,
 ): CommandHandler<void, ClipboardPasteResult> {
   return async (_input, execution) => {
     execution.signal.throwIfAborted();
@@ -240,7 +260,22 @@ export function createPasteClipboardHandler(
     }
     let materialized;
     try {
-      materialized = materializeCanvasFragment(fragment, rawMaterialization, options.offset);
+      let existingParentIds: Set<NodeId> | undefined;
+      if (options.missingParentPolicy === 'detach') {
+        const targetView = kernel.read();
+        existingParentIds = new Set<NodeId>();
+        for (const node of fragment.nodes) {
+          if (node.parentId !== undefined && targetView.query.getNode(node.parentId)) {
+            existingParentIds.add(node.parentId);
+          }
+        }
+      }
+      materialized = materializeCanvasFragment(fragment, rawMaterialization, options.offset, {
+        missingParentPolicy: options.missingParentPolicy,
+        ...(existingParentIds === undefined ? {} : { existingParentIds }),
+        ...(options.transformNodeData === undefined ? {} : { transformNodeData: options.transformNodeData }),
+        ...(options.transformEdgeData === undefined ? {} : { transformEdgeData: options.transformEdgeData }),
+      });
     } catch (error) {
       if (error instanceof CanvasFragmentError && error.code === 'INVALID_MATERIALIZATION') {
         throw new ClipboardError(
