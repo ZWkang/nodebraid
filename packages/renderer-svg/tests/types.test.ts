@@ -6,6 +6,7 @@ import type { CanvasRenderer } from '@nodebraid/renderer-api';
 import {
   createSvgRenderer,
   SvgRendererError,
+  type SvgAccessibilityConfig,
   type SvgBackgroundConfig,
   type SvgBackgroundVariant,
   type SvgEdgeArrow,
@@ -177,4 +178,33 @@ test('publishes optional background and extended edge presentation contracts on 
   void verifyTypes;
   expect('SvgBackgroundConfig' in rendererSvgExports).toBeFalse();
   expect('SvgEdgeLabelStyle' in rendererSvgExports).toBeFalse();
+});
+
+test('publishes optional readonly accessibility configuration on SvgRendererConfig', () => {
+  const verifyTypes = (target: SVGSVGElement, accessibility: SvgAccessibilityConfig) => {
+    createSvgRenderer({
+      target,
+      accessibility: {
+        rootTabIndex: 0,
+        canvasLabel: 'Workflow canvas',
+        describeNode: (node) => `Step ${node.id}`,
+        describeEdge: (edge) => `Connection ${edge.id}`,
+        announceStatus: true,
+      },
+    });
+    createSvgRenderer({ target, accessibility });
+    // @ts-expect-error accessibility.rootTabIndex must be numeric.
+    const badTabIndex: SvgAccessibilityConfig = { rootTabIndex: '0' };
+    // @ts-expect-error accessibility.canvasLabel must be string.
+    const badLabel: SvgAccessibilityConfig = { canvasLabel: 123 };
+    // @ts-expect-error accessibility.announceStatus must be boolean.
+    const badAnnounce: SvgAccessibilityConfig = { announceStatus: 'polite' };
+    // @ts-expect-error accessibility fields are readonly.
+    accessibility.rootTabIndex = -1;
+    // @ts-expect-error accessibility fields are readonly.
+    accessibility.announceStatus = false;
+    return [badTabIndex, badLabel, badAnnounce];
+  };
+  void verifyTypes;
+  expect('SvgAccessibilityConfig' in rendererSvgExports).toBeFalse();
 });

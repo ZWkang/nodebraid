@@ -1,4 +1,7 @@
+import type { CanvasEdge, CanvasNode } from '@nodebraid/kernel';
+
 import type {
+  SvgAccessibilityConfig,
   SvgBackgroundVariant,
   SvgDomEventPolicy,
   SvgEdgeConfig,
@@ -36,6 +39,23 @@ export interface NormalizedInputPolicies {
   readonly contextMenu: Required<SvgDomEventPolicy>;
 }
 
+/** @internal */
+export interface NormalizedAccessibilityConfig {
+  readonly rootTabIndex: number | undefined;
+  readonly canvasLabel: string | undefined;
+  readonly describeNode: ((node: Readonly<CanvasNode>) => string) | undefined;
+  readonly describeEdge: ((edge: Readonly<CanvasEdge>) => string) | undefined;
+  readonly announceStatus: boolean;
+}
+
+const DEFAULT_ACCESSIBILITY_CONFIG: NormalizedAccessibilityConfig = Object.freeze({
+  rootTabIndex: undefined,
+  canvasLabel: undefined,
+  describeNode: undefined,
+  describeEdge: undefined,
+  announceStatus: false,
+});
+
 interface ValidatedSvgConfig {
   readonly target: SVGSVGElement;
   readonly edgeHitTolerance: number;
@@ -44,6 +64,7 @@ interface ValidatedSvgConfig {
   readonly edges: SvgEdgeConfig | undefined;
   readonly viewportCulling: NormalizedViewportCullingConfig;
   readonly background: NormalizedBackgroundConfig | undefined;
+  readonly accessibility: NormalizedAccessibilityConfig;
 }
 
 /** @internal */
@@ -62,6 +83,7 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
       'edges',
       'viewportCulling',
       'background',
+      'accessibility',
     ],
     '',
   );
@@ -99,6 +121,7 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
   const edges = normalizeEdgeConfig(config.edges);
   const viewportCulling = normalizeViewportCulling(config.viewportCulling);
   const background = normalizeBackgroundConfig(config.background);
+  const accessibility = normalizeAccessibilityConfig(config.accessibility);
   return {
     target: target as SVGSVGElement,
     edgeHitTolerance: edgeHitTolerance ?? 4,
@@ -107,7 +130,63 @@ export function validateConfig(config: Readonly<SvgRendererConfig>): ValidatedSv
     edges,
     viewportCulling,
     background,
+    accessibility,
   };
+}
+
+/** @internal */
+export function normalizeAccessibilityConfig(value: unknown): NormalizedAccessibilityConfig {
+  if (value === undefined) return DEFAULT_ACCESSIBILITY_CONFIG;
+  if (!isRecord(value) || Array.isArray(value)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'accessibility must be an object.', { field: 'accessibility' });
+  }
+  assertKnownConfigKeys(
+    value,
+    ['rootTabIndex', 'canvasLabel', 'describeNode', 'describeEdge', 'announceStatus'],
+    'accessibility',
+  );
+  const rootTabIndex = value.rootTabIndex;
+  if (
+    rootTabIndex !== undefined &&
+    (typeof rootTabIndex !== 'number' || !Number.isSafeInteger(rootTabIndex) || rootTabIndex < -1)
+  ) {
+    throw new SvgRendererError(
+      'INVALID_CONFIG',
+      'accessibility.rootTabIndex must be a safe integer greater than or equal to -1.',
+      { field: 'accessibility.rootTabIndex' },
+    );
+  }
+  const canvasLabel = value.canvasLabel;
+  if (canvasLabel !== undefined && (typeof canvasLabel !== 'string' || canvasLabel.trim().length === 0)) {
+    throw new SvgRendererError('INVALID_CONFIG', 'accessibility.canvasLabel must be a non-empty string.', {
+      field: 'accessibility.canvasLabel',
+    });
+  }
+  const describeNode = value.describeNode;
+  if (describeNode !== undefined && typeof describeNode !== 'function') {
+    throw new SvgRendererError('INVALID_CONFIG', 'accessibility.describeNode must be a synchronous function.', {
+      field: 'accessibility.describeNode',
+    });
+  }
+  const describeEdge = value.describeEdge;
+  if (describeEdge !== undefined && typeof describeEdge !== 'function') {
+    throw new SvgRendererError('INVALID_CONFIG', 'accessibility.describeEdge must be a synchronous function.', {
+      field: 'accessibility.describeEdge',
+    });
+  }
+  const announceStatus = value.announceStatus;
+  if (announceStatus !== undefined && typeof announceStatus !== 'boolean') {
+    throw new SvgRendererError('INVALID_CONFIG', 'accessibility.announceStatus must be a boolean.', {
+      field: 'accessibility.announceStatus',
+    });
+  }
+  return Object.freeze({
+    rootTabIndex: rootTabIndex === undefined ? undefined : rootTabIndex === 0 ? 0 : rootTabIndex,
+    canvasLabel,
+    describeNode: describeNode as SvgAccessibilityConfig['describeNode'],
+    describeEdge: describeEdge as SvgAccessibilityConfig['describeEdge'],
+    announceStatus: announceStatus ?? false,
+  });
 }
 
 /** @internal */

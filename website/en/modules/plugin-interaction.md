@@ -114,6 +114,14 @@ Create Edge and Reconnect Edge Commands also check the latest state when called 
 
 Read idle, preview or rejected snapshots through `getSnapshot()` on the bound `connectionFeedbackService` and subscribe with `subscribe(listener)`. Graph and Port changes refresh a stationary candidate. Render the invalid or rejected reason message as plain text. Subscription does not immediately call the listener. Obtain a new service after Activation ends.
 
+## Keyboard Navigation and Zoom Shortcuts (ADR-0125)
+
+Configure `InteractionConfig.keyboardNavigation` (`{ enabled?: boolean; onActivate?: (target: KeyboardActivationTarget) => void }`, default `{ enabled: true }`) and `InteractionConfig.zoomShortcuts` (`{ enabled?: boolean; zoomStep?: number; fitPadding?: number }`, default `{ enabled: true, zoomStep: 1.25, fitPadding: 48 }`), snapshotted once by `@nodebraid/preset-basic`:
+
+- Outside IME composition and active gestures, `Tab` / `Shift+Tab` cycles single-entity selection in canonical order (all Nodes by ascending ID, then all Edges by ascending ID) without trapping `Tab` on empty graphs;
+- Non-repeat `Enter` activates the single selected committed entity, emitting `interactionDiagnosticEvents.entityActivated` and invoking optional `onActivate(target)` in both `'edit'` and `'read-only'` modes (isolating callback faults through `keyboardNavigationFault`);
+- `Mod+=`/`+` (zoom in), `Mod+-` (zoom out), `Mod+0` (reset to 100%), and `Mod+1` (fit view with `fitPadding`) update the viewport via `session.setViewport` around target center while honoring `minZoom`/`maxZoom` and `SessionConfig` constraints; custom shortcuts registered via `interactionShortcutService` take precedence.
+
 ## Non-goals and verification
 
 The current version excludes self-loops (rejected structurally; business connection rules are injected via `connectionRule`), Port box selection, a built-in lasso tool (custom tools can be composed via `interactionToolService`), object/alignment-guide snapping, Clipboard, confirmation UI, soft delete, HTML overlays, built-in text editing, collaboration presence, and product UI. Successful behavior is verified through the complete Runtime + SVG seam in real Chromium and package unit tests.

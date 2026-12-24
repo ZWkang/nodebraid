@@ -5,6 +5,8 @@ import {
   type AutoPanConfig,
   type BoxSelectionConfig,
   type InteractionConfig,
+  type KeyboardNavigationConfig,
+  type ZoomShortcutsConfig,
 } from '@nodebraid/plugin-interaction';
 import { kernelPlugin } from '@nodebraid/plugin-kernel';
 import { nodeEditingPlugin } from '@nodebraid/plugin-node-editing';
@@ -201,6 +203,8 @@ const interactionConfigFieldMap = {
   mode: true,
   autoPan: true,
   boxSelection: true,
+  keyboardNavigation: true,
+  zoomShortcuts: true,
   minNodeSize: true,
 } as const satisfies Record<keyof InteractionConfig, true>;
 
@@ -222,6 +226,8 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
   const mode = Reflect.get(input, 'mode') as InteractionConfig['mode'];
   const autoPan = Reflect.get(input, 'autoPan') as InteractionConfig['autoPan'];
   const boxSelection = Reflect.get(input, 'boxSelection') as InteractionConfig['boxSelection'];
+  const keyboardNavigation = Reflect.get(input, 'keyboardNavigation') as InteractionConfig['keyboardNavigation'];
+  const zoomShortcuts = Reflect.get(input, 'zoomShortcuts') as InteractionConfig['zoomShortcuts'];
   const minNodeSize = Reflect.get(input, 'minNodeSize') as InteractionConfig['minNodeSize'];
   const wheelZoomSensitivity = Reflect.get(input, 'wheelZoomSensitivity') as InteractionConfig['wheelZoomSensitivity'];
   const minZoom = Reflect.get(input, 'minZoom') as InteractionConfig['minZoom'];
@@ -242,6 +248,8 @@ function snapshotInteractionConfig(config: InteractionConfig | undefined): Inter
     alignmentSnap: snapshotAlignmentSnap(alignmentSnap),
     autoPan: snapshotAutoPanConfig(autoPan),
     boxSelection: snapshotBoxSelectionConfig(boxSelection),
+    keyboardNavigation: snapshotKeyboardNavigationConfig(keyboardNavigation),
+    zoomShortcuts: snapshotZoomShortcutsConfig(zoomShortcuts),
     minNodeSize: snapshotMinNodeSize(minNodeSize),
   });
 }
@@ -351,5 +359,47 @@ function snapshotMinNodeSize(minNodeSize: InteractionConfig['minNodeSize']): Int
   return Object.freeze({
     width: width as NonNullable<InteractionConfig['minNodeSize']>['width'],
     height: height as NonNullable<InteractionConfig['minNodeSize']>['height'],
+  });
+}
+
+function snapshotKeyboardNavigationConfig(
+  keyboardNavigation: InteractionConfig['keyboardNavigation'],
+): InteractionConfig['keyboardNavigation'] {
+  const input: unknown = keyboardNavigation;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return keyboardNavigation;
+  }
+  for (const key of Reflect.ownKeys(input)) {
+    if (key !== 'enabled' && key !== 'onActivate') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['keyboardNavigation'];
+    }
+  }
+  const enabled: unknown = Reflect.get(input, 'enabled');
+  const onActivate: unknown = Reflect.get(input, 'onActivate');
+  return Object.freeze({
+    enabled: enabled as KeyboardNavigationConfig['enabled'],
+    onActivate: onActivate as KeyboardNavigationConfig['onActivate'],
+  });
+}
+
+function snapshotZoomShortcutsConfig(
+  zoomShortcuts: InteractionConfig['zoomShortcuts'],
+): InteractionConfig['zoomShortcuts'] {
+  const input: unknown = zoomShortcuts;
+  if (input === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return zoomShortcuts;
+  }
+  for (const key of Reflect.ownKeys(input)) {
+    if (key !== 'enabled' && key !== 'zoomStep' && key !== 'fitPadding') {
+      return Object.freeze({ [key]: undefined }) as unknown as InteractionConfig['zoomShortcuts'];
+    }
+  }
+  const enabled: unknown = Reflect.get(input, 'enabled');
+  const zoomStep: unknown = Reflect.get(input, 'zoomStep');
+  const fitPadding: unknown = Reflect.get(input, 'fitPadding');
+  return Object.freeze({
+    enabled: enabled as ZoomShortcutsConfig['enabled'],
+    zoomStep: zoomStep as ZoomShortcutsConfig['zoomStep'],
+    fitPadding: fitPadding as ZoomShortcutsConfig['fitPadding'],
   });
 }

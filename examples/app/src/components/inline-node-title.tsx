@@ -41,7 +41,7 @@ export function InlineNodeTitle({ runtime, lang }: { runtime: ExampleRuntime; la
   }, [activeDraft, draft]);
 
   useEffect(() => {
-    return runtime.renderer.subscribeInput((received) => {
+    const stopInput = runtime.renderer.subscribeInput((received) => {
       if (received.type !== 'double-click') return;
       if (runtime.interactionMode.getSnapshot() === 'read-only') return;
       const current = activeDraftRef.current;
@@ -54,6 +54,23 @@ export function InlineNodeTitle({ runtime, lang }: { runtime: ExampleRuntime; la
       setFailure(undefined);
       setDraft((previous) => createTitleDraft(node, (previous?.openCount ?? 0) + 1));
     });
+    const stopActivation = runtime.subscribeEntityActivation((target) => {
+      if (target.kind !== 'node') return;
+      if (runtime.interactionMode.getSnapshot() === 'read-only') return;
+      const current = activeDraftRef.current;
+      if (current && isTitleDraftDirty(current)) {
+        input.current?.focus();
+        return;
+      }
+      const node = runtime.kernel.read().query.getNode(target.id);
+      if (!node) return;
+      setFailure(undefined);
+      setDraft((previous) => createTitleDraft(node, (previous?.openCount ?? 0) + 1));
+    });
+    return () => {
+      stopInput();
+      stopActivation();
+    };
   }, [runtime]);
 
   const openCount = activeDraft?.openCount;

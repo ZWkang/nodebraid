@@ -95,7 +95,7 @@ try {
 }
 ```
 
-Factory config is an immutable Provider-specific value. `target` is required; `edgeHitTolerance` and `connectionAnchorHitTolerance` are non-negative CSS-pixel values; `input` controls `preventDefault` / `stopPropagation` policies separately for Pointer, Wheel, Keyboard, and Context Menu events; optional `viewportCulling` enables viewport culling with a CSS-pixel overscan margin (default `120`); and optional `background` mounts a world-aligned dot or line grid background layer.
+Factory config is an immutable Provider-specific value. `target` is required; `edgeHitTolerance` and `connectionAnchorHitTolerance` are non-negative CSS-pixel values; `input` controls `preventDefault` / `stopPropagation` policies separately for Pointer, Wheel, Keyboard, and Context Menu events; optional `viewportCulling` enables viewport culling with a CSS-pixel overscan margin (default `120`); optional `background` mounts a world-aligned dot or line grid background layer; and optional `accessibility` (`SvgAccessibilityConfig`, ADR-0125) configures `rootTabIndex` (default `0` for direct `Tab` focus entry, or `-1` for legacy non-tabbable behavior), `canvasLabel` (default `'Canvas'`, mapped to root `<svg role="application" aria-label="...">`), synchronous `describeNode`/`describeEdge` resolvers, and opt-in `announceStatus` (`aria-live="polite"`), while maintaining collision-free instance-scoped DOM `id`s, node `role="group"` / edge `role="img"` / port `aria-label`, `aria-selected`, and dangling-free `aria-activedescendant` across `viewportCulling`, `reset`, and `dispose()`.
 
 ## DOM and styling seam
 

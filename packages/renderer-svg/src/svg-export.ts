@@ -28,7 +28,11 @@ const LABEL_LINE_HEIGHT = 16;
 const LABEL_CHAR_WIDTH = 7;
 const LABEL_PILL_PADDING_X = 8;
 const LABEL_PILL_PADDING_Y = 4;
-const STRIPPED_TRANSIENT_ATTRIBUTES = ['data-nodebraid-selected', 'data-nodebraid-reconnecting'] as const;
+const STRIPPED_TRANSIENT_ATTRIBUTES = [
+  'data-nodebraid-selected',
+  'data-nodebraid-reconnecting',
+  'aria-selected',
+] as const;
 
 const DEFAULT_SVG_EXPORT_STYLES = [
   ".nodebraid-renderer-svg { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }",

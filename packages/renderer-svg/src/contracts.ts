@@ -1,5 +1,5 @@
 import type { EdgeRoutingStrategy } from '@nodebraid/edge-routing';
-import type { CanvasEdge, NodeId, Size } from '@nodebraid/kernel';
+import type { CanvasEdge, CanvasNode, NodeId, Size } from '@nodebraid/kernel';
 
 export interface SvgDomEventPolicy {
   readonly preventDefault?: boolean;
@@ -28,6 +28,14 @@ export interface SvgBackgroundConfig {
   readonly minScreenGap?: number;
 }
 
+export interface SvgAccessibilityConfig {
+  readonly rootTabIndex?: number;
+  readonly canvasLabel?: string;
+  readonly describeNode?: (node: Readonly<CanvasNode>) => string;
+  readonly describeEdge?: (edge: Readonly<CanvasEdge>) => string;
+  readonly announceStatus?: boolean;
+}
+
 export interface SvgRendererConfig {
   readonly target: SVGSVGElement;
   readonly edgeHitTolerance?: number;
@@ -37,6 +45,7 @@ export interface SvgRendererConfig {
   readonly edges?: SvgEdgeConfig;
   readonly viewportCulling?: SvgViewportCullingConfig;
   readonly background?: SvgBackgroundConfig;
+  readonly accessibility?: SvgAccessibilityConfig;
 }
 
 export type SvgEdgePath = EdgeRoutingStrategy;

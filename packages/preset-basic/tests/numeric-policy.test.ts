@@ -10,6 +10,9 @@ import {
   type InteractionConfig,
   type InteractionMode,
   type InteractionModeService,
+  type KeyboardActivationTarget,
+  type KeyboardNavigationConfig,
+  type ZoomShortcutsConfig,
 } from '@nodebraid/plugin-interaction';
 import { edgeId, nodeId } from '@nodebraid/kernel';
 import { kernelService, type KernelService } from '@nodebraid/plugin-kernel';
@@ -566,6 +569,27 @@ test('Composition preserves invalid and unknown autoPan and boxSelection fields 
         unexpected: true,
       } as never,
     },
+    { keyboardNavigation: { enabled: 'yes' as never } },
+    { keyboardNavigation: { onActivate: 'nope' as never } },
+    {
+      keyboardNavigation: {
+        get enabled(): never {
+          throw new Error('Unknown keyboardNavigation fields must be rejected before reading enabled.');
+        },
+        unexpected: true,
+      } as never,
+    },
+    { zoomShortcuts: { enabled: 'yes' as never } },
+    { zoomShortcuts: { zoomStep: 1 } },
+    { zoomShortcuts: { fitPadding: -4 } },
+    {
+      zoomShortcuts: {
+        get enabled(): never {
+          throw new Error('Unknown zoomShortcuts fields must be rejected before reading enabled.');
+        },
+        unexpected: true,
+      } as never,
+    },
   ];
   for (const interaction of invalidConfigs) {
     const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), { interaction });
@@ -580,6 +604,88 @@ test('Composition preserves invalid and unknown autoPan and boxSelection fields 
     }
   }
 });
+
+test.each([...propertyKinds])(
+  'Composition snapshots %s keyboardNavigation and zoomShortcuts once and isolates subsequent mutation',
+  async (kind) => {
+    const activated: KeyboardActivationTarget[] = [];
+    let currentKeyboardNav: KeyboardNavigationConfig = {
+      enabled: true,
+      onActivate: (target) => {
+        activated.push(target);
+      },
+    };
+    let currentZoomShortcuts: ZoomShortcutsConfig = { enabled: true, zoomStep: 2, fitPadding: 20 };
+    const reads = { keyboardNavigation: 0, zoomShortcuts: 0 };
+    const properties = {
+      keyboardNavigation: {
+        enumerable: kind === 'enumerable',
+        get() {
+          reads.keyboardNavigation += 1;
+          return currentKeyboardNav;
+        },
+      },
+      zoomShortcuts: {
+        enumerable: kind === 'enumerable',
+        get() {
+          reads.zoomShortcuts += 1;
+          return currentZoomShortcuts;
+        },
+      },
+    };
+    const interactionInput: InteractionConfig =
+      kind === 'inherited'
+        ? Object.create(Object.defineProperties({}, properties))
+        : Object.defineProperties({}, properties);
+
+    let renderer: PolicyRenderer;
+    const plugin = createBasicCanvasPlugin(() => (renderer = new PolicyRenderer()), { interaction: interactionInput });
+    expect(reads).toEqual({ keyboardNavigation: 1, zoomShortcuts: 1 });
+    currentKeyboardNav = { enabled: 'bad' as never };
+    currentZoomShortcuts = { enabled: true, zoomStep: 0.5 };
+
+    for (let generation = 0; generation < 2; generation += 1) {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let session!: SessionService;
+      const composition = host.install(plugin);
+      const consumer = host.install(
+        definePlugin({
+          requires: { kernel: kernelService, session: sessionService },
+          setup(context) {
+            kernel = context.services.kernel;
+            session = context.services.session;
+          },
+        }),
+      );
+      try {
+        await Promise.all([composition.whenActive(), consumer.whenActive()]);
+        const n1 = nodeId('n1');
+        kernel.transact((tx) => {
+          tx.nodes.add({
+            id: n1,
+            type: 'task',
+            position: { x: 10, y: 10 },
+            size: { width: 80, height: 40 },
+            data: null,
+          });
+        });
+        renderer!.keyDown('Tab', 'Tab');
+        expect(session.getSnapshot().selection).toEqual({ nodeIds: [n1], edgeIds: [] });
+        renderer!.keyDown('Enter', 'Enter');
+        renderer!.keyDown('=', 'Equal', { control: true });
+        expect(session.getSnapshot().viewport.zoom).toBe(2);
+      } finally {
+        await host.dispose();
+      }
+    }
+    expect(activated).toEqual([
+      { kind: 'node', id: nodeId('n1') },
+      { kind: 'node', id: nodeId('n1') },
+    ]);
+    expect(reads).toEqual({ keyboardNavigation: 1, zoomShortcuts: 1 });
+  },
+);
 
 class PolicyRenderer extends TestCanvasRenderer {
   snapshot?: SessionSnapshot;
@@ -673,6 +779,20 @@ class PolicyRenderer extends TestCanvasRenderer {
         modifiers,
       });
     }
+  }
+  keyDown(
+    key: string,
+    code: string,
+    overrides: Partial<{ alt: boolean; control: boolean; meta: boolean; shift: boolean }> = {},
+  ): void {
+    this.#send({
+      type: 'key.down',
+      key,
+      code,
+      repeat: false,
+      isComposing: false,
+      modifiers: Object.freeze({ ...modifiers, ...overrides }),
+    });
   }
   #send(input: RendererInput): void {
     if (!this.#listener) throw new Error('Interaction must subscribe before the policy input probe.');

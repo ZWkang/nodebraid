@@ -95,7 +95,7 @@ try {
 }
 ```
 
-Factory config 是不可变的 Provider-specific 值：`target` 必填；`edgeHitTolerance` 与 `connectionAnchorHitTolerance` 是非负 CSS pixel；`input` 分别控制 Pointer、Wheel、Keyboard 与 Context Menu policy；可选 `viewportCulling` 控制是否开启视口裁剪与 CSS pixel 外扩余量（默认 `120`）；可选 `background` 控制是否挂载世界坐标对齐的点阵或线条网格背景层。
+Factory config 是不可变的 Provider-specific 值：`target` 必填；`edgeHitTolerance` 与 `connectionAnchorHitTolerance` 是非负 CSS pixel；`input` 分别控制 Pointer、Wheel、Keyboard 与 Context Menu policy；可选 `viewportCulling` 控制是否开启视口裁剪与 CSS pixel 外扩余量（默认 `120`）；可选 `background` 控制是否挂载世界坐标对齐的点阵或线条网格背景层；可选 `accessibility`（`SvgAccessibilityConfig`，ADR-0125）配置根容器 `rootTabIndex`（默认 `0` 支持 `Tab` 切入，可配 `-1` 兼容旧行为）、`canvasLabel`（默认 `'Canvas'`，映射为根 `<svg role="application" aria-label="...">`）、同步节点/边描述钩子 `describeNode`/`describeEdge` 及可选隐藏 `aria-live="polite"` 状态播报（`announceStatus`），并自动维护实例隔离的稳定 DOM `id`、节点 `role="group"` / 边 `role="img"` / 端口 `aria-label`、`aria-selected` 及跨 `viewportCulling`/`reset`/`dispose()` 无悬空引用的 `aria-activedescendant`。
 
 ## DOM 与样式 seam
 

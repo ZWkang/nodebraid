@@ -49,6 +49,7 @@ import { interactionDiagnosticEvents } from './diagnostic-events';
 import { snapCoordinate, type GridSnap } from './grid-snap';
 import { InteractionError } from './interaction-error';
 import type { InteractionMode } from './interaction-mode';
+import { decideKeyboardNavigationDisposition, handleKeyboardNavigationInput } from './keyboard-navigation';
 import type { NodeMaterializer, NodePlacementResult, NodePlacementService } from './node-placement';
 import { computeNodeResizeGeometry } from './resize-node-command';
 import {
@@ -75,6 +76,7 @@ import {
   type SelectGestureCancellationReason,
 } from './select-connection-helpers';
 import { computeClickSelection } from './selection-transition';
+import { decideZoomShortcutDisposition, handleZoomShortcutInput } from './zoom-shortcuts';
 
 type SelectionTargetEntity =
   { readonly kind: 'node'; readonly id: NodeId } | { readonly kind: 'edge'; readonly id: EdgeId };
@@ -807,6 +809,18 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
       }
       if (isSelectAllKey(input)) return preventDefaultDisposition;
       if (isSpacePanKeyDown(input)) return preventDefaultDisposition;
+      const navigationDisposition = decideKeyboardNavigationDisposition({
+        config: config.keyboardNavigation,
+        kernel,
+        session,
+        input,
+      });
+      if (navigationDisposition) return navigationDisposition;
+      const zoomDisposition = decideZoomShortcutDisposition({
+        config: config.zoomShortcuts,
+        input,
+      });
+      if (zoomDisposition) return zoomDisposition;
       return undefined;
     },
     handleInput(input: RendererInput): void | InputDisposition {
@@ -895,6 +909,28 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         if (input.type === 'key.up' && input.code === 'Space') {
           spacePressed = false;
         }
+        const navigationDisposition = handleKeyboardNavigationInput({
+          config: config.keyboardNavigation,
+          kernel,
+          session,
+          diagnostics,
+          getMode,
+          activeGestureType: activeGesture?.type,
+          input,
+        });
+        if (navigationDisposition) return navigationDisposition;
+        const zoomDisposition = handleZoomShortcutInput({
+          config: config.zoomShortcuts,
+          minZoom: config.minZoom,
+          maxZoom: config.maxZoom,
+          kernel,
+          renderer,
+          session,
+          diagnostics,
+          activeGestureType: activeGesture?.type,
+          input,
+        });
+        if (zoomDisposition) return zoomDisposition;
         return;
       }
       if (input.type === 'focus.lost') {

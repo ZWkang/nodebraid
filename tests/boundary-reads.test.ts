@@ -1150,6 +1150,19 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
       ),
   ],
   [
+    'interactionPlugin keyboardNavigation and zoomShortcuts config',
+    (t) =>
+      activateInteraction(
+        t(
+          {
+            keyboardNavigation: { enabled: true, onActivate: () => undefined },
+            zoomShortcuts: { enabled: true, zoomStep: 1.5, fitPadding: 32 },
+          },
+          'config',
+        ),
+      ),
+  ],
+  [
     'interactionShortcutService.register allowInReadOnly and allowRepeat',
     (t) =>
       activateInteraction(undefined, ({ shortcuts }) => {
@@ -1320,6 +1333,29 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
               interaction: {
                 autoPan: { enabled: true, edgeMargin: 40, maxSpeed: 720 },
                 boxSelection: { mode: 'directional' as const, includeEdges: true },
+              },
+            },
+            'options',
+          ),
+        );
+        await host.install(plugin).whenActive();
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
+    'createBasicCanvasPlugin keyboardNavigation and zoomShortcuts config',
+    async (t) => {
+      const host = createPluginHost();
+      try {
+        const plugin = createBasicCanvasPlugin(
+          () => scanRenderer(),
+          t(
+            {
+              interaction: {
+                keyboardNavigation: { enabled: true, onActivate: () => undefined },
+                zoomShortcuts: { enabled: true, zoomStep: 1.5, fitPadding: 32 },
               },
             },
             'options',

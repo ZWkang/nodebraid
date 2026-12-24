@@ -37,6 +37,7 @@ import {
   type Point,
   type HistoryService,
   type KernelService,
+  type KeyboardActivationTarget,
   type LayoutCommandInput,
   type LayoutCommandResult,
   type SessionService,
@@ -86,6 +87,7 @@ export interface ExampleRuntime {
   materializeNode(type: ExampleNodeType, position: Point, label: string): CanvasNode;
   getClipboardFailure(): ClipboardFailureSnapshot | undefined;
   subscribeClipboardFailure(listener: () => void): () => void;
+  subscribeEntityActivation(listener: (target: KeyboardActivationTarget) => void): () => void;
   clearLocalDraft(): void;
   disposeClipboardShortcuts(): Promise<void>;
   disposeDuplicateShortcut(): Promise<void>;
@@ -114,6 +116,17 @@ export function createExampleRuntime(
       connectionAnchorHitTolerance: 12,
       createNodeContent: createExampleNodeContent,
       edges: exampleEdgeConfig,
+      accessibility: {
+        describeNode(node) {
+          const data = acceptExampleData(node.data);
+          return data && data.label.trim().length > 0 ? data.label : `Node ${node.id}`;
+        },
+        describeEdge(edge) {
+          const data = acceptExampleData(edge.data);
+          return data && data.label.trim().length > 0 ? data.label : `Edge ${edge.id}`;
+        },
+        announceStatus: true,
+      },
     },
     onDraftFailure,
   );
@@ -143,6 +156,7 @@ async function createSharedExampleRuntime<Config>(
 ): Promise<ExampleRuntime> {
   let clipboardFailure: ClipboardFailureSnapshot | undefined;
   const clipboardFailureListeners = new Set<() => void>();
+  const entityActivationListeners = new Set<(target: KeyboardActivationTarget) => void>();
   const host = createPluginHost({
     diagnostics: {
       faultReporter(fault) {
@@ -190,6 +204,15 @@ async function createSharedExampleRuntime<Config>(
           const id = freshEdgeId('example-edge', () => nextEdgeSequence++);
           return { id, type: 'flow', source, target: edgeTarget, data: { label: 'Continue', tags: [] } };
         },
+      },
+      keyboardNavigation: {
+        enabled: true,
+        onActivate(target) {
+          for (const listener of Array.from(entityActivationListeners)) listener(target);
+        },
+      },
+      zoomShortcuts: {
+        enabled: true,
       },
     },
   });
@@ -357,6 +380,10 @@ async function createSharedExampleRuntime<Config>(
         clipboardFailureListeners.add(listener);
         return () => clipboardFailureListeners.delete(listener);
       },
+      subscribeEntityActivation(listener: (target: KeyboardActivationTarget) => void) {
+        entityActivationListeners.add(listener);
+        return () => entityActivationListeners.delete(listener);
+      },
       clearLocalDraft: () => draft.clear(),
       disposeClipboardShortcuts: () => clipboardShortcuts.dispose(),
       disposeDuplicateShortcut: () => duplicateSelectionShortcut.dispose(),
@@ -375,6 +402,7 @@ async function createSharedExampleRuntime<Config>(
           errors.push(error);
         } finally {
           clipboardFailureListeners.clear();
+          entityActivationListeners.clear();
         }
         if (errors.length === 1) throw errors[0];
         if (errors.length > 1) throw new AggregateError(errors, 'Example Runtime cleanup failed.');

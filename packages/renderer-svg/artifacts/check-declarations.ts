@@ -13,6 +13,7 @@ const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const indexDeclaration = await readFile(join(dist, 'index.d.ts'), 'utf8');
 assert.match(indexDeclaration, /createSvgRenderer/);
 assert.match(indexDeclaration, /SvgRendererConfig/);
+assert.match(indexDeclaration, /SvgAccessibilityConfig/);
 assert.match(indexDeclaration, /SvgViewportCullingConfig/);
 assert.match(indexDeclaration, /SvgNodeContentContext/);
 assert.match(indexDeclaration, /SvgNodeContentFactory/);
