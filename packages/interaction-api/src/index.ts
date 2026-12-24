@@ -10,6 +10,7 @@ export type {
   ConnectionFeedbackReason,
   ConnectionFeedbackSnapshot,
   EdgeReconnectionInteractionProjection,
+  EdgeWaypointDragInteractionProjection,
   InteractionProjection,
   NodeDragInteractionProjection,
   NodeDragProjectionNode,

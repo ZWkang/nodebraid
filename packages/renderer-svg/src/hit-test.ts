@@ -35,6 +35,7 @@ export interface HitTestScene {
   readonly connectionAnchorHitTolerance: number;
   readonly edgeGeometries?: EdgeGeometries;
   readonly includeEdgeEndpoints: boolean;
+  readonly includeEdgeWaypoints: boolean;
   readonly includeResizeHandles: boolean;
   readonly hierarchy: NodeHierarchy;
 }
@@ -58,6 +59,7 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
     connectionAnchorHitTolerance,
     edgeGeometries,
     includeEdgeEndpoints,
+    includeEdgeWaypoints,
     includeResizeHandles,
     hierarchy,
   } = scene;
@@ -140,6 +142,34 @@ export function hitTestProjection(point: ScreenPoint, target: SVGSVGElement, sce
         const distance = Math.hypot(capturedPoint.x - handleScreenPoint.x, capturedPoint.y - handleScreenPoint.y);
         if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
           bestHandleHit = { type: 'edge-endpoint', edgeId: edge.id, endpoint, worldPoint };
+          bestHandleDistance = distance;
+        }
+      }
+    }
+  }
+  if (includeEdgeWaypoints && sessionSnapshot.selection.edgeIds.length > 0) {
+    const selectedEdgeIds = sessionSnapshot.selection.edgeIds;
+    let candidateEdgeIds: readonly EdgeId[];
+    if (selectedEdgeIds.length <= 16) {
+      candidateEdgeIds = selectedEdgeIds;
+    } else {
+      const selectedSet = new Set<EdgeId>(selectedEdgeIds);
+      candidateEdgeIds = queryPointCandidates(edgeSpatial, worldPoint, handleWorldTolerance).filter((edgeId) =>
+        selectedSet.has(edgeId),
+      );
+    }
+    for (let index = candidateEdgeIds.length - 1; index >= 0; index -= 1) {
+      const edge = getEdge(candidateEdgeIds[index]!);
+      if (!edge?.waypoints || edge.waypoints.length === 0) continue;
+      for (let wpIndex = edge.waypoints.length - 1; wpIndex >= 0; wpIndex -= 1) {
+        const wp = edge.waypoints[wpIndex]!;
+        const wpScreenPoint = {
+          x: worldToScreenAxis(wp.x, viewport.zoom, viewport.x),
+          y: worldToScreenAxis(wp.y, viewport.zoom, viewport.y),
+        };
+        const distance = Math.hypot(capturedPoint.x - wpScreenPoint.x, capturedPoint.y - wpScreenPoint.y);
+        if (distance <= connectionAnchorHitTolerance && distance < bestHandleDistance) {
+          bestHandleHit = { type: 'edge-waypoint', edgeId: edge.id, index: wpIndex, worldPoint };
           bestHandleDistance = distance;
         }
       }

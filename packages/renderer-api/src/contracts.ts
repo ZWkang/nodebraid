@@ -126,6 +126,12 @@ export type HitResult =
       readonly worldPoint: Point;
     }
   | {
+      readonly type: 'edge-waypoint';
+      readonly edgeId: EdgeId;
+      readonly index: number;
+      readonly worldPoint: Point;
+    }
+  | {
       readonly type: 'resize-handle';
       readonly nodeId: NodeId;
       readonly handle: ResizeHandle;

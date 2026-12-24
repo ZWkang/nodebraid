@@ -29,7 +29,7 @@ description: 将 NodeBraid Canvas 语义投影到现有 SVG Target 的参考级 
 - 同步 `createSvgRenderer(config)` Factory，一次绑定一个现有 `SVGSVGElement`；
 - 通用矩形 Node、默认直线或显式正交/贝塞尔 Edge、方向箭头、应用文本标签、Selection 标记与 Viewport projection；
 - Pointer、Wheel、Keyboard、Focus 与 Pointer Capture 的真实 DOM bridge；
-- Node Drag、Node Resize（四角语义缩放手柄 `data-nodebraid-resize-handle-node-id` / `data-nodebraid-resize-handle` 与 `createNodeContent` 轻量预览外框 `data-nodebraid-resize-preview`）、Viewport Pan、Box Selection marquee、Connection/Edge Reconnection Preview 与 `TransientPathOverlayProjection`，以及 Port、node-level source/target Anchor、selected-Edge endpoint 与 single-selected Node 四角 Resize Handle Hit Result（端口/锚点在命中距离打平时优先于缩放手柄）；
+- Node Drag、Node Resize（四角语义缩放手柄 `data-nodebraid-resize-handle-node-id` / `data-nodebraid-resize-handle` 与 `createNodeContent` 轻量预览外框 `data-nodebraid-resize-preview`）、Edge Waypoint Drag（选中边折点手柄 `data-nodebraid-edge-waypoint-edge-id` / `data-nodebraid-edge-waypoint-index` 与空闲中点插入手柄）、Viewport Pan、Box Selection marquee、Connection/Edge Reconnection Preview 与 `TransientPathOverlayProjection`，以及 Port、node-level source/target Anchor、selected-Edge endpoint、selected-Edge waypoint 与 single-selected Node 四角 Resize Handle Hit Result（端口/锚点在命中距离打平时优先于折点与缩放手柄）；
 - source/target Port 的规范边界 Geometry、稳定 DOM seam 与 port-qualified Edge 端点；
 - 从 CSS screen pixel 到 SVG user space 的坐标转换、语义 Hit Test，以及基于 Effective Renderer State 的 `getProjectionSnapshot()`、`subscribeProjection()` 与 `resolveOverlayGeometry()`（支持 `node`、`edge-label`、`port` 及 `ResizeObserver` 尺寸变化通知）；
 - 稳定 class、`data-nodebraid-*` 属性（含 `data-nodebraid-node-type` / `data-nodebraid-edge-type`）、canonical layer order 与 keyed DOM identity；

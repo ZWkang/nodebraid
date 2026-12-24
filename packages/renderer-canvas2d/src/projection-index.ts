@@ -1,4 +1,8 @@
-import type { NodeDragInteractionProjection, NodeResizeInteractionProjection } from '@nodebraid/interaction-api';
+import type {
+  EdgeWaypointDragInteractionProjection,
+  NodeDragInteractionProjection,
+  NodeResizeInteractionProjection,
+} from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import type { NodePortSnapshot, PortSnapshot } from '@nodebraid/port-api';
 import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBounds } from '@nodebraid/spatial-index';
@@ -134,7 +138,8 @@ export class Canvas2dProjectionIndex {
   }
 
   applyDragDelta(
-    nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null,
+    nextDrag:
+      NodeDragInteractionProjection | NodeResizeInteractionProjection | EdgeWaypointDragInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     nodeBounds: ReadonlyMap<NodeId, WorldBounds>,
@@ -168,7 +173,8 @@ export class Canvas2dProjectionIndex {
     changes: readonly GraphChange[],
     lanePlan: CommitLanePlan,
     nextPortsByNode: Map<NodeId, NodePortSnapshot>,
-    nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null,
+    nextDrag:
+      NodeDragInteractionProjection | NodeResizeInteractionProjection | EdgeWaypointDragInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
     dirtyEdgeIds: ReadonlySet<EdgeId>,
     nodeBounds: ReadonlyMap<NodeId, WorldBounds>,
@@ -253,13 +259,28 @@ export class Canvas2dProjectionIndex {
     }
   }
 
-  syncDragOverlay(nextDrag: NodeDragInteractionProjection | NodeResizeInteractionProjection | null): void {
+  syncDragOverlay(
+    nextDrag:
+      NodeDragInteractionProjection | NodeResizeInteractionProjection | EdgeWaypointDragInteractionProjection | null,
+  ): void {
     this.dragNodes.clear();
     this.dragEdges.clear();
     if (!nextDrag) return;
     if (nextDrag.type === 'node-resize') {
       const base = this.baselineNodes.get(nextDrag.nodeId);
       if (base) this.dragNodes.set(nextDrag.nodeId, { ...base, position: nextDrag.position, size: nextDrag.size });
+      return;
+    }
+    if (nextDrag.type === 'edge-waypoint-drag') {
+      const base = this.baselineEdges.get(nextDrag.edgeId);
+      if (base) {
+        this.dragEdges.set(
+          nextDrag.edgeId,
+          nextDrag.waypoints.length > 0
+            ? { ...base, waypoints: nextDrag.waypoints }
+            : { id: base.id, type: base.type, source: base.source, target: base.target, data: base.data },
+        );
+      }
       return;
     }
     const candidates = new Map<NodeId, Readonly<{ basePosition: Point; position: Point }>>();

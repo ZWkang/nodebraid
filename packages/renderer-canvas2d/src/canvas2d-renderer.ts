@@ -1091,6 +1091,16 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
                 size: nextInteraction.size,
               });
             }
+          } else if (nextInteraction?.type === 'edge-waypoint-drag') {
+            const base = afterEdgesById.get(nextInteraction.edgeId);
+            if (base) {
+              dragEdgeOverrides.set(
+                nextInteraction.edgeId,
+                nextInteraction.waypoints.length > 0
+                  ? { ...base, waypoints: nextInteraction.waypoints }
+                  : { id: base.id, type: base.type, source: base.source, target: base.target, data: base.data },
+              );
+            }
           }
 
           const effectiveAfterNode = (id: NodeId): CanvasNode | undefined =>
@@ -1117,6 +1127,12 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
 
           const dirtyEdgeIds = new Set<EdgeId>();
           for (const id of changedEdgeIds) if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+          if (acceptedInteraction?.type === 'edge-waypoint-drag' && nextInteraction === null) {
+            if (afterEdgesById.has(acceptedInteraction.edgeId)) dirtyEdgeIds.add(acceptedInteraction.edgeId);
+          }
+          if (nextInteraction?.type === 'edge-waypoint-drag' && afterEdgesById.has(nextInteraction.edgeId)) {
+            dirtyEdgeIds.add(nextInteraction.edgeId);
+          }
           for (const id of lanePlan.affectedEdgeIds) if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
           for (const id of collectIncidentEdgeIds(projectionIndex.incidentEdges, dirtyVisualNodeIds)) {
             if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
@@ -1265,7 +1281,11 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             capturedCommit.changeSet.changes,
             lanePlan,
             nextPortsByNode,
-            nextInteraction?.type === 'node-drag' || nextInteraction?.type === 'node-resize' ? nextInteraction : null,
+            nextInteraction?.type === 'node-drag' ||
+              nextInteraction?.type === 'node-resize' ||
+              nextInteraction?.type === 'edge-waypoint-drag'
+              ? nextInteraction
+              : null,
             dirtyVisualNodeIds,
             dirtyEdgeIds,
             nextNodeBounds,
@@ -1387,7 +1407,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
 
         const previous = acceptedInteraction;
         const dirtyNodeIds = collectDirtyDragNodeIds(previous, accepted);
-        const worldChanged = dirtyNodeIds.size > 0;
+        const waypointDragChanged =
+          previous !== accepted && (previous?.type === 'edge-waypoint-drag' || accepted?.type === 'edge-waypoint-drag');
+        const worldChanged = dirtyNodeIds.size > 0 || waypointDragChanged;
 
         const nextDragNodes = new Map<NodeId, CanvasNode>();
         const nextDragEdges = new Map<EdgeId, CanvasEdge>();
@@ -1409,6 +1431,16 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
           if (base) {
             nextDragNodes.set(accepted.nodeId, { ...base, position: accepted.position, size: accepted.size });
           }
+        } else if (accepted?.type === 'edge-waypoint-drag') {
+          const base = projectionIndex.baselineEdges.get(accepted.edgeId);
+          if (base) {
+            nextDragEdges.set(
+              accepted.edgeId,
+              accepted.waypoints.length > 0
+                ? { ...base, waypoints: accepted.waypoints }
+                : { id: base.id, type: base.type, source: base.source, target: base.target, data: base.data },
+            );
+          }
         }
 
         const effectiveNextNode = (id: NodeId): CanvasNode | undefined =>
@@ -1425,6 +1457,8 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
           for (const edgeId of collectIncidentEdgeIds(projectionIndex.incidentEdges, dirtyNodeIds)) {
             dirtyEdgeIds.add(edgeId);
           }
+          if (previous?.type === 'edge-waypoint-drag') dirtyEdgeIds.add(previous.edgeId);
+          if (accepted?.type === 'edge-waypoint-drag') dirtyEdgeIds.add(accepted.edgeId);
           for (const edgeId of projectionIndex.orthogonalAvoidEdgeIds) {
             dirtyEdgeIds.add(edgeId);
           }
@@ -1544,7 +1578,11 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             for (const [id, geometry] of dirtyEdgeGeometries) acceptedEdgeGeometries.set(id, geometry);
           }
           projectionIndex.applyDragDelta(
-            accepted?.type === 'node-drag' || accepted?.type === 'node-resize' ? accepted : null,
+            accepted?.type === 'node-drag' ||
+              accepted?.type === 'node-resize' ||
+              accepted?.type === 'edge-waypoint-drag'
+              ? accepted
+              : null,
             dirtyNodeIds,
             dirtyEdgeIds,
             nextNodeBounds,

@@ -517,11 +517,16 @@ async function crossViewportEdgesAndEndpointHandles(): Promise<void> {
         `${mode}: offscreen selected edge endpoint handles must not mount`,
       );
 
-      // Hit testing the cross-viewport straight/bezier edge in the middle of the viewport works identically.
+      // Hit testing the selected waypoint at viewport center hits the waypoint handle, while the straight/bezier edge hits away from it.
       const hitCenter = renderer.hitTest({ x: 200, y: 150 });
       check(
-        hitCenter?.type === 'edge' && (hitCenter.edgeId === straightCrossId || hitCenter.edgeId === waypointDipId),
-        `${mode}: expected edge hit at viewport center, got ${JSON.stringify(hitCenter)}`,
+        hitCenter?.type === 'edge-waypoint' && hitCenter.edgeId === waypointDipId && hitCenter.index === 0,
+        `${mode}: expected edge-waypoint hit at viewport center, got ${JSON.stringify(hitCenter)}`,
+      );
+      const hitStraight = renderer.hitTest({ x: 100, y: 150 });
+      check(
+        hitStraight?.type === 'edge' && hitStraight.edgeId === straightCrossId,
+        `${mode}: expected cross-viewport edge hit at (100, 150), got ${JSON.stringify(hitStraight)}`,
       );
 
       // Pan to leftId -> leftId, its anchors, and ONLY the source handle of straightCrossId mount!

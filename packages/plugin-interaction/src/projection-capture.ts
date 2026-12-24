@@ -192,6 +192,20 @@ export function captureInteractionProjection(value: InteractionProjection | null
         pointerWorldPoint: capturePoint(Reflect.get(value, 'pointerWorldPoint')),
         target: capturePreviewTarget(Reflect.get(value, 'target')),
       }) as InteractionProjection;
+    case 'edge-waypoint-drag': {
+      const rawBaseWaypoints = Reflect.get(value, 'baseWaypoints');
+      const rawWaypoints = Reflect.get(value, 'waypoints');
+      return Object.freeze({
+        type: 'edge-waypoint-drag',
+        edgeId: Reflect.get(value, 'edgeId'),
+        baseWaypoints: Array.isArray(rawBaseWaypoints)
+          ? captureIndexedItems(rawBaseWaypoints, capturePoint)
+          : captureNonArrayCollection(rawBaseWaypoints),
+        waypoints: Array.isArray(rawWaypoints)
+          ? captureIndexedItems(rawWaypoints, capturePoint)
+          : captureNonArrayCollection(rawWaypoints),
+      }) as InteractionProjection;
+    }
     default:
       return Object.freeze({ type }) as unknown as InteractionProjection;
   }

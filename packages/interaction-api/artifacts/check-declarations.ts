@@ -18,6 +18,7 @@ assert.match(indexDeclaration, /NodeResizeInteractionProjection/);
 assert.match(indexDeclaration, /ViewportPanInteractionProjection/);
 assert.match(indexDeclaration, /ConnectionPreviewInteractionProjection/);
 assert.match(indexDeclaration, /EdgeReconnectionInteractionProjection/);
+assert.match(indexDeclaration, /EdgeWaypointDragInteractionProjection/);
 assert.match(indexDeclaration, /TransientOverlayPath/);
 assert.match(indexDeclaration, /TransientPathOverlayProjection/);
 assert.match(indexDeclaration, /ConnectionAnchorIdentity/);

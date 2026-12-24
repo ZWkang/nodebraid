@@ -19,6 +19,7 @@ Renderer 只发布输入事实和 Hit Result，不应决定产品行为。该 Pl
 - `InteractionConfig` / `EffectiveInteractionConfig`：`dragThreshold`（默认 `4`）、`wheelZoomSensitivity`（默认 `0.002`）、`minZoom`（默认 `0.1`）、`maxZoom`（默认 `8`）、`wheelMode`（`'zoom' | 'pan-and-pinch'`，默认 `'zoom'`）、`touchGestures`（默认 `false`，开启后支持双指 `viewport-pinch` 缩放平移及单指 touch/pen 交互）、可选同步 `connectionRule`（`ConnectionRule`、`ConnectionRuleContext`、`ConnectionRuleReason`、`ConnectionDecision`）、可选 `connection`（`ConnectionConfig`：`materializeEdge: ConnectionMaterializer`，输入 `ConnectionMaterializationInput`）、可选初始 `gridSnap`（`GridSnap`，默认 `{ enabled: false }`）、可选初始 `mode`（`InteractionMode`，默认 `'edit'`）、可选 `autoPan`（`AutoPanConfig`，默认禁用，`edgeMargin` 默认 `36`、`maxSpeed` 默认 `640`）、可选 `boxSelection`（`BoxSelectionConfig`、`BoxSelectionMode`，默认 `{ mode: 'intersect', includeEdges: false }`）与可选 `minNodeSize`（`Size`，默认 `DEFAULT_MIN_NODE_SIZE` 即 `{ width: 24, height: 24 }`）；
 - `moveNodesCommand`：ID 为 `interaction.nodes.move`（`MoveNodeInput`、`MoveNodesInput`、`MoveNodesResult`），一次同步 Transaction 更新全部目标 Node；
 - `resizeNodeCommand`：ID 为 `interaction.node.resize`（`ResizeNodeInput`、`ResizeNodeResult`、`DEFAULT_MIN_NODE_SIZE`），在一次同步 Transaction 中原子提交单个 Node 的 `position + size`，零净变化返回 `null` 不增加历史，位置/尺寸并发变更或删除时以 `STALE_GESTURE` 拒绝（无关提交与同节点 `data` 修改不误阻塞）；
+- `updateEdgeWaypointsCommand`：ID 为 `interaction.edge.waypoints.update`（`UpdateEdgeWaypointsInput`、`UpdateEdgeWaypointsResult`），带 `baseWaypoints` 陈旧守卫，传 `undefined`（或空数组）重置为自动路由，单次同步 Transaction 原子提交并支持一步 Undo/Redo；
 - `createEdgeCommand`：ID 为 `interaction.edge.create`（`CreateEdgeInput`、`CreateEdgeResult`），一次同步 Transaction 创建完整 Edge；
 - `reconnectEdgeCommand`：ID 为 `interaction.edge.reconnect`（`ReconnectEdgeInput`、`ReconnectEdgeResult`），一次同步 Transaction 改接已有 Edge 的一端并保留 Edge ID、type、opaque data 与另一端；
 - `deleteSelectionCommand`：ID 为 `interaction.selection.delete`（`DeleteSelectionInput`、`DeleteSelectionResult`），一次同步 Transaction 删除规范目标闭包；
@@ -81,6 +82,10 @@ Pointermove 只替换 Interaction Projection。pointerup 先清 Preview 并回�
 ## 节点缩放（`resizeNodeCommand`）
 
 单选带显式尺寸的 Node 时，拖动 Renderer 报告的 `resize-handle`（`nw` / `ne` / `se` / `sw`）超过 `dragThreshold` 后会实时发布 `NodeResizeInteractionProjection`，受手势起点 `gridSnapService` 快照与 `InteractionConfig.minNodeSize`（默认 `24×24`）钳制且不翻转越过对边。松手后清除预览并经 `resizeNodeCommand`（`interaction.node.resize`）单次原子提交 `position + size`，一步 Undo/Redo 完整恢复；零净变化返回 `null` 不产生历史条目；`Escape`、`pointer.cancel`、切 `'read-only'` 模式或并发改动目标节点位置/尺寸（或删除节点）均取消手势并还原原几何，而无关提交与同节点 `data` 修改不误阻塞。`'read-only'` 模式下按下缩放手柄发出 `inputRejected`（`gestureType: 'node-resize'`、`reason: 'read-only'`）。
+
+## 边折点编辑（`updateEdgeWaypointsCommand`）
+
+选中 Edge 后，拖动既有 `edge-waypoint` 手柄或在选中连线上直接拖拽超过 `dragThreshold` 可实时发布 `EdgeWaypointDragInteractionProjection`（兼容 `gridSnap`）并在松手时经 `updateEdgeWaypointsCommand`（`interaction.edge.waypoints.update`）单次原子提交；双击选中连线可在最近线段插入折点，双击或对焦点/悬停折点按 `Delete`/`Backspace` 可移除折点并在清空全部折点时传 `undefined` 恢复自动路由。所有插入、拖拽与删除均满足单步 Undo/Redo；并发修改目标边或折点按 `STALE_GESTURE` 取消或拒绝，`Escape` / `pointer.cancel` 与只读模式均不提交更改。
 
 ## 边缘自动平移（`autoPan`，ADR-0122）
 

@@ -561,6 +561,35 @@ h1 {
   cursor: grab;
 }
 
+.nodebraid-renderer-svg__edge-waypoint {
+  r: 5px;
+  fill: #fff;
+  stroke: #2448c6;
+  stroke-width: 2;
+  cursor: move;
+}
+
+.nodebraid-renderer-svg__edge-waypoint:hover {
+  fill: #dbeafe;
+  r: 6px;
+}
+
+.nodebraid-renderer-svg__edge-waypoint-midpoint {
+  r: 4px;
+  fill: #eff6ff;
+  stroke: #3b82f6;
+  stroke-width: 1.5;
+  stroke-dasharray: 2 2;
+  opacity: 0.75;
+  cursor: copy;
+}
+
+.nodebraid-renderer-svg__edge-waypoint-midpoint:hover {
+  opacity: 1;
+  fill: #bfdbfe;
+  r: 5px;
+}
+
 .nodebraid-renderer-svg__resize-handle {
   fill: #fff;
   stroke: #2448c6;

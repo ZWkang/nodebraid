@@ -37,6 +37,7 @@ Interaction Runtime (select / Tool Host)
 - Primary pointer 从空白 Canvas 拖动会以 World Rect 建立 Box Selection；pointerup 按当前 Kernel View 的 Node Geometry（及可选 `boxSelection` 模式 `'intersect' | 'contain' | 'directional'` 与 `includeEdges` 折线匹配）更新 Session，不产生 Transaction 或 History；开启可选 `autoPan` 后，边缘拖拽可在 `node-drag`、`box-selection`、`connection` 与 `edge-reconnection` 期间平滑驱动 `session.setViewport` 并保持预览与提交坐标一致。
 - Node Drag 在 pointerup 执行一次 `interaction.nodes.move`，一次 Transaction 自然形成至多一个 History Entry；开启 `gridSnapService` 时拖动锚点吸附到网格步长并保持多选相对位移，拖拽中途按住 `Shift` 可按主轴锁定 X 或 Y 且不漂移被锁定轴坐标。
 - Node Resize 在单选带尺寸节点并拖动四角 `resize-handle` 超过 `dragThreshold` 后实时发布 `node-resize` 投影（按 `minNodeSize` 钳制不翻转且兼容手势起点 `gridSnap`），松手经 `interaction.node.resize` 单次原子提交 `position + size` 并支持一步 Undo/Redo；零净变化返回 `null` 不增加历史，`Escape`、`pointer.cancel` 或切只读还原原几何。
+- Edge Waypoint 编辑仅在选中边展示折点手柄并保持端口/锚点命中优先；支持拖动既有折点、在选中边拖拽或双击插入新折点及双击/`Delete`/`Backspace` 删除折点（清空后恢复自动路由），均经 `interaction.edge.waypoints.update` 单次原子提交并支持一步 Undo/Redo，兼容 `gridSnap`、只读门控与 `STALE_GESTURE` 守卫。
 - 指针（默认 mouse，开启 `touchGestures: true` 后同时支持 touch/pen）可从 Port 或 node-level source Anchor 建立 Connection Preview，应用 materializer 提供完整 Edge，`interaction.edge.create` 以一次 Transaction 提交；已选中 Edge 可经端点手柄进入 Edge Reconnection，经 `interaction.edge.reconnect` 原子改接并保留原 ID、type、data 与未改动端点。
 - 可选同步 `connectionRule` 在预览与提交阶段校验新建与改接连线，拒绝与候选状态通过 `connectionFeedbackService` 暴露。
 - `nodePlacementService` 将单次空白画布点击放置路由在既有手势机内，成功时经 `createNodeCommand` 原子创建并选中新节点。

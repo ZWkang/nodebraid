@@ -6,6 +6,7 @@ import { createWorldRect as createSessionWorldRect } from '@nodebraid/session-ap
 
 import {
   createWorldRect,
+  type EdgeWaypointDragInteractionProjection,
   type InteractionProjection,
   type NodeResizeInteractionProjection,
   type TransientPathOverlayProjection,
@@ -94,6 +95,15 @@ test('describes backend-neutral Interaction Projection values', () => {
   };
   const resizeUnion: InteractionProjection = nodeResize;
   expect(resizeUnion).toEqual(nodeResize);
+
+  const waypointDrag: EdgeWaypointDragInteractionProjection = {
+    type: 'edge-waypoint-drag',
+    edgeId: edgeId('existing-edge'),
+    baseWaypoints: [{ x: 40, y: 50 }],
+    waypoints: [{ x: 60, y: 70 }],
+  };
+  const waypointUnion: InteractionProjection = waypointDrag;
+  expect(waypointUnion).toEqual(waypointDrag);
 });
 
 test('creates immutable direction-independent World Rect values including zero area', () => {
