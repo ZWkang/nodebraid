@@ -284,8 +284,27 @@ try {
     window.scrollTo(0, 0);
     requestAnimationFrame(() => resolve(true));
   })`);
+  await evaluateBrowserScenario(`(() => {
+    const errors = [];
+    const onError = (event) => errors.push(event.message);
+    const onRejection = (event) => errors.push(String(event.reason));
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    window.finishResetCheck = () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+      delete window.finishResetCheck;
+      return errors;
+    };
+    return true;
+  })()`);
   await runAgentBrowser(['click', '[aria-label="Reset example"]']);
   await waitForMetrics({ revision: '1', nodes: '3', edges: '1', selection: 'None', zoom: '1.00×' });
+  assert.deepEqual(
+    await evaluateBrowserScenario<string[]>('window.finishResetCheck()'),
+    [],
+    'Reset must dispose the previous SVG canvas without uncaught faults.',
+  );
 
   // Issue #162: Edge reconnection (allowed target/source + 1-step Undo, cancelled Escape/blank, rule rejection).
   await evaluateBrowserScenario(`new Promise((resolve) => {

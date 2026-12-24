@@ -17,6 +17,7 @@ export class PluginActivation<Config, Requires extends ServiceBindings, Provides
     private readonly definition: PluginDefinition<Config, Requires, Provides>,
     private readonly config: Config,
     private readonly installChild: ChildInstaller,
+    private readonly isHostDisposing: () => boolean,
     private readonly publishService: ServicePublisher,
     private readonly diagnostics: PluginDiagnostics,
   ) {}
@@ -32,6 +33,7 @@ export class PluginActivation<Config, Requires extends ServiceBindings, Provides
       {
         diagnostics: this.diagnostics,
         signal: this.controller.signal,
+        isHostDisposing: this.isHostDisposing,
         services: Object.freeze(services),
         own: (dispose) => {
           this.#assertActive();

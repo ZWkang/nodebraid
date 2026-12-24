@@ -9,6 +9,8 @@ export type OwnedResourceDisposer = () => Awaitable<void>;
 export interface PluginContext<Requires extends ServiceBindings = {}> {
   readonly diagnostics: PluginDiagnostics;
   readonly signal: AbortSignal;
+  /** True from the start of Host disposal, before individual Activations are aborted. */
+  readonly isHostDisposing: () => boolean;
   readonly services: BoundServices<Requires>;
   own(dispose: OwnedResourceDisposer): void;
   install<Config, ChildRequires extends ServiceBindings, ChildProvides extends ServiceBindings>(
