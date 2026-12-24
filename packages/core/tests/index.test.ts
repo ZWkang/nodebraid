@@ -76,7 +76,9 @@ import {
   kernelService,
   nodeEditingPlugin,
   nodeId,
+  DEFAULT_MIN_NODE_SIZE,
   moveNodesCommand,
+  resizeNodeCommand,
   portPlugin,
   portService,
   pasteClipboardCommand,
@@ -142,6 +144,10 @@ import {
   type InteractionToolContext,
   type InteractionToolRegistration,
   type InteractionToolSnapshot,
+  type NodeResizeInteractionProjection,
+  type ResizeHandle,
+  type ResizeNodeInput,
+  type ResizeNodeResult,
   type ScreenPoint,
   type SessionConfig,
   type SessionService,
@@ -651,10 +657,40 @@ describe('@nodebraid/core', () => {
     const autoPan: AutoPanConfig = { enabled: true, edgeMargin: 40, maxSpeed: 640 };
     const mode: BoxSelectionMode = 'directional';
     const boxSelection: BoxSelectionConfig = { mode, includeEdges: true };
-    const config: InteractionConfig = { autoPan, boxSelection };
+    const config: InteractionConfig = { autoPan, boxSelection, minNodeSize: { width: 32, height: 24 } };
     expect(config.autoPan?.edgeMargin).toBe(40);
     expect(config.boxSelection?.mode).toBe('directional');
     expect(config.boxSelection?.includeEdges).toBe(true);
+    expect(config.minNodeSize).toEqual({ width: 32, height: 24 });
+  });
+
+  test('publishes Node Resize command, projection, handle, and config seams without re-export collisions', () => {
+    const handle: ResizeHandle = 'se';
+    const targetId = nodeId('resized');
+    const projection: NodeResizeInteractionProjection = {
+      type: 'node-resize',
+      nodeId: targetId,
+      basePosition: { x: 10, y: 20 },
+      baseSize: { width: 100, height: 60 },
+      position: { x: 10, y: 20 },
+      size: { width: 140, height: 80 },
+    };
+    const input: ResizeNodeInput = {
+      nodeId: targetId,
+      basePosition: projection.basePosition,
+      baseSize: projection.baseSize,
+      position: projection.position,
+      size: projection.size,
+    };
+    const result: ResizeNodeResult = null;
+    const unionProjection: InteractionProjection = projection;
+    expect(handle).toBe('se');
+    expect(unionProjection.type).toBe('node-resize');
+    expect(input.size).toEqual({ width: 140, height: 80 });
+    expect(result).toBeNull();
+    expect(resizeNodeCommand.id).toBe('interaction.node.resize');
+    expect(DEFAULT_MIN_NODE_SIZE).toEqual({ width: 24, height: 24 });
+    expect(new InteractionError('INVALID_RESIZE', 'bad resize').code).toBe('INVALID_RESIZE');
   });
 
   test('publishes runtime Decoration contracts and Renderer Plugin error/diagnostic seams without re-export collisions', () => {

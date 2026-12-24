@@ -7,6 +7,7 @@ import { createWorldRect as createSessionWorldRect } from '@nodebraid/session-ap
 import {
   createWorldRect,
   type InteractionProjection,
+  type NodeResizeInteractionProjection,
   type TransientPathOverlayProjection,
   type WorldRect,
 } from '../src';
@@ -82,6 +83,17 @@ test('describes backend-neutral Interaction Projection values', () => {
   };
   const projectionUnion: InteractionProjection = transientOverlay;
   expect(projectionUnion).toEqual(transientOverlay);
+
+  const nodeResize: NodeResizeInteractionProjection = {
+    type: 'node-resize',
+    nodeId: nodeId('node'),
+    basePosition: { x: 10, y: 20 },
+    baseSize: { width: 100, height: 60 },
+    position: { x: 0, y: 10 },
+    size: { width: 110, height: 70 },
+  };
+  const resizeUnion: InteractionProjection = nodeResize;
+  expect(resizeUnion).toEqual(nodeResize);
 });
 
 test('creates immutable direction-independent World Rect values including zero area', () => {

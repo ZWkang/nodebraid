@@ -561,6 +561,31 @@ h1 {
   cursor: grab;
 }
 
+.nodebraid-renderer-svg__resize-handle {
+  fill: #fff;
+  stroke: #2448c6;
+  stroke-width: 1.5;
+  rx: 1.5px;
+}
+
+.nodebraid-renderer-svg__resize-handle[data-nodebraid-resize-handle='nw'],
+.nodebraid-renderer-svg__resize-handle[data-nodebraid-resize-handle='se'] {
+  cursor: nwse-resize;
+}
+
+.nodebraid-renderer-svg__resize-handle[data-nodebraid-resize-handle='ne'],
+.nodebraid-renderer-svg__resize-handle[data-nodebraid-resize-handle='sw'] {
+  cursor: nesw-resize;
+}
+
+.nodebraid-renderer-svg__resize-preview {
+  fill: rgb(66 99 235 / 8%);
+  stroke: #2448c6;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  pointer-events: none;
+}
+
 .canvas-minimap {
   position: absolute;
   right: 12px;
@@ -678,6 +703,16 @@ h1 {
 
   .nodebraid-renderer-svg__edge-endpoint {
     fill: #11182b;
+    stroke: #b7c6ff;
+  }
+
+  .nodebraid-renderer-svg__resize-handle {
+    fill: #11182b;
+    stroke: #b7c6ff;
+  }
+
+  .nodebraid-renderer-svg__resize-preview {
+    fill: rgb(138 164 255 / 12%);
     stroke: #b7c6ff;
   }
 
