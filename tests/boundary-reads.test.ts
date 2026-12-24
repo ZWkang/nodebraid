@@ -57,6 +57,7 @@ import {
   interactionShortcutService,
   interactionToolService,
   reconnectEdgeCommand,
+  resizeNodeCommand,
   type AlignmentSnapService,
   type GridSnapService,
   type InteractionHoverService,
@@ -840,6 +841,52 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
     },
   ],
   [
+    'resizeNodeCommand',
+    async (t) => {
+      const host = createPluginHost();
+      let kernel!: KernelService;
+      let commands!: CommandService;
+      const installs = [
+        host.install(kernelPlugin),
+        host.install(portPlugin),
+        host.install(commandPlugin),
+        host.install(sessionPlugin),
+        host.install(createRendererPlugin(() => scanRenderer())),
+        host.install(interactionPlugin, {}),
+        host.install(
+          definePlugin({
+            requires: { kernel: kernelService, commands: commandService },
+            setup({ services }) {
+              kernel = services.kernel;
+              commands = services.commands;
+            },
+          }),
+        ),
+      ];
+      try {
+        await Promise.all(installs.map((installation) => installation.whenActive()));
+        kernel.transact((tx) => {
+          tx.nodes.add(node(a));
+        });
+        await commands.execute(
+          resizeNodeCommand,
+          t(
+            {
+              nodeId: a,
+              basePosition: { x: 10, y: 20 },
+              baseSize: { width: 80, height: 40 },
+              position: { x: 10, y: 20 },
+              size: { width: 120, height: 60 },
+            },
+            'resize',
+          ),
+        );
+      } finally {
+        await host.dispose();
+      }
+    },
+  ],
+  [
     'updateEdgeDataCommand',
     async (t) => {
       const host = createPluginHost();
@@ -898,6 +945,7 @@ const boundaries: [string, (track: <T extends object>(value: T, root: string) =>
           { type: 'node', nodeId: a, worldPoint: { x: 10, y: 20 } },
           { type: 'edge', edgeId: ab, worldPoint: { x: 15, y: 25 } },
           { type: 'edge-endpoint', edgeId: ab, endpoint: 'target', worldPoint: { x: 20, y: 30 } },
+          { type: 'resize-handle', nodeId: a, handle: 'se', worldPoint: { x: 22, y: 32 } },
           { type: 'port', nodeId: a, portId: 'out', role: 'source', worldPoint: { x: 25, y: 35 } },
           { type: 'connection-anchor', nodeId: b, role: 'target', worldPoint: { x: 30, y: 40 } },
         ];

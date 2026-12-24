@@ -783,6 +783,7 @@ export function createSelectModeHandler(options: SelectModeOptions): SelectModeH
         }
       } else if (
         gesture.type === 'node-drag' ||
+        gesture.type === 'node-resize' ||
         gesture.type === 'connection' ||
         gesture.type === 'edge-reconnection'
       ) {

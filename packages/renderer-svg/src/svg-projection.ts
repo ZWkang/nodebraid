@@ -129,6 +129,7 @@ export interface CommitProjectionInput {
   readonly restoredDragNodeIds: ReadonlySet<NodeId>;
   readonly effectiveAfterNode: (id: NodeId) => CanvasNode | undefined;
   readonly effectiveAfterEdge: (id: EdgeId) => CanvasEdge | undefined;
+  readonly resizingNodeId?: NodeId;
   readonly completeProjection?: (journal: DomMutationJournal, delta: CommitDomDelta) => void;
 }
 
@@ -188,6 +189,7 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
     restoredDragNodeIds,
     effectiveAfterNode,
     effectiveAfterEdge,
+    resizingNodeId,
     completeProjection,
   } = input;
 
@@ -220,25 +222,29 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
         removedNodeIds.add(change.id);
       } else {
         if (!existing || change.after === null) throwBaselineEntityConflict('node', change.id, 'present', 'missing');
-        const effective = effectiveAfterNode(change.id) ?? change.after;
-        if (!effective.size) {
+        // ADR-0086: keep custom createNodeContent at committed baseline geometry while node-resize preview outline is active.
+        const renderNode =
+          nodeContent !== undefined && resizingNodeId === change.id
+            ? change.after
+            : (effectiveAfterNode(change.id) ?? change.after);
+        if (!renderNode.size) {
           throw new RendererError('INVALID_DOCUMENT_UPDATE', 'SVG Node projection requires an explicit Size.', {
             issue: 'MISSING_NODE_SIZE',
-            nodeId: effective.id,
+            nodeId: renderNode.id,
           });
         }
         const previous = projectionIndex.baselineNodes.get(change.id);
         const needsContentRebuild =
           nodeContent !== undefined &&
           (!previous ||
-            previous.type !== effective.type ||
-            previous.size?.width !== effective.size.width ||
-            previous.size.height !== effective.size.height ||
-            !Object.is(previous.data, effective.data));
+            previous.type !== renderNode.type ||
+            previous.size?.width !== renderNode.size.width ||
+            previous.size.height !== renderNode.size.height ||
+            !Object.is(previous.data, renderNode.data));
         replacedNodeChanges.push({
           id: change.id,
-          after: effective,
-          replacementContent: needsContentRebuild ? nodeContent(effective, effective.size, document) : undefined,
+          after: renderNode,
+          replacementContent: needsContentRebuild ? nodeContent(renderNode, renderNode.size, document) : undefined,
         });
       }
     } else {

@@ -383,6 +383,7 @@ export interface CulledCommitProjectionInput {
   readonly selectedNodeIds: ReadonlySet<NodeId>;
   readonly selectedEdgeIds: ReadonlySet<EdgeId>;
   readonly nextReconnectingEdgeId: EdgeId | null;
+  readonly resizingNodeId?: NodeId;
   readonly completeProjection?: (
     journal: DomMutationJournal,
     delta: CommitDomDelta,
@@ -424,6 +425,7 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
     selectedNodeIds,
     selectedEdgeIds,
     nextReconnectingEdgeId,
+    resizingNodeId,
     completeProjection,
   } = input;
 
@@ -523,22 +525,25 @@ export function applyCulledCommit(input: CulledCommitProjectionInput): {
   }
   replacedNodeIds.sort(compareIds);
 
+  const getNodeElementModel = (id: NodeId): CanvasNode | undefined =>
+    nodeContent !== undefined && resizingNodeId === id ? afterNodesById.get(id) : effectiveAfterNode(id);
+
   const addedNodes = prepareEnteringNodes(
     nodePartition.enteringIds,
-    effectiveAfterNode,
+    getNodeElementModel,
     document,
     nextHierarchy,
     nodeContent,
     selectedNodeIds,
   );
   const replacedNodeChanges = replacedNodeIds.map((id) => {
-    const effective = effectiveAfterNode(id)!;
+    const renderNode = getNodeElementModel(id)!;
     return {
       id,
-      after: effective,
+      after: renderNode,
       validated: createNodeElement(
         document,
-        effective,
+        renderNode,
         getNodeDepth(nextHierarchy, id),
         nodeContent,
         projectionIndex.baselineNodes.get(id),
@@ -692,6 +697,7 @@ export interface CulledDragProjectionInput {
   readonly journal: DomMutationJournal;
   readonly errorCode: EdgeGeometryErrorCode;
   readonly isResize?: boolean;
+  readonly resizingNodeId?: NodeId;
 }
 
 /** @internal */
@@ -724,6 +730,7 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
     journal,
     errorCode,
     isResize = false,
+    resizingNodeId,
   } = input;
 
   const hierarchy = projectionIndex.hierarchy;
@@ -774,9 +781,11 @@ export function applyCulledDragProjection(input: CulledDragProjectionInput): {
   });
 
   // Preflight all SVG element constructions before mutating live DOM.
+  const getEnteringNodeModel = (id: NodeId): CanvasNode | undefined =>
+    nodeContent !== undefined && resizingNodeId === id ? projectionIndex.baselineNodes.get(id) : nextEffectiveNode(id);
   const addedNodes = prepareEnteringNodes(
     nodePartition.enteringIds,
-    nextEffectiveNode,
+    getEnteringNodeModel,
     document,
     hierarchy,
     nodeContent,

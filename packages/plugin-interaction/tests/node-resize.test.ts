@@ -31,10 +31,12 @@ import {
   gridSnapService,
   interactionModeService,
   interactionPlugin,
+  interactionToolService,
   resizeNodeCommand,
   type GridSnapService,
   type InteractionConfig,
   type InteractionModeService,
+  type InteractionToolService,
 } from '../src';
 
 const alphaId = nodeId('alpha');
@@ -62,7 +64,7 @@ test('resizeNodeCommand validates inputs, commits atomically with 1-step Undo/Re
     });
 
     // Zero net change returns null and records no history entry.
-    const undoDepthBefore = f.history.getSnapshot().undoDepth;
+    const undoCountBefore = f.history.getSnapshot().undoCount;
     const noOp = await f.commands.execute(resizeNodeCommand, {
       nodeId: alphaId,
       basePosition: { x: 100, y: 100 },
@@ -71,7 +73,7 @@ test('resizeNodeCommand validates inputs, commits atomically with 1-step Undo/Re
       size: { width: 100, height: 60 },
     });
     expect(noOp).toBeNull();
-    expect(f.history.getSnapshot().undoDepth).toBe(undoDepthBefore);
+    expect(f.history.getSnapshot().undoCount).toBe(undoCountBefore);
 
     // Invalid inputs reject with INVALID_RESIZE.
     for (const bad of [
@@ -227,6 +229,105 @@ test('interactive resize supports all 4 corner handles, minNodeSize clamping wit
       position: { x: 180, y: 120 },
       size: { width: 100, height: 120 },
     });
+
+    // gridSnap is snapshotted at gesture start: changing gridSnap mid-gesture does not affect in-flight resize.
+    f.renderer.nextHit = { type: 'resize-handle', nodeId: alphaId, handle: 'se', worldPoint: { x: 280, y: 240 } };
+    f.renderer.pointer('pointer.down', { x: 280, y: 240 });
+    f.gridSnap.set({ enabled: false });
+    f.renderer.pointer('pointer.move', { x: 313, y: 267 });
+    f.renderer.pointer('pointer.up', { x: 313, y: 267 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f.kernel.read().query.getNode(alphaId)).toMatchObject({
+      position: { x: 180, y: 120 },
+      size: { width: 140, height: 140 },
+    });
+
+    // Sub-threshold movement does not emit node-resize projection or commit.
+    const revBeforeSmallMove = f.kernel.read().snapshot.revision;
+    const projectionCountBefore = f.renderer.projections.length;
+    f.renderer.nextHit = { type: 'resize-handle', nodeId: alphaId, handle: 'se', worldPoint: { x: 320, y: 260 } };
+    f.renderer.pointer('pointer.down', { x: 320, y: 260 });
+    f.renderer.pointer('pointer.move', { x: 322, y: 261 });
+    f.renderer.pointer('pointer.up', { x: 322, y: 261 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f.renderer.projections.length).toBe(projectionCountBefore);
+    expect(f.kernel.read().snapshot.revision).toBe(revBeforeSmallMove);
+
+    // Dragging past threshold and returning to exact base geometry commits no-op without adding history.
+    const undoCountBeforeZero = f.history.getSnapshot().undoCount;
+    f.renderer.nextHit = { type: 'resize-handle', nodeId: alphaId, handle: 'se', worldPoint: { x: 320, y: 260 } };
+    f.renderer.pointer('pointer.down', { x: 320, y: 260 });
+    f.renderer.pointer('pointer.move', { x: 360, y: 300 });
+    f.renderer.pointer('pointer.move', { x: 320, y: 260 });
+    f.renderer.pointer('pointer.up', { x: 320, y: 260 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f.kernel.read().snapshot.revision).toBe(revBeforeSmallMove);
+    expect(f.history.getSnapshot().undoCount).toBe(undoCountBeforeZero);
+    expect(f.faults).toHaveLength(0);
+  } finally {
+    await f.host.dispose();
+  }
+});
+
+test('interactive resize clamping handles floating-point ULP coordinates without INVALID_RESIZE faults', async () => {
+  const f = await activateFixture({ minNodeSize: { width: 24.2, height: 24.2 } });
+  try {
+    f.kernel.transact((tx) => {
+      tx.nodes.add({
+        id: alphaId,
+        type: 'task',
+        position: { x: 100.1, y: 100.1 },
+        size: { width: 100, height: 80 },
+        data: null,
+      });
+    });
+    f.session.setSelection({ nodeIds: [alphaId], edgeIds: [] });
+
+    // (100.1 + 24.2) - 100.1 rounds down below 24.2 in naive float subtraction; clamping must stay >= minNodeSize.
+    await dragResizeHandle(f, alphaId, 'se', { x: 200.1, y: 180.1 }, { x: 50, y: 50 });
+    expect(f.kernel.read().query.getNode(alphaId)).toMatchObject({
+      position: { x: 100.1, y: 100.1 },
+      size: { width: 24.2, height: 24.2 },
+    });
+
+    // Reset back and clamp NW corner against fractional baseRight/baseBottom.
+    f.kernel.transact((tx) => {
+      tx.nodes.replace(alphaId, {
+        ...tx.query.getNode(alphaId)!,
+        position: { x: 0, y: 0 },
+        size: { width: 100.1, height: 100.1 },
+      });
+    });
+    await dragResizeHandle(f, alphaId, 'nw', { x: 0, y: 0 }, { x: 200, y: 200 });
+    expect(f.kernel.read().query.getNode(alphaId)?.size).toEqual({ width: 24.2, height: 24.2 });
+    expect(f.faults).toHaveLength(0);
+  } finally {
+    await f.host.dispose();
+  }
+});
+
+test('custom interaction tool preserves full NodeResizeInteractionProjection through captureInteractionProjection', async () => {
+  const f = await activateFixture();
+  try {
+    const candidate = {
+      type: 'node-resize' as const,
+      nodeId: alphaId,
+      basePosition: { x: 10, y: 20 },
+      baseSize: { width: 100, height: 60 },
+      position: { x: 5, y: 15 },
+      size: { width: 110, height: 70 },
+    };
+    const registration = f.tools.register({
+      id: 'custom-resizer',
+      onActivate(context) {
+        context.setProjection(candidate);
+      },
+    });
+    f.tools.setActiveTool('custom-resizer');
+    expect(f.renderer.projections.at(-1)).toEqual(candidate);
+    f.tools.setActiveTool('select');
+    registration.dispose();
+    expect(f.faults).toHaveLength(0);
   } finally {
     await f.host.dispose();
   }
@@ -376,6 +477,7 @@ async function activateFixture(config: InteractionConfig = {}) {
   let history!: HistoryService;
   let gridSnap!: GridSnapService;
   let mode!: InteractionModeService;
+  let tools!: InteractionToolService;
 
   const renderer = createFakeRenderer(() => session?.getSnapshot().viewport ?? { x: 0, y: 0, zoom: 1 });
 
@@ -387,6 +489,7 @@ async function activateFixture(config: InteractionConfig = {}) {
       history: historyService,
       gridSnap: gridSnapService,
       mode: interactionModeService,
+      tools: interactionToolService,
     },
     setup(context) {
       kernel = context.services.kernel;
@@ -395,6 +498,7 @@ async function activateFixture(config: InteractionConfig = {}) {
       history = context.services.history;
       gridSnap = context.services.gridSnap;
       mode = context.services.mode;
+      tools = context.services.tools;
     },
   });
 
@@ -418,6 +522,7 @@ async function activateFixture(config: InteractionConfig = {}) {
     history,
     gridSnap,
     mode,
+    tools,
     renderer,
   };
 }

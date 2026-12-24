@@ -108,40 +108,75 @@ export function computeNodeResizeGeometry(params: {
   const targetMinH = minNodeSize.height;
 
   let nextLeft = baseLeft;
-  let nextRight = baseRight;
-  let nextTop = baseTop;
-  let nextBottom = baseBottom;
-
+  let width = baseSize.width;
   if (handle === 'nw' || handle === 'sw') {
-    const rawLeft = Number.isFinite(dx) ? baseLeft + dx : baseLeft;
-    const candidateLeft = gridSnap.enabled ? snapCoordinate(rawLeft, gridSnap.step) : rawLeft;
-    const maxLeft = baseRight - targetMinW;
-    nextLeft = Number.isFinite(candidateLeft) && Number.isFinite(maxLeft) ? Math.min(candidateLeft, maxLeft) : baseLeft;
+    if (!gridSnap.enabled && dx === 0 && baseSize.width >= targetMinW) {
+      nextLeft = baseLeft;
+      width = baseSize.width;
+    } else {
+      const rawLeft = Number.isFinite(dx) ? baseLeft + dx : baseLeft;
+      const candidateLeft = gridSnap.enabled ? snapCoordinate(rawLeft, gridSnap.step) : rawLeft;
+      const maxLeft = baseRight - targetMinW;
+      if (Number.isFinite(candidateLeft) && Number.isFinite(maxLeft)) {
+        if (candidateLeft >= maxLeft) {
+          nextLeft = maxLeft;
+          width = targetMinW;
+        } else {
+          nextLeft = candidateLeft;
+          width = Math.max(targetMinW, baseRight - nextLeft);
+        }
+      }
+    }
+  } else if (!gridSnap.enabled && dx === 0 && baseSize.width >= targetMinW) {
+    width = baseSize.width;
   } else {
     const rawRight = Number.isFinite(dx) ? baseRight + dx : baseRight;
     const candidateRight = gridSnap.enabled ? snapCoordinate(rawRight, gridSnap.step) : rawRight;
     const minRight = baseLeft + targetMinW;
-    nextRight =
-      Number.isFinite(candidateRight) && Number.isFinite(minRight) ? Math.max(candidateRight, minRight) : baseRight;
+    if (Number.isFinite(candidateRight) && Number.isFinite(minRight)) {
+      if (candidateRight <= minRight) {
+        width = targetMinW;
+      } else {
+        width = Math.max(targetMinW, candidateRight - baseLeft);
+      }
+    }
   }
 
+  let nextTop = baseTop;
+  let height = baseSize.height;
   if (handle === 'nw' || handle === 'ne') {
-    const rawTop = Number.isFinite(dy) ? baseTop + dy : baseTop;
-    const candidateTop = gridSnap.enabled ? snapCoordinate(rawTop, gridSnap.step) : rawTop;
-    const maxTop = baseBottom - targetMinH;
-    nextTop = Number.isFinite(candidateTop) && Number.isFinite(maxTop) ? Math.min(candidateTop, maxTop) : baseTop;
+    if (!gridSnap.enabled && dy === 0 && baseSize.height >= targetMinH) {
+      nextTop = baseTop;
+      height = baseSize.height;
+    } else {
+      const rawTop = Number.isFinite(dy) ? baseTop + dy : baseTop;
+      const candidateTop = gridSnap.enabled ? snapCoordinate(rawTop, gridSnap.step) : rawTop;
+      const maxTop = baseBottom - targetMinH;
+      if (Number.isFinite(candidateTop) && Number.isFinite(maxTop)) {
+        if (candidateTop >= maxTop) {
+          nextTop = maxTop;
+          height = targetMinH;
+        } else {
+          nextTop = candidateTop;
+          height = Math.max(targetMinH, baseBottom - nextTop);
+        }
+      }
+    }
+  } else if (!gridSnap.enabled && dy === 0 && baseSize.height >= targetMinH) {
+    height = baseSize.height;
   } else {
     const rawBottom = Number.isFinite(dy) ? baseBottom + dy : baseBottom;
     const candidateBottom = gridSnap.enabled ? snapCoordinate(rawBottom, gridSnap.step) : rawBottom;
     const minBottom = baseTop + targetMinH;
-    nextBottom =
-      Number.isFinite(candidateBottom) && Number.isFinite(minBottom)
-        ? Math.max(candidateBottom, minBottom)
-        : baseBottom;
+    if (Number.isFinite(candidateBottom) && Number.isFinite(minBottom)) {
+      if (candidateBottom <= minBottom) {
+        height = targetMinH;
+      } else {
+        height = Math.max(targetMinH, candidateBottom - baseTop);
+      }
+    }
   }
 
-  const width = nextRight - nextLeft;
-  const height = nextBottom - nextTop;
   if (
     !Number.isFinite(nextLeft) ||
     !Number.isFinite(nextTop) ||

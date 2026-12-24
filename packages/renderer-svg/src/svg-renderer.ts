@@ -1325,6 +1325,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 selectedNodeIds: projectionIndex.selectedNodeIds,
                 selectedEdgeIds: projectionIndex.selectedEdgeIds,
                 nextReconnectingEdgeId: nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null,
+                resizingNodeId: nextResizeInteraction?.nodeId,
                 completeProjection: completeCommitProjection,
               });
               domDelta = culledResult.domDelta;
@@ -1351,6 +1352,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 restoredDragNodeIds,
                 effectiveAfterNode,
                 effectiveAfterEdge,
+                resizingNodeId: nextResizeInteraction?.nodeId,
                 completeProjection: completeCommitProjection,
               });
             }
@@ -1678,6 +1680,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
                 journal,
                 errorCode: 'INVALID_INTERACTION_PROJECTION',
                 isResize: accepted?.type === 'node-resize',
+                resizingNodeId: nextResizeInteraction?.nodeId,
               });
               visibleEdgeIds = culledDragResult.visibleEdgeIds;
               applyDecorationsToMountedNodes(culledDragResult.domDelta.addedNodes, journal);

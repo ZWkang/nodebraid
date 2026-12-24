@@ -270,6 +270,34 @@ export async function runNodeResizeCases(): Promise<string[]> {
         `Expected preview height 100, got ${previewEl.getAttribute('height')}`,
       );
 
+      // Concurrent same-node data-only commit during active resize must rebuild custom content at BASELINE size (ADR-0086) while keeping preview outline.
+      const dataCommit = kernel.transact((tx) => {
+        const current = tx.query.getNode(alphaId)!;
+        tx.nodes.replace(alphaId, { ...current, data: { label: 'updated' } });
+      });
+      check(dataCommit !== null, 'Expected data-only commit');
+      renderer.updateDocument({
+        type: 'commit',
+        commit: dataCommit,
+        ports: { documentRevision: dataCommit.after.snapshot.revision, generation: 0, nodes: [] },
+      });
+      const callsAfterData: number = contentCalls;
+      check(callsAfterData === 2, `Expected 1 rebuild for data-only commit, got ${callsAfterData}`);
+      const customRectAfterData = target.querySelector(`[data-custom-id="${alphaId}"]`);
+      check(
+        customRectAfterData?.getAttribute('width') === '100' && customRectAfterData?.getAttribute('height') === '60',
+        `Expected custom content kept at baseline 100x60 during resize, got ${customRectAfterData?.getAttribute('width')}x${customRectAfterData?.getAttribute('height')}`,
+      );
+      const nodeGroupAfterData = target.querySelector(`[data-nodebraid-node-id="${alphaId}"]`);
+      check(
+        nodeGroupAfterData?.getAttribute('transform') === 'translate(40 50)',
+        `Expected custom outer <g> kept at baseline translate(40 50), got ${nodeGroupAfterData?.getAttribute('transform')}`,
+      );
+      check(
+        target.querySelector('[data-nodebraid-resize-preview]')?.getAttribute('width') === '140',
+        'Expected resize preview outline preserved at candidate width 140 after data-only commit',
+      );
+
       // Commit resized node -> clears preview outline and calls createNodeContent exactly once.
       const commit = kernel.transact((tx) => {
         const current = tx.query.getNode(alphaId)!;
@@ -282,7 +310,13 @@ export async function runNodeResizeCases(): Promise<string[]> {
         ports: { documentRevision: commit.after.snapshot.revision, generation: 0, nodes: [] },
       });
       const finalCalls: number = contentCalls;
-      check(finalCalls === 2, `Expected exactly 1 additional createNodeContent call on commit, got ${finalCalls}`);
+      check(finalCalls === 3, `Expected exactly 1 additional createNodeContent call on commit, got ${finalCalls}`);
+      const customRectAfterCommit = target.querySelector(`[data-custom-id="${alphaId}"]`);
+      check(
+        customRectAfterCommit?.getAttribute('width') === '140' &&
+          customRectAfterCommit?.getAttribute('height') === '100',
+        `Expected committed custom content 140x100, got ${customRectAfterCommit?.getAttribute('width')}x${customRectAfterCommit?.getAttribute('height')}`,
+      );
       check(
         target.querySelector('[data-nodebraid-resize-preview]') === null,
         'Expected resize preview cleared after commit',
