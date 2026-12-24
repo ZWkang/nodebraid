@@ -1,0 +1,118 @@
+$ bun run --cwd examples/app build
+$ bun run ../../scripts/build-workspaces.ts @nodebraid/examples
+[build] @nodebraid/diagnostics
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/spatial-index
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/kernel
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/runtime-cordis
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist
+[build] @nodebraid/plugin-command
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-kernel
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-history
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/port-api
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/session-api
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/interaction-api
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-port
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-session
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-api
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-renderer
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/adapter-react
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/canvas-fragment
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/edge-routing
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-api
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-node-editing
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-interaction
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-arrange
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-clipboard
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-duplicate-selection
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-grouping
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-layout
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/validation-api
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/plugin-validation
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/preset-basic
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-svg
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/document
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/core
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/layout-dagre
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/renderer-canvas2d
+$ tsgo -p tsconfig.build.json && bun run ../../scripts/rewrite-esm-specifiers.ts ./dist && bun run test:artifacts
+$ bun run ./artifacts/check-declarations.ts
+[build] @nodebraid/examples
+$ vite build
+[36mvite v8.2.2 [32mbuilding client environment for production...[36m[39m
+transforming...
+✓ 2290 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                              0.62 kB │ gzip:   0.34 kB
+dist/assets/geist-cyrillic-ext-wght-normal-DjL33-gN.woff2    7.42 kB
+dist/assets/geist-vietnamese-wght-normal-6IgcOCM7.woff2      8.00 kB
+dist/assets/geist-cyrillic-wght-normal-BEAKL7Jp.woff2       15.08 kB
+dist/assets/geist-latin-ext-wght-normal-DC-KSUi6.woff2      16.51 kB
+dist/assets/geist-latin-wght-normal-BgDaEnEv.woff2          29.40 kB
+dist/assets/index-vy4k9Zyf.css                              45.30 kB │ gzip:   9.41 kB
+dist/assets/basic-svg-CrwIc6LA.js                            0.24 kB │ gzip:   0.20 kB
+dist/assets/canvas2d-DMUPybte.js                             0.25 kB │ gzip:   0.20 kB
+dist/assets/rolldown-runtime-CbXtAM7H.js                     0.58 kB │ gzip:   0.36 kB
+dist/assets/routes-DY9iPQ73.js                               0.79 kB │ gzip:   0.46 kB
+dist/assets/preload-helper-z_TiTAoB.js                      35.02 kB │ gzip:  12.64 kB
+dist/assets/index-Ck0XtzsB.js                              348.91 kB │ gzip: 113.69 kB
+dist/assets/example-canvas-page-BlxNND7X.js                759.24 kB │ gzip: 216.36 kB
+
+[32m✓ built in 649ms[39m
+[33m[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
