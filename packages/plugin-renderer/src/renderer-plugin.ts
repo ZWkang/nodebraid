@@ -85,7 +85,7 @@ export function createRendererPlugin<Config>(factory: RendererFactory<Config>) {
       let stopKernel = (): void => undefined;
       let stopSession = (): void => undefined;
       let stopPorts = (): void => undefined;
-      const isClosing = (): boolean => disposed || context.signal.aborted;
+      const isClosing = (): boolean => disposed || context.signal.aborted || context.isHostDisposing();
       const onAbort = (): void => {
         pendingUpdates.length = 0;
       };

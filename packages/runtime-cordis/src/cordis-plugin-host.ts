@@ -118,6 +118,7 @@ class CordisPluginHost implements PluginHost {
         getMissing,
         (childPlugin, childArgs, assertChildParentActive) =>
           this.#install(childPlugin, childArgs, false, assertChildParentActive),
+        () => this.#closed,
         this.#publishService,
         this.#reportDependencyCleanupError,
         () => {

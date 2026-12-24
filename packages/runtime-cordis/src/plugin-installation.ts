@@ -52,6 +52,7 @@ export class CordisPluginInstallation implements PluginInstallation {
     missing: readonly ServiceTokenBase[],
     private readonly getMissing: () => readonly ServiceTokenBase[],
     private readonly installChild: ChildInstaller,
+    private readonly isHostDisposing: () => boolean,
     private readonly publishService: ServicePublisher,
     private readonly reportDependencyCleanupError: DependencyCleanupReporter,
     private readonly onDisposed: () => void,
@@ -250,6 +251,7 @@ export class CordisPluginInstallation implements PluginInstallation {
       this.definition,
       this.config,
       this.installChild,
+      this.isHostDisposing,
       this.publishService,
       activationDiagnostics,
     );
