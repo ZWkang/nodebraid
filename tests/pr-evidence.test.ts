@@ -459,3 +459,309 @@ test('rejects disallowed ad-hoc review files and redundant preview process artif
   );
   await expect(loadEvidenceBundle(directory, head)).rejects.toThrow(/Disallowed review artifact/i);
 });
+
+test('retries PATCH 422 ref lease conflict by re-reading ref/tree, reusing blobs, and recomposing with force: false', async () => {
+  const { directory } = fixture();
+  const bundle = await loadEvidenceBundle(directory, head);
+  let body = '## Author summary\n\nKeep my explanation.';
+  const initialRefSha = '1'.repeat(40);
+  const initialTreeSha = '2'.repeat(40);
+  const concurrentRefSha = '3'.repeat(40);
+  const concurrentTreeSha = '4'.repeat(40);
+  const reportBytes = Buffer.from('# Concurrent review report\n');
+  const reportManifest = JSON.stringify({
+    schemaVersion: 1,
+    source,
+    artifacts: [{ path: 'report.md', kind: 'report', sha256: createHash('sha256').update(reportBytes).digest('hex') }],
+  });
+
+  let refHead = initialRefSha;
+  let patchAttempts = 0;
+  let blobUploads = 0;
+  let commitCounter = 0;
+  const treeBaseShas: (string | undefined)[] = [];
+  const commitParents: string[][] = [];
+  const patchPayloads: { sha: string; force: boolean }[] = [];
+  const retryAttempts: number[] = [];
+
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(request) {
+      const url = new URL(request.url);
+      const path = url.pathname.replace('/repos/ZWkang/nodebraid', '');
+      if (request.method === 'GET') {
+        if (path === '/pulls/45')
+          return Response.json({
+            state: 'open',
+            head: { sha: head },
+            base: { repo: { full_name: 'ZWkang/nodebraid' } },
+            body,
+          });
+        if (path === `/git/commits/${head}`) return Response.json({ tree: { sha: source.tree } });
+        if (path === '/git/ref/heads/pr-evidence') return Response.json({ object: { sha: refHead } });
+        if (path === `/git/commits/${initialRefSha}`) return Response.json({ tree: { sha: initialTreeSha } });
+        if (path === `/git/commits/${concurrentRefSha}`) return Response.json({ tree: { sha: concurrentTreeSha } });
+        if (url.searchParams.get('ref') === concurrentRefSha) {
+          if (path === `/contents/pr-45/${head}/review/report.json`)
+            return Response.json({ encoding: 'base64', content: Buffer.from(reportManifest).toString('base64') });
+          if (path === `/contents/pr-45/${head}/review/report.md`)
+            return Response.json({ encoding: 'base64', content: reportBytes.toString('base64') });
+        }
+        return Response.json({ message: 'Not found' }, { status: 404 });
+      }
+      const data = (await request.json()) as Record<string, unknown>;
+      if (path === '/git/blobs') {
+        blobUploads++;
+        return Response.json({ sha: createHash('sha1').update(String(data.content)).digest('hex') });
+      }
+      if (path === '/git/trees') {
+        treeBaseShas.push(data.base_tree as string | undefined);
+        return Response.json({ sha: `${treeBaseShas.length}`.repeat(40) });
+      }
+      if (path === '/git/commits') {
+        commitCounter++;
+        commitParents.push(data.parents as string[]);
+        return Response.json({ sha: `${commitCounter + 4}`.repeat(40) });
+      }
+      if (path === '/git/refs/heads/pr-evidence' && request.method === 'PATCH') {
+        patchAttempts++;
+        patchPayloads.push({ sha: String(data.sha), force: Boolean(data.force) });
+        if (patchAttempts === 1) {
+          refHead = concurrentRefSha;
+          return Response.json({ message: 'Update is not a fast forward', status: '422' }, { status: 422 });
+        }
+        refHead = String(data.sha);
+        return Response.json({ ref: 'refs/heads/pr-evidence', object: { sha: refHead } });
+      }
+      if (path === '/pulls/45' && request.method === 'PATCH') {
+        body = String(data.body);
+        return Response.json({ body });
+      }
+      return Response.json({ message: `Unexpected ${request.method} ${path}` }, { status: 500 });
+    },
+  });
+  try {
+    const receipt = await publishEvidence(bundle, {
+      repository: 'ZWkang/nodebraid',
+      pr: 45,
+      token: 'test-token',
+      api: server.url.origin,
+      retryDelayMs: (attempt) => {
+        retryAttempts.push(attempt);
+        return 0;
+      },
+    });
+    expect(patchAttempts).toBe(2);
+    expect(retryAttempts).toEqual([1]);
+    expect(blobUploads).toBe(bundle.files.size);
+    expect(treeBaseShas).toEqual([initialTreeSha, concurrentTreeSha]);
+    expect(commitParents).toEqual([[initialRefSha], [concurrentRefSha]]);
+    expect(patchPayloads).toEqual([
+      { sha: '5'.repeat(40), force: false },
+      { sha: '6'.repeat(40), force: false },
+    ]);
+    expect(receipt.evidenceCommit).toBe('6'.repeat(40));
+    expect(receipt.body).toContain(`pr-45/${head}/review/report.md`);
+    expect(receipt.body).toContain(`pr-45/${head}/preview`);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test('retries POST 422 when pr-evidence branch is created concurrently, then reads ref and PATCHes', async () => {
+  const { directory } = fixture();
+  const bundle = await loadEvidenceBundle(directory, head);
+  let body = '## Author summary';
+  const concurrentRefSha = '7'.repeat(40);
+  const concurrentTreeSha = '8'.repeat(40);
+
+  let refHead: string | undefined;
+  let postRefAttempts = 0;
+  let patchRefAttempts = 0;
+  let blobUploads = 0;
+  const treeBaseShas: (string | undefined)[] = [];
+  const commitParents: string[][] = [];
+
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(request) {
+      const path = new URL(request.url).pathname.replace('/repos/ZWkang/nodebraid', '');
+      if (request.method === 'GET') {
+        if (path === '/pulls/45')
+          return Response.json({
+            state: 'open',
+            head: { sha: head },
+            base: { repo: { full_name: 'ZWkang/nodebraid' } },
+            body,
+          });
+        if (path === `/git/commits/${head}`) return Response.json({ tree: { sha: source.tree } });
+        if (path === '/git/ref/heads/pr-evidence') {
+          if (!refHead) return Response.json({ message: 'Not Found' }, { status: 404 });
+          return Response.json({ object: { sha: refHead } });
+        }
+        if (path === `/git/commits/${concurrentRefSha}`) return Response.json({ tree: { sha: concurrentTreeSha } });
+        return Response.json({ message: 'Not Found' }, { status: 404 });
+      }
+      const data = (await request.json()) as Record<string, unknown>;
+      if (path === '/git/blobs') {
+        blobUploads++;
+        return Response.json({ sha: createHash('sha1').update(String(data.content)).digest('hex') });
+      }
+      if (path === '/git/trees') {
+        treeBaseShas.push(data.base_tree as string | undefined);
+        return Response.json({ sha: '9'.repeat(40) });
+      }
+      if (path === '/git/commits') {
+        commitParents.push(data.parents as string[]);
+        return Response.json({ sha: commitParents.length === 1 ? 'a'.repeat(40) : 'b'.repeat(40) });
+      }
+      if (path === '/git/refs' && request.method === 'POST') {
+        postRefAttempts++;
+        refHead = concurrentRefSha;
+        return Response.json({ message: 'Reference already exists', status: '422' }, { status: 422 });
+      }
+      if (path === '/git/refs/heads/pr-evidence' && request.method === 'PATCH') {
+        patchRefAttempts++;
+        expect(data.force).toBe(false);
+        refHead = String(data.sha);
+        return Response.json({ ref: 'refs/heads/pr-evidence', object: { sha: refHead } });
+      }
+      if (path === '/pulls/45' && request.method === 'PATCH') {
+        body = String(data.body);
+        return Response.json({ body });
+      }
+      return Response.json({ message: `Unexpected ${request.method} ${path}` }, { status: 500 });
+    },
+  });
+  try {
+    const receipt = await publishEvidence(bundle, {
+      repository: 'ZWkang/nodebraid',
+      pr: 45,
+      token: 'test-token',
+      api: server.url.origin,
+      retryDelayMs: () => 0,
+    });
+    expect(postRefAttempts).toBe(1);
+    expect(patchRefAttempts).toBe(1);
+    expect(blobUploads).toBe(bundle.files.size);
+    expect(treeBaseShas).toEqual([undefined, concurrentTreeSha]);
+    expect(commitParents).toEqual([[], [concurrentRefSha]]);
+    expect(receipt.evidenceCommit).toBe('b'.repeat(40));
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test('fails clearly after exhausting max ref lease conflict retries without updating PR body', async () => {
+  const { directory } = fixture();
+  const bundle = await loadEvidenceBundle(directory, head);
+  let patchRefAttempts = 0;
+  let prBodyWrites = 0;
+
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(request) {
+      const path = new URL(request.url).pathname.replace('/repos/ZWkang/nodebraid', '');
+      if (request.method === 'GET') {
+        if (path === '/pulls/45')
+          return Response.json({
+            state: 'open',
+            head: { sha: head },
+            base: { repo: { full_name: 'ZWkang/nodebraid' } },
+            body: 'original',
+          });
+        if (path === `/git/commits/${head}`) return Response.json({ tree: { sha: source.tree } });
+        if (path === '/git/ref/heads/pr-evidence') return Response.json({ object: { sha: '1'.repeat(40) } });
+        if (path === `/git/commits/${'1'.repeat(40)}`) return Response.json({ tree: { sha: '2'.repeat(40) } });
+        return Response.json({ message: 'Not Found' }, { status: 404 });
+      }
+      const data = (await request.json()) as Record<string, unknown>;
+      if (path === '/git/blobs')
+        return Response.json({ sha: createHash('sha1').update(String(data.content)).digest('hex') });
+      if (path === '/git/trees') return Response.json({ sha: '3'.repeat(40) });
+      if (path === '/git/commits') return Response.json({ sha: '4'.repeat(40) });
+      if (path === '/git/refs/heads/pr-evidence' && request.method === 'PATCH') {
+        patchRefAttempts++;
+        return Response.json({ message: 'Update is not a fast forward', status: '422' }, { status: 422 });
+      }
+      if (path === '/pulls/45' && request.method === 'PATCH') {
+        prBodyWrites++;
+        return Response.json({ body: String(data.body) });
+      }
+      return Response.json({ message: 'Unexpected' }, { status: 500 });
+    },
+  });
+  try {
+    await expect(
+      publishEvidence(bundle, {
+        repository: 'ZWkang/nodebraid',
+        pr: 45,
+        token: 'test-token',
+        api: server.url.origin,
+        maxRefConflictAttempts: 3,
+        retryDelayMs: () => 0,
+      }),
+    ).rejects.toThrow(/after 3 attempts.*422.*Update is not a fast forward/i);
+    expect(patchRefAttempts).toBe(3);
+    expect(prBodyWrites).toBe(0);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test('does not retry non-422 errors on ref updates', async () => {
+  for (const status of [401, 403, 404, 500] as const) {
+    const { directory } = fixture();
+    const bundle = await loadEvidenceBundle(directory, head);
+    let patchRefAttempts = 0;
+
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      async fetch(request) {
+        const path = new URL(request.url).pathname.replace('/repos/ZWkang/nodebraid', '');
+        if (request.method === 'GET') {
+          if (path === '/pulls/45')
+            return Response.json({
+              state: 'open',
+              head: { sha: head },
+              base: { repo: { full_name: 'ZWkang/nodebraid' } },
+              body: 'original',
+            });
+          if (path === `/git/commits/${head}`) return Response.json({ tree: { sha: source.tree } });
+          if (path === '/git/ref/heads/pr-evidence') return Response.json({ object: { sha: '1'.repeat(40) } });
+          if (path === `/git/commits/${'1'.repeat(40)}`) return Response.json({ tree: { sha: '2'.repeat(40) } });
+          return Response.json({ message: 'Not Found' }, { status: 404 });
+        }
+        const data = (await request.json()) as Record<string, unknown>;
+        if (path === '/git/blobs')
+          return Response.json({ sha: createHash('sha1').update(String(data.content)).digest('hex') });
+        if (path === '/git/trees') return Response.json({ sha: '3'.repeat(40) });
+        if (path === '/git/commits') return Response.json({ sha: '4'.repeat(40) });
+        if (path === '/git/refs/heads/pr-evidence' && request.method === 'PATCH') {
+          patchRefAttempts++;
+          return Response.json({ message: `Error ${status}` }, { status });
+        }
+        return Response.json({ message: 'Unexpected' }, { status: 500 });
+      },
+    });
+    try {
+      await expect(
+        publishEvidence(bundle, {
+          repository: 'ZWkang/nodebraid',
+          pr: 45,
+          token: 'test-token',
+          api: server.url.origin,
+          maxRefConflictAttempts: 3,
+          retryDelayMs: () => 0,
+        }),
+      ).rejects.toThrow(new RegExp(`GitHub PATCH .*: ${status}`));
+      expect(patchRefAttempts).toBe(1);
+    } finally {
+      await server.stop(true);
+    }
+  }
+});

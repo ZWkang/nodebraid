@@ -312,6 +312,28 @@ interface PublishOptions {
   pr: number;
   token: string;
   api?: string;
+  maxRefConflictAttempts?: number;
+  retryDelayMs?: (attempt: number) => number;
+}
+
+const DEFAULT_MAX_REF_CONFLICT_ATTEMPTS = 5;
+const defaultRetryDelayMs = (attempt: number) =>
+  Math.min(2000, 100 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 100);
+
+class GitHubApiError extends Error {
+  readonly status: number;
+  readonly method: string;
+  readonly path: string;
+  readonly responseText: string;
+
+  constructor(method: string, path: string, status: number, responseText: string) {
+    super(`GitHub ${method} ${path}: ${status} ${responseText}`);
+    this.name = 'GitHubApiError';
+    this.status = status;
+    this.method = method;
+    this.path = path;
+    this.responseText = responseText;
+  }
 }
 
 export async function publishEvidence(bundle: EvidenceBundle, options: PublishOptions) {
@@ -320,6 +342,9 @@ export async function publishEvidence(bundle: EvidenceBundle, options: PublishOp
     Number.isSafeInteger(options.pr) && options.pr > 0 && options.token,
     'Repository, PR and token are required',
   );
+  const maxAttempts = options.maxRefConflictAttempts ?? DEFAULT_MAX_REF_CONFLICT_ATTEMPTS;
+  assert.ok(Number.isSafeInteger(maxAttempts) && maxAttempts >= 1, 'maxRefConflictAttempts must be a positive integer');
+  const retryDelayMs = options.retryDelayMs ?? defaultRetryDelayMs;
   assertPublicEvidenceClean(bundle.files);
   const root = `/repos/${options.repository}`;
   async function request<T>(path: string, method = 'GET', data?: unknown, absent = false): Promise<T | undefined> {
@@ -334,7 +359,7 @@ export async function publishEvidence(bundle: EvidenceBundle, options: PublishOp
       ...(data === undefined ? {} : { body: JSON.stringify(data) }),
     });
     if (absent && response.status === 404) return undefined;
-    if (!response.ok) throw new Error(`GitHub ${method} ${path}: ${response.status} ${await response.text()}`);
+    if (!response.ok) throw new GitHubApiError(method, path, response.status, await response.text());
     return response.json() as Promise<T>;
   }
   async function current() {
@@ -347,74 +372,104 @@ export async function publishEvidence(bundle: EvidenceBundle, options: PublishOp
   await current();
   const checkedCommit = (await request<{ tree: { sha: string } }>(`${root}/git/commits/${bundle.source.head}`))!;
   assert.equal(checkedCommit.tree.sha, bundle.source.tree, 'Evidence tree differs from the published source');
-  const previous = await request<{ object: { sha: string } }>(
-    `${root}/git/ref/heads/${BRANCH}`,
-    'GET',
-    undefined,
-    true,
-  );
-  const commit = previous
-    ? await request<{ tree: { sha: string } }>(`${root}/git/commits/${previous.object.sha}`)
-    : undefined;
-  const prefix = `pr-${options.pr}/${bundle.source.head}`;
-  if (previous) {
-    const missing: EvidenceKind[] = [
-      ...(!bundle.preview ? ['preview' as const] : []),
-      ...(!bundle.report ? ['review' as const] : []),
-    ];
-    const existing = await collectEvidence(
-      async (kind, path) => {
-        validatePath(path);
-        const file = await request<{ content: string; encoding: string; sha: string }>(
-          `${root}/contents/${prefix}/${kind}/${path}?ref=${previous.object.sha}`,
-          'GET',
-          undefined,
-          true,
-        );
-        if (!file) return undefined;
-        const blob =
-          file.encoding === 'base64'
-            ? file
-            : (await request<{ content: string; encoding: string }>(`${root}/git/blobs/${file.sha}`))!;
-        assert.equal(blob.encoding, 'base64', 'Unsupported evidence blob encoding');
-        return Buffer.from(blob.content, 'base64');
-      },
-      bundle.source.head,
-      missing,
-      false,
-      bundle.source,
+  const incomingBundle = bundle;
+  const prefix = `pr-${options.pr}/${incomingBundle.source.head}`;
+  let entries: { path: string; mode: '100644'; type: 'blob'; sha: string }[] | undefined;
+  let mergedBundle = incomingBundle;
+  let next: { sha: string } | undefined;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const previous = await request<{ object: { sha: string } }>(
+      `${root}/git/ref/heads/${BRANCH}`,
+      'GET',
+      undefined,
+      true,
     );
-    if (existing) {
-      bundle = { ...bundle, preview: bundle.preview ?? existing.preview, report: bundle.report ?? existing.report };
+    const commit = previous
+      ? (await request<{ tree: { sha: string } }>(`${root}/git/commits/${previous.object.sha}`))!
+      : undefined;
+    mergedBundle = incomingBundle;
+    if (previous) {
+      const missing: EvidenceKind[] = [
+        ...(!incomingBundle.preview ? ['preview' as const] : []),
+        ...(!incomingBundle.report ? ['review' as const] : []),
+      ];
+      const existing = await collectEvidence(
+        async (kind, path) => {
+          validatePath(path);
+          const file = await request<{ content: string; encoding: string; sha: string }>(
+            `${root}/contents/${prefix}/${kind}/${path}?ref=${previous.object.sha}`,
+            'GET',
+            undefined,
+            true,
+          );
+          if (!file) return undefined;
+          const blob =
+            file.encoding === 'base64'
+              ? file
+              : (await request<{ content: string; encoding: string }>(`${root}/git/blobs/${file.sha}`))!;
+          assert.equal(blob.encoding, 'base64', 'Unsupported evidence blob encoding');
+          return Buffer.from(blob.content, 'base64');
+        },
+        incomingBundle.source.head,
+        missing,
+        false,
+        incomingBundle.source,
+      );
+      if (existing) {
+        mergedBundle = {
+          ...incomingBundle,
+          preview: incomingBundle.preview ?? existing.preview,
+          report: incomingBundle.report ?? existing.report,
+        };
+      }
+    }
+    if (!entries) {
+      entries = [];
+      for (const [path, content] of incomingBundle.files) {
+        const blob = (await request<{ sha: string }>(`${root}/git/blobs`, 'POST', {
+          content: content.toString('base64'),
+          encoding: 'base64',
+        }))!;
+        entries.push({ path: `${prefix}/${path}`, mode: '100644', type: 'blob', sha: blob.sha });
+      }
+    }
+    const tree = (await request<{ sha: string }>(`${root}/git/trees`, 'POST', {
+      ...(commit ? { base_tree: commit.tree.sha } : {}),
+      tree: entries,
+    }))!;
+    next = (await request<{ sha: string }>(`${root}/git/commits`, 'POST', {
+      message: `docs: publish evidence for #${options.pr} at ${incomingBundle.source.head.slice(0, 7)}`,
+      tree: tree.sha,
+      parents: previous ? [previous.object.sha] : [],
+    }))!;
+    await current();
+    try {
+      if (previous) await request(`${root}/git/refs/heads/${BRANCH}`, 'PATCH', { sha: next.sha, force: false });
+      else await request(`${root}/git/refs`, 'POST', { ref: `refs/heads/${BRANCH}`, sha: next.sha });
+      break;
+    } catch (error) {
+      const isRefLeaseConflict = error instanceof GitHubApiError && error.status === 422;
+      if (!isRefLeaseConflict) throw error;
+      if (attempt === maxAttempts) {
+        throw new Error(
+          `Failed to update refs/heads/${BRANCH} after ${maxAttempts} attempts due to ref lease conflict: ${error.message}`,
+          { cause: error },
+        );
+      }
+      const delayMs = retryDelayMs(attempt);
+      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
-  const entries = [];
-  for (const [path, content] of bundle.files) {
-    const blob = (await request<{ sha: string }>(`${root}/git/blobs`, 'POST', {
-      content: content.toString('base64'),
-      encoding: 'base64',
-    }))!;
-    entries.push({ path: `${prefix}/${path}`, mode: '100644', type: 'blob', sha: blob.sha });
-  }
-  const tree = (await request<{ sha: string }>(`${root}/git/trees`, 'POST', {
-    ...(commit ? { base_tree: commit.tree.sha } : {}),
-    tree: entries,
-  }))!;
-  const next = (await request<{ sha: string }>(`${root}/git/commits`, 'POST', {
-    message: `docs: publish evidence for #${options.pr} at ${bundle.source.head.slice(0, 7)}`,
-    tree: tree.sha,
-    parents: previous ? [previous.object.sha] : [],
-  }))!;
-  await current();
-  if (previous) await request(`${root}/git/refs/heads/${BRANCH}`, 'PATCH', { sha: next.sha, force: false });
-  else await request(`${root}/git/refs`, 'POST', { ref: `refs/heads/${BRANCH}`, sha: next.sha });
+
+  assert.ok(next, 'Evidence commit was not published');
   const pr = await current();
-  const body = replaceEvidenceBlock(pr.body ?? '', renderEvidenceBlock(bundle, options.repository, options.pr));
+  const body = replaceEvidenceBlock(pr.body ?? '', renderEvidenceBlock(mergedBundle, options.repository, options.pr));
   if (body !== pr.body) await request(`${root}/pulls/${options.pr}`, 'PATCH', { body });
   const readback = await current();
   assert.equal(readback.body, body, 'PR evidence body readback differs');
   return {
-    head: bundle.source.head,
+    head: incomingBundle.source.head,
     evidenceCommit: next.sha,
     url: `https://github.com/${options.repository}/pull/${options.pr}`,
     body,
