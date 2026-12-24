@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "base": "7a3d9f36ab08b4d65e4ecdba434a886a205f5e4c",
+    "head": "0070a701ab28b3d4c73f5d4fe2d2bd24b7a65d00",
+    "tree": "fa449e07fcb35647423bfa098bfd5ab081f9d71b",
+    "patch": "cbcc3e882998f10533921d3a66ada676b30291f2d8b8b13fa7cbb9ec510196e9"
+  },
+  "status": "not-applicable",
+  "limitations": [],
+  "scenes": [],
+  "artifacts": [],
+  "reason": "No changed Examples Application or Canvas runtime source selects a visible scene."
+}
