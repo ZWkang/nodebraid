@@ -1,5 +1,6 @@
 import type { PluginDiagnostics } from '@nodebraid/diagnostics';
 import type { CanvasNode, CanvasSnapshot, NodeId } from '@nodebraid/kernel';
+import { getTrustedKernelSnapshotLineage, type TrustedKernelSnapshotLineage } from '@nodebraid/kernel/internal';
 import type {
   ConnectionTargetReference,
   NodePortSnapshot,
@@ -29,9 +30,32 @@ interface CachedPortSnapshot {
   readonly nodes: readonly CanvasNode[];
   readonly nodeIds: readonly NodeId[];
   readonly resolvedByIndex: readonly (NodePortSnapshot | null)[] | undefined;
+  readonly immutableRawNodes: readonly CanvasNode[] | undefined;
   immutableDocument: CanvasSnapshot | undefined;
   readonly snapshot: PortSnapshot;
 }
+
+interface ImmutableNodesReuseCache {
+  readonly generation: number;
+  readonly rawNodes: readonly CanvasNode[];
+  readonly snapshotNodes: readonly NodePortSnapshot[];
+}
+
+interface IncrementalPortProjection {
+  readonly generation: number;
+  readonly kernelIdentity: object;
+  document: CanvasSnapshot;
+  revision: number;
+  readonly portsByNodeId: Map<NodeId, NodePortSnapshot>;
+  snapshot: PortSnapshot;
+}
+
+interface PortNodeDelta {
+  readonly nodeId: NodeId;
+  readonly next: NodePortSnapshot | null;
+}
+
+const EMPTY_PORT_NODES: readonly NodePortSnapshot[] = Object.freeze([]);
 
 // Once a CanvasNode passes isImmutableCanvasNode (frozen plain-data object with frozen position/size
 // and a valid non-empty string id), its own properties cannot mutate or become accessors.
@@ -47,12 +71,16 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
   let notifying = false;
   let generation = 0;
   let cachedSnapshot: CachedPortSnapshot | undefined;
+  let immutableNodesReuse: ImmutableNodesReuseCache | undefined;
+  let incrementalProjection: IncrementalPortProjection | undefined;
   let sortedContributions: readonly PortContribution[] | undefined;
   let nodePortCache = new WeakMap<CanvasNode, NodePortSnapshot | null>();
   let disposed = false;
 
   const resetGenerationCache = (): void => {
     cachedSnapshot = undefined;
+    immutableNodesReuse = undefined;
+    incrementalProjection = undefined;
     nodePortCache = new WeakMap<CanvasNode, NodePortSnapshot | null>();
   };
 
@@ -93,6 +121,179 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     }
   };
 
+  const resolveTrustedKernelSnapshot = (
+    document: CanvasSnapshot,
+    lineage: TrustedKernelSnapshotLineage,
+  ): PortSnapshot => {
+    const snapshotGeneration = generation;
+    const revision = document.revision;
+    const projection = incrementalProjection;
+
+    if (
+      projection !== undefined &&
+      projection.generation === snapshotGeneration &&
+      projection.kernelIdentity === lineage.kernelIdentity &&
+      lineage.previousSnapshotRef?.deref() === projection.document
+    ) {
+      if (entries.size === 0 || lineage.nodeChangesEmpty) {
+        const nextNodes = projection.snapshot.nodes;
+        const resolved = Object.freeze({
+          documentRevision: revision,
+          generation: snapshotGeneration,
+          nodes: nextNodes,
+        });
+        projection.document = document;
+        projection.revision = revision;
+        projection.snapshot = resolved;
+        immutableNodesReuse = {
+          generation: snapshotGeneration,
+          rawNodes: document.nodes,
+          snapshotNodes: nextNodes,
+        };
+        return resolved;
+      }
+
+      const beforeDocument = projection.document;
+      const contributions = getSortedContributions();
+      const changedEntries: PortNodeDelta[] = [];
+      const pendingNodeCache: Array<readonly [CanvasNode, NodePortSnapshot | null]> = [];
+      const nodeDeltas = lineage.nodeDeltas!;
+
+      for (let index = 0; index < nodeDeltas.length; index += 1) {
+        const delta = nodeDeltas[index]!;
+        const prevNodePorts = projection.portsByNodeId.get(delta.id) ?? null;
+        if (delta.after === null) {
+          if (prevNodePorts !== null) {
+            changedEntries.push({ nodeId: delta.id, next: null });
+          }
+          continue;
+        }
+        const afterNode = delta.after;
+        let nextNodePorts = nodePortCache.get(afterNode);
+        if (nextNodePorts === undefined) {
+          const ports = resolveNodePorts(afterNode, contributions);
+          nextNodePorts = ports.length > 0 ? Object.freeze({ nodeId: delta.id, ports }) : null;
+          pendingNodeCache.push([afterNode, nextNodePorts]);
+        }
+        if (!nodePortSnapshotsEqual(prevNodePorts, nextNodePorts)) {
+          changedEntries.push({ nodeId: delta.id, next: nextNodePorts });
+        }
+      }
+
+      const nextNodes =
+        changedEntries.length === 0
+          ? projection.snapshot.nodes
+          : applyPortSnapshotNodeChanges(projection.snapshot.nodes, changedEntries);
+      const resolved = Object.freeze({
+        documentRevision: revision,
+        generation: snapshotGeneration,
+        nodes: nextNodes,
+      });
+
+      if (
+        !disposed &&
+        generation === snapshotGeneration &&
+        incrementalProjection === projection &&
+        projection.document === beforeDocument
+      ) {
+        for (const [node, nodeSnapshot] of pendingNodeCache) {
+          nodePortCache.set(node, nodeSnapshot);
+        }
+        for (let index = 0; index < changedEntries.length; index += 1) {
+          const entry = changedEntries[index]!;
+          if (entry.next === null) {
+            projection.portsByNodeId.delete(entry.nodeId);
+          } else {
+            projection.portsByNodeId.set(entry.nodeId, entry.next);
+          }
+        }
+        projection.document = document;
+        projection.revision = revision;
+        projection.snapshot = resolved;
+        immutableNodesReuse = {
+          generation: snapshotGeneration,
+          rawNodes: document.nodes,
+          snapshotNodes: nextNodes,
+        };
+      }
+      return resolved;
+    }
+
+    if (
+      immutableNodesReuse !== undefined &&
+      immutableNodesReuse.generation === snapshotGeneration &&
+      immutableNodesReuse.rawNodes === document.nodes
+    ) {
+      const reusedNodes = immutableNodesReuse.snapshotNodes;
+      const resolved = Object.freeze({
+        documentRevision: revision,
+        generation: snapshotGeneration,
+        nodes: reusedNodes,
+      });
+      const portsByNodeId =
+        projection !== undefined &&
+        projection.generation === snapshotGeneration &&
+        projection.snapshot.nodes === reusedNodes
+          ? projection.portsByNodeId
+          : buildPortsByNodeId(reusedNodes);
+      incrementalProjection = {
+        generation: snapshotGeneration,
+        kernelIdentity: lineage.kernelIdentity,
+        document,
+        revision,
+        portsByNodeId,
+        snapshot: resolved,
+      };
+      return resolved;
+    }
+
+    const rawNodes = document.nodes;
+    const nodes: NodePortSnapshot[] = [];
+    const portsByNodeId = new Map<NodeId, NodePortSnapshot>();
+    const pendingNodeCache: Array<readonly [CanvasNode, NodePortSnapshot | null]> = [];
+    if (entries.size > 0) {
+      const contributions = getSortedContributions();
+      for (let index = 0; index < rawNodes.length; index += 1) {
+        const node = rawNodes[index]!;
+        let nodeSnapshot = nodePortCache.get(node);
+        if (nodeSnapshot === undefined) {
+          const ports = resolveNodePorts(node, contributions);
+          nodeSnapshot = ports.length > 0 ? Object.freeze({ nodeId: node.id, ports }) : null;
+          pendingNodeCache.push([node, nodeSnapshot]);
+        }
+        if (nodeSnapshot !== null) {
+          nodes.push(nodeSnapshot);
+          portsByNodeId.set(node.id, nodeSnapshot);
+        }
+      }
+    }
+    const frozenNodes = nodes.length === 0 ? EMPTY_PORT_NODES : Object.freeze(nodes);
+    const resolved = Object.freeze({
+      documentRevision: revision,
+      generation: snapshotGeneration,
+      nodes: frozenNodes,
+    });
+    if (!disposed && generation === snapshotGeneration) {
+      for (const [node, nodeSnapshot] of pendingNodeCache) {
+        nodePortCache.set(node, nodeSnapshot);
+      }
+      incrementalProjection = {
+        generation: snapshotGeneration,
+        kernelIdentity: lineage.kernelIdentity,
+        document,
+        revision,
+        portsByNodeId,
+        snapshot: resolved,
+      };
+      immutableNodesReuse = {
+        generation: snapshotGeneration,
+        rawNodes,
+        snapshotNodes: frozenNodes,
+      };
+    }
+    return resolved;
+  };
+
   const service: PortService = Object.freeze({
     register(value: PortContribution): PortRegistration {
       assertActive();
@@ -131,22 +332,79 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     snapshot(document: CanvasSnapshot): PortSnapshot {
       assertActive();
       if (
+        incrementalProjection !== undefined &&
+        incrementalProjection.generation === generation &&
+        incrementalProjection.document === document
+      ) {
+        return incrementalProjection.snapshot;
+      }
+      if (
         cachedSnapshot !== undefined &&
         cachedSnapshot.generation === generation &&
         cachedSnapshot.immutableDocument === document
       ) {
         return cachedSnapshot.snapshot;
       }
-      const captured = captureCanvasSnapshot(document);
-      if (!captured) {
+
+      const trustedLineage =
+        typeof document === 'object' && document !== null ? getTrustedKernelSnapshotLineage(document) : undefined;
+      if (trustedLineage !== undefined) {
+        return resolveTrustedKernelSnapshot(document, trustedLineage);
+      }
+
+      const shell = captureCanvasSnapshotShell(document);
+      if (!shell) {
         throw new PortError('INVALID_CONTRIBUTION', 'Port Snapshot requires a committed Canvas Snapshot.');
       }
       assertActive();
       const snapshotGeneration = generation;
       if (
+        immutableNodesReuse !== undefined &&
+        immutableNodesReuse.generation === snapshotGeneration &&
+        immutableNodesReuse.rawNodes === shell.rawNodes
+      ) {
+        if (
+          cachedSnapshot !== undefined &&
+          cachedSnapshot.revision === shell.revision &&
+          cachedSnapshot.generation === snapshotGeneration &&
+          cachedSnapshot.immutableRawNodes === shell.rawNodes
+        ) {
+          if (cachedSnapshot.immutableDocument === undefined && isImmutableCanvasSnapshotShellOnly(document)) {
+            cachedSnapshot.immutableDocument = document;
+          }
+          return cachedSnapshot.snapshot;
+        }
+        const resolved = Object.freeze({
+          documentRevision: shell.revision,
+          generation: snapshotGeneration,
+          nodes: immutableNodesReuse.snapshotNodes,
+        });
+        if (!disposed && generation === snapshotGeneration) {
+          const sameRawNodes = cachedSnapshot?.immutableRawNodes === shell.rawNodes;
+          cachedSnapshot = {
+            revision: shell.revision,
+            generation: snapshotGeneration,
+            nodes: sameRawNodes ? cachedSnapshot!.nodes : shell.rawNodes,
+            nodeIds: sameRawNodes ? cachedSnapshot!.nodeIds : shell.rawNodes.map((node) => node.id),
+            resolvedByIndex: sameRawNodes ? cachedSnapshot!.resolvedByIndex : undefined,
+            immutableRawNodes: shell.rawNodes,
+            immutableDocument: isImmutableCanvasSnapshotShellOnly(document) ? document : undefined,
+            snapshot: resolved,
+          };
+        }
+        return resolved;
+      }
+
+      const captured = captureCanvasSnapshotNodes(shell);
+      if (!captured) {
+        throw new PortError('INVALID_CONTRIBUTION', 'Port Snapshot requires a committed Canvas Snapshot.');
+      }
+      assertActive();
+      const postCaptureGeneration = generation;
+      if (
         cachedSnapshot !== undefined &&
         cachedSnapshot.revision === captured.revision &&
-        cachedSnapshot.generation === snapshotGeneration &&
+        cachedSnapshot.generation === postCaptureGeneration &&
         sameCapturedNodes(cachedSnapshot.nodes, cachedSnapshot.nodeIds, captured.nodes, captured.nodeIds)
       ) {
         if (cachedSnapshot.immutableDocument === undefined && isImmutableCanvasSnapshotShell(document, captured)) {
@@ -171,7 +429,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
         const contributions = getSortedContributions();
         const prev =
           cachedSnapshot !== undefined &&
-          cachedSnapshot.generation === snapshotGeneration &&
+          cachedSnapshot.generation === postCaptureGeneration &&
           cachedSnapshot.resolvedByIndex !== undefined
             ? cachedSnapshot
             : undefined;
@@ -206,23 +464,36 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
           }
         }
       }
+      const frozenNodes = nodes.length === 0 ? EMPTY_PORT_NODES : Object.freeze(nodes);
       const resolved = Object.freeze({
         documentRevision: captured.revision,
-        generation: snapshotGeneration,
-        nodes: Object.freeze(nodes),
+        generation: postCaptureGeneration,
+        nodes: frozenNodes,
       });
-      if (!disposed && generation === snapshotGeneration) {
+      if (!disposed && generation === postCaptureGeneration) {
         for (const [node, nodeSnapshot] of pendingNodeCache) {
           nodePortCache.set(node, nodeSnapshot);
         }
         if (allNodesImmutable) {
+          const immutableRawNodes = isFrozenPlainDataArray(captured.rawNodes, captured.nodes.length)
+            ? captured.rawNodes
+            : undefined;
+          if (immutableRawNodes !== undefined) {
+            immutableNodesReuse = {
+              generation: postCaptureGeneration,
+              rawNodes: immutableRawNodes,
+              snapshotNodes: frozenNodes,
+            };
+          }
           cachedSnapshot = {
             revision: captured.revision,
-            generation: snapshotGeneration,
+            generation: postCaptureGeneration,
             nodes: captured.nodes,
             nodeIds: captured.nodeIds,
             resolvedByIndex,
-            immutableDocument: undefined,
+            immutableRawNodes,
+            immutableDocument:
+              immutableRawNodes !== undefined && isImmutableCanvasSnapshotShellOnly(document) ? document : undefined,
             snapshot: resolved,
           };
         }
@@ -396,6 +667,11 @@ function acceptPortDefinition(value: unknown, contributionId: string): PortDefin
   });
 }
 
+interface CapturedCanvasSnapshotShell {
+  readonly revision: number;
+  readonly rawNodes: readonly CanvasNode[];
+}
+
 interface CapturedCanvasSnapshot {
   readonly revision: number;
   readonly rawNodes: readonly CanvasNode[];
@@ -404,7 +680,7 @@ interface CapturedCanvasSnapshot {
   readonly unknownImmutableIndices: readonly number[];
 }
 
-function captureCanvasSnapshot(value: CanvasSnapshot): CapturedCanvasSnapshot | null {
+function captureCanvasSnapshotShell(value: CanvasSnapshot): CapturedCanvasSnapshotShell | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const revision = value.revision;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) return null;
@@ -412,6 +688,14 @@ function captureCanvasSnapshot(value: CanvasSnapshot): CapturedCanvasSnapshot | 
   if (!Array.isArray(rawNodes)) return null;
   const rawEdges = value.edges;
   if (!Array.isArray(rawEdges)) return null;
+  return {
+    revision: revision === 0 ? 0 : revision,
+    rawNodes,
+  };
+}
+
+function captureCanvasSnapshotNodes(shell: CapturedCanvasSnapshotShell): CapturedCanvasSnapshot | null {
+  const { revision, rawNodes } = shell;
   const nodeCount = rawNodes.length;
   if (typeof nodeCount !== 'number' || !Number.isInteger(nodeCount) || nodeCount < 0 || nodeCount > 0xffff_ffff) {
     return null;
@@ -442,12 +726,120 @@ function captureCanvasSnapshot(value: CanvasSnapshot): CapturedCanvasSnapshot | 
     nodeIds.push(id);
   }
   return {
-    revision: revision === 0 ? 0 : revision,
+    revision,
     rawNodes,
     nodes,
     nodeIds,
     unknownImmutableIndices,
   };
+}
+
+function buildPortsByNodeId(nodes: readonly NodePortSnapshot[]): Map<NodeId, NodePortSnapshot> {
+  const map = new Map<NodeId, NodePortSnapshot>();
+  for (let index = 0; index < nodes.length; index += 1) {
+    const entry = nodes[index]!;
+    map.set(entry.nodeId, entry);
+  }
+  return map;
+}
+
+function nodePortSnapshotsEqual(left: NodePortSnapshot | null, right: NodePortSnapshot | null): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  if (left.nodeId !== right.nodeId) return false;
+  const leftPorts = left.ports;
+  const rightPorts = right.ports;
+  if (leftPorts === rightPorts) return true;
+  if (leftPorts.length !== rightPorts.length) return false;
+  for (let index = 0; index < leftPorts.length; index += 1) {
+    const leftPort = leftPorts[index]!;
+    const rightPort = rightPorts[index]!;
+    if (
+      leftPort.id !== rightPort.id ||
+      leftPort.role !== rightPort.role ||
+      leftPort.side !== rightPort.side ||
+      !Object.is(leftPort.offset, rightPort.offset) ||
+      !Object.is(leftPort.order, rightPort.order) ||
+      leftPort.label !== rightPort.label
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function findPortSnapshotIndex(nodes: readonly NodePortSnapshot[], nodeId: NodeId): number {
+  let low = 0;
+  let high = nodes.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const midId = nodes[mid]!.nodeId;
+    if (midId === nodeId) return mid;
+    if (midId < nodeId) low = mid + 1;
+    else high = mid - 1;
+  }
+  return ~low;
+}
+
+function applyPortSnapshotNodeChanges(
+  previousNodes: readonly NodePortSnapshot[],
+  changes: readonly PortNodeDelta[],
+): readonly NodePortSnapshot[] {
+  if (changes.length === 1) {
+    const change = changes[0]!;
+    const found = findPortSnapshotIndex(previousNodes, change.nodeId);
+    if (found >= 0) {
+      if (change.next !== null) {
+        const nextNodes = previousNodes.slice();
+        nextNodes[found] = change.next;
+        return Object.freeze(nextNodes);
+      }
+      if (previousNodes.length === 1) return EMPTY_PORT_NODES;
+      const nextNodes = previousNodes.slice(0, found);
+      for (let index = found + 1; index < previousNodes.length; index += 1) {
+        nextNodes.push(previousNodes[index]!);
+      }
+      return Object.freeze(nextNodes);
+    }
+    if (change.next === null) return previousNodes;
+    const insertAt = ~found;
+    const nextNodes = previousNodes.slice(0, insertAt);
+    nextNodes.push(change.next);
+    for (let index = insertAt; index < previousNodes.length; index += 1) {
+      nextNodes.push(previousNodes[index]!);
+    }
+    return Object.freeze(nextNodes);
+  }
+
+  const nextNodes: NodePortSnapshot[] = [];
+  let prevIndex = 0;
+  let changeIndex = 0;
+  while (prevIndex < previousNodes.length && changeIndex < changes.length) {
+    const prevEntry = previousNodes[prevIndex]!;
+    const change = changes[changeIndex]!;
+    const order = compareIds(prevEntry.nodeId, change.nodeId);
+    if (order < 0) {
+      nextNodes.push(prevEntry);
+      prevIndex += 1;
+    } else if (order === 0) {
+      if (change.next !== null) nextNodes.push(change.next);
+      prevIndex += 1;
+      changeIndex += 1;
+    } else {
+      if (change.next !== null) nextNodes.push(change.next);
+      changeIndex += 1;
+    }
+  }
+  while (prevIndex < previousNodes.length) {
+    nextNodes.push(previousNodes[prevIndex]!);
+    prevIndex += 1;
+  }
+  while (changeIndex < changes.length) {
+    const change = changes[changeIndex]!;
+    if (change.next !== null) nextNodes.push(change.next);
+    changeIndex += 1;
+  }
+  return nextNodes.length === 0 ? EMPTY_PORT_NODES : Object.freeze(nextNodes);
 }
 
 function sameCapturedNodes(
@@ -487,20 +879,26 @@ function isImmutableCanvasNode(node: CanvasNode): boolean {
   return true;
 }
 
-function isImmutableCanvasSnapshotShell(document: CanvasSnapshot, captured: CapturedCanvasSnapshot): boolean {
-  if (
-    !Object.isFrozen(document) ||
-    !hasOwnDataProperty(document, 'revision') ||
-    !hasOwnDataProperty(document, 'nodes') ||
-    !hasOwnDataProperty(document, 'edges') ||
-    !Object.isFrozen(captured.rawNodes)
-  ) {
-    return false;
-  }
-  for (let index = 0; index < captured.nodes.length; index += 1) {
-    if (!hasOwnDataProperty(captured.rawNodes, index)) return false;
+function isFrozenPlainDataArray(rawNodes: readonly CanvasNode[], length: number): boolean {
+  if (!Object.isFrozen(rawNodes)) return false;
+  for (let index = 0; index < length; index += 1) {
+    if (!hasOwnDataProperty(rawNodes, index)) return false;
   }
   return true;
+}
+
+function isImmutableCanvasSnapshotShellOnly(document: CanvasSnapshot): boolean {
+  return (
+    Object.isFrozen(document) &&
+    hasOwnDataProperty(document, 'revision') &&
+    hasOwnDataProperty(document, 'nodes') &&
+    hasOwnDataProperty(document, 'edges')
+  );
+}
+
+function isImmutableCanvasSnapshotShell(document: CanvasSnapshot, captured: CapturedCanvasSnapshot): boolean {
+  if (!isImmutableCanvasSnapshotShellOnly(document)) return false;
+  return isFrozenPlainDataArray(captured.rawNodes, captured.nodes.length);
 }
 
 function isPortSide(value: unknown): value is PortSide {

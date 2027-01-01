@@ -17,6 +17,11 @@ import { canvasEdgesEqual, canvasNodesEqual, freezeCanvasEdge, freezeCanvasNode 
 import { createDraftCanvasQuery, GraphIndex } from './graph-index';
 import { describeGraphIssues, validateGraph } from './graph-validation';
 import { edgeId, nodeId, type EdgeId, type NodeId } from './identifiers';
+import {
+  EMPTY_TRUSTED_NODE_DELTAS,
+  registerTrustedKernelSnapshot,
+  type TrustedKernelNodeDelta,
+} from './internal-lineage';
 import { KernelError } from './kernel-error';
 import { compareIds, findIndexById } from './ordering';
 import { incrementRevision } from './revision';
@@ -29,7 +34,14 @@ export function createCanvasKernel(): CanvasKernel {
   // Unfrozen canonical backing arrays avoid slow element-wise copying from frozen Snapshot arrays.
   let sortedNodesBacking: CanvasNode[] = [];
   let sortedEdgesBacking: CanvasEdge[] = [];
+  const kernelIdentity = Object.freeze({});
   let view = createCanvasView(0, nodes, edges, index, Object.freeze([]), Object.freeze([]));
+  registerTrustedKernelSnapshot(view.snapshot, {
+    kernelIdentity,
+    previousSnapshotRef: undefined,
+    nodeDeltas: undefined,
+    nodeChangesEmpty: false,
+  });
   let transactionActive = false;
 
   return Object.freeze({
@@ -166,6 +178,23 @@ export function createCanvasKernel(): CanvasKernel {
           nextSnapshotNodes,
           nextSnapshotEdges,
         );
+        const nodeDeltas: readonly TrustedKernelNodeDelta[] =
+          nodeChanges.length === 0
+            ? EMPTY_TRUSTED_NODE_DELTAS
+            : Object.freeze(
+                nodeChanges.map((change) =>
+                  Object.freeze({
+                    id: change.id as NodeId,
+                    after: change.after as CanvasNode | null,
+                  }),
+                ),
+              );
+        registerTrustedKernelSnapshot(after.snapshot, {
+          kernelIdentity,
+          previousSnapshotRef: new WeakRef(before.snapshot),
+          nodeDeltas,
+          nodeChangesEmpty: nodeChanges.length === 0,
+        });
         const origin = metadata?.origin;
         const commandId = metadata?.commandId;
         const changeSet: ChangeSet = Object.freeze({
