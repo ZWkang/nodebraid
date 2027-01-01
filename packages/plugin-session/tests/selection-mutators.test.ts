@@ -176,6 +176,76 @@ describe('@nodebraid/plugin-session incremental selection mutators', () => {
       await host.dispose();
     }
   });
+
+  test('skips selection reconciliation on non-removal commits and preserves exact removal semantics', async () => {
+    const { host, kernel, session, a, b, c, ab, bc } = await activateWithGraph();
+    try {
+      const d = nodeId('d');
+      const cd = edgeId('cd');
+      session.setSelection({ nodeIds: [a, b], edgeIds: [ab, bc] });
+      const beforeNoRemoval = session.getSnapshot();
+      let notifications = 0;
+      const observed: Array<{ nodeIds: readonly string[]; edgeIds: readonly string[] }> = [];
+      session.subscribe(() => {
+        notifications += 1;
+        const sel = session.getSnapshot().selection;
+        observed.push({ nodeIds: [...sel.nodeIds], edgeIds: [...sel.edgeIds] });
+      });
+
+      // 1. Move node, update data, add node & edge: no removals -> same snapshot, 0 notifications.
+      kernel.transact((tx) => {
+        tx.nodes.replace(a, { ...tx.query.getNode(a)!, position: { x: 42, y: 10 }, data: 'moved' });
+        tx.edges.replace(ab, { ...tx.query.getEdge(ab)!, data: 'updated' });
+        tx.nodes.add({ id: d, type: 'task', position: { x: 100, y: 0 }, data: null });
+        tx.edges.add({ id: cd, type: 'flow', source: { nodeId: c }, target: { nodeId: d }, data: null });
+      });
+      expect(session.getSnapshot()).toBe(beforeNoRemoval);
+      expect(notifications).toBe(0);
+
+      // 2. Removing an unselected node keeps snapshot identical and emits 0 notifications.
+      kernel.transact((tx) => {
+        tx.edges.remove(cd);
+        tx.nodes.remove(d);
+      });
+      expect(session.getSnapshot()).toBe(beforeNoRemoval);
+      expect(notifications).toBe(0);
+
+      // 3. Edge-only removal prunes edgeIds while reusing the untouched frozen nodeIds array.
+      kernel.transact((tx) => {
+        tx.edges.remove(ab);
+      });
+      const afterEdgeRemoval = session.getSnapshot();
+      expect(afterEdgeRemoval.selection.nodeIds).toBe(beforeNoRemoval.selection.nodeIds);
+      expect(afterEdgeRemoval.selection.edgeIds).toEqual([bc]);
+      expect(Object.isFrozen(afterEdgeRemoval.selection.edgeIds)).toBe(true);
+      expect(notifications).toBe(1);
+
+      // 4. Node-only removal prunes nodeIds while reusing the untouched frozen edgeIds array.
+      kernel.transact((tx) => {
+        tx.nodes.remove(a);
+      });
+      const afterNodeRemoval = session.getSnapshot();
+      expect(afterNodeRemoval.selection.nodeIds).toEqual([b]);
+      expect(afterNodeRemoval.selection.edgeIds).toBe(afterEdgeRemoval.selection.edgeIds);
+      expect(Object.isFrozen(afterNodeRemoval.selection.nodeIds)).toBe(true);
+      expect(notifications).toBe(2);
+
+      // 5. Mixed node + edge removal prunes both in one notification.
+      kernel.transact((tx) => {
+        tx.edges.remove(bc);
+        tx.nodes.remove(b);
+      });
+      expect(session.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+      expect(notifications).toBe(3);
+      expect(observed).toEqual([
+        { nodeIds: [a, b], edgeIds: [bc] },
+        { nodeIds: [b], edgeIds: [bc] },
+        { nodeIds: [], edgeIds: [] },
+      ]);
+    } finally {
+      await host.dispose();
+    }
+  });
 });
 
 async function activateWithGraph() {
