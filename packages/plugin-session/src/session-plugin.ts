@@ -300,13 +300,16 @@ export const sessionPlugin = definePlugin({
       context.signal.addEventListener('abort', close, { once: true });
     }
     const stopObservingCommits = context.services.kernel.observeCommits((commit) => {
-      let hasNodeRemoval = false;
-      let hasEdgeRemoval = false;
-      for (const change of commit.changeSet.changes) {
-        if (change.after !== null) continue;
-        if (change.entity === 'node') hasNodeRemoval = true;
-        else hasEdgeRemoval = true;
-        if (hasNodeRemoval && hasEdgeRemoval) break;
+      const reentrantCommit = context.services.kernel.read() !== commit.after;
+      let hasNodeRemoval = reentrantCommit;
+      let hasEdgeRemoval = reentrantCommit;
+      if (!reentrantCommit) {
+        for (const change of commit.changeSet.changes) {
+          if (change.after !== null) continue;
+          if (change.entity === 'node') hasNodeRemoval = true;
+          else hasEdgeRemoval = true;
+          if (hasNodeRemoval && hasEdgeRemoval) break;
+        }
       }
       if (!hasNodeRemoval && !hasEdgeRemoval) return;
       enqueueTransition((current) => {

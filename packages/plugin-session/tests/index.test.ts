@@ -220,6 +220,79 @@ describe('@nodebraid/plugin-session', () => {
     await host.dispose();
   });
 
+  test.each(['edge-only-removal', 'no-removal'] as const)(
+    'reconciles full Selection against commit.after when an earlier observer commits reentrantly during %s',
+    async (r2Kind) => {
+      const aId = nodeId('a');
+      const bId = nodeId('b');
+      const eId = edgeId('e');
+      let kernel: KernelService | undefined;
+      let session: SessionService | undefined;
+      const earlierKernelObserver = definePlugin({
+        requires: { kernel: kernelService },
+        setup(context) {
+          kernel = context.services.kernel;
+          context.own(
+            kernel.observeCommits((commit) => {
+              if (commit.changeSet.revision === 2) {
+                kernel?.transact((transaction) => {
+                  transaction.nodes.add({ id: bId, type: 'task', position: { x: 40, y: 0 }, data: null });
+                });
+                session?.setSelection({ nodeIds: [bId], edgeIds: [] });
+              }
+            }),
+          );
+        },
+      });
+      const sessionConsumer = definePlugin({
+        requires: { session: sessionService },
+        setup(context) {
+          session = context.services.session;
+        },
+      });
+      const host = createPluginHost();
+      const kernelInstallation = host.install(kernelPlugin);
+      const earlierObserverInstallation = host.install(earlierKernelObserver);
+      await Promise.all([kernelInstallation.whenActive(), earlierObserverInstallation.whenActive()]);
+      if (!kernel) throw new Error('Expected Kernel Service to activate.');
+      kernel.transact((transaction) => {
+        transaction.nodes.add({ id: aId, type: 'task', position: { x: 0, y: 0 }, data: null });
+        transaction.edges.add({
+          id: eId,
+          type: 'flow',
+          source: { nodeId: aId },
+          target: { nodeId: aId },
+          data: null,
+        });
+      });
+      const sessionInstallation = host.install(sessionPlugin);
+      const consumerInstallation = host.install(sessionConsumer);
+      await Promise.all([sessionInstallation.whenActive(), consumerInstallation.whenActive()]);
+      if (!session) throw new Error('Expected Session Service to activate.');
+      const activeSession = session;
+      const observed: string[][] = [];
+      activeSession.subscribe(() => {
+        observed.push([...activeSession.getSnapshot().selection.nodeIds]);
+      });
+
+      const r2 = kernel.transact((transaction) => {
+        if (r2Kind === 'edge-only-removal') {
+          transaction.edges.remove(eId);
+        } else {
+          const a = transaction.query.getNode(aId)!;
+          transaction.nodes.replace(aId, { ...a, position: { x: 10, y: 0 } });
+        }
+      });
+
+      expect(r2?.changeSet.revision).toBe(2);
+      expect(kernel.read().snapshot.revision).toBe(3);
+      expect(observed).toEqual([[bId], []]);
+      expect(activeSession.getSnapshot().selection).toEqual({ nodeIds: [], edgeIds: [] });
+
+      await host.dispose();
+    },
+  );
+
   test('queues reentrant Session mutations until every subscriber sees the current Snapshot', async () => {
     const { host, session } = await activateSessionServices();
     const deliveries: string[] = [];
