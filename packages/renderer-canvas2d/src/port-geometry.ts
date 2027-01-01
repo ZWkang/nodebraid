@@ -10,6 +10,8 @@ import {
 } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 
+import type { ReadonlyEntityLookup } from './renderer-state';
+
 /** @internal */
 export interface Canvas2dPortGeometry {
   readonly nodeId: NodeId;
@@ -27,7 +29,7 @@ export interface ResolvedEndpointGeometry {
 }
 
 /** @internal */
-export type PortsByNode = ReadonlyMap<NodeId, NodePortSnapshot>;
+export type PortsByNode = ReadonlyEntityLookup<NodeId, NodePortSnapshot>;
 
 /** @internal */
 export function buildPortsByNode(ports: PortSnapshot): Map<NodeId, NodePortSnapshot> {
@@ -126,7 +128,7 @@ export function resolveConnectionAnchorGeometry(
   document: CanvasSnapshot,
   ports: PortSnapshot,
   anchor: ConnectionAnchorIdentity,
-  nodesById?: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById?: ReadonlyEntityLookup<NodeId, CanvasNode>,
   portsByNode?: PortsByNode,
 ): ResolvedEndpointGeometry {
   const node = nodesById
@@ -168,7 +170,7 @@ export function resolveConnectionAnchorGeometry(
 
 /** @internal */
 export function resolveEdgeEndpointGeometry(
-  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
   endpoint: EdgeEndpoint,
   role: PortRole,
@@ -211,7 +213,7 @@ export function resolveEdgeEndpointGeometry(
 
 /** @internal */
 export function resolveEdgeEndpointPoint(
-  nodesById: ReadonlyMap<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
+  nodesById: ReadonlyEntityLookup<NodeId, CanvasNode> | ((id: NodeId) => CanvasNode | undefined),
   ports: PortSnapshot,
   endpoint: EdgeEndpoint,
   role: PortRole,

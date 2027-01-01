@@ -2318,66 +2318,70 @@ function collectGraphChanges(before: CanvasSnapshot, after: CanvasSnapshot): Gra
   const changes: GraphChange[] = [];
   const beforeNodes = before.nodes;
   const afterNodes = after.nodes;
-  let bi = 0;
-  let ai = 0;
-  while (bi < beforeNodes.length && ai < afterNodes.length) {
-    const previous = beforeNodes[bi]!;
-    const next = afterNodes[ai]!;
-    if (previous.id === next.id) {
-      if (previous !== next && !canvasNodesEqual(previous, next)) {
-        changes.push({ entity: 'node', id: previous.id, before: previous, after: next });
+  if (beforeNodes !== afterNodes) {
+    let bi = 0;
+    let ai = 0;
+    while (bi < beforeNodes.length && ai < afterNodes.length) {
+      const previous = beforeNodes[bi]!;
+      const next = afterNodes[ai]!;
+      if (previous.id === next.id) {
+        if (previous !== next && !canvasNodesEqual(previous, next)) {
+          changes.push({ entity: 'node', id: previous.id, before: previous, after: next });
+        }
+        bi += 1;
+        ai += 1;
+      } else if (previous.id < next.id) {
+        changes.push({ entity: 'node', id: previous.id, before: previous, after: null });
+        bi += 1;
+      } else {
+        changes.push({ entity: 'node', id: next.id, before: null, after: next });
+        ai += 1;
       }
-      bi += 1;
-      ai += 1;
-    } else if (previous.id < next.id) {
+    }
+    while (bi < beforeNodes.length) {
+      const previous = beforeNodes[bi]!;
       changes.push({ entity: 'node', id: previous.id, before: previous, after: null });
       bi += 1;
-    } else {
+    }
+    while (ai < afterNodes.length) {
+      const next = afterNodes[ai]!;
       changes.push({ entity: 'node', id: next.id, before: null, after: next });
       ai += 1;
     }
   }
-  while (bi < beforeNodes.length) {
-    const previous = beforeNodes[bi]!;
-    changes.push({ entity: 'node', id: previous.id, before: previous, after: null });
-    bi += 1;
-  }
-  while (ai < afterNodes.length) {
-    const next = afterNodes[ai]!;
-    changes.push({ entity: 'node', id: next.id, before: null, after: next });
-    ai += 1;
-  }
 
   const beforeEdges = before.edges;
   const afterEdges = after.edges;
-  bi = 0;
-  ai = 0;
-  while (bi < beforeEdges.length && ai < afterEdges.length) {
-    const previous = beforeEdges[bi]!;
-    const next = afterEdges[ai]!;
-    if (previous.id === next.id) {
-      if (previous !== next && !canvasEdgesEqual(previous, next)) {
-        changes.push({ entity: 'edge', id: previous.id, before: previous, after: next });
+  if (beforeEdges !== afterEdges) {
+    let bi = 0;
+    let ai = 0;
+    while (bi < beforeEdges.length && ai < afterEdges.length) {
+      const previous = beforeEdges[bi]!;
+      const next = afterEdges[ai]!;
+      if (previous.id === next.id) {
+        if (previous !== next && !canvasEdgesEqual(previous, next)) {
+          changes.push({ entity: 'edge', id: previous.id, before: previous, after: next });
+        }
+        bi += 1;
+        ai += 1;
+      } else if (previous.id < next.id) {
+        changes.push({ entity: 'edge', id: previous.id, before: previous, after: null });
+        bi += 1;
+      } else {
+        changes.push({ entity: 'edge', id: next.id, before: null, after: next });
+        ai += 1;
       }
-      bi += 1;
-      ai += 1;
-    } else if (previous.id < next.id) {
+    }
+    while (bi < beforeEdges.length) {
+      const previous = beforeEdges[bi]!;
       changes.push({ entity: 'edge', id: previous.id, before: previous, after: null });
       bi += 1;
-    } else {
+    }
+    while (ai < afterEdges.length) {
+      const next = afterEdges[ai]!;
       changes.push({ entity: 'edge', id: next.id, before: null, after: next });
       ai += 1;
     }
-  }
-  while (bi < beforeEdges.length) {
-    const previous = beforeEdges[bi]!;
-    changes.push({ entity: 'edge', id: previous.id, before: previous, after: null });
-    bi += 1;
-  }
-  while (ai < afterEdges.length) {
-    const next = afterEdges[ai]!;
-    changes.push({ entity: 'edge', id: next.id, before: null, after: next });
-    ai += 1;
   }
   return changes;
 }

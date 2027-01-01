@@ -450,6 +450,9 @@ export function diffPortSnapshots(previous: PortSnapshot | undefined, next: Port
   const updated = new Map<NodeId, NodePortSnapshot>();
   const removed = new Set<NodeId>();
   const changedNodeIds = new Set<NodeId>();
+  if (previous !== undefined && previous.nodes === next.nodes) {
+    return { updated, removed, changedNodeIds };
+  }
   const prevNodes = previous?.nodes ?? [];
   const nextNodes = next.nodes;
   let pi = 0;
