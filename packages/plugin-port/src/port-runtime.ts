@@ -1,6 +1,6 @@
 import type { PluginDiagnostics } from '@nodebraid/diagnostics';
 import type { CanvasNode, CanvasSnapshot, NodeId } from '@nodebraid/kernel';
-import { getTrustedKernelSnapshotLineage, type TrustedKernelSnapshotLineage } from '@nodebraid/kernel/internal';
+import { getTrustedKernelSnapshotStep, isTrustedKernelSnapshot } from '@nodebraid/kernel/internal';
 import type {
   ConnectionTargetReference,
   NodePortSnapshot,
@@ -43,7 +43,6 @@ interface ImmutableNodesReuseCache {
 
 interface IncrementalPortProjection {
   readonly generation: number;
-  readonly kernelIdentity: object;
   document: CanvasSnapshot;
   revision: number;
   readonly portsByNodeId: Map<NodeId, NodePortSnapshot>;
@@ -121,21 +120,19 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     }
   };
 
-  const resolveTrustedKernelSnapshot = (
-    document: CanvasSnapshot,
-    lineage: TrustedKernelSnapshotLineage,
-  ): PortSnapshot => {
+  const resolveTrustedKernelSnapshot = (document: CanvasSnapshot): PortSnapshot => {
     const snapshotGeneration = generation;
+    const generationNodePortCache = nodePortCache;
     const revision = document.revision;
     const projection = incrementalProjection;
 
-    if (
-      projection !== undefined &&
-      projection.generation === snapshotGeneration &&
-      projection.kernelIdentity === lineage.kernelIdentity &&
-      lineage.previousSnapshotRef?.deref() === projection.document
-    ) {
-      if (entries.size === 0 || lineage.nodeChangesEmpty) {
+    const step =
+      projection !== undefined && projection.generation === snapshotGeneration
+        ? getTrustedKernelSnapshotStep(projection.document, document)
+        : undefined;
+
+    if (step !== undefined && projection !== undefined) {
+      if (entries.size === 0 || step.nodeChangesEmpty) {
         const nextNodes = projection.snapshot.nodes;
         const resolved = Object.freeze({
           documentRevision: revision,
@@ -157,7 +154,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       const contributions = getSortedContributions();
       const changedEntries: PortNodeDelta[] = [];
       const pendingNodeCache: Array<readonly [CanvasNode, NodePortSnapshot | null]> = [];
-      const nodeDeltas = lineage.nodeDeltas!;
+      const nodeDeltas = step.nodeDeltas;
 
       for (let index = 0; index < nodeDeltas.length; index += 1) {
         const delta = nodeDeltas[index]!;
@@ -169,7 +166,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
           continue;
         }
         const afterNode = delta.after;
-        let nextNodePorts = nodePortCache.get(afterNode);
+        let nextNodePorts = generationNodePortCache.get(afterNode);
         if (nextNodePorts === undefined) {
           const ports = resolveNodePorts(afterNode, contributions);
           nextNodePorts = ports.length > 0 ? Object.freeze({ nodeId: delta.id, ports }) : null;
@@ -197,7 +194,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
         projection.document === beforeDocument
       ) {
         for (const [node, nodeSnapshot] of pendingNodeCache) {
-          nodePortCache.set(node, nodeSnapshot);
+          generationNodePortCache.set(node, nodeSnapshot);
         }
         for (let index = 0; index < changedEntries.length; index += 1) {
           const entry = changedEntries[index]!;
@@ -238,7 +235,6 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
           : buildPortsByNodeId(reusedNodes);
       incrementalProjection = {
         generation: snapshotGeneration,
-        kernelIdentity: lineage.kernelIdentity,
         document,
         revision,
         portsByNodeId,
@@ -255,7 +251,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       const contributions = getSortedContributions();
       for (let index = 0; index < rawNodes.length; index += 1) {
         const node = rawNodes[index]!;
-        let nodeSnapshot = nodePortCache.get(node);
+        let nodeSnapshot = generationNodePortCache.get(node);
         if (nodeSnapshot === undefined) {
           const ports = resolveNodePorts(node, contributions);
           nodeSnapshot = ports.length > 0 ? Object.freeze({ nodeId: node.id, ports }) : null;
@@ -275,11 +271,10 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     });
     if (!disposed && generation === snapshotGeneration) {
       for (const [node, nodeSnapshot] of pendingNodeCache) {
-        nodePortCache.set(node, nodeSnapshot);
+        generationNodePortCache.set(node, nodeSnapshot);
       }
       incrementalProjection = {
         generation: snapshotGeneration,
-        kernelIdentity: lineage.kernelIdentity,
         document,
         revision,
         portsByNodeId,
@@ -346,10 +341,8 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
         return cachedSnapshot.snapshot;
       }
 
-      const trustedLineage =
-        typeof document === 'object' && document !== null ? getTrustedKernelSnapshotLineage(document) : undefined;
-      if (trustedLineage !== undefined) {
-        return resolveTrustedKernelSnapshot(document, trustedLineage);
+      if (typeof document === 'object' && document !== null && isTrustedKernelSnapshot(document)) {
+        return resolveTrustedKernelSnapshot(document);
       }
 
       const shell = captureCanvasSnapshotShell(document);
@@ -369,7 +362,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
           cachedSnapshot.generation === snapshotGeneration &&
           cachedSnapshot.immutableRawNodes === shell.rawNodes
         ) {
-          if (cachedSnapshot.immutableDocument === undefined && isImmutableCanvasSnapshotShellOnly(document)) {
+          if (cachedSnapshot.immutableDocument === undefined && shell.shellImmutableBeforeRead) {
             cachedSnapshot.immutableDocument = document;
           }
           return cachedSnapshot.snapshot;
@@ -388,7 +381,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
             nodeIds: sameRawNodes ? cachedSnapshot!.nodeIds : shell.rawNodes.map((node) => node.id),
             resolvedByIndex: sameRawNodes ? cachedSnapshot!.resolvedByIndex : undefined,
             immutableRawNodes: shell.rawNodes,
-            immutableDocument: isImmutableCanvasSnapshotShellOnly(document) ? document : undefined,
+            immutableDocument: shell.shellImmutableBeforeRead ? document : undefined,
             snapshot: resolved,
           };
         }
@@ -401,27 +394,23 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       }
       assertActive();
       const postCaptureGeneration = generation;
+      const generationNodePortCache = nodePortCache;
       if (
         cachedSnapshot !== undefined &&
         cachedSnapshot.revision === captured.revision &&
         cachedSnapshot.generation === postCaptureGeneration &&
         sameCapturedNodes(cachedSnapshot.nodes, cachedSnapshot.nodeIds, captured.nodes, captured.nodeIds)
       ) {
-        if (cachedSnapshot.immutableDocument === undefined && isImmutableCanvasSnapshotShell(document, captured)) {
+        if (
+          cachedSnapshot.immutableDocument === undefined &&
+          captured.shellImmutableBeforeRead &&
+          captured.rawNodesImmutableBeforeRead
+        ) {
           cachedSnapshot.immutableDocument = document;
         }
         return cachedSnapshot.snapshot;
       }
-      let allNodesImmutable = true;
-      for (let i = 0; i < captured.unknownImmutableIndices.length; i += 1) {
-        const index = captured.unknownImmutableIndices[i]!;
-        const node = captured.nodes[index]!;
-        if (isImmutableCanvasNode(node)) {
-          verifiedImmutableNodes.set(node, captured.nodeIds[index]!);
-        } else {
-          allNodesImmutable = false;
-        }
-      }
+      const allNodesImmutable = captured.allNodesImmutableBeforeRead;
       const nodes: NodePortSnapshot[] = [];
       const pendingNodeCache: Array<readonly [CanvasNode, NodePortSnapshot | null]> = [];
       let resolvedByIndex: (NodePortSnapshot | null)[] | undefined;
@@ -447,7 +436,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
           }
           const immutable = allNodesImmutable || verifiedImmutableNodes.has(node);
           if (immutable) {
-            const cachedNodePorts = nodePortCache.get(node);
+            const cachedNodePorts = generationNodePortCache.get(node);
             if (cachedNodePorts !== undefined) {
               if (cachedNodePorts !== null) nodes.push(cachedNodePorts);
               if (resolvedByIndex !== undefined) resolvedByIndex.push(cachedNodePorts);
@@ -472,12 +461,10 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       });
       if (!disposed && generation === postCaptureGeneration) {
         for (const [node, nodeSnapshot] of pendingNodeCache) {
-          nodePortCache.set(node, nodeSnapshot);
+          generationNodePortCache.set(node, nodeSnapshot);
         }
         if (allNodesImmutable) {
-          const immutableRawNodes = isFrozenPlainDataArray(captured.rawNodes, captured.nodes.length)
-            ? captured.rawNodes
-            : undefined;
+          const immutableRawNodes = captured.rawNodesImmutableBeforeRead ? captured.rawNodes : undefined;
           if (immutableRawNodes !== undefined) {
             immutableNodesReuse = {
               generation: postCaptureGeneration,
@@ -493,7 +480,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
             resolvedByIndex,
             immutableRawNodes,
             immutableDocument:
-              immutableRawNodes !== undefined && isImmutableCanvasSnapshotShellOnly(document) ? document : undefined,
+              immutableRawNodes !== undefined && captured.shellImmutableBeforeRead ? document : undefined,
             snapshot: resolved,
           };
         }
@@ -670,6 +657,7 @@ function acceptPortDefinition(value: unknown, contributionId: string): PortDefin
 interface CapturedCanvasSnapshotShell {
   readonly revision: number;
   readonly rawNodes: readonly CanvasNode[];
+  readonly shellImmutableBeforeRead: boolean;
 }
 
 interface CapturedCanvasSnapshot {
@@ -677,11 +665,14 @@ interface CapturedCanvasSnapshot {
   readonly rawNodes: readonly CanvasNode[];
   readonly nodes: readonly CanvasNode[];
   readonly nodeIds: readonly NodeId[];
-  readonly unknownImmutableIndices: readonly number[];
+  readonly shellImmutableBeforeRead: boolean;
+  readonly rawNodesImmutableBeforeRead: boolean;
+  readonly allNodesImmutableBeforeRead: boolean;
 }
 
 function captureCanvasSnapshotShell(value: CanvasSnapshot): CapturedCanvasSnapshotShell | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const shellImmutableBeforeRead = isImmutableCanvasSnapshotShellOnly(value);
   const revision = value.revision;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) return null;
   const rawNodes = value.nodes;
@@ -691,32 +682,52 @@ function captureCanvasSnapshotShell(value: CanvasSnapshot): CapturedCanvasSnapsh
   return {
     revision: revision === 0 ? 0 : revision,
     rawNodes,
+    shellImmutableBeforeRead,
   };
 }
 
 function captureCanvasSnapshotNodes(shell: CapturedCanvasSnapshotShell): CapturedCanvasSnapshot | null {
-  const { revision, rawNodes } = shell;
+  const { revision, rawNodes, shellImmutableBeforeRead } = shell;
+  const rawNodesFrozenBeforeRead = Object.isFrozen(rawNodes);
+  let rawNodesAllDataBeforeRead = rawNodesFrozenBeforeRead;
+  let allNodesImmutableBeforeRead = true;
   const nodeCount = rawNodes.length;
   if (typeof nodeCount !== 'number' || !Number.isInteger(nodeCount) || nodeCount < 0 || nodeCount > 0xffff_ffff) {
     return null;
   }
   const nodes: CanvasNode[] = [];
   const nodeIds: NodeId[] = [];
-  const unknownImmutableIndices: number[] = [];
   let previousNodeId: NodeId | undefined;
   for (let index = 0; index < nodeCount; index += 1) {
-    if (!Object.hasOwn(rawNodes, index)) return null;
-    const node = rawNodes[index] as unknown;
+    let node: unknown;
+    if (rawNodesFrozenBeforeRead) {
+      const descriptor = Object.getOwnPropertyDescriptor(rawNodes, index);
+      if (descriptor === undefined) return null;
+      if ('value' in descriptor) {
+        node = descriptor.value;
+      } else {
+        rawNodesAllDataBeforeRead = false;
+        node = rawNodes[index];
+      }
+    } else {
+      if (!Object.hasOwn(rawNodes, index)) return null;
+      node = rawNodes[index];
+    }
     if (typeof node !== 'object' || node === null || Array.isArray(node)) return null;
     const knownId = verifiedImmutableNodes.get(node as CanvasNode);
     let id: NodeId;
     if (knownId !== undefined) {
       id = knownId;
     } else {
+      const nodeImmutableBeforeRead = isImmutableCanvasNode(node as CanvasNode);
       const rawId = Reflect.get(node, 'id');
       if (typeof rawId !== 'string' || rawId.length === 0) return null;
       id = rawId as NodeId;
-      unknownImmutableIndices.push(index);
+      if (nodeImmutableBeforeRead) {
+        verifiedImmutableNodes.set(node as CanvasNode, id);
+      } else {
+        allNodesImmutableBeforeRead = false;
+      }
     }
     if (previousNodeId !== undefined && compareIds(previousNodeId, id) >= 0) {
       return null;
@@ -730,7 +741,9 @@ function captureCanvasSnapshotNodes(shell: CapturedCanvasSnapshotShell): Capture
     rawNodes,
     nodes,
     nodeIds,
-    unknownImmutableIndices,
+    shellImmutableBeforeRead,
+    rawNodesImmutableBeforeRead: rawNodesAllDataBeforeRead,
+    allNodesImmutableBeforeRead,
   };
 }
 
@@ -879,14 +892,6 @@ function isImmutableCanvasNode(node: CanvasNode): boolean {
   return true;
 }
 
-function isFrozenPlainDataArray(rawNodes: readonly CanvasNode[], length: number): boolean {
-  if (!Object.isFrozen(rawNodes)) return false;
-  for (let index = 0; index < length; index += 1) {
-    if (!hasOwnDataProperty(rawNodes, index)) return false;
-  }
-  return true;
-}
-
 function isImmutableCanvasSnapshotShellOnly(document: CanvasSnapshot): boolean {
   return (
     Object.isFrozen(document) &&
@@ -894,11 +899,6 @@ function isImmutableCanvasSnapshotShellOnly(document: CanvasSnapshot): boolean {
     hasOwnDataProperty(document, 'nodes') &&
     hasOwnDataProperty(document, 'edges')
   );
-}
-
-function isImmutableCanvasSnapshotShell(document: CanvasSnapshot, captured: CapturedCanvasSnapshot): boolean {
-  if (!isImmutableCanvasSnapshotShellOnly(document)) return false;
-  return isFrozenPlainDataArray(captured.rawNodes, captured.nodes.length);
 }
 
 function isPortSide(value: unknown): value is PortSide {

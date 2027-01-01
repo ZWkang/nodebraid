@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createCanvasKernel, edgeId, nodeId, type CanvasNode, type CanvasSnapshot } from '@nodebraid/kernel';
+import { getTrustedKernelSnapshotStep, isTrustedKernelSnapshot } from '@nodebraid/kernel/internal';
 import type { PortDefinition } from '@nodebraid/port-api';
 import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 
@@ -345,5 +346,196 @@ describe('PortRuntime incremental projection and snapshot reuse', () => {
     // Disposed PortService rejects further snapshots
     const k = createCanvasKernel();
     expect(() => hostA.ports.snapshot(k.read().snapshot)).toThrow(PortError);
+  });
+
+  test('P0: kernel internal step check encapsulates WeakRef and rejects skipped commits', async () => {
+    const { ports, dispose } = await createPortTestHarness();
+    try {
+      ports.register({
+        id: 'data-port',
+        definePorts(node) {
+          return [{ id: `p-${String(node.data)}`, role: 'source' }];
+        },
+      });
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('n1'), type: 't', position: { x: 0, y: 0 }, data: 'v1' });
+        tx.nodes.add({ id: nodeId('n2'), type: 't', position: { x: 10, y: 0 }, data: 'v1' });
+      });
+      const v1 = kernel.read().snapshot;
+      expect(isTrustedKernelSnapshot(v1)).toBe(true);
+
+      kernel.transact((tx) => {
+        tx.nodes.replace(nodeId('n1'), { ...tx.query.getNode(nodeId('n1'))!, data: 'v2' });
+      });
+      const v2 = kernel.read().snapshot;
+
+      kernel.transact((tx) => {
+        tx.nodes.replace(nodeId('n2'), { ...tx.query.getNode(nodeId('n2'))!, data: 'v3' });
+      });
+      const v3 = kernel.read().snapshot;
+
+      const step12 = getTrustedKernelSnapshotStep(v1, v2);
+      expect(step12).toBeDefined();
+      expect('previousSnapshotRef' in (step12 as object)).toBe(false);
+      // Skipping v2 must return undefined so port-runtime rebuilds cleanly and never loses n1's v2 change.
+      expect(getTrustedKernelSnapshotStep(v1, v3)).toBeUndefined();
+
+      ports.snapshot(v1);
+      const snap3 = ports.snapshot(v3);
+      expect(snap3.nodes.find((n) => n.nodeId === nodeId('n1'))?.ports[0]?.id).toBe('p-v2');
+      expect(snap3.nodes.find((n) => n.nodeId === nodeId('n2'))?.ports[0]?.id).toBe('p-v3');
+    } finally {
+      await dispose();
+    }
+  });
+
+  test('P1-1: reentrant contribution registration + nested snapshot() never mixes old and new generations', async () => {
+    const { ports, dispose } = await createPortTestHarness();
+    try {
+      const kernel = createCanvasKernel();
+      kernel.transact((tx) => {
+        tx.nodes.add({ id: nodeId('a'), type: 't', position: { x: 0, y: 0 }, data: 'v1' });
+        tx.nodes.add({ id: nodeId('b'), type: 't', position: { x: 10, y: 0 }, data: 'v1' });
+      });
+      const doc1 = kernel.read().snapshot;
+
+      let nestedResult: ReturnType<PortService['snapshot']> | undefined;
+      let armReentrantRegister = true;
+      ports.register({
+        id: 'p',
+        definePorts(node) {
+          if (armReentrantRegister && node.id === nodeId('a')) {
+            armReentrantRegister = false;
+            ports.register({
+              id: 'q',
+              definePorts: () => [{ id: 'q-port', role: 'target' }],
+            });
+            nestedResult = ports.snapshot(doc1);
+          }
+          return [{ id: 'p-port', role: 'source' }];
+        },
+      });
+
+      const outerResult = ports.snapshot(doc1);
+      // Nested call ran at generation 2 with [p, q]
+      expect(nestedResult?.generation).toBe(2);
+      expect(nestedResult?.nodes.map((n) => [n.nodeId, n.ports.map((pt) => pt.id)])).toEqual([
+        [nodeId('a'), ['p-port', 'q-port']],
+        [nodeId('b'), ['p-port', 'q-port']],
+      ]);
+      // Outer call must return pure generation 1 ([p] only for BOTH a and b, never b=[p, q]!)
+      expect(outerResult.generation).toBe(1);
+      expect(outerResult.nodes.map((n) => [n.nodeId, n.ports.map((pt) => pt.id)])).toEqual([
+        [nodeId('a'), ['p-port']],
+        [nodeId('b'), ['p-port']],
+      ]);
+
+      // Subsequent snapshot must return generation 2 with [p, q]
+      const nextResult = ports.snapshot(doc1);
+      expect(nextResult.generation).toBe(2);
+      expect(nextResult.nodes.map((n) => [n.nodeId, n.ports.map((pt) => pt.id)])).toEqual([
+        [nodeId('a'), ['p-port', 'q-port']],
+        [nodeId('b'), ['p-port', 'q-port']],
+      ]);
+
+      // Also verify on contiguous incremental commit path (2 changed nodes: a and b)
+      let nestedCommitResult: ReturnType<PortService['snapshot']> | undefined;
+      let armCommitReentrant = true;
+      ports.register({
+        id: 'r',
+        definePorts(node) {
+          if (armCommitReentrant && node.id === nodeId('a') && node.data === 'v2') {
+            armCommitReentrant = false;
+            ports.register({
+              id: 's',
+              definePorts: () => [{ id: 's-port', role: 'target' }],
+            });
+            nestedCommitResult = ports.snapshot(kernel.read().snapshot);
+          }
+          return [];
+        },
+      });
+      // Seed incremental projection at rev 1, generation 3
+      ports.snapshot(doc1);
+      kernel.transact((tx) => {
+        tx.nodes.replace(nodeId('a'), { ...tx.query.getNode(nodeId('a'))!, data: 'v2' });
+        tx.nodes.replace(nodeId('b'), { ...tx.query.getNode(nodeId('b'))!, data: 'v2' });
+      });
+      const outerCommitResult = ports.snapshot(kernel.read().snapshot);
+      expect(nestedCommitResult?.generation).toBe(4);
+      expect(nestedCommitResult?.nodes.find((n) => n.nodeId === nodeId('b'))?.ports.map((pt) => pt.id)).toEqual([
+        'p-port',
+        'q-port',
+        's-port',
+      ]);
+      expect(outerCommitResult.generation).toBe(3);
+      expect(outerCommitResult.nodes.find((n) => n.nodeId === nodeId('b'))?.ports.map((pt) => pt.id)).toEqual([
+        'p-port',
+        'q-port',
+      ]);
+    } finally {
+      await dispose();
+    }
+  });
+
+  test('P1-2: malicious getter that mutates and freezes nodes array mid-capture cannot poison reuse cache', async () => {
+    const { ports, dispose } = await createPortTestHarness();
+    try {
+      ports.register({
+        id: 'p',
+        definePorts: (node) => [{ id: `port-${node.id}`, role: 'source' }],
+      });
+
+      const nodeA = Object.freeze({
+        id: nodeId('a'),
+        type: 't',
+        position: Object.freeze({ x: 0, y: 0 }),
+        data: null,
+      });
+      const nodeB = Object.freeze({
+        id: nodeId('b'),
+        type: 't',
+        position: Object.freeze({ x: 10, y: 0 }),
+        data: null,
+      });
+
+      // Unfrozen array whose index 0 getter returns nodeA, then overwrites [0] = nodeB and freezes itself!
+      const sneakyNodes: CanvasNode[] = [nodeA, nodeB];
+      Object.defineProperty(sneakyNodes, 0, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          Object.defineProperty(sneakyNodes, 0, {
+            configurable: false,
+            enumerable: true,
+            writable: false,
+            value: nodeB,
+          });
+          Object.freeze(sneakyNodes);
+          return nodeA;
+        },
+      });
+
+      const firstSnapshot = {
+        revision: 1,
+        nodes: sneakyNodes,
+        edges: Object.freeze([]),
+      } as unknown as CanvasSnapshot;
+
+      const res1 = ports.snapshot(firstSnapshot);
+      expect(res1.nodes.map((n) => n.nodeId)).toEqual([nodeId('a'), nodeId('b')]);
+
+      // Now sneakyNodes is frozen and actually contains [nodeB, nodeB] (duplicate IDs!).
+      // Next call with sneakyNodes MUST reject it rather than hitting immutableNodesReuse!
+      const secondSnapshot = Object.freeze({
+        revision: 2,
+        nodes: sneakyNodes,
+        edges: Object.freeze([]),
+      }) as unknown as CanvasSnapshot;
+      expect(() => ports.snapshot(secondSnapshot)).toThrow(PortError);
+    } finally {
+      await dispose();
+    }
   });
 });

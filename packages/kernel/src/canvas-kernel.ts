@@ -38,8 +38,8 @@ export function createCanvasKernel(): CanvasKernel {
   let view = createCanvasView(0, nodes, edges, index, Object.freeze([]), Object.freeze([]));
   registerTrustedKernelSnapshot(view.snapshot, {
     kernelIdentity,
-    previousSnapshotRef: undefined,
-    nodeDeltas: undefined,
+    previousSnapshot: undefined,
+    nodeDeltas: EMPTY_TRUSTED_NODE_DELTAS,
     nodeChangesEmpty: false,
   });
   let transactionActive = false;
@@ -191,7 +191,7 @@ export function createCanvasKernel(): CanvasKernel {
               );
         registerTrustedKernelSnapshot(after.snapshot, {
           kernelIdentity,
-          previousSnapshotRef: new WeakRef(before.snapshot),
+          previousSnapshot: before.snapshot,
           nodeDeltas,
           nodeChangesEmpty: nodeChanges.length === 0,
         });

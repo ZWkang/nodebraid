@@ -1,5 +1,6 @@
 export {
-  getTrustedKernelSnapshotLineage,
+  getTrustedKernelSnapshotStep,
+  isTrustedKernelSnapshot,
   type TrustedKernelNodeDelta,
-  type TrustedKernelSnapshotLineage,
+  type TrustedKernelSnapshotStep,
 } from './internal-lineage';
