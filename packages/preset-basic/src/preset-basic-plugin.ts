@@ -100,6 +100,8 @@ function resolveHistoryShortcutPlugin(
 
 const historyConfigFieldMap = {
   maxEntries: true,
+  maxChanges: true,
+  changeWeight: true,
   shouldCoalesce: true,
   shouldRecord: true,
   now: true,
@@ -177,11 +179,15 @@ function snapshotHistoryConfig(config: HistoryConfig | undefined): HistoryConfig
       return Object.freeze({ [key]: undefined }) as unknown as HistoryConfig;
     }
   }
+  const maxChanges: unknown = Reflect.get(input, 'maxChanges');
+  const changeWeight: unknown = Reflect.get(input, 'changeWeight');
   const maxEntries: unknown = Reflect.get(input, 'maxEntries');
   const shouldCoalesce: unknown = Reflect.get(input, 'shouldCoalesce');
   const shouldRecord: unknown = Reflect.get(input, 'shouldRecord');
   const now: unknown = Reflect.get(input, 'now');
   return Object.freeze({
+    maxChanges: maxChanges as HistoryConfig['maxChanges'],
+    changeWeight: changeWeight as HistoryConfig['changeWeight'],
     maxEntries: maxEntries as HistoryConfig['maxEntries'],
     shouldCoalesce: shouldCoalesce as HistoryConfig['shouldCoalesce'],
     shouldRecord: shouldRecord as HistoryConfig['shouldRecord'],

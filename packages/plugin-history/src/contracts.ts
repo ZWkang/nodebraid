@@ -1,4 +1,4 @@
-import type { CanvasCommit, ChangeSet } from '@nodebraid/kernel';
+import type { CanvasCommit, ChangeSet, GraphChange } from '@nodebraid/kernel';
 
 export interface HistorySnapshot {
   readonly canUndo: boolean;
@@ -23,6 +23,10 @@ export interface HistoryCoalesceContext {
 
 export interface HistoryConfig {
   readonly maxEntries?: number;
+  /** FIFO budget for net changes. The newest entry is always retained intact. */
+  readonly maxChanges?: number;
+  /** Positive safe integer cost per net change, evaluated only with maxChanges. */
+  readonly changeWeight?: (change: GraphChange) => number;
   readonly shouldCoalesce?: (context: HistoryCoalesceContext) => boolean;
   readonly shouldRecord?: (commit: CanvasCommit) => boolean;
   readonly now?: () => number;

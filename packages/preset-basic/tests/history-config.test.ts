@@ -20,10 +20,16 @@ import { createBasicCanvasPlugin } from '../src';
 import { TestCanvasRenderer } from './test-renderer';
 
 test('Composition forwards optional history config and exposes historyGroupService and historySavepointService', async () => {
+  let weights = 0;
   let clock = 100;
   const plugin = createBasicCanvasPlugin(() => new TestCanvasRenderer(), {
     history: {
       maxEntries: 2,
+      maxChanges: 4,
+      changeWeight: () => {
+        weights++;
+        return 2;
+      },
       now: () => clock,
       shouldCoalesce: ({ elapsedMs }) => elapsedMs <= 200,
       shouldRecord: (commit) => commit.changeSet.origin !== 'remote',
@@ -62,6 +68,7 @@ test('Composition forwards optional history config and exposes historyGroupServi
     kernel.transact((tx) =>
       tx.nodes.replace(nodeId('n1'), { id: nodeId('n1'), type: 'task', position: { x: 10, y: 0 }, data: null }),
     );
+    expect(weights).toBe(2);
     historySavepoint.markSaved();
     expect(history.getSnapshot()).toEqual({
       canUndo: true,

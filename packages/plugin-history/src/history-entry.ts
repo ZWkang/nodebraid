@@ -24,6 +24,7 @@ export interface CoalesceCursor {
 }
 
 export interface HistoryEntry {
+  weight: number;
   state: EntryState;
   /** Present only while this entry remains eligible for automatic shouldCoalesce merging. */
   coalesce: CoalesceCursor | undefined;
@@ -33,6 +34,7 @@ export interface HistoryEntry {
 
 export function createHistoryEntry(changeSet: ChangeSet, coalesce: CoalesceCursor | undefined): HistoryEntry {
   return {
+    weight: 0,
     state: { kind: 'materialized', changes: changeSet.changes },
     coalesce,
     mergeableRevision: changeSet.revision,
@@ -136,4 +138,23 @@ export function getReplayChangeSet(entry: HistoryEntry): ChangeSet {
 
 function compareIds(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+export function measureHistoryEntry(
+  { state }: HistoryEntry,
+  limit: number,
+  weigh: ((change: GraphChange) => number) | undefined,
+): number {
+  if (!weigh) return state.kind === 'materialized' ? state.changes.length : state.nodes.size + state.edges.size;
+  let total = 0;
+  const batches = state.kind === 'materialized' ? [state.changes] : [state.nodes.values(), state.edges.values()];
+  for (const changes of batches) {
+    for (const change of changes) {
+      const weight = weigh(change);
+      // All oversized entries are equivalent. Never accumulate imprecise sums.
+      if (weight > limit - total) return limit + 1;
+      total += weight;
+    }
+  }
+  return total;
 }

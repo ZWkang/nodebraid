@@ -79,6 +79,17 @@ History Baseline.
 `historyPlugin` accepts an optional `HistoryConfig` while preserving zero-argument
 `host.install(historyPlugin)` compatibility:
 
+- `maxChanges?: number` sets a positive safe integer budget alongside `maxEntries`.
+  Each net node or edge change costs one by default. After each recorded commit,
+  including an open group or automatic fold, evict oldest entries until both limits
+  hold. Always retain the newest entry intact, even if it alone exceeds the budget.
+  A later fold can reduce its cost or remove it at net zero, but cannot restore
+  evicted entries. Undo and redo transfer the original costs without re-estimation.
+- `changeWeight?: (change: GraphChange) => number` runs only with `maxChanges`.
+  Use a pure, synchronous positive safe integer estimate based on the before and
+  after values. Folded entries can be rescanned up to the first excess. Exceptions
+  and invalid results emit `historyDiagnosticEvents.changeWeightFault` and cost
+  one for that change. History never inspects opaque data to estimate size.
 - `maxEntries?: number`: positive finite safe integer (`>= 1`). When the undo
   stack exceeds `maxEntries`, the oldest entries are evicted FIFO. Invalid
   configuration fails activation with `HistoryError('INVALID_CONFIG')`.
@@ -119,7 +130,7 @@ Session-free:
     (`isDirty: false`) and seals the current top entry so later auto-coalescing
     does not mutate it. Undo/redo returning to the savepoint restores `isDirty: false`;
     diverging edits after undo, in-place group folding of the saved entry, or
-    `maxEntries` eviction past the saved state keep `isDirty: true` until a new
+    FIFO eviction past the saved state keep `isDirty: true` until a new
     `markSaved()` or successful `establishHistoryBaselineCommand`. Calling
     `markSaved()` after Activation disposal throws `HistoryError('SERVICE_DISPOSED')`.
 - Replay and Baseline Commits never participate in filtering or coalescing.

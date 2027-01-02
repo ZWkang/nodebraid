@@ -19,6 +19,7 @@ import {
 describe('@nodebraid/plugin-history', () => {
   test('publishes the stable History diagnostic event catalog', () => {
     expect(historyDiagnosticEvents).toEqual({
+      changeWeightFault: 'nodebraid.plugin.history.change-weight.fault',
       subscriberFault: 'nodebraid.plugin.history.subscriber.fault',
       coalesceFault: 'nodebraid.plugin.history.coalesce.fault',
       recordFilterFault: 'nodebraid.plugin.history.record-filter.fault',

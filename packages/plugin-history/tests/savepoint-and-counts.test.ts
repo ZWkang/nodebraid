@@ -505,6 +505,148 @@ describe('@nodebraid/plugin-history savepoint tracking and stack counts', () => 
   });
 });
 
+describe('net change budget', () => {
+  test('retains a whole oversized replacement and its exact saved bottom, then evicts past it', async () => {
+    const { host, kernel, commands, history, savepoint } = await activateHistory({ maxChanges: 2 });
+    try {
+      kernel.transact((tx) => addNode(tx, 'old'));
+      savepoint.markSaved();
+      kernel.transact((tx) => {
+        tx.nodes.remove(nodeId('old'));
+        addNode(tx, 'a');
+        addNode(tx, 'b');
+      });
+      expect(history.getSnapshot().undoCount).toBe(1);
+      await commands.execute(undoCommand, undefined);
+      expect(kernel.read().snapshot.nodes.map((n) => n.id)).toEqual([nodeId('old')]);
+      expect(history.getSnapshot().isDirty).toBeFalse();
+      await commands.execute(redoCommand, undefined);
+      expect(kernel.read().snapshot.nodes.map((n) => n.id)).toEqual([nodeId('a'), nodeId('b')]);
+      kernel.transact((tx) => addNode(tx, 'next'));
+      await commands.execute(undoCommand, undefined);
+      expect(history.getSnapshot()).toMatchObject({ undoCount: 0, redoCount: 1, isDirty: true });
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('reaccounts folded moves and opaque data, seals, then drops redo on a branch', async () => {
+    const heavy = Object.freeze(Array<number>(1024).fill(1));
+    const { host, kernel, commands, history, historyGroup, savepoint } = await activateHistory({
+      maxChanges: 4,
+      shouldCoalesce: () => true,
+      changeWeight: (change) => (change.after?.data === heavy ? 4 : 1),
+    });
+    try {
+      kernel.transact((tx) => addNode(tx, 'a'));
+      savepoint.markSaved();
+      const node = kernel.read().query.getNode(nodeId('a'))!;
+      kernel.transact((tx) => tx.nodes.replace(node.id, { ...node, position: { x: 1, y: 0 } }));
+      expect(history.getSnapshot().undoCount).toBe(2);
+      kernel.transact((tx) => tx.nodes.replace(node.id, { ...node, data: heavy }));
+      expect(history.getSnapshot().undoCount).toBe(1);
+      historyGroup.seal();
+      await commands.execute(undoCommand, undefined);
+      expect(kernel.read().query.getNode(node.id)?.data).toBeNull();
+      expect(history.getSnapshot().isDirty).toBeFalse();
+      await commands.execute(redoCommand, undefined);
+      expect(kernel.read().query.getNode(node.id)?.data).toBe(heavy);
+      await commands.execute(undoCommand, undefined);
+      kernel.transact((tx) => addNode(tx, 'b'));
+      historyGroup.seal();
+      kernel.transact((tx) => addNode(tx, 'c'));
+      expect(history.getSnapshot()).toMatchObject({ undoCount: 2, redoCount: 0 });
+      await commands.execute(undoCommand, undefined);
+      await commands.execute(undoCommand, undefined);
+      expect(history.getSnapshot().isDirty).toBeFalse();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('charges only net group changes, releases zero, and honors both limits after baseline', async () => {
+    const { host, kernel, commands, history, historyGroup } = await activateHistory({ maxChanges: 3, maxEntries: 2 });
+    try {
+      const group = historyGroup.begin();
+      kernel.transact((tx) => addNode(tx, 'temp'));
+      kernel.transact((tx) => tx.nodes.remove(nodeId('temp')));
+      expect(history.getSnapshot()).toMatchObject({ undoCount: 0, isDirty: false });
+      kernel.transact((tx) => addNode(tx, 'a'));
+      kernel.transact((tx) => addNode(tx, 'b'));
+      group.close();
+      kernel.transact((tx) => addNode(tx, 'c'));
+      expect(history.getSnapshot().undoCount).toBe(2);
+      kernel.transact((tx) => {
+        addNode(tx, 'd');
+        addNode(tx, 'e');
+        addNode(tx, 'f');
+      });
+      expect(history.getSnapshot().undoCount).toBe(1);
+      await commands.execute(establishHistoryBaselineCommand, () => {});
+      for (const id of ['g', 'h', 'i']) kernel.transact((tx) => addNode(tx, id));
+      expect(history.getSnapshot().undoCount).toBe(2);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('releases weight when an oversized open group shrinks before sealing', async () => {
+    const { host, kernel, commands, history, historyGroup } = await activateHistory({
+      maxChanges: 2,
+      changeWeight: (change) => (change.id === nodeId('heavy') ? 3 : 1),
+    });
+    try {
+      kernel.transact((tx) => addNode(tx, 'old'));
+      const group = historyGroup.begin();
+      kernel.transact((tx) => addNode(tx, 'a'));
+      kernel.transact((tx) => addNode(tx, 'heavy'));
+      expect(history.getSnapshot().undoCount).toBe(1);
+      kernel.transact((tx) => tx.nodes.remove(nodeId('heavy')));
+      group.close();
+      kernel.transact((tx) => addNode(tx, 'b'));
+      expect(history.getSnapshot().undoCount).toBe(2);
+      await commands.execute(undoCommand, undefined);
+      await commands.execute(undoCommand, undefined);
+      expect(kernel.read().snapshot.nodes.map((n) => n.id)).toEqual([nodeId('old')]);
+      expect(history.getSnapshot().isDirty).toBeTrue();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('queues estimator and observer writes and never reweighs replay', async () => {
+    let calls = 0;
+    const { host, kernel, commands, history, historyGroup } = await activateHistory({
+      maxChanges: Number.MAX_SAFE_INTEGER,
+      shouldCoalesce: () => true,
+      changeWeight(change) {
+        if (++calls === 1) {
+          historyGroup.seal();
+          kernel.transact((tx) => addNode(tx, 'nested'));
+        }
+        return change.id === nodeId('first') ? Number.MAX_SAFE_INTEGER : 1;
+      },
+    });
+    try {
+      const unsubscribe = kernel.observeCommits((commit) => {
+        if (commit.changeSet.revision === 2) {
+          historyGroup.seal();
+          kernel.transact((tx) => addNode(tx, 'third'));
+        }
+      });
+      kernel.transact((tx) => addNode(tx, 'first'));
+      unsubscribe();
+      expect(history.getSnapshot().undoCount).toBe(2);
+      await commands.execute(undoCommand, undefined);
+      await commands.execute(undoCommand, undefined);
+      expect(kernel.read().snapshot.nodes.map((n) => n.id)).toEqual([nodeId('first')]);
+      expect(calls).toBe(3);
+    } finally {
+      await host.dispose();
+    }
+  });
+});
+
 function addNode(
   transaction: Parameters<KernelService['transact']>[0] extends (tx: infer T) => void ? T : never,
   id: string,

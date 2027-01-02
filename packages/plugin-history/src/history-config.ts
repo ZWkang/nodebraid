@@ -2,6 +2,8 @@ import type { HistoryConfig } from './contracts';
 import { HistoryError } from './history-error';
 
 export interface EffectiveHistoryConfig {
+  readonly maxChanges: HistoryConfig['maxChanges'];
+  readonly changeWeight: HistoryConfig['changeWeight'];
   readonly maxEntries: number | undefined;
   readonly shouldCoalesce: HistoryConfig['shouldCoalesce'];
   readonly shouldRecord: HistoryConfig['shouldRecord'];
@@ -10,6 +12,8 @@ export interface EffectiveHistoryConfig {
 
 const configFieldMap = {
   maxEntries: true,
+  maxChanges: true,
+  changeWeight: true,
   shouldCoalesce: true,
   shouldRecord: true,
   now: true,
@@ -19,6 +23,8 @@ const configFields: ReadonlySet<PropertyKey> = new Set(Object.keys(configFieldMa
 const defaultNow = (): number => Date.now();
 
 class CapturedHistoryConfig implements HistoryConfig {
+  readonly maxChanges: HistoryConfig['maxChanges'];
+  readonly changeWeight: HistoryConfig['changeWeight'];
   readonly maxEntries: HistoryConfig['maxEntries'];
   readonly shouldCoalesce: HistoryConfig['shouldCoalesce'];
   readonly shouldRecord: HistoryConfig['shouldRecord'];
@@ -30,7 +36,11 @@ class CapturedHistoryConfig implements HistoryConfig {
     shouldCoalesce: unknown,
     shouldRecord: unknown,
     now: unknown,
+    maxChanges?: unknown,
+    changeWeight?: unknown,
   ) {
+    this.maxChanges = maxChanges as HistoryConfig['maxChanges'];
+    this.changeWeight = changeWeight as HistoryConfig['changeWeight'];
     this.maxEntries = maxEntries as HistoryConfig['maxEntries'];
     this.shouldCoalesce = shouldCoalesce as HistoryConfig['shouldCoalesce'];
     this.shouldRecord = shouldRecord as HistoryConfig['shouldRecord'];
@@ -51,17 +61,21 @@ export function captureHistoryConfig(config: HistoryConfig | undefined): History
       return new CapturedHistoryConfig(message, undefined, undefined, undefined, undefined);
     }
   }
+  const maxChanges: unknown = Reflect.get(input, 'maxChanges');
+  const changeWeight: unknown = Reflect.get(input, 'changeWeight');
   const maxEntries: unknown = Reflect.get(input, 'maxEntries');
   const shouldCoalesce: unknown = Reflect.get(input, 'shouldCoalesce');
   const shouldRecord: unknown = Reflect.get(input, 'shouldRecord');
   const now: unknown = Reflect.get(input, 'now');
-  return new CapturedHistoryConfig(undefined, maxEntries, shouldCoalesce, shouldRecord, now);
+  return new CapturedHistoryConfig(undefined, maxEntries, shouldCoalesce, shouldRecord, now, maxChanges, changeWeight);
 }
 
 export function resolveHistoryConfig(config: HistoryConfig | undefined): EffectiveHistoryConfig {
   if (config === undefined) {
     return Object.freeze({
       maxEntries: undefined,
+      maxChanges: undefined,
+      changeWeight: undefined,
       shouldCoalesce: undefined,
       shouldRecord: undefined,
       now: defaultNow,
@@ -71,6 +85,13 @@ export function resolveHistoryConfig(config: HistoryConfig | undefined): Effecti
     config instanceof CapturedHistoryConfig ? config : (captureHistoryConfig(config) as CapturedHistoryConfig);
   if (captured.invalidMessage !== undefined) {
     throw new HistoryError('INVALID_CONFIG', captured.invalidMessage);
+  }
+  const { maxChanges, changeWeight } = captured;
+  if (maxChanges !== undefined && (!Number.isSafeInteger(maxChanges) || maxChanges < 1)) {
+    throw new HistoryError('INVALID_CONFIG', 'History maxChanges must be a positive safe integer.');
+  }
+  if (changeWeight !== undefined && typeof changeWeight !== 'function') {
+    throw new HistoryError('INVALID_CONFIG', 'History changeWeight must be a function.');
   }
   const maxEntries: unknown = captured.maxEntries;
   if (
@@ -93,6 +114,8 @@ export function resolveHistoryConfig(config: HistoryConfig | undefined): Effecti
   }
   return Object.freeze({
     maxEntries,
+    maxChanges,
+    changeWeight,
     shouldCoalesce: shouldCoalesce as HistoryConfig['shouldCoalesce'],
     shouldRecord: shouldRecord as HistoryConfig['shouldRecord'],
     now: (now as (() => number) | undefined) ?? defaultNow,
