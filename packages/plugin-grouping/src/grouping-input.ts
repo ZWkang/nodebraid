@@ -3,11 +3,13 @@ import {
   nodeId,
   type CanvasEdge,
   type CanvasNode,
+  type CanvasSnapshot,
   type EdgeId,
   type NodeId,
   type Point,
   type Size,
 } from '@nodebraid/kernel';
+import { getTrustedKernelSnapshotIndex } from '@nodebraid/kernel/internal';
 
 import { GroupingError } from './grouping-error';
 
@@ -25,8 +27,9 @@ export interface EvidenceEdge {
 }
 
 export interface CapturedEvidence {
-  readonly nodes: ReadonlyMap<NodeId, EvidenceNode>;
-  readonly edges: readonly EvidenceEdge[];
+  getNode(id: NodeId): EvidenceNode | undefined;
+  getChildren(parentId: NodeId): readonly EvidenceNode[];
+  getIncidentEdges(nodeId: NodeId): readonly EvidenceEdge[];
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -127,6 +130,30 @@ export function captureEvidence(value: unknown, commandName: string): CapturedEv
   if (!isRecord(value)) {
     throw new GroupingError('INVALID_INPUT', `${commandName} requires an evidence Canvas Snapshot.`);
   }
+  const trusted = getTrustedKernelSnapshotIndex(value as unknown as CanvasSnapshot);
+  if (trusted !== undefined) {
+    return {
+      getNode(id: NodeId): EvidenceNode | undefined {
+        const node = trusted.getNode(id);
+        return node === undefined ? undefined : { ref: node, id: node.id, parentId: node.parentId };
+      },
+      getChildren(parentId: NodeId): readonly EvidenceNode[] {
+        return trusted.getChildren(parentId).map((node) => ({
+          ref: node,
+          id: node.id,
+          parentId: node.parentId,
+        }));
+      },
+      getIncidentEdges(targetNodeId: NodeId): readonly EvidenceEdge[] {
+        return trusted.getIncidentEdges(targetNodeId).map((edge) => ({
+          ref: edge,
+          id: edge.id,
+          sourceNodeId: edge.source.nodeId,
+          targetNodeId: edge.target.nodeId,
+        }));
+      },
+    };
+  }
   const revision = value.revision;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
     throw new GroupingError('INVALID_INPUT', `${commandName} evidence revision must be a non-negative safe integer.`);
@@ -153,7 +180,23 @@ export function captureEvidence(value: unknown, commandName: string): CapturedEv
     seenEdges.add(entry.id);
     return entry;
   });
-  return { nodes, edges };
+  return {
+    getNode(id: NodeId): EvidenceNode | undefined {
+      return nodes.get(id);
+    },
+    getChildren(parentId: NodeId): readonly EvidenceNode[] {
+      const children: EvidenceNode[] = [];
+      for (const node of nodes.values()) {
+        if (node.parentId === parentId) children.push(node);
+      }
+      return children.sort((left, right) => compareIds(left.id, right.id));
+    },
+    getIncidentEdges(targetNodeId: NodeId): readonly EvidenceEdge[] {
+      return edges
+        .filter((edge) => edge.sourceNodeId === targetNodeId || edge.targetNodeId === targetNodeId)
+        .sort((left, right) => compareIds(left.id, right.id));
+    },
+  };
 }
 
 function captureEvidenceNode(value: unknown, commandName: string): EvidenceNode {

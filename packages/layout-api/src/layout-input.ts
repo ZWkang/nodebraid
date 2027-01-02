@@ -1,5 +1,5 @@
 import { describeNonFiniteNumber } from '@nodebraid/diagnostics';
-import type { CanvasView, NodeId } from '@nodebraid/kernel';
+import type { CanvasEdge, CanvasNode, CanvasView, NodeId } from '@nodebraid/kernel';
 
 import type { LayoutInput, LayoutInputOptions, LayoutInputPort, LayoutPortSide } from './contracts';
 import { describeValueType, LayoutError } from './layout-error';
@@ -96,10 +96,13 @@ export function createLayoutInput(view: CanvasView, options: LayoutInputOptions)
   }
   const hasPortProjection = portsOption !== undefined || getNodePorts !== undefined;
   const isSubset = subsetNodeIds !== undefined && subsetNodeIds.size < view.snapshot.nodes.length;
+  const useSparseExtraction = subsetNodeIds !== undefined && subsetNodeIds.size * 4 < view.snapshot.nodes.length;
   const selectedNodes =
     subsetNodeIds === undefined
       ? view.snapshot.nodes
-      : view.snapshot.nodes.filter((node) => subsetNodeIds.has(node.id));
+      : useSparseExtraction
+        ? extractSparseNodes(view, subsetNodeIds)
+        : view.snapshot.nodes.filter((node) => subsetNodeIds.has(node.id));
   const nodes = selectedNodes.map((node) => {
     if (node.size === undefined) {
       throw new LayoutError(
@@ -136,9 +139,11 @@ export function createLayoutInput(view: CanvasView, options: LayoutInputOptions)
   const selectedEdges =
     subsetNodeIds === undefined
       ? view.snapshot.edges
-      : view.snapshot.edges.filter(
-          (edge) => subsetNodeIds.has(edge.source.nodeId) && subsetNodeIds.has(edge.target.nodeId),
-        );
+      : useSparseExtraction
+        ? extractSparseInducedEdges(view, selectedNodes, subsetNodeIds)
+        : view.snapshot.edges.filter(
+            (edge) => subsetNodeIds.has(edge.source.nodeId) && subsetNodeIds.has(edge.target.nodeId),
+          );
   const edges = selectedEdges.map((edge) =>
     Object.freeze({
       id: edge.id,
@@ -155,6 +160,35 @@ export function createLayoutInput(view: CanvasView, options: LayoutInputOptions)
     edges: Object.freeze(edges),
     ...(isSubset ? { isSubset: true } : {}),
   });
+}
+
+function extractSparseNodes(view: CanvasView, subsetNodeIds: ReadonlySet<NodeId>): readonly CanvasNode[] {
+  const nodes: CanvasNode[] = [];
+  for (const id of subsetNodeIds) {
+    const node = view.query.getNode(id);
+    if (node !== undefined) nodes.push(node);
+  }
+  return nodes.sort((left, right) => compareIds(left.id, right.id));
+}
+
+function extractSparseInducedEdges(
+  view: CanvasView,
+  selectedNodes: readonly CanvasNode[],
+  subsetNodeIds: ReadonlySet<NodeId>,
+): readonly CanvasEdge[] {
+  const induced: CanvasEdge[] = [];
+  for (const node of selectedNodes) {
+    for (const edge of view.query.getOutgoingEdges(node.id)) {
+      if (subsetNodeIds.has(edge.target.nodeId)) {
+        induced.push(edge);
+      }
+    }
+  }
+  return induced.sort((left, right) => compareIds(left.id, right.id));
+}
+
+function compareIds(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 interface NodeIdCollectionContract {
