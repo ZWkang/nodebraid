@@ -22,6 +22,7 @@ import { paintCanvas2dScene, type Canvas2dPaintScene, type Canvas2dSurfaceMetric
 import { Canvas2dRendererError } from './canvas2d-renderer-error';
 import type { Canvas2dRendererConfig } from './contracts';
 import {
+  collectAffectedAvoidEdgeIds,
   computeRoutedEdgeBounds,
   createEdgeGeometries,
   createEdgeGeometriesForIds,
@@ -1176,9 +1177,26 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
           for (const id of collectIncidentEdgeIds(projectionIndex.incidentEdges, dirtyVisualNodeIds)) {
             if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
           }
-          if (changedNodeIds.size > 0 || restoredDragNodeIds.size > 0) {
-            for (const id of projectionIndex.orthogonalAvoidEdgeIds) {
-              if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+          if (
+            (changedNodeIds.size > 0 || restoredDragNodeIds.size > 0) &&
+            projectionIndex.orthogonalAvoidEdgeIds.size > 0
+          ) {
+            const candidateObstacleNodeIds =
+              restoredDragNodeIds.size === 0
+                ? changedNodeIds
+                : changedNodeIds.size === 0
+                  ? restoredDragNodeIds
+                  : [...changedNodeIds, ...restoredDragNodeIds];
+            for (const id of collectAffectedAvoidEdgeIds(
+              projectionIndex.orthogonalAvoidEdgeIds,
+              dirtyEdgeIds,
+              candidateObstacleNodeIds,
+              projectionIndex.getEffectiveNode,
+              effectiveAfterNode,
+              acceptedEdgeGeometries,
+              (edgeId) => afterEdgesById.has(edgeId),
+            )) {
+              dirtyEdgeIds.add(id);
             }
             if (presentationResult && nextPresentations) {
               for (const id of presentationResult.changedPresentationIds) {
@@ -1508,8 +1526,17 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
           }
           if (previous?.type === 'edge-waypoint-drag') dirtyEdgeIds.add(previous.edgeId);
           if (accepted?.type === 'edge-waypoint-drag') dirtyEdgeIds.add(accepted.edgeId);
-          for (const edgeId of projectionIndex.orthogonalAvoidEdgeIds) {
-            dirtyEdgeIds.add(edgeId);
+          if (dirtyNodeIds.size > 0 && projectionIndex.orthogonalAvoidEdgeIds.size > 0) {
+            for (const edgeId of collectAffectedAvoidEdgeIds(
+              projectionIndex.orthogonalAvoidEdgeIds,
+              dirtyEdgeIds,
+              dirtyNodeIds,
+              projectionIndex.getEffectiveNode,
+              effectiveNextNode,
+              acceptedEdgeGeometries,
+            )) {
+              dirtyEdgeIds.add(edgeId);
+            }
           }
           if (edges && acceptedEdgePresentations && dirtyEdgeIds.size > 0) {
             dirtyEdgeGeometries = createEdgeGeometriesForIds(

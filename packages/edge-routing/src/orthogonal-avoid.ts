@@ -11,6 +11,65 @@ interface Rect {
 const MAX_ACTIVE_OBSTACLES = 36;
 const INTERIOR_EPS = 1e-6;
 
+export interface CapturedObstacle {
+  readonly id?: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ObstacleScanSource {
+  readonly obstacles: readonly CapturedObstacle[];
+  readonly excludedId1?: string;
+  readonly excludedId2?: string;
+  readonly excludedIdSet?: ReadonlySet<string>;
+  readonly extraObstacles?: readonly EdgeRouteBounds[];
+}
+
+export interface AvoidCandidateKey {
+  readonly distance: number;
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+export interface AvoidLegDependency {
+  readonly from: EdgeRoutePoint;
+  readonly to: EdgeRoutePoint;
+  readonly midX: number;
+  readonly midY: number;
+  readonly padding: number;
+  readonly saturated: boolean;
+  readonly threshold: AvoidCandidateKey | null;
+  readonly selectedObstacleIds: ReadonlySet<string>;
+}
+
+export interface AvoidSegmentCheck {
+  readonly from: EdgeRoutePoint;
+  readonly to: EdgeRoutePoint;
+}
+
+export interface AvoidRouteDependency {
+  readonly excludedObstacleIds: ReadonlySet<string>;
+  readonly legs: readonly AvoidLegDependency[];
+  readonly segmentChecks: readonly AvoidSegmentCheck[];
+  readonly alwaysDirty: boolean;
+}
+
+export interface AvoidObstacleChange {
+  readonly id: string;
+  readonly before?: EdgeRouteBounds;
+  readonly after?: EdgeRouteBounds;
+}
+
+export interface AvoidDependencyRecorder {
+  readonly legs: AvoidLegDependency[];
+  readonly segmentChecks: AvoidSegmentCheck[];
+  alwaysDirty: boolean;
+}
+
 interface CardinalDir {
   readonly dx: -1 | 0 | 1;
   readonly dy: -1 | 0 | 1;
@@ -59,10 +118,11 @@ export function routeOrthogonalAvoidPolyline(
   endStub: EdgeRoutePoint,
   target: EdgeRoutePoint,
   waypoints: readonly EdgeRoutePoint[],
-  obstacles: readonly EdgeRouteBounds[],
+  obstacleSource: ObstacleScanSource,
   padding: number,
   sourceNormal: EdgeRouteNormal,
   targetNormal: EdgeRouteNormal,
+  dependencyRecorder?: AvoidDependencyRecorder,
 ): readonly EdgeRoutePoint[] {
   const anchors: EdgeRoutePoint[] = [startStub, ...waypoints, endStub];
   const fullPath: EdgeRoutePoint[] = [source];
@@ -75,7 +135,7 @@ export function routeOrthogonalAvoidPolyline(
     const legStartDir = index === 0 ? startDir : null;
     const legEndDir = index === anchors.length - 2 ? endDir : null;
 
-    const leg = routeSingleLeg(from, to, obstacles, padding, legStartDir, legEndDir);
+    const leg = routeSingleLeg(from, to, obstacleSource, padding, legStartDir, legEndDir, dependencyRecorder);
     for (const pt of leg) {
       if (fullPath.length === 0 || !pointsEqual(fullPath[fullPath.length - 1]!, pt)) {
         fullPath.push(pt);
@@ -93,14 +153,15 @@ export function routeOrthogonalAvoidPolyline(
 function routeSingleLeg(
   from: EdgeRoutePoint,
   to: EdgeRoutePoint,
-  obstacles: readonly EdgeRouteBounds[],
+  obstacleSource: ObstacleScanSource,
   padding: number,
   preferredStartDir: CardinalDir | null,
   preferredEndDir: CardinalDir | null,
+  dependencyRecorder?: AvoidDependencyRecorder,
 ): readonly EdgeRoutePoint[] {
   if (pointsEqual(from, to)) return [from];
 
-  const activeRects = selectActiveRects(from, to, obstacles, padding);
+  const activeRects = selectActiveRects(from, to, obstacleSource, padding, dependencyRecorder);
 
   // Fast path: straight horizontal/vertical line unobstructed and not reversing into an endpoint stub.
   if ((from.x === to.x || from.y === to.y) && !segmentBlocked(from.x, from.y, to.x, to.y, activeRects)) {
@@ -150,52 +211,243 @@ function compareNumbers(left: number, right: number): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+interface ActiveCandidate {
+  readonly id?: string;
+  readonly isExtra: boolean;
+  readonly rect: Rect;
+  readonly distance: number;
+}
+
+function compareCandidateKeys(
+  aDist: number,
+  aLeft: number,
+  aTop: number,
+  aRight: number,
+  aBottom: number,
+  bDist: number,
+  bLeft: number,
+  bTop: number,
+  bRight: number,
+  bBottom: number,
+): number {
+  if (aDist !== bDist) return compareNumbers(aDist, bDist);
+  if (aLeft !== bLeft) return compareNumbers(aLeft, bLeft);
+  if (aTop !== bTop) return compareNumbers(aTop, bTop);
+  if (aRight !== bRight) return compareNumbers(aRight, bRight);
+  return compareNumbers(aBottom, bBottom);
+}
+
+function compareActiveCandidates(a: ActiveCandidate, b: ActiveCandidate): number {
+  return compareCandidateKeys(
+    a.distance,
+    a.rect.left,
+    a.rect.top,
+    a.rect.right,
+    a.rect.bottom,
+    b.distance,
+    b.rect.left,
+    b.rect.top,
+    b.rect.right,
+    b.rect.bottom,
+  );
+}
+
+function siftDownMaxHeap(heap: ActiveCandidate[], startIdx: number): void {
+  const length = heap.length;
+  let idx = startIdx;
+  while (true) {
+    const left = idx * 2 + 1;
+    if (left >= length) break;
+    const right = left + 1;
+    let largest = left;
+    if (right < length && compareActiveCandidates(heap[right]!, heap[left]!) > 0) {
+      largest = right;
+    }
+    if (compareActiveCandidates(heap[idx]!, heap[largest]!) >= 0) break;
+    const tmp = heap[idx]!;
+    heap[idx] = heap[largest]!;
+    heap[largest] = tmp;
+    idx = largest;
+  }
+}
+
+function buildMaxHeap(heap: ActiveCandidate[]): void {
+  for (let i = (heap.length >> 1) - 1; i >= 0; i -= 1) {
+    siftDownMaxHeap(heap, i);
+  }
+}
+
+function isObstacleExcluded(id: string | undefined, source: ObstacleScanSource): boolean {
+  if (id === undefined) return false;
+  if (id === source.excludedId1 || id === source.excludedId2) return true;
+  return source.excludedIdSet !== undefined && source.excludedIdSet.has(id);
+}
+
 function selectActiveRects(
   from: EdgeRoutePoint,
   to: EdgeRoutePoint,
-  obstacles: readonly EdgeRouteBounds[],
+  obstacleSource: ObstacleScanSource,
   padding: number,
+  dependencyRecorder?: AvoidDependencyRecorder,
 ): Rect[] {
-  const candidates: { rect: Rect; distance: number }[] = [];
-  const midX = from.x / 2 + to.x / 2;
-  const midY = from.y / 2 + to.y / 2;
+  const candidates: ActiveCandidate[] = [];
+  let heapified = false;
+  const fromX = from.x;
+  const fromY = from.y;
+  const toX = to.x;
+  const toY = to.y;
+  const midX = fromX / 2 + toX / 2;
+  const midY = fromY / 2 + toY / 2;
 
-  for (const obstacle of obstacles) {
-    if (obstacle.width <= 0 || obstacle.height <= 0) continue;
-    const raw: Rect = {
-      left: obstacle.x,
-      top: obstacle.y,
-      right: obstacle.x + obstacle.width,
-      bottom: obstacle.y + obstacle.height,
-    };
-    if (strictlyInside(from, raw) || strictlyInside(to, raw)) {
+  const considerObstacle = (
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    id: string | undefined,
+    isExtra: boolean,
+  ): void => {
+    if (width <= 0 || height <= 0) return;
+    const rawLeft = x;
+    const rawTop = y;
+    const rawRight = x + width;
+    const rawBottom = y + height;
+    if (
+      strictlyInsideCoords(fromX, fromY, rawLeft, rawTop, rawRight, rawBottom) ||
+      strictlyInsideCoords(toX, toY, rawLeft, rawTop, rawRight, rawBottom)
+    ) {
       // Endpoint lies inside the obstacle itself; exclude for this leg so the path can escape.
-      continue;
+      return;
     }
-    const padded: Rect = {
-      left: raw.left - padding,
-      top: raw.top - padding,
-      right: raw.right + padding,
-      bottom: raw.bottom + padding,
+    const paddedLeft = rawLeft - padding;
+    const paddedTop = rawTop - padding;
+    const paddedRight = rawRight + padding;
+    const paddedBottom = rawBottom + padding;
+    const useRaw =
+      strictlyInsideCoords(fromX, fromY, paddedLeft, paddedTop, paddedRight, paddedBottom) ||
+      strictlyInsideCoords(toX, toY, paddedLeft, paddedTop, paddedRight, paddedBottom);
+    const left = useRaw ? rawLeft : paddedLeft;
+    const top = useRaw ? rawTop : paddedTop;
+    const right = useRaw ? rawRight : paddedRight;
+    const bottom = useRaw ? rawBottom : paddedBottom;
+    const cx = clampFiniteCoordinate(left) / 2 + clampFiniteCoordinate(right) / 2;
+    const cy = clampFiniteCoordinate(top) / 2 + clampFiniteCoordinate(bottom) / 2;
+    const dx = cx / 4 - midX / 4;
+    const dy = cy / 4 - midY / 4;
+
+    if (candidates.length < MAX_ACTIVE_OBSTACLES) {
+      candidates.push({
+        id,
+        isExtra,
+        rect: { left, top, right, bottom },
+        distance: Math.hypot(dx, dy),
+      });
+      return;
+    }
+
+    if (!heapified) {
+      buildMaxHeap(candidates);
+      heapified = true;
+    }
+
+    const worst = candidates[0]!;
+    if (Math.abs(dx) > worst.distance || Math.abs(dy) > worst.distance) return;
+    const distance = Math.hypot(dx, dy);
+    if (distance > worst.distance) return;
+    if (
+      compareCandidateKeys(
+        distance,
+        left,
+        top,
+        right,
+        bottom,
+        worst.distance,
+        worst.rect.left,
+        worst.rect.top,
+        worst.rect.right,
+        worst.rect.bottom,
+      ) >= 0
+    ) {
+      return;
+    }
+
+    candidates[0] = {
+      id,
+      isExtra,
+      rect: { left, top, right, bottom },
+      distance,
     };
-    const rect = strictlyInside(from, padded) || strictlyInside(to, padded) ? raw : padded;
-    const cx = clampFiniteCoordinate(rect.left) / 2 + clampFiniteCoordinate(rect.right) / 2;
-    const cy = clampFiniteCoordinate(rect.top) / 2 + clampFiniteCoordinate(rect.bottom) / 2;
-    candidates.push({ rect, distance: Math.hypot(cx / 4 - midX / 4, cy / 4 - midY / 4) });
+    siftDownMaxHeap(candidates, 0);
+  };
+
+  const shared = obstacleSource.obstacles;
+  for (let i = 0; i < shared.length; i += 1) {
+    const obstacle = shared[i]!;
+    if (isObstacleExcluded(obstacle.id, obstacleSource)) continue;
+    considerObstacle(obstacle.x, obstacle.y, obstacle.width, obstacle.height, obstacle.id, false);
   }
 
-  if (candidates.length > MAX_ACTIVE_OBSTACLES) {
-    candidates.sort((a, b) => {
-      if (a.distance !== b.distance) return compareNumbers(a.distance, b.distance);
-      if (a.rect.left !== b.rect.left) return compareNumbers(a.rect.left, b.rect.left);
-      if (a.rect.top !== b.rect.top) return compareNumbers(a.rect.top, b.rect.top);
-      if (a.rect.right !== b.rect.right) return compareNumbers(a.rect.right, b.rect.right);
-      return compareNumbers(a.rect.bottom, b.rect.bottom);
+  const extra = obstacleSource.extraObstacles;
+  if (extra) {
+    for (let i = 0; i < extra.length; i += 1) {
+      const obstacle = extra[i]!;
+      considerObstacle(obstacle.x, obstacle.y, obstacle.width, obstacle.height, undefined, true);
+    }
+  }
+
+  if (heapified) {
+    candidates.sort(compareActiveCandidates);
+  }
+
+  if (dependencyRecorder) {
+    const selectedObstacleIds = new Set<string>();
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i]!;
+      if (!candidate.isExtra) {
+        if (candidate.id === undefined) {
+          dependencyRecorder.alwaysDirty = true;
+        } else {
+          selectedObstacleIds.add(candidate.id);
+        }
+      }
+    }
+    const saturated = candidates.length === MAX_ACTIVE_OBSTACLES;
+    let threshold: AvoidCandidateKey | null = null;
+    if (saturated) {
+      let worst = candidates[candidates.length - 1]!;
+      if (!heapified) {
+        worst = candidates[0]!;
+        for (let i = 1; i < candidates.length; i += 1) {
+          if (compareActiveCandidates(candidates[i]!, worst) > 0) {
+            worst = candidates[i]!;
+          }
+        }
+      }
+      threshold = {
+        distance: worst.distance,
+        left: worst.rect.left,
+        top: worst.rect.top,
+        right: worst.rect.right,
+        bottom: worst.rect.bottom,
+      };
+    }
+    dependencyRecorder.legs.push({
+      from,
+      to,
+      midX,
+      midY,
+      padding,
+      saturated,
+      threshold,
+      selectedObstacleIds,
     });
-    candidates.length = MAX_ACTIVE_OBSTACLES;
   }
 
-  return candidates.map((item) => item.rect);
+  const rects: Rect[] = new Array(candidates.length);
+  for (let i = 0; i < candidates.length; i += 1) {
+    rects[i] = candidates[i]!.rect;
+  }
+  return rects;
 }
 
 function buildVisibilityGrid(
@@ -259,13 +511,15 @@ function findIndex(sorted: readonly number[], target: number): number {
   return 0;
 }
 
-function strictlyInside(point: EdgeRoutePoint, rect: Rect): boolean {
-  return (
-    point.x > rect.left + INTERIOR_EPS &&
-    point.x < rect.right - INTERIOR_EPS &&
-    point.y > rect.top + INTERIOR_EPS &&
-    point.y < rect.bottom - INTERIOR_EPS
-  );
+function strictlyInsideCoords(
+  px: number,
+  py: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): boolean {
+  return px > left + INTERIOR_EPS && px < right - INTERIOR_EPS && py > top + INTERIOR_EPS && py < bottom - INTERIOR_EPS;
 }
 
 function segmentBlocked(x1: number, y1: number, x2: number, y2: number, rects: readonly Rect[]): boolean {
@@ -489,24 +743,142 @@ function compareHeapNode(a: HeapNode, b: HeapNode): number {
   return a.dir - b.dir;
 }
 
+export function isSingleObstacleObstructingSegment(
+  from: EdgeRoutePoint,
+  to: EdgeRoutePoint,
+  obstacle: EdgeRouteBounds,
+): boolean {
+  if (obstacle.width <= 0 || obstacle.height <= 0) return false;
+  const left = obstacle.x;
+  const top = obstacle.y;
+  const right = obstacle.x + obstacle.width;
+  const bottom = obstacle.y + obstacle.height;
+  if (strictlyInsideCoords(to.x, to.y, left, top, right, bottom)) return true;
+  if (from.y === to.y) {
+    const minX = from.x < to.x ? from.x : to.x;
+    const maxX = from.x > to.x ? from.x : to.x;
+    return (
+      from.y > top + INTERIOR_EPS &&
+      from.y < bottom - INTERIOR_EPS &&
+      maxX > left + INTERIOR_EPS &&
+      minX < right - INTERIOR_EPS
+    );
+  }
+  const minY = from.y < to.y ? from.y : to.y;
+  const maxY = from.y > to.y ? from.y : to.y;
+  return (
+    from.x > left + INTERIOR_EPS &&
+    from.x < right - INTERIOR_EPS &&
+    maxY > top + INTERIOR_EPS &&
+    minY < bottom - INTERIOR_EPS
+  );
+}
+
 export function isOrthogonalSegmentObstructed(
   from: EdgeRoutePoint,
   to: EdgeRoutePoint,
-  obstacles: readonly EdgeRouteBounds[],
+  obstacleSource: ObstacleScanSource,
 ): boolean {
-  const rects: Rect[] = [];
-  for (const obstacle of obstacles) {
-    if (obstacle.width <= 0 || obstacle.height <= 0) continue;
-    const raw: Rect = {
-      left: obstacle.x,
-      top: obstacle.y,
-      right: obstacle.x + obstacle.width,
-      bottom: obstacle.y + obstacle.height,
-    };
-    if (strictlyInside(to, raw)) return true;
-    rects.push(raw);
+  const shared = obstacleSource.obstacles;
+  for (let i = 0; i < shared.length; i += 1) {
+    const obstacle = shared[i]!;
+    if (isObstacleExcluded(obstacle.id, obstacleSource)) continue;
+    if (isSingleObstacleObstructingSegment(from, to, obstacle)) return true;
   }
-  return segmentBlocked(from.x, from.y, to.x, to.y, rects);
+  const extra = obstacleSource.extraObstacles;
+  if (extra) {
+    for (let i = 0; i < extra.length; i += 1) {
+      if (isSingleObstacleObstructingSegment(from, to, extra[i]!)) return true;
+    }
+  }
+  return false;
+}
+
+export function isAvoidRouteAffectedByObstacleChanges(
+  dependency: AvoidRouteDependency,
+  changes: readonly AvoidObstacleChange[],
+): boolean {
+  if (changes.length === 0) return false;
+  if (dependency.alwaysDirty) return true;
+
+  const { excludedObstacleIds, segmentChecks, legs } = dependency;
+
+  if (segmentChecks.length > 0) {
+    for (let i = 0; i < changes.length; i += 1) {
+      const change = changes[i]!;
+      if (excludedObstacleIds.has(change.id)) return true;
+      for (let j = 0; j < segmentChecks.length; j += 1) {
+        const check = segmentChecks[j]!;
+        if (change.before && isSingleObstacleObstructingSegment(check.from, check.to, change.before)) {
+          return true;
+        }
+        if (change.after && isSingleObstacleObstructingSegment(check.from, check.to, change.after)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < changes.length; i += 1) {
+    const change = changes[i]!;
+    if (excludedObstacleIds.has(change.id)) return true;
+    const after = change.after;
+    const hasValidAfter = after !== undefined && after.width > 0 && after.height > 0;
+    const rawLeft = hasValidAfter ? after.x : 0;
+    const rawTop = hasValidAfter ? after.y : 0;
+    const rawRight = hasValidAfter ? after.x + after.width : 0;
+    const rawBottom = hasValidAfter ? after.y + after.height : 0;
+
+    for (let j = 0; j < legs.length; j += 1) {
+      const leg = legs[j]!;
+      if (leg.selectedObstacleIds.has(change.id)) return true;
+      if (!hasValidAfter) continue;
+      if (
+        strictlyInsideCoords(leg.from.x, leg.from.y, rawLeft, rawTop, rawRight, rawBottom) ||
+        strictlyInsideCoords(leg.to.x, leg.to.y, rawLeft, rawTop, rawRight, rawBottom)
+      ) {
+        continue;
+      }
+      if (!leg.saturated || leg.threshold === null) return true;
+      const paddedLeft = rawLeft - leg.padding;
+      const paddedTop = rawTop - leg.padding;
+      const paddedRight = rawRight + leg.padding;
+      const paddedBottom = rawBottom + leg.padding;
+      const useRaw =
+        strictlyInsideCoords(leg.from.x, leg.from.y, paddedLeft, paddedTop, paddedRight, paddedBottom) ||
+        strictlyInsideCoords(leg.to.x, leg.to.y, paddedLeft, paddedTop, paddedRight, paddedBottom);
+      const left = useRaw ? rawLeft : paddedLeft;
+      const top = useRaw ? rawTop : paddedTop;
+      const right = useRaw ? rawRight : paddedRight;
+      const bottom = useRaw ? rawBottom : paddedBottom;
+      const cx = clampFiniteCoordinate(left) / 2 + clampFiniteCoordinate(right) / 2;
+      const cy = clampFiniteCoordinate(top) / 2 + clampFiniteCoordinate(bottom) / 2;
+      const dx = cx / 4 - leg.midX / 4;
+      const dy = cy / 4 - leg.midY / 4;
+      const threshold = leg.threshold;
+      if (Math.abs(dx) > threshold.distance || Math.abs(dy) > threshold.distance) continue;
+      const distance = Math.hypot(dx, dy);
+      if (distance > threshold.distance) continue;
+      if (
+        compareCandidateKeys(
+          distance,
+          left,
+          top,
+          right,
+          bottom,
+          threshold.distance,
+          threshold.left,
+          threshold.top,
+          threshold.right,
+          threshold.bottom,
+        ) <= 0
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 function sameAxisDirection(prev: number, curr: number, next: number): boolean {
