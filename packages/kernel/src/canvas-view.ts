@@ -1,5 +1,5 @@
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, CanvasView } from './contracts';
-import { createCanvasQuery, type GraphIndex } from './graph-index';
+import { createCanvasQuery, type GraphIndex, type NodeSpatialIndexSlots } from './graph-index';
 import type { EdgeId, NodeId } from './identifiers';
 import { compareIds } from './ordering';
 
@@ -10,6 +10,7 @@ export function createCanvasView(
   index: GraphIndex,
   unchangedNodes?: readonly CanvasNode[],
   unchangedEdges?: readonly CanvasEdge[],
+  spatialSlots?: NodeSpatialIndexSlots,
 ): CanvasView {
   // Canonical ID ordering makes equivalent Documents observable identically; it does not imply z-index.
   const sortedNodes =
@@ -21,5 +22,5 @@ export function createCanvasView(
     nodes: sortedNodes,
     edges: sortedEdges,
   });
-  return Object.freeze({ snapshot, query: createCanvasQuery(nodes, edges, index, undefined, true) });
+  return Object.freeze({ snapshot, query: createCanvasQuery(nodes, edges, index, undefined, true, spatialSlots) });
 }
