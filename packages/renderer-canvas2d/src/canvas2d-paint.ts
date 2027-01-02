@@ -708,9 +708,14 @@ function paintNodesSubset(
     return nodesPainted;
   }
 
-  // Fast run-length batched built-in rectangular node rendering preserving exact paint/depth order.
+  // Fast overlap-safe run-length batched built-in rectangular node rendering.
+  // Disjoint nodes of the same selection state share one fill()+stroke() path for throughput;
+  // any node whose stroke-padded bounds intersect an already-batched node flushes first so
+  // overlapping nodes ALWAYS paint fill+stroke strictly in order regardless of unrelated nodes.
   ctx.save();
   const skipSubpixelStroke = simplified && zoom < 0.25;
+  const overlapPad = 2 + Math.min(8, 2 / Math.max(zoom, 0.05));
+  const overlapTracker = new BatchOverlapTracker();
   let batchSelected: boolean | null = null;
   let batchCount = 0;
 
@@ -721,6 +726,7 @@ function paintNodesSubset(
       ctx.stroke();
     }
     batchCount = 0;
+    overlapTracker.clear();
   };
 
   const beginBatch = (selected: boolean): void => {
@@ -743,9 +749,21 @@ function paintNodesSubset(
     if (!node?.size) continue;
     nodesPainted += 1;
     const selected = selectedNodeIds.has(nodeId);
+    const needsStrokeBatch = selected || !skipSubpixelStroke;
     if (selected !== batchSelected) {
       flushBatch();
       beginBatch(selected);
+    }
+    if (needsStrokeBatch) {
+      const minX = node.position.x - overlapPad;
+      const minY = node.position.y - overlapPad;
+      const maxX = node.position.x + node.size.width + overlapPad;
+      const maxY = node.position.y + node.size.height + overlapPad;
+      if (batchCount > 0 && overlapTracker.overlaps(minX, minY, maxX, maxY)) {
+        flushBatch();
+        ctx.beginPath();
+      }
+      overlapTracker.add(minX, minY, maxX, maxY);
     }
     batchCount += 1;
     if (!selected && skipSubpixelStroke) {
@@ -759,6 +777,142 @@ function paintNodesSubset(
   flushBatch();
   ctx.restore();
   return nodesPainted;
+}
+
+const OVERLAP_CELL_SIZE = 128;
+const OVERLAP_CELL_RANGE = 10_000_000;
+const OVERLAP_CELL_STRIDE = 33_554_432; // 2^25
+const OVERLAP_CELL_OFFSET = 16_777_216; // 2^24
+const OVERLAP_LINEAR_THRESHOLD = 16;
+const OVERLAP_MAX_CELLS_PER_BOX = 16;
+
+class BatchOverlapTracker {
+  private readonly minsX: number[] = [];
+  private readonly minsY: number[] = [];
+  private readonly maxsX: number[] = [];
+  private readonly maxsY: number[] = [];
+  private cells: Map<number, number[]> | null = null;
+  private largeIndices: number[] = [];
+
+  clear(): void {
+    this.minsX.length = 0;
+    this.minsY.length = 0;
+    this.maxsX.length = 0;
+    this.maxsY.length = 0;
+    this.cells = null;
+    this.largeIndices.length = 0;
+  }
+
+  overlaps(minX: number, minY: number, maxX: number, maxY: number): boolean {
+    const count = this.minsX.length;
+    if (count === 0) return false;
+    if (this.cells === null) {
+      return this.overlapsLinear(minX, minY, maxX, maxY);
+    }
+    for (let i = 0; i < this.largeIndices.length; i += 1) {
+      const idx = this.largeIndices[i]!;
+      if (
+        minX <= this.maxsX[idx]! &&
+        maxX >= this.minsX[idx]! &&
+        minY <= this.maxsY[idx]! &&
+        maxY >= this.minsY[idx]!
+      ) {
+        return true;
+      }
+    }
+    const minCx = Math.floor(minX / OVERLAP_CELL_SIZE);
+    const maxCx = Math.floor(maxX / OVERLAP_CELL_SIZE);
+    const minCy = Math.floor(minY / OVERLAP_CELL_SIZE);
+    const maxCy = Math.floor(maxY / OVERLAP_CELL_SIZE);
+    if (!this.isIndexableCellSpan(minCx, maxCx, minCy, maxCy)) {
+      return this.overlapsLinear(minX, minY, maxX, maxY);
+    }
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      const rowKey = (cx + OVERLAP_CELL_OFFSET) * OVERLAP_CELL_STRIDE;
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const bucket = this.cells.get(rowKey + (cy + OVERLAP_CELL_OFFSET));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const idx = bucket[i]!;
+          if (
+            minX <= this.maxsX[idx]! &&
+            maxX >= this.minsX[idx]! &&
+            minY <= this.maxsY[idx]! &&
+            maxY >= this.minsY[idx]!
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  add(minX: number, minY: number, maxX: number, maxY: number): void {
+    const idx = this.minsX.length;
+    this.minsX.push(minX);
+    this.minsY.push(minY);
+    this.maxsX.push(maxX);
+    this.maxsY.push(maxY);
+    if (this.cells === null) {
+      if (this.minsX.length > OVERLAP_LINEAR_THRESHOLD) {
+        this.cells = new Map<number, number[]>();
+        for (let i = 0; i < this.minsX.length; i += 1) {
+          this.indexBox(i, this.minsX[i]!, this.minsY[i]!, this.maxsX[i]!, this.maxsY[i]!);
+        }
+      }
+      return;
+    }
+    this.indexBox(idx, minX, minY, maxX, maxY);
+  }
+
+  private overlapsLinear(minX: number, minY: number, maxX: number, maxY: number): boolean {
+    for (let i = 0; i < this.minsX.length; i += 1) {
+      if (minX <= this.maxsX[i]! && maxX >= this.minsX[i]! && minY <= this.maxsY[i]! && maxY >= this.minsY[i]!) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isIndexableCellSpan(minCx: number, maxCx: number, minCy: number, maxCy: number): boolean {
+    if (
+      !Number.isFinite(minCx) ||
+      !Number.isFinite(maxCx) ||
+      !Number.isFinite(minCy) ||
+      !Number.isFinite(maxCy) ||
+      minCx < -OVERLAP_CELL_RANGE ||
+      maxCx > OVERLAP_CELL_RANGE ||
+      minCy < -OVERLAP_CELL_RANGE ||
+      maxCy > OVERLAP_CELL_RANGE
+    ) {
+      return false;
+    }
+    return (maxCx - minCx + 1) * (maxCy - minCy + 1) <= OVERLAP_MAX_CELLS_PER_BOX;
+  }
+
+  private indexBox(idx: number, minX: number, minY: number, maxX: number, maxY: number): void {
+    const minCx = Math.floor(minX / OVERLAP_CELL_SIZE);
+    const maxCx = Math.floor(maxX / OVERLAP_CELL_SIZE);
+    const minCy = Math.floor(minY / OVERLAP_CELL_SIZE);
+    const maxCy = Math.floor(maxY / OVERLAP_CELL_SIZE);
+    if (!this.isIndexableCellSpan(minCx, maxCx, minCy, maxCy) || !this.cells) {
+      this.largeIndices.push(idx);
+      return;
+    }
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      const rowKey = (cx + OVERLAP_CELL_OFFSET) * OVERLAP_CELL_STRIDE;
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const key = rowKey + (cy + OVERLAP_CELL_OFFSET);
+        let bucket = this.cells.get(key);
+        if (!bucket) {
+          bucket = [];
+          this.cells.set(key, bucket);
+        }
+        bucket.push(idx);
+      }
+    }
+  }
 }
 
 function paintPortsAndAnchors(

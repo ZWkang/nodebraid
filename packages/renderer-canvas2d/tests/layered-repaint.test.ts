@@ -599,4 +599,101 @@ describe('Canvas2dLayerCompositor static/transient separation and dirty-rect rep
     expect(fillOrder[1]).toBe('#f8faff');
     expect(fillOrder[2]).toBe('#f8faff');
   });
+
+  test('P1-5: flushes overlapping nodes A and C independently of unrelated middle node B selection or local query', () => {
+    const kernel = createCanvasKernel();
+    const nA = nodeId('n-a');
+    const nB = nodeId('n-b');
+    const nC = nodeId('n-c');
+    kernel.transact((tx) => {
+      // A and C partially overlap; B is far away and sorts between A and C by canonical ID.
+      tx.nodes.add({ id: nA, type: 'task', position: { x: 40, y: 40 }, size: { width: 100, height: 60 }, data: null });
+      tx.nodes.add({ id: nB, type: 'task', position: { x: 320, y: 200 }, size: { width: 80, height: 50 }, data: null });
+      tx.nodes.add({ id: nC, type: 'task', position: { x: 90, y: 65 }, size: { width: 100, height: 60 }, data: null });
+    });
+
+    const snapshot = kernel.read().snapshot;
+    const nodesById = new Map<NodeId, CanvasNode>(snapshot.nodes.map((node) => [node.id, node]));
+    const ports: PortSnapshot = { documentRevision: snapshot.revision, generation: 0, nodes: [] };
+    const portsByNode = buildPortsByNode(ports);
+    const hierarchy = computeNodeHierarchy(snapshot.nodes, nodesById);
+    const nodeSpatial = createSpatialIndex<NodeId>();
+    nodeSpatial.bulkLoad(snapshot.nodes.map((node) => ({ id: node.id, bounds: computeNodeBounds(node) })));
+    const edgeSpatial = createSpatialIndex<EdgeId>();
+
+    const recordNodePaintOps = (
+      selected: readonly NodeId[],
+      queryBounds: { minX: number; minY: number; maxX: number; maxY: number },
+    ) => {
+      const ops: string[] = [];
+      const mock = createMockCanvas(480, 320);
+      const origMoveTo = mock.ctx.moveTo.bind(mock.ctx);
+      mock.ctx.moveTo = ((x: number, y: number) => {
+        if (Math.abs(x - 48) < 1 && Math.abs(y - 40) < 1) ops.push('trace:A');
+        else if (Math.abs(x - 328) < 1 && Math.abs(y - 200) < 1) ops.push('trace:B');
+        else if (Math.abs(x - 98) < 1 && Math.abs(y - 65) < 1) ops.push('trace:C');
+        origMoveTo(x, y);
+      }) as CanvasRenderingContext2D['moveTo'];
+      const origFill = mock.ctx.fill.bind(mock.ctx);
+      mock.ctx.fill = (() => {
+        if (mock.ctx.fillStyle === '#f8faff' || mock.ctx.fillStyle === '#dfe7ff')
+          ops.push(`fill:${mock.ctx.fillStyle}`);
+        origFill();
+      }) as CanvasRenderingContext2D['fill'];
+      const origStroke = mock.ctx.stroke.bind(mock.ctx);
+      mock.ctx.stroke = (() => {
+        if (mock.ctx.strokeStyle === '#4263eb' || mock.ctx.strokeStyle === '#2448c6')
+          ops.push(`stroke:${mock.ctx.strokeStyle}`);
+        origStroke();
+      }) as CanvasRenderingContext2D['stroke'];
+
+      const scene: Canvas2dPaintScene = {
+        baseline: snapshot,
+        ports,
+        portsByNode,
+        session: { selection: { nodeIds: selected, edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } },
+        interaction: null,
+        getEffectiveNode: (id) => nodesById.get(id),
+        getEffectiveEdge: () => undefined,
+        getAllEffectiveNodes: () => snapshot.nodes,
+        queryVisibleNodes: (bounds) => nodeSpatial.queryRect(bounds),
+        queryVisibleEdges: (bounds) => edgeSpatial.queryRect(bounds),
+        selectedNodeIds: new Set(selected),
+        selectedEdgeIds: new Set(),
+        reconnectingEdgeId: null,
+        edgeGeometries: undefined,
+        edgePresentations: undefined,
+        edgeConfig: undefined,
+        renderNode: undefined,
+        hierarchy,
+      };
+      paintCanvas2dStaticLayerContent(mock.ctx, scene, 1, 1, {
+        nodeQueryBounds: queryBounds,
+        edgeQueryBounds: queryBounds,
+      });
+      return ops;
+    };
+
+    const fullBounds = { minX: 0, minY: 0, maxX: 480, maxY: 320 };
+    const localACBounds = { minX: 30, minY: 30, maxX: 210, maxY: 140 };
+
+    // 1. All unselected: A & B batch together, then C flushes before tracing so A is filled+stroked before C!
+    const opsUnselected = recordNodePaintOps([], fullBounds);
+    expect(opsUnselected.indexOf('stroke:#4263eb')).toBeLessThan(opsUnselected.indexOf('trace:C'));
+
+    // 2. B selected: A is filled+stroked before B and before C.
+    const opsBSelected = recordNodePaintOps([nB], fullBounds);
+    expect(opsBSelected.indexOf('stroke:#4263eb')).toBeLessThan(opsBSelected.indexOf('trace:C'));
+
+    // 3. Local query containing only A and C (excluding B): A is STILL filled+stroked before C!
+    const opsLocalAC = recordNodePaintOps([nB], localACBounds);
+    expect(opsLocalAC).toEqual([
+      'trace:A',
+      'fill:#f8faff',
+      'stroke:#4263eb',
+      'trace:C',
+      'fill:#f8faff',
+      'stroke:#4263eb',
+    ]);
+  });
 });

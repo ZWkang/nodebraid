@@ -120,6 +120,7 @@ try {
     'dpr-1-2-3-pixel-equivalence',
     'custom-unbounded-fallback-and-zero-overlay-static-repaints',
     'overscan-zero-culling-parity',
+    'overlapping-abc-selection-and-move-equivalence',
   ]);
   console.info('Canvas 2D layered repaint, DPR 1/2/3 pixel equivalence, and custom fallback cases passed.');
 

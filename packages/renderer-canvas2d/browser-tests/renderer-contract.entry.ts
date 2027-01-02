@@ -1965,6 +1965,120 @@ async function runLayeredRepaintAndPixelEquivalenceCases(): Promise<string[]> {
   }
   passed.push('overscan-zero-culling-parity');
 
+  // 4. P1-5: Overlapping A/C + unrelated middle node B selection toggle + local move C -> strict 0-diff vs direct-full oracle.
+  const overlapHost = createTargetDiv(480, 320);
+  const overlapOracleHost = createTargetDiv(480, 320);
+  const overlapActual = createCanvas2dRenderer({
+    target: overlapHost,
+    devicePixelRatio: 2,
+    frameBatching: false,
+  });
+  const overlapOracle = createCanvas2dRenderer({
+    target: overlapOracleHost,
+    devicePixelRatio: 2,
+    frameBatching: false,
+  });
+  setCanvas2dForceDirectFullRepaint(overlapOracle, true);
+  try {
+    const k = createCanvasKernel();
+    const nA = nodeId('n-a');
+    const nB = nodeId('n-b');
+    const nC = nodeId('n-c');
+    k.transact((tx) => {
+      tx.nodes.add({ id: nA, type: 'task', position: { x: 40, y: 40 }, size: { width: 100, height: 60 }, data: null });
+      tx.nodes.add({ id: nB, type: 'task', position: { x: 340, y: 210 }, size: { width: 80, height: 50 }, data: null });
+      tx.nodes.add({ id: nC, type: 'task', position: { x: 90, y: 65 }, size: { width: 100, height: 60 }, data: null });
+    });
+    const baseViewport = { x: 0, y: 0, zoom: 1 };
+    const syncOverlapOracle = (session: SessionSnapshot) => {
+      overlapOracle.updateDocument({ type: 'reset', view: k.read() });
+      overlapOracle.updateSession(session);
+      assert(
+        getLastCanvas2dFrameMetrics(overlapOracle)?.mode === 'direct-full',
+        `overlap oracle must run direct-full, got ${getLastCanvas2dFrameMetrics(overlapOracle)?.mode}.`,
+      );
+    };
+    const actualCanvas = overlapHost.querySelector<HTMLCanvasElement>(
+      ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+    )!;
+    const oracleCanvas = overlapOracleHost.querySelector<HTMLCanvasElement>(
+      ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+    )!;
+
+    // Helper asserting strict 0-diff (tol=0) in the A/C overlap region [0..260, 0..180] CSS px.
+    const assertOverlapRegionExactZeroDiff = (label: string): void => {
+      const actualData = readCanvasImageData(actualCanvas);
+      const oracleData = readCanvasImageData(oracleCanvas);
+      const regionW = 260 * 2;
+      const regionH = 180 * 2;
+      let diff = 0;
+      let first = '';
+      for (let py = 0; py < regionH; py += 1) {
+        for (let px = 0; px < regionW; px += 1) {
+          const i = (py * actualCanvas.width + px) * 4;
+          if (
+            actualData[i] !== oracleData[i] ||
+            actualData[i + 1] !== oracleData[i + 1] ||
+            actualData[i + 2] !== oracleData[i + 2] ||
+            actualData[i + 3] !== oracleData[i + 3]
+          ) {
+            if (diff === 0) {
+              first = ` first@(${px},${py}) actual=[${actualData[i]},${actualData[i + 1]},${actualData[i + 2]},${actualData[i + 3]}] oracle=[${oracleData[i]},${oracleData[i + 1]},${oracleData[i + 2]},${oracleData[i + 3]}]`;
+            }
+            diff += 1;
+          }
+        }
+      }
+      assert(diff === 0, `${label}: expected strict 0 differing pixels in A/C overlap region, got ${diff}.${first}`);
+    };
+
+    // Initial render: all unselected (A & C overlap, B far away).
+    const s0 = makeSession({ viewport: baseViewport });
+    overlapActual.updateDocument({ type: 'reset', view: k.read() });
+    overlapActual.updateSession(s0);
+    syncOverlapOracle(s0);
+    assertCanvasPixelsEqual(actualCanvas, oracleCanvas, 'overlap A/B/C initial unselected');
+    assertOverlapRegionExactZeroDiff('overlap A/B/C initial unselected');
+    // At world (140, 80) (on A's right border, inside C's fill), C's fill (#f8faff) must cover A's stroke (#4263eb).
+    const [cr, cg, cb, ca] = readCanvasPixel(actualCanvas, 140 * 2, 80 * 2);
+    assert(
+      cr >= 244 && cg >= 246 && cb >= 252 && ca === 255,
+      `overlap A/C initial: expected C fill (#f8faff) over A stroke at (140,80), got [${cr},${cg},${cb},${ca}].`,
+    );
+
+    // Select unrelated B -> dirty-rect updates ONLY B; A/C overlap region must remain strict 0-diff vs direct-full!
+    const sBSelected = makeSession({ selection: { nodeIds: [nB], edgeIds: [] }, viewport: baseViewport });
+    overlapActual.updateSession(sBSelected);
+    assert(
+      getLastCanvas2dFrameMetrics(overlapActual)?.mode === 'dirty-rect',
+      `overlap select B: expected dirty-rect, got ${getLastCanvas2dFrameMetrics(overlapActual)?.mode}.`,
+    );
+    syncOverlapOracle(sBSelected);
+    assertOverlapRegionExactZeroDiff('overlap A/B/C after selecting unrelated B');
+    assertCanvasPixelsEqual(actualCanvas, oracleCanvas, 'overlap A/B/C after selecting unrelated B (full canvas)', 2);
+
+    // Move C while still overlapping A (dirty-rect excludes B) -> strict 0-diff in A/C overlap region vs direct-full!
+    const moveC = k.transact((tx) => {
+      const cur = tx.query.getNode(nC)!;
+      tx.nodes.replace(nC, { ...cur, position: { x: 105, y: 72 } });
+    });
+    assert(moveC, 'Expected move commit for C.');
+    overlapActual.updateDocument({ type: 'commit', commit: moveC });
+    assert(
+      getLastCanvas2dFrameMetrics(overlapActual)?.mode === 'dirty-rect',
+      `overlap move C: expected dirty-rect, got ${getLastCanvas2dFrameMetrics(overlapActual)?.mode}.`,
+    );
+    syncOverlapOracle(sBSelected);
+    assertOverlapRegionExactZeroDiff('overlap A/B/C after moving C');
+    assertCanvasPixelsEqual(actualCanvas, oracleCanvas, 'overlap A/B/C after moving C (full canvas)', 2);
+  } finally {
+    await overlapActual.dispose();
+    await overlapOracle.dispose();
+    overlapHost.remove();
+    overlapOracleHost.remove();
+  }
+  passed.push('overlapping-abc-selection-and-move-equivalence');
+
   return passed;
 }
 
