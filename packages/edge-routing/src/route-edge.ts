@@ -4,6 +4,7 @@ import type {
   EdgeRouteInput,
   EdgeRouteLineSegment,
   EdgeRouteNormal,
+  EdgeRouteObstacle,
   EdgeRoutePoint,
   EdgeRouteResult,
   EdgeRouteSegment,
@@ -26,6 +27,10 @@ import {
   isOrthogonalSegmentObstructed,
   routeOrthogonalAvoidPolyline,
   simplifyOrthogonalPolyline,
+  type AvoidDependencyRecorder,
+  type AvoidRouteDependency,
+  type CapturedObstacle,
+  type ObstacleScanSource,
 } from './orthogonal-avoid';
 
 const VALID_STRATEGIES = new Set<EdgeRoutingStrategy>(['straight', 'orthogonal', 'bezier', 'orthogonal-avoid']);
@@ -47,7 +52,8 @@ interface NormalizedInput {
   readonly sourceBounds?: EdgeRouteBounds;
   readonly targetBounds?: EdgeRouteBounds;
   readonly waypoints: readonly EdgeRoutePoint[];
-  readonly obstacles: readonly EdgeRouteBounds[];
+  readonly obstacles: readonly CapturedObstacle[];
+  readonly excludedObstacleIds?: readonly string[];
   readonly laneIndex: number;
   readonly laneCount: number;
   readonly laneSpacing: number;
@@ -59,9 +65,103 @@ interface NormalizedInput {
   readonly arrowHalfWidth: number;
 }
 
+declare const OBSTACLE_SET_BRAND: unique symbol;
+
+export interface EdgeRouteObstacleSet {
+  readonly [OBSTACLE_SET_BRAND]: true;
+  readonly size: number;
+}
+
+export interface PreparedEdgeRouteInput extends Omit<EdgeRouteInput, 'obstacles'> {
+  readonly obstacleSet?: EdgeRouteObstacleSet;
+  readonly excludedObstacleIds?: readonly string[];
+  readonly recordAvoidDependency?: boolean;
+}
+
+export interface PreparedEdgeRouteResult {
+  readonly route: EdgeRouteResult;
+  readonly avoidDependency?: AvoidRouteDependency;
+}
+
+const OBSTACLE_SET_STORE = new WeakMap<EdgeRouteObstacleSet, readonly CapturedObstacle[]>();
+
+export function captureEdgeRouteObstacles(obstacles: Iterable<EdgeRouteObstacle>): EdgeRouteObstacleSet {
+  const captured: CapturedObstacle[] = [];
+  let index = 0;
+  for (const item of obstacles) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new EdgeRoutingError('INVALID_ROUTE_INPUT', `Edge route obstacles[${index}] must be a bounds object.`, {
+        field: `obstacles[${index}]`,
+      });
+    }
+    const id = Reflect.get(item, 'id');
+    if (id !== undefined && typeof id !== 'string') {
+      throw new EdgeRoutingError('INVALID_ROUTE_INPUT', `Edge route obstacles[${index}].id must be a string.`, {
+        field: `obstacles[${index}].id`,
+      });
+    }
+    const x = Reflect.get(item, 'x');
+    const y = Reflect.get(item, 'y');
+    const width = Reflect.get(item, 'width');
+    const height = Reflect.get(item, 'height');
+    if (
+      typeof x !== 'number' ||
+      typeof y !== 'number' ||
+      typeof width !== 'number' ||
+      typeof height !== 'number' ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width < 0 ||
+      height < 0
+    ) {
+      throw new EdgeRoutingError(
+        'INVALID_ROUTE_INPUT',
+        `Edge route obstacles[${index}] must have finite coordinates and size >= 0.`,
+        { field: `obstacles[${index}]` },
+      );
+    }
+    captured.push({ id, x, y, width, height });
+    index += 1;
+  }
+  const handle = Object.freeze({ size: captured.length }) as EdgeRouteObstacleSet;
+  OBSTACLE_SET_STORE.set(handle, captured);
+  return handle;
+}
+
 export function routeEdge(input: EdgeRouteInput): EdgeRouteResult {
-  const normalized = validateAndNormalizeInput(input);
-  const { segments, preferredLabelPoint } = computeSegments(normalized);
+  const normalized = validateAndNormalizeInput(input, undefined, undefined);
+  return finalizeRoute(normalized, undefined).route;
+}
+
+export function routeEdgeWithPreparedObstacles(input: PreparedEdgeRouteInput): PreparedEdgeRouteResult {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new EdgeRoutingError('INVALID_ROUTE_INPUT', 'Edge route input must be an object.');
+  }
+  let preparedObstacles: readonly CapturedObstacle[] | undefined;
+  if (input.obstacleSet !== undefined) {
+    preparedObstacles = OBSTACLE_SET_STORE.get(input.obstacleSet);
+    if (!preparedObstacles) {
+      throw new EdgeRoutingError(
+        'INVALID_ROUTE_INPUT',
+        'Edge route obstacleSet must be created by captureEdgeRouteObstacles.',
+      );
+    }
+  }
+  const normalized = validateAndNormalizeInput(input, preparedObstacles ?? [], input.excludedObstacleIds);
+  const dependencyRecorder: AvoidDependencyRecorder | undefined =
+    input.recordAvoidDependency && normalized.strategy === 'orthogonal-avoid'
+      ? { legs: [], segmentChecks: [], alwaysDirty: false }
+      : undefined;
+  return finalizeRoute(normalized, dependencyRecorder);
+}
+
+function finalizeRoute(
+  normalized: NormalizedInput,
+  dependencyRecorder: AvoidDependencyRecorder | undefined,
+): PreparedEdgeRouteResult {
+  const { segments, preferredLabelPoint } = computeSegments(normalized, dependencyRecorder);
 
   const arrow = computeRouteArrow(
     segments,
@@ -81,7 +181,7 @@ export function routeEdge(input: EdgeRouteInput): EdgeRouteResult {
 
   validateFiniteResult(segments, arrow, sourceHandle, targetHandle, labelPoint, bounds);
 
-  return Object.freeze({
+  const route: EdgeRouteResult = Object.freeze({
     strategy: normalized.strategy,
     segments: Object.freeze(segments),
     arrow,
@@ -90,9 +190,27 @@ export function routeEdge(input: EdgeRouteInput): EdgeRouteResult {
     labelPoint,
     bounds,
   });
+
+  if (!dependencyRecorder) {
+    return { route };
+  }
+
+  return {
+    route,
+    avoidDependency: {
+      excludedObstacleIds: new Set(normalized.excludedObstacleIds ?? []),
+      legs: dependencyRecorder.legs,
+      segmentChecks: dependencyRecorder.segmentChecks,
+      alwaysDirty: dependencyRecorder.alwaysDirty,
+    },
+  };
 }
 
-function validateAndNormalizeInput(input: EdgeRouteInput): NormalizedInput {
+function validateAndNormalizeInput(
+  input: EdgeRouteInput | PreparedEdgeRouteInput,
+  preparedObstacles: readonly CapturedObstacle[] | undefined,
+  excludedObstacleIds: readonly string[] | undefined,
+): NormalizedInput {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     throw new EdgeRoutingError('INVALID_ROUTE_INPUT', 'Edge route input must be an object.');
   }
@@ -118,7 +236,10 @@ function validateAndNormalizeInput(input: EdgeRouteInput): NormalizedInput {
   const targetBounds = rawTargetBounds === undefined ? undefined : captureBounds(rawTargetBounds, 'targetBounds');
 
   const waypoints = captureWaypoints(input.waypoints);
-  const obstacles = captureObstacles(input.obstacles);
+  const obstacles =
+    preparedObstacles !== undefined
+      ? preparedObstacles
+      : captureObstacles('obstacles' in input ? input.obstacles : undefined);
 
   let laneIndex = 0;
   let laneCount = 1;
@@ -166,6 +287,7 @@ function validateAndNormalizeInput(input: EdgeRouteInput): NormalizedInput {
     targetBounds,
     waypoints,
     obstacles,
+    excludedObstacleIds,
     laneIndex,
     laneCount,
     laneSpacing,
@@ -243,14 +365,14 @@ function captureIndexedArray<Output>(
   if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > 0xffff_ffff) {
     throw new EdgeRoutingError('INVALID_ROUTE_INPUT', `Edge route ${field} must be a valid array.`, { field });
   }
-  const result: Output[] = [];
-  for (const index of Array.prototype.keys.call({ length })) {
+  const result = new Array<Output>(length);
+  for (let index = 0; index < length; index += 1) {
     if (!Object.hasOwn(value, index)) {
       throw new EdgeRoutingError('INVALID_ROUTE_INPUT', `Edge route ${field}[${index}] is missing.`, {
         field: `${field}[${index}]`,
       });
     }
-    result.push(captureItem(value[index], index));
+    result[index] = captureItem(value[index], index);
   }
   return result;
 }
@@ -263,12 +385,43 @@ function captureWaypoints(value: unknown): readonly EdgeRoutePoint[] {
   return captureIndexedArray(value, (item, index) => capturePoint(item, `waypoints[${index}]`), 'waypoints');
 }
 
-function captureObstacles(value: unknown): readonly EdgeRouteBounds[] {
+function captureObstacleBounds(value: unknown, field: string): CapturedObstacle {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new EdgeRoutingError('INVALID_ROUTE_INPUT', `Edge route ${field} must be a bounds object.`, { field });
+  }
+  const x = Reflect.get(value, 'x');
+  const y = Reflect.get(value, 'y');
+  const width = Reflect.get(value, 'width');
+  const height = Reflect.get(value, 'height');
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width < 0 ||
+    height < 0
+  ) {
+    throw new EdgeRoutingError(
+      'INVALID_ROUTE_INPUT',
+      `Edge route ${field} must have finite coordinates and size >= 0.`,
+      {
+        field,
+      },
+    );
+  }
+  return { x, y, width, height };
+}
+
+function captureObstacles(value: unknown): readonly CapturedObstacle[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
     throw new EdgeRoutingError('INVALID_ROUTE_INPUT', 'Edge route obstacles must be an array.');
   }
-  return captureIndexedArray(value, (item, index) => captureBounds(item, `obstacles[${index}]`), 'obstacles');
+  return captureIndexedArray(value, (item, index) => captureObstacleBounds(item, `obstacles[${index}]`), 'obstacles');
 }
 
 function captureNonNegativeFinite(value: unknown, fallback: number, field: string): number {
@@ -279,12 +432,15 @@ function captureNonNegativeFinite(value: unknown, fallback: number, field: strin
   return value;
 }
 
-function computeSegments(input: NormalizedInput): {
+function computeSegments(
+  input: NormalizedInput,
+  dependencyRecorder: AvoidDependencyRecorder | undefined,
+): {
   readonly segments: readonly EdgeRouteSegment[];
   readonly preferredLabelPoint?: EdgeRoutePoint;
 } {
   if (input.isSelfLoop && input.waypoints.length === 0) {
-    return routeSelfLoopWithoutWaypoints(input);
+    return routeSelfLoopWithoutWaypoints(input, dependencyRecorder);
   }
 
   switch (input.strategy) {
@@ -295,7 +451,7 @@ function computeSegments(input: NormalizedInput): {
     case 'bezier':
       return routeBezier(input);
     case 'orthogonal-avoid':
-      return routeOrthogonalAvoid(input);
+      return routeOrthogonalAvoid(input, dependencyRecorder);
   }
 }
 
@@ -815,7 +971,36 @@ function routeBezier(input: NormalizedInput): { segments: EdgeRouteSegment[]; pr
   return { segments };
 }
 
-function routeOrthogonalAvoid(input: NormalizedInput): {
+function createObstacleScanSource(
+  obstacles: readonly CapturedObstacle[],
+  excludedObstacleIds: readonly string[] | undefined,
+  extraObstacles?: readonly EdgeRouteBounds[],
+): ObstacleScanSource {
+  if (!excludedObstacleIds || excludedObstacleIds.length === 0) {
+    return { obstacles, extraObstacles };
+  }
+  if (excludedObstacleIds.length === 1) {
+    return { obstacles, excludedId1: excludedObstacleIds[0], extraObstacles };
+  }
+  if (excludedObstacleIds.length === 2) {
+    return {
+      obstacles,
+      excludedId1: excludedObstacleIds[0],
+      excludedId2: excludedObstacleIds[1],
+      extraObstacles,
+    };
+  }
+  return {
+    obstacles,
+    excludedIdSet: new Set(excludedObstacleIds),
+    extraObstacles,
+  };
+}
+
+function routeOrthogonalAvoid(
+  input: NormalizedInput,
+  dependencyRecorder: AvoidDependencyRecorder | undefined,
+): {
   segments: EdgeRouteSegment[];
   preferredLabelPoint?: EdgeRoutePoint;
 } {
@@ -827,6 +1012,7 @@ function routeOrthogonalAvoid(input: NormalizedInput): {
     targetNormal,
     stubLength,
     obstacles,
+    excludedObstacleIds,
     obstaclePadding,
     laneIndex,
     laneCount,
@@ -837,9 +1023,14 @@ function routeOrthogonalAvoid(input: NormalizedInput): {
   const tn = cardinalNormal(targetNormal);
 
   // Include source/target bounds as obstacles too when provided so routes wrap cleanly around endpoint nodes.
-  const allObstacles: EdgeRouteBounds[] = [...obstacles];
-  if (input.sourceBounds) allObstacles.push(input.sourceBounds);
-  if (input.targetBounds) allObstacles.push(input.targetBounds);
+  const extraObstacles: EdgeRouteBounds[] = [];
+  if (input.sourceBounds) extraObstacles.push(input.sourceBounds);
+  if (input.targetBounds) extraObstacles.push(input.targetBounds);
+  const obstacleSource = createObstacleScanSource(
+    obstacles,
+    excludedObstacleIds,
+    extraObstacles.length > 0 ? extraObstacles : undefined,
+  );
 
   const axisGap = sn.x !== 0 ? Math.abs(target.x - source.x) : Math.abs(target.y - source.y);
   const maxExtraStub =
@@ -880,12 +1071,14 @@ function routeOrthogonalAvoid(input: NormalizedInput): {
         sn.x !== 0
           ? freezePoint(startStub.x, startStub.y + laneShift)
           : freezePoint(startStub.x + laneShift, startStub.y);
-      if (!isOrthogonalSegmentObstructed(startStub, startLane, allObstacles)) {
+      dependencyRecorder?.segmentChecks.push({ from: startStub, to: startLane });
+      if (!isOrthogonalSegmentObstructed(startStub, startLane, obstacleSource)) {
         startAnchor = startLane;
       }
       const endLane =
         tn.x !== 0 ? freezePoint(endStub.x, endStub.y + laneShift) : freezePoint(endStub.x + laneShift, endStub.y);
-      if (!isOrthogonalSegmentObstructed(endLane, endStub, allObstacles)) {
+      dependencyRecorder?.segmentChecks.push({ from: endLane, to: endStub });
+      if (!isOrthogonalSegmentObstructed(endLane, endStub, obstacleSource)) {
         endAnchor = endLane;
       }
     }
@@ -897,10 +1090,11 @@ function routeOrthogonalAvoid(input: NormalizedInput): {
     endAnchor,
     endStub,
     waypoints,
-    allObstacles,
+    obstacleSource,
     obstaclePadding,
     sn,
     tn,
+    dependencyRecorder,
   );
   const polyline = simplifyOrthogonalPolyline([source, ...innerPolyline, target]);
   return { segments: polylineToSegments(polyline, source, target) };
@@ -916,18 +1110,30 @@ function polylineLength(points: readonly EdgeRoutePoint[]): number {
   return total;
 }
 
-function countObstacleHits(points: readonly EdgeRoutePoint[], obstacles: readonly EdgeRouteBounds[]): number {
-  if (obstacles.length === 0) return 0;
+function countObstacleHits(
+  points: readonly EdgeRoutePoint[],
+  obstacleSource: ObstacleScanSource,
+  dependencyRecorder: AvoidDependencyRecorder | undefined,
+): number {
+  if (dependencyRecorder) {
+    for (let index = 1; index < points.length; index += 1) {
+      dependencyRecorder.segmentChecks.push({ from: points[index - 1]!, to: points[index]! });
+    }
+  }
+  if (obstacleSource.obstacles.length === 0 && !obstacleSource.extraObstacles?.length) return 0;
   let hits = 0;
   for (let index = 1; index < points.length; index += 1) {
-    if (isOrthogonalSegmentObstructed(points[index - 1]!, points[index]!, obstacles)) {
+    if (isOrthogonalSegmentObstructed(points[index - 1]!, points[index]!, obstacleSource)) {
       hits += 1;
     }
   }
   return hits;
 }
 
-function routeSelfLoopWithoutWaypoints(input: NormalizedInput): {
+function routeSelfLoopWithoutWaypoints(
+  input: NormalizedInput,
+  dependencyRecorder: AvoidDependencyRecorder | undefined,
+): {
   segments: EdgeRouteSegment[];
   preferredLabelPoint?: EdgeRoutePoint;
 } {
@@ -968,7 +1174,8 @@ function routeSelfLoopWithoutWaypoints(input: NormalizedInput): {
       width: baseWidth + lanePad * 2,
       height: baseHeight + lanePad * 2,
     };
-    const allObstacles: readonly EdgeRouteBounds[] = [...input.obstacles, selfLoopObstacle];
+    const baseObstacleSource = createObstacleScanSource(input.obstacles, input.excludedObstacleIds);
+    const allObstacleSource = createObstacleScanSource(input.obstacles, input.excludedObstacleIds, [selfLoopObstacle]);
     const avoidExitDist = Math.max(exitDist, lanePad + input.obstaclePadding + 4);
     const avoidLoopClearance = Math.max(loopClearance, lanePad + input.obstaclePadding + 4);
 
@@ -1015,12 +1222,13 @@ function routeSelfLoopWithoutWaypoints(input: NormalizedInput): {
           candidate.p4,
           target,
           [],
-          allObstacles,
+          allObstacleSource,
           input.obstaclePadding,
           sn,
           candidate.entryNormal,
+          dependencyRecorder,
         );
-        const hits = countObstacleHits(polyline, input.obstacles);
+        const hits = countObstacleHits(polyline, baseObstacleSource, dependencyRecorder);
         const length = polylineLength(polyline);
         if (hits < bestHits || (hits === bestHits && length < bestLength)) {
           bestHits = hits;
@@ -1044,10 +1252,11 @@ function routeSelfLoopWithoutWaypoints(input: NormalizedInput): {
       p4,
       target,
       [],
-      allObstacles,
+      allObstacleSource,
       input.obstaclePadding,
       sn,
       tn,
+      dependencyRecorder,
     );
     return {
       segments: polylineToSegments(polyline, source, target),
