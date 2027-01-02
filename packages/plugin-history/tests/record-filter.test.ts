@@ -20,6 +20,33 @@ import {
   type HistoryService,
 } from '../src';
 
+test('reports invalid change weights and counts each failed estimate as one', async () => {
+  const events: DiagnosticEvent[] = [];
+  const invalid = [0, -1, NaN, Infinity, 0.5, Number.MAX_SAFE_INTEGER + 1, '1', null];
+  const { host, history, kernel } = await activateHistory(
+    {
+      maxChanges: 2,
+      changeWeight() {
+        if (!invalid.length) throw new Error('weight unavailable');
+        return invalid.shift() as number;
+      },
+    },
+    { sink: (event) => events.push(event), faultReporter: () => {} },
+  );
+  try {
+    const count = invalid.length + 1;
+    for (let i = 0; i < count; i++) {
+      kernel.transact((tx) =>
+        tx.nodes.add({ id: nodeId(String(i)), type: 'task', position: { x: 0, y: 0 }, data: null }),
+      );
+    }
+    expect(events.filter((event) => event.name === historyDiagnosticEvents.changeWeightFault)).toHaveLength(count);
+    expect(history.getSnapshot().undoCount).toBe(2);
+  } finally {
+    await host.dispose();
+  }
+});
+
 describe('@nodebraid/plugin-history shouldRecord filtering', () => {
   test('skips non-recordable commits without clearing redo and keeps observedRevision caught up', async () => {
     const inspectedCommits: CanvasCommit[] = [];

@@ -1,4 +1,4 @@
-import type { CanvasCommit, ChangeSet, TransactionContext } from '@nodebraid/kernel';
+import type { CanvasCommit, ChangeSet, GraphChange, TransactionContext } from '@nodebraid/kernel';
 import { commandService, type CommandRegistration } from '@nodebraid/plugin-command';
 import { kernelService } from '@nodebraid/plugin-kernel';
 import { definePlugin, defineService } from '@nodebraid/runtime-cordis';
@@ -20,6 +20,7 @@ import {
   createHistoryEntry,
   foldIntoHistoryEntry,
   getReplayChangeSet,
+  measureHistoryEntry,
   sealHistoryEntry,
   type HistoryEntry,
 } from './history-entry';
@@ -83,6 +84,9 @@ export const historyPlugin = definePlugin({
     const undoEntries: HistoryEntry[] = [];
     const redoEntries: HistoryEntry[] = [];
     const subscriptions = new Set<SubscriptionRegistration>();
+    // Only the undo prefix needs accounting. Replay transfers existing weights
+    // unchanged, and a recorded edit drops the redo suffix before eviction.
+    let undoWeight = 0;
     let cleanDepth: number | null = 0;
     let pendingSavepointRevision: number | undefined;
     let snapshot = createSnapshot(0, 0, false);
@@ -121,9 +125,13 @@ export const historyPlugin = definePlugin({
       notifyPending = false;
       completeCommittedOperationAfterClose();
     };
-    const releaseState = (): void => {
+    const clearEntries = (): void => {
+      undoWeight = 0;
       undoEntries.length = 0;
       redoEntries.length = 0;
+    };
+    const releaseState = (): void => {
+      clearEntries();
       pendingOperation = undefined;
       activeGroupDepth = 0;
       activeGroupSpan = undefined;
@@ -227,15 +235,52 @@ export const historyPlugin = definePlugin({
       }
     };
 
-    const pushUndoEntry = (entry: HistoryEntry): void => {
-      undoEntries.push(entry);
-      if (config.maxEntries !== undefined && undoEntries.length > config.maxEntries) {
-        const evictedCount = undoEntries.length - config.maxEntries;
+    const { changeWeight, maxChanges } = config;
+    const weigh =
+      changeWeight &&
+      ((change: GraphChange): number => {
+        try {
+          const weight = changeWeight(change);
+          if (!Number.isSafeInteger(weight) || weight < 1) {
+            throw new TypeError('History changeWeight must return a positive safe integer.');
+          }
+          return weight;
+        } catch (error) {
+          context.diagnostics.reportFault(error, { name: historyDiagnosticEvents.changeWeightFault });
+          return 1;
+        }
+      });
+
+    const popUndoEntry = (): void => {
+      undoWeight -= undoEntries.pop()!.weight;
+    };
+
+    const accountTop = (entry: HistoryEntry): void => {
+      undoWeight -= entry.weight;
+      if (maxChanges !== undefined) {
+        entry.weight = measureHistoryEntry(entry, maxChanges, weigh);
+      }
+      // Compare before adding, including when the newest entry alone exceeds the budget.
+      let evictedCount = 0;
+      while (
+        evictedCount < undoEntries.length - 1 &&
+        ((config.maxEntries !== undefined && undoEntries.length - evictedCount > config.maxEntries) ||
+          (maxChanges !== undefined && undoWeight > maxChanges - entry.weight))
+      ) {
+        undoWeight -= undoEntries[evictedCount++]!.weight;
+      }
+      undoWeight += entry.weight;
+      if (evictedCount > 0) {
         undoEntries.splice(0, evictedCount);
         if (cleanDepth !== null) {
           cleanDepth = cleanDepth >= evictedCount ? cleanDepth - evictedCount : null;
         }
       }
+    };
+
+    const pushUndoEntry = (entry: HistoryEntry): void => {
+      undoEntries.push(entry);
+      accountTop(entry);
     };
 
     const readTimestamp = (changeSet: ChangeSet): number | undefined => {
@@ -366,10 +411,11 @@ export const historyPlugin = definePlugin({
         }
         if (cleanDepth === undoEntries.length) cleanDepth = null;
         if (foldResult === 'net-zero') {
-          undoEntries.pop();
+          popUndoEntry();
           span.entry = undefined;
           return;
         }
+        accountTop(targetEntry);
         span.entry = targetEntry;
       };
 
@@ -455,8 +501,11 @@ export const historyPlugin = definePlugin({
       ) {
         const foldResult = foldIntoHistoryEntry(previousTop, changeSet, nextCoalesce);
         if (foldResult !== 'non-adjacent') {
-          if (foldResult === 'net-zero') undoEntries.pop();
-          else if (sealedAtRevision) sealHistoryEntry(previousTop);
+          if (foldResult === 'net-zero') popUndoEntry();
+          else {
+            accountTop(previousTop);
+            if (sealedAtRevision) sealHistoryEntry(previousTop);
+          }
           return;
         }
       }
@@ -496,12 +545,11 @@ export const historyPlugin = definePlugin({
               ? { phase: 'observed', expectedCommit: operationState.expectedCommit, observedCommit: commit }
               : { phase: 'observed-before-return', observedCommit: commit };
           if (operation.kind === 'baseline') {
-            undoEntries.length = 0;
-            redoEntries.length = 0;
+            clearEntries();
             cleanDepth = 0;
             for (const span of groupSpans) span.entry = undefined;
           } else if (operation.direction === 'undo') {
-            undoEntries.pop();
+            popUndoEntry();
             sealHistoryEntry(operation.entry);
             redoEntries.push(operation.entry);
             const nextTop = undoEntries.at(-1);
@@ -510,6 +558,7 @@ export const historyPlugin = definePlugin({
             redoEntries.pop();
             sealHistoryEntry(operation.entry);
             undoEntries.push(operation.entry);
+            undoWeight += operation.entry.weight;
           }
           applyPendingSavepoint(observedRevision);
           queueMicrotask(() => {
@@ -532,6 +581,11 @@ export const historyPlugin = definePlugin({
           });
         } else {
           recordCommit(commit);
+          // A weight callback can seal this revision after the merge decision.
+          if (weigh && pendingSealRevisions.delete(commit.changeSet.revision)) {
+            const top = undoEntries.at(-1);
+            if (top) sealHistoryEntry(top);
+          }
           if (disposed) return;
           observedRevision = commit.changeSet.revision;
           applyPendingSavepoint(observedRevision);
@@ -657,8 +711,7 @@ export const historyPlugin = definePlugin({
                   Object.freeze({ commandId: execution.commandId, phase: pending.state.phase }),
                 );
               }
-              undoEntries.length = 0;
-              redoEntries.length = 0;
+              clearEntries();
               cleanDepth = 0;
               pendingSavepointRevision = undefined;
               for (const span of groupSpans) span.entry = undefined;

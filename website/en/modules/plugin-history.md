@@ -26,7 +26,7 @@ This module is not suitable for undoing Selection, Viewport, Renderer state, ext
 
 ## What it provides
 
-- `historyPlugin`: observes Kernel Commits, owns independent undo/redo entries for each Activation, and accepts optional `HistoryConfig` (`maxEntries`, `shouldCoalesce`, `shouldRecord`, and injectable clock `now`);
+- `historyPlugin`: observes Kernel Commits, owns independent undo/redo entries for each Activation, and accepts optional `HistoryConfig` (`maxEntries`, `maxChanges`, `changeWeight`, `shouldCoalesce`, `shouldRecord`, and injectable clock `now`);
 - `historyService`: provides a stable `HistorySnapshot` and future-change subscription;
 - `historyGroupService`: provides Activation-scoped explicit grouping (`begin(options?): HistoryGroup`, with optional `mergeRevision` continuation) and coalescing barriers (`seal()`);
 - `historySavepointService`: provides Activation-scoped savepoint marking (`markSaved(): void`) backing `HistorySnapshot.isDirty`;
@@ -97,16 +97,16 @@ Replay starts only when History has caught up with the Kernel and no other Repla
 
 Losing Kernel or Command Service ends the current Activation immediately: the old Service becomes invalid, Commands are unregistered, Kernel observers and subscribers are released, and Entry references are cleared. When the dependencies return, a new Activation establishes a fresh, empty Baseline at the Kernel revision at that moment; it does not inherit the old stacks. `host.dispose()` waits for Command registrations and other Owned Resources to finish cleanup.
 
-| Code                    | Trigger                                                                                               |
-| ----------------------- | ----------------------------------------------------------------------------------------------------- |
-| `UNDO_EMPTY`            | No History Entry is currently available to undo                                                       |
-| `REDO_EMPTY`            | No History Entry is currently available to redo                                                       |
-| `HISTORY_BUSY`          | Another Replay or Baseline has not finished                                                           |
-| `HISTORY_NOT_CAUGHT_UP` | History has not yet observed the Kernel's current revision                                            |
-| `HISTORY_GROUP_ACTIVE`  | Undo, Redo, or Baseline Rebuild was invoked while an explicit History Group is active                 |
-| `INVALID_CONFIG`        | `HistoryConfig` contains unknown fields or invalid `maxEntries`/`shouldCoalesce`/`shouldRecord`/`now` |
-| `CONTRACT_VIOLATION`    | Kernel violated sequential revision or Replay Commit contracts                                        |
-| `SERVICE_DISPOSED`      | The Activation that owned the old History, History Group, or History Savepoint Service has ended      |
+| Code                    | Trigger                                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `UNDO_EMPTY`            | No History Entry is currently available to undo                                                                                   |
+| `REDO_EMPTY`            | No History Entry is currently available to redo                                                                                   |
+| `HISTORY_BUSY`          | Another Replay or Baseline has not finished                                                                                       |
+| `HISTORY_NOT_CAUGHT_UP` | History has not yet observed the Kernel's current revision                                                                        |
+| `HISTORY_GROUP_ACTIVE`  | Undo, Redo, or Baseline Rebuild was invoked while an explicit History Group is active                                             |
+| `INVALID_CONFIG`        | `HistoryConfig` contains unknown fields or invalid `maxEntries`/`maxChanges`/`changeWeight`/`shouldCoalesce`/`shouldRecord`/`now` |
+| `CONTRACT_VIOLATION`    | Kernel violated sequential revision or Replay Commit contracts                                                                    |
+| `SERVICE_DISPOSED`      | The Activation that owned the old History, History Group, or History Savepoint Service has ended                                  |
 
 Kernel Replay errors preserve their original identity and are not wrapped as History success. Subscriber errors are reported to Host-scoped diagnostics through `nodebraid.plugin.history.subscriber.fault`; they do not block later subscribers or change the Snapshot. Errors or invalid return values from `shouldCoalesce` or `now()` report `nodebraid.plugin.history.coalesce.fault` and fall back to recording a separate History Entry. Errors or non-boolean returns from `shouldRecord` report `nodebraid.plugin.history.record-filter.fault` and safely default to recording (`true`).
 
@@ -114,6 +114,17 @@ Kernel Replay errors preserve their original identity and are not wrapped as His
 
 `historyPlugin` accepts an optional `HistoryConfig` while preserving zero-argument `host.install(historyPlugin)` compatibility:
 
+- `maxChanges?: number` sets a positive safe integer budget alongside `maxEntries`.
+  Each net node or edge change costs one by default. After each recorded commit,
+  including an open group or automatic fold, evict oldest entries until both limits
+  hold. Always retain the newest entry intact, even if it alone exceeds the budget.
+  A later fold can reduce its cost or remove it at net zero, but cannot restore
+  evicted entries. Undo and redo transfer the original costs without re-estimation.
+- `changeWeight?: (change: GraphChange) => number` runs only with `maxChanges`.
+  Use a pure, synchronous positive safe integer estimate based on the before and
+  after values. Folded entries can be rescanned up to the first excess. Exceptions
+  and invalid results emit `historyDiagnosticEvents.changeWeightFault` and cost
+  one for that change. History never inspects opaque data to estimate size.
 - `maxEntries?: number`: positive finite safe integer (`>= 1`); when the undo stack exceeds `maxEntries`, the oldest entries are evicted FIFO;
 - `shouldCoalesce?: (context: HistoryCoalesceContext) => boolean` and optional injectable clock `now?: () => number`: decide whether consecutive recordable Commits outside an explicit group fold into the current top History Entry;
 - `shouldRecord?: (commit: CanvasCommit) => boolean`: filters non-Replay, non-Baseline Commits before recording; returning `false` skips pushing to undo without clearing redo and advances `observedRevision`.
@@ -124,7 +135,7 @@ Explicit grouping, coalescing barriers, and savepoint marking live on sibling Ac
   - `begin(options?: HistoryGroupOptions): HistoryGroup`: opens a nested, reference-counted group whose recordable Commits fold into a minimal per-entity `GraphChange[]` using `@nodebraid/kernel`'s `canvasNodesEqual` / `canvasEdgesEqual` (`Object.is` for opaque `data`); passing `options.mergeRevision` continues the current unsealed top entry only when it last recorded that exact Kernel revision with no intervening Commit and keeps it eligible for revision-matched continuation after `close()` (avoiding idle open-group locks, immediate Undo/Redo blocking, or absorbing external Commits); empty groups add no entry, net-zero folded entries are removed immediately, and `close()` is idempotent and safe after Activation disposal;
   - `seal(): void`: seals the current top entry so later commits do not automatically coalesce into it without splitting an active explicit group.
 - `historySavepointService`:
-  - `markSaved(): void`: marks the current observed state as clean (`isDirty: false`) and seals the current top entry; undo/redo returning to the saved state restores `isDirty: false`, while diverging edits, in-place group folding of the saved entry, or `maxEntries` eviction past the saved state keep `isDirty: true` until a new `markSaved()` or successful `establishHistoryBaselineCommand`.
+  - `markSaved(): void`: marks the current observed state as clean (`isDirty: false`) and seals the current top entry; undo/redo returning to the saved state restores `isDirty: false`, while diverging edits, in-place group folding of the saved entry, or FIFO eviction past the saved state keep `isDirty: true` until a new `markSaved()` or successful `establishHistoryBaselineCommand`.
 
 ## Limitations and non-goals
 
