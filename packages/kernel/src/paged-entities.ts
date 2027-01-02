@@ -60,13 +60,14 @@ export class PagedEntities<Id extends string, Entity extends { readonly id: Id }
     return this.get(id) !== undefined;
   }
 
-  set(id: Id, entity: Entity): void {
+  set(id: Id, entity: Entity): Entity | undefined {
     const index = this.#pageIndex(id);
     const page = this.#writable(index);
     const offset = lowerBound(page, id);
-    if (page[offset]?.id === id) {
+    const previous = page[offset];
+    if (previous?.id === id) {
       page[offset] = entity;
-      return;
+      return previous;
     }
     this.size++;
     page.splice(offset, 0, entity);
@@ -75,6 +76,7 @@ export class PagedEntities<Id extends string, Entity extends { readonly id: Id }
       this.#owned.add(right);
       this.#pages.splice(index + 1, 0, right);
     }
+    return undefined;
   }
 
   delete(id: Id): void {
@@ -106,9 +108,10 @@ export class PagedEntities<Id extends string, Entity extends { readonly id: Id }
 
   snapshot(): readonly Entity[] {
     if (this.#snapshot === undefined) {
-      const result: Entity[] = [];
+      const result = new Array<Entity>(this.size);
+      let offset = 0;
       for (const page of this.#pages) {
-        result.push(...page);
+        for (const entity of page) result[offset++] = entity;
       }
       this.#snapshot = Object.freeze(result);
     }

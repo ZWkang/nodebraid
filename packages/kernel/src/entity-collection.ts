@@ -13,8 +13,7 @@ interface WriterOptions<Id extends string, Entity extends Identified<Id>> {
   readonly kind: EntityKind;
   readonly getDraft: () => EntityLookup<Id, Entity>;
   readonly getMutableDraft: () => {
-    get(id: Id): Entity | undefined;
-    set(id: Id, entity: Entity): void;
+    set(id: Id, entity: Entity): Entity | undefined;
     delete(id: Id): void;
   };
   readonly touchedIds: Set<Id>;
@@ -32,9 +31,7 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
   const label = options.kind === 'node' ? 'Node' : 'Edge';
   const writeCaptured = (id: Id, entity: Entity): void => {
     // Capturing caller fields can write again through the same Transaction.
-    const draft = options.getMutableDraft();
-    const before = draft.get(id);
-    draft.set(id, entity);
+    const before = options.getMutableDraft().set(id, entity);
     if (before === undefined) options.onAdd(entity);
     else options.onReplace(before, entity);
     options.touchedIds.add(id);

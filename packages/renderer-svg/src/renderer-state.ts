@@ -329,6 +329,14 @@ function captureCanvasCommit(
   // Only the original atomic commit can attest to the complete change set.
   // A wrapper around genuine views still takes the full validation path.
   if (acceptedBaseline && isTrustedKernelCommit(value) && value.before.snapshot === acceptedBaseline.rawSnapshot) {
+    // Kernel permits zero dimensions, but Renderer requires positive sizes.
+    let hasAnyParent = acceptedBaseline.hasAnyParent;
+    for (const change of value.changeSet.changes) {
+      if (change.entity !== 'node' || change.after === null) continue;
+      const { size, parentId } = change.after;
+      if (size !== undefined) captureSizeValue(size, () => throwInvalidSnapshot('nodes', 'INVALID_ENTITY'));
+      if (parentId !== undefined) hasAnyParent = true;
+    }
     const commit = Object.freeze({
       before: acceptedBaseline.snapshot,
       after: value.after.snapshot,
@@ -338,9 +346,7 @@ function captureCanvasCommit(
     return {
       commit,
       immutableRawAfterSnapshot: value.after.snapshot,
-      hasAnyParent:
-        acceptedBaseline.hasAnyParent ||
-        value.changeSet.changes.some((change) => change.entity === 'node' && change.after?.parentId !== undefined),
+      hasAnyParent,
     };
   }
   if (!isRecord(value)) throwInvalidCommit();

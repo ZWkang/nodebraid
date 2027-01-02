@@ -27,6 +27,33 @@ function makeBaseline(view: ReturnType<ReturnType<typeof createCanvasKernel>['re
 }
 
 describe('Canvas2D renderer-state incremental preparation and security boundaries', () => {
+  test.each([
+    ['add', 'width'],
+    ['add', 'height'],
+    ['replace', 'width'],
+    ['replace', 'height'],
+  ] as const)('rejects %s with zero %s on trusted and wrapped commits and reset', (operation, dimension) => {
+    const kernel = createCanvasKernel();
+    const id = nodeId('sized');
+    const node = { id, type: 'task', position: { x: 0, y: 0 }, size: { width: 1, height: 1 }, data: null };
+    const invalid = { ...node, size: { ...node.size, [dimension]: 0 } };
+    if (operation === 'replace') kernel.transact((tx) => tx.nodes.add(node));
+    const baseline = makeBaseline(kernel.read());
+    const commit = kernel.transact((tx) => {
+      if (operation === 'add') tx.nodes.add(invalid);
+      else tx.nodes.replace(id, invalid);
+    })!;
+    for (const update of [
+      { type: 'reset', view: commit.after },
+      { type: 'commit', commit: { ...commit } },
+      { type: 'commit', commit },
+    ]) {
+      expect(() => acceptRendererDocumentUpdate(update, baseline)).toThrow(
+        expect.objectContaining({ code: 'INVALID_DOCUMENT_UPDATE' }),
+      );
+    }
+  });
+
   test('reuses immutable baseline nodes/edges/ports on contiguous commits and returns empty port delta', () => {
     const kernel = createCanvasKernel();
     kernel.transact((tx) => {
