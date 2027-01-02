@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { createCanvasKernel, edgeId, nodeId, type CanvasEdge, type CanvasView, type NodeId } from '@nodebraid/kernel';
+import { isTrustedKernelView } from '@nodebraid/kernel/internal';
 
 import { createLayoutInput } from '../src';
 
@@ -87,9 +88,89 @@ describe('Subset layout indexed extraction', () => {
     }
   });
 
-  test('sparse 1% subset uses getOutgoingEdges without scanning full snapshot.edges', () => {
+  test('falls back uniformly to snapshot scanning on mixed snapshot/query views regardless of subset ratio', () => {
+    const kernelA = createCanvasKernel();
+    const kernelB = createCanvasKernel();
+    const ids = Array.from({ length: 9 }, (_, i) => nodeId(`n-${i}`));
+
+    kernelA.transact((tx) => {
+      for (let i = 0; i < ids.length; i += 1) {
+        tx.nodes.add({
+          id: ids[i]!,
+          type: 'task',
+          position: { x: 100 + i * 10, y: 200 },
+          size: { width: 50, height: 50 },
+          data: null,
+        });
+      }
+      // Connect all pairs in A (including between n-0, n-1, n-2).
+      let eIdx = 0;
+      for (let i = 0; i < ids.length; i += 1) {
+        for (let j = i + 1; j < ids.length; j += 1) {
+          tx.edges.add({
+            id: edgeId(`e-${String(eIdx++).padStart(2, '0')}`),
+            type: 'flow',
+            source: { nodeId: ids[i]! },
+            target: { nodeId: ids[j]! },
+            data: null,
+          });
+        }
+      }
+    });
+
+    kernelB.transact((tx) => {
+      for (let i = 0; i < ids.length; i += 1) {
+        tx.nodes.add({
+          id: ids[i]!,
+          type: 'task',
+          position: { x: 9000 + i, y: 8000 },
+          size: { width: 50, height: 50 },
+          data: null,
+        });
+      }
+      // Kernel B intentionally has 0 edges.
+    });
+
+    const viewA = kernelA.read();
+    const viewB = kernelB.read();
+    expect(isTrustedKernelView(viewA)).toBe(true);
+    expect(isTrustedKernelView(viewB)).toBe(true);
+
+    const mixedView: CanvasView = {
+      snapshot: viewA.snapshot,
+      query: viewB.query,
+    };
+    expect(isTrustedKernelView(mixedView)).toBe(false);
+
+    // 2 of 9 (would hit sparse branch if untrusted views were not guarded) MUST read A's coordinates and A's edge.
+    const sparse2 = createLayoutInput(mixedView, {
+      mode: 'full',
+      fixedNodeIds: [],
+      nodeIds: [ids[0]!, ids[1]!],
+    });
+    expect(sparse2.nodes.map((n) => n.position)).toEqual([
+      { x: 100, y: 200 },
+      { x: 110, y: 200 },
+    ]);
+    expect(sparse2.edges.length).toBe(1);
+
+    // 3 of 9 (dense branch) MUST consistently read A's coordinates and A's 3 induced edges.
+    const dense3 = createLayoutInput(mixedView, {
+      mode: 'full',
+      fixedNodeIds: [],
+      nodeIds: [ids[0]!, ids[1]!, ids[2]!],
+    });
+    expect(dense3.nodes.map((n) => n.position)).toEqual([
+      { x: 100, y: 200 },
+      { x: 110, y: 200 },
+      { x: 120, y: 200 },
+    ]);
+    expect(dense3.edges.length).toBe(3);
+  });
+
+  test('untrusted Proxy-wrapped view falls back to snapshot.edges without calling query.getOutgoingEdges', () => {
     const kernel = createCanvasKernel();
-    const ids = Array.from({ length: 200 }, (_, i) => nodeId(`n-${String(i).padStart(3, '0')}`));
+    const ids = Array.from({ length: 20 }, (_, i) => nodeId(`n-${String(i).padStart(3, '0')}`));
     kernel.transact((tx) => {
       for (let i = 0; i < ids.length; i += 1) {
         tx.nodes.add({
@@ -112,19 +193,9 @@ describe('Subset layout indexed extraction', () => {
     });
 
     const view = kernel.read();
-    let snapshotEdgeReads = 0;
     let outgoingCalls = 0;
-    const instrumentedView: CanvasView = {
-      snapshot: {
-        revision: view.snapshot.revision,
-        nodes: view.snapshot.nodes,
-        edges: new Proxy(view.snapshot.edges, {
-          get(target, prop, receiver) {
-            if (typeof prop === 'string' && /^\d+$/.test(prop)) snapshotEdgeReads += 1;
-            return Reflect.get(target, prop, receiver);
-          },
-        }),
-      },
+    const wrappedView: CanvasView = {
+      snapshot: view.snapshot,
       query: {
         ...view.query,
         getOutgoingEdges(id: NodeId): readonly CanvasEdge[] {
@@ -134,14 +205,13 @@ describe('Subset layout indexed extraction', () => {
       },
     };
 
-    const result = createLayoutInput(instrumentedView, {
+    const result = createLayoutInput(wrappedView, {
       mode: 'full',
       fixedNodeIds: [],
       nodeIds: [ids[0]!, ids[1]!],
     });
     expect(result.nodes.map((n) => n.id)).toEqual([ids[0]!, ids[1]!]);
     expect(result.edges.map((e) => e.id)).toEqual([edgeId('e-0')]);
-    expect(snapshotEdgeReads).toBe(0);
-    expect(outgoingCalls).toBe(2);
+    expect(outgoingCalls).toBe(0);
   });
 });

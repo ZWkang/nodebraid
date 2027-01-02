@@ -9,7 +9,8 @@ import type {
   NodeId,
   Point,
 } from '@nodebraid/kernel';
-import { isTrustedKernelSnapshot } from '@nodebraid/kernel/internal';
+import { isTrustedKernelView } from '@nodebraid/kernel/internal';
+import { isTrustedPortSnapshot } from '@nodebraid/plugin-port/internal';
 import type { NodePortSnapshot, PortDefinition, PortSide, PortSnapshot } from '@nodebraid/port-api';
 import type { Viewport } from '@nodebraid/plugin-session';
 import { createSpatialIndex, type SpatialEntry, type SpatialIndex } from '@nodebraid/spatial-index';
@@ -191,7 +192,7 @@ function findDeepestContainingGroup(
   let bestArea = Number.POSITIVE_INFINITY;
 
   const candidateNodes =
-    Number.isFinite(worldPoint.x) && Number.isFinite(worldPoint.y)
+    isTrustedKernelView(view) && Number.isFinite(worldPoint.x) && Number.isFinite(worldPoint.y)
       ? view.query.queryNodesInRect({
           minX: worldPoint.x,
           minY: worldPoint.y,
@@ -277,6 +278,8 @@ function findNearestDropEdge(
   };
 
   if (
+    isTrustedKernelView(view) &&
+    isTrustedPortSnapshot(ports) &&
     view.snapshot.edges.length > EDGE_SPATIAL_INDEX_THRESHOLD &&
     Number.isFinite(worldPoint.x) &&
     Number.isFinite(worldPoint.y)
@@ -385,6 +388,7 @@ function collectMagneticCandidateNodes(
   outOfBoundsNodeIds: readonly NodeId[],
 ): readonly CanvasNode[] {
   if (
+    isTrustedKernelView(view) &&
     viewport.zoom > 0 &&
     Number.isFinite(viewport.zoom) &&
     Number.isFinite(viewport.x) &&
@@ -433,8 +437,9 @@ function collectMagneticCandidateNodes(
 }
 
 function getPortIndexCache(ports: PortSnapshot): PortIndexCache {
-  // Check outer snapshot freeze only (O(1)); Object.isFrozen on large arrays is O(N) in JSC.
-  const canCache = Object.isFrozen(ports);
+  // Cache only PortSnapshots minted by PortRuntime (deeply frozen and immutable).
+  // Untrusted or shallow-frozen external objects may mutate inner nodes/ports after call.
+  const canCache = isTrustedPortSnapshot(ports);
   if (canCache) {
     const cached = portIndexCache.get(ports);
     if (cached !== undefined) return cached;
@@ -460,13 +465,11 @@ function getEdgeDropSpatialCache(
   ports: PortSnapshot,
   portsByNode: ReadonlyMap<NodeId, NodePortSnapshot>,
 ): EdgeDropSpatialCache {
-  // Use O(1) trusted snapshot identity + outer PortSnapshot freeze check (avoid O(E) Object.isFrozen on arrays).
-  const canCache = isTrustedKernelSnapshot(view.snapshot) && Object.isFrozen(ports);
-  if (canCache) {
-    const byPort = edgeDropSpatialCache.get(view.snapshot);
-    const cached = byPort?.get(ports);
-    if (cached !== undefined) return cached;
-  }
+  // Caller guarantees isTrustedKernelView(view) && isTrustedPortSnapshot(ports),
+  // ensuring view.snapshot and view.query are same-origin and ports are deeply immutable.
+  const byPort = edgeDropSpatialCache.get(view.snapshot);
+  const cached = byPort?.get(ports);
+  if (cached !== undefined) return cached;
 
   const index = createSpatialIndex<EdgeId>();
   const entries: SpatialEntry<EdgeId>[] = [];
@@ -517,14 +520,12 @@ function getEdgeDropSpatialCache(
 
   index.bulkLoad(entries);
   const built: EdgeDropSpatialCache = { index, unindexedEdgeIds };
-  if (canCache) {
-    let byPort = edgeDropSpatialCache.get(view.snapshot);
-    if (byPort === undefined) {
-      byPort = new WeakMap<PortSnapshot, EdgeDropSpatialCache>();
-      edgeDropSpatialCache.set(view.snapshot, byPort);
-    }
-    byPort.set(ports, built);
+  let targetByPort = edgeDropSpatialCache.get(view.snapshot);
+  if (targetByPort === undefined) {
+    targetByPort = new WeakMap<PortSnapshot, EdgeDropSpatialCache>();
+    edgeDropSpatialCache.set(view.snapshot, targetByPort);
   }
+  targetByPort.set(ports, built);
   return built;
 }
 

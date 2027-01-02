@@ -20,6 +20,7 @@ import { edgeId, nodeId, type EdgeId, type NodeId } from './identifiers';
 import {
   EMPTY_TRUSTED_NODE_DELTAS,
   registerTrustedKernelSnapshot,
+  registerTrustedKernelView,
   type TrustedKernelNodeDelta,
 } from './internal-lineage';
 import { KernelError } from './kernel-error';
@@ -41,6 +42,7 @@ export function createCanvasKernel(): CanvasKernel {
     sized: sizedSpatialSlot,
     unsized: unsizedSpatialSlot,
   });
+  registerTrustedKernelView(view);
   registerTrustedKernelSnapshot(view.snapshot, {
     kernelIdentity,
     previousSnapshot: undefined,
@@ -202,6 +204,7 @@ export function createCanvasKernel(): CanvasKernel {
                   }),
                 ),
               );
+        registerTrustedKernelView(after);
         registerTrustedKernelSnapshot(after.snapshot, {
           kernelIdentity,
           previousSnapshot: before.snapshot,

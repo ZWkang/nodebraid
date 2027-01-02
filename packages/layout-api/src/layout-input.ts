@@ -1,5 +1,6 @@
 import { describeNonFiniteNumber } from '@nodebraid/diagnostics';
 import type { CanvasEdge, CanvasNode, CanvasView, NodeId } from '@nodebraid/kernel';
+import { isTrustedKernelView } from '@nodebraid/kernel/internal';
 
 import type { LayoutInput, LayoutInputOptions, LayoutInputPort, LayoutPortSide } from './contracts';
 import { describeValueType, LayoutError } from './layout-error';
@@ -96,7 +97,8 @@ export function createLayoutInput(view: CanvasView, options: LayoutInputOptions)
   }
   const hasPortProjection = portsOption !== undefined || getNodePorts !== undefined;
   const isSubset = subsetNodeIds !== undefined && subsetNodeIds.size < view.snapshot.nodes.length;
-  const useSparseExtraction = subsetNodeIds !== undefined && subsetNodeIds.size * 4 < view.snapshot.nodes.length;
+  const useSparseExtraction =
+    subsetNodeIds !== undefined && isTrustedKernelView(view) && subsetNodeIds.size * 4 < view.snapshot.nodes.length;
   const selectedNodes =
     subsetNodeIds === undefined
       ? view.snapshot.nodes

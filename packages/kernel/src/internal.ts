@@ -3,6 +3,7 @@ export {
   getTrustedKernelSnapshotIndex,
   getTrustedKernelSnapshotStep,
   isTrustedKernelSnapshot,
+  isTrustedKernelView,
   type TrustedKernelNodeDelta,
   type TrustedKernelSnapshotIndex,
   type TrustedKernelSnapshotStep,

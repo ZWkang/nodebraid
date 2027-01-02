@@ -13,8 +13,11 @@ import {
   type NodeId,
   type Point,
 } from '@nodebraid/kernel';
+import { portPlugin, portService, type PortService } from '@nodebraid/plugin-port';
+import { isTrustedPortSnapshot } from '@nodebraid/plugin-port/internal';
 import type { Viewport } from '@nodebraid/plugin-session';
 import type { NodePortSnapshot, PortDefinition, PortSide, PortSnapshot } from '@nodebraid/port-api';
+import { createPluginHost, definePlugin } from '@nodebraid/runtime-cordis';
 
 import {
   findMagneticConnectionAnchor,
@@ -328,131 +331,323 @@ describe('Workflow drop & magnetic snap spatial pre-filtering differential check
     expect(drop.dropTarget).toEqual({ type: 'edge', edgeId: eWaypoints });
   });
 
-  test('matches brute-force reference with zero differences on randomized graphs with ports, nesting, and waypoints', () => {
+  test('matches brute-force reference with zero differences on randomized graphs with trusted PortSnapshot, ports, nesting, and waypoints', async () => {
     let seed = 0x9e3779b9;
     const rand = (): number => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 0x1_0000_0000;
     };
 
-    const kernel = createCanvasKernel();
-    const nodeIds: NodeId[] = [];
-    const portNodes: NodePortSnapshot[] = [];
+    const host = createPluginHost();
+    const portInstall = host.install(portPlugin);
+    let portsSvc: PortService | undefined;
+    const consumer = host.install(
+      definePlugin({
+        requires: { ports: portService },
+        setup(ctx) {
+          portsSvc = ctx.services.ports;
+        },
+      }),
+    );
+    await Promise.all([portInstall.whenActive(), consumer.whenActive()]);
 
-    kernel.transact((tx) => {
-      for (let i = 0; i < 80; i += 1) {
-        const id = nodeId(`n-${String(i).padStart(3, '0')}`);
-        nodeIds.push(id);
-        const isGroup = i < 12;
-        const unsized = !isGroup && rand() < 0.15;
-        const parentId =
-          !isGroup && i > 15 && rand() < 0.35
-            ? nodeIds[Math.floor(rand() * 12)]!
-            : i >= 6 && i < 12
-              ? nodeIds[i - 6]!
-              : undefined;
-        tx.nodes.add({
-          id,
-          type: isGroup ? 'group' : 'task',
-          position: { x: Math.floor(rand() * 1200) - 200, y: Math.floor(rand() * 900) - 200 },
-          ...(unsized
-            ? {}
-            : {
-                size: {
-                  width: isGroup ? 200 + Math.floor(rand() * 300) : Math.floor(rand() * 140),
-                  height: isGroup ? 160 + Math.floor(rand() * 240) : Math.floor(rand() * 100),
-                },
-              }),
-          ...(parentId !== undefined ? { parentId } : {}),
-          data: null,
-        });
+    try {
+      const kernel = createCanvasKernel();
+      const nodeIds: NodeId[] = [];
+      const defsByNode = new Map<NodeId, readonly PortDefinition[]>();
 
-        if (rand() < 0.4) {
-          const defs: PortDefinition[] = [];
-          const count = 1 + Math.floor(rand() * 3);
-          for (let p = 0; p < count; p += 1) {
-            const sides: PortSide[] = ['left', 'right', 'top', 'bottom'];
-            const isOob = rand() < 0.1;
-            defs.push(
-              Object.freeze({
-                id: `p-${p}`,
-                role: rand() < 0.5 ? 'source' : 'target',
-                side: sides[Math.floor(rand() * 4)]!,
-                ...(isOob ? { offset: rand() < 0.5 ? -0.5 : 1.75 } : rand() < 0.5 ? { offset: rand() } : {}),
-              }),
-            );
+      kernel.transact((tx) => {
+        for (let i = 0; i < 80; i += 1) {
+          const id = nodeId(`n-${String(i).padStart(3, '0')}`);
+          nodeIds.push(id);
+          const isGroup = i < 12;
+          const unsized = !isGroup && rand() < 0.15;
+          const parentId =
+            !isGroup && i > 15 && rand() < 0.35
+              ? nodeIds[Math.floor(rand() * 12)]!
+              : i >= 6 && i < 12
+                ? nodeIds[i - 6]!
+                : undefined;
+          tx.nodes.add({
+            id,
+            type: isGroup ? 'group' : 'task',
+            position: { x: Math.floor(rand() * 1200) - 200, y: Math.floor(rand() * 900) - 200 },
+            ...(unsized
+              ? {}
+              : {
+                  size: {
+                    width: isGroup ? 200 + Math.floor(rand() * 300) : Math.floor(rand() * 140),
+                    height: isGroup ? 160 + Math.floor(rand() * 240) : Math.floor(rand() * 100),
+                  },
+                }),
+            ...(parentId !== undefined ? { parentId } : {}),
+            data: null,
+          });
+
+          if (rand() < 0.4) {
+            const defs: PortDefinition[] = [];
+            const count = 1 + Math.floor(rand() * 3);
+            for (let p = 0; p < count; p += 1) {
+              const sides: PortSide[] = ['left', 'right', 'top', 'bottom'];
+              defs.push(
+                Object.freeze({
+                  id: `p-${p}`,
+                  role: rand() < 0.5 ? 'source' : 'target',
+                  side: sides[Math.floor(rand() * 4)]!,
+                  ...(rand() < 0.5 ? { offset: rand() } : {}),
+                }),
+              );
+            }
+            defsByNode.set(id, Object.freeze(defs));
           }
-          portNodes.push(Object.freeze({ nodeId: id, ports: Object.freeze(defs) }));
         }
+
+        for (let e = 0; e < 120; e += 1) {
+          const s = nodeIds[Math.floor(rand() * nodeIds.length)]!;
+          const t = nodeIds[Math.floor(rand() * nodeIds.length)]!;
+          const hasWp = rand() < 0.35;
+          tx.edges.add({
+            id: edgeId(`e-${String(e).padStart(3, '0')}`),
+            type: 'flow',
+            source: { nodeId: s },
+            target: { nodeId: t },
+            ...(hasWp
+              ? {
+                  waypoints: [
+                    { x: Math.floor(rand() * 1400) - 300, y: Math.floor(rand() * 1100) - 300 },
+                    { x: Math.floor(rand() * 1400) - 300, y: Math.floor(rand() * 1100) - 300 },
+                  ],
+                }
+              : {}),
+            data: null,
+          });
+        }
+      });
+
+      const reg = portsSvc!.register({
+        id: 'diff-ports',
+        definePorts: (node) => defsByNode.get(node.id) ?? [],
+      });
+
+      const view: CanvasView = kernel.read();
+      const ports: PortSnapshot = portsSvc!.snapshot(view.snapshot);
+      expect(isTrustedPortSnapshot(ports)).toBe(true);
+
+      for (let trial = 0; trial < 80; trial += 1) {
+        const viewport: Viewport = Object.freeze({
+          x: Math.floor(rand() * 400) - 200,
+          y: Math.floor(rand() * 400) - 200,
+          zoom: 0.25 + rand() * 2.5,
+        });
+        const worldPoint: Point = { x: rand() * 1200 - 200, y: rand() * 900 - 200 };
+        const pointerScreenPoint: Point = {
+          x: worldPoint.x * viewport.zoom + viewport.x,
+          y: worldPoint.y * viewport.zoom + viewport.y,
+        };
+        const excludedNodeId = nodeIds[Math.floor(rand() * nodeIds.length)]!;
+        const requiredRole: ConnectionAnchorRole = trial % 2 === 0 ? 'target' : 'source';
+        const radius = 5 + rand() * 60;
+
+        const magInput: FindMagneticAnchorInput = {
+          view,
+          ports,
+          viewport,
+          pointerScreenPoint,
+          radius,
+          requiredRole,
+          excludedNodeId,
+        };
+        expect(findMagneticConnectionAnchor(magInput)).toEqual(bruteForceMagnetic(magInput));
+
+        const dropInput: ResolveNodeDropInput = {
+          view,
+          ports,
+          viewport,
+          worldPoint,
+          draggedNodeIds: new Set([excludedNodeId]),
+          draggedTopLevelNodes: [{ nodeId: excludedNodeId, baseParentId: undefined }],
+          reparentEnabled: true,
+          edgeDropEnabled: true,
+          singleDraggedNodeId: excludedNodeId,
+        };
+        expect(resolveNodeDragDropTarget(dropInput)).toEqual(bruteForceResolveDrop(dropInput));
       }
 
-      for (let e = 0; e < 120; e += 1) {
-        const s = nodeIds[Math.floor(rand() * nodeIds.length)]!;
-        const t = nodeIds[Math.floor(rand() * nodeIds.length)]!;
-        const hasWp = rand() < 0.35;
-        tx.edges.add({
-          id: edgeId(`e-${String(e).padStart(3, '0')}`),
-          type: 'flow',
-          source: { nodeId: s },
-          target: { nodeId: t },
-          ...(hasWp
-            ? {
-                waypoints: [
-                  { x: Math.floor(rand() * 1400) - 300, y: Math.floor(rand() * 1100) - 300 },
-                  { x: Math.floor(rand() * 1400) - 300, y: Math.floor(rand() * 1100) - 300 },
-                ],
-              }
-            : {}),
+      reg.dispose();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('mixed view cannot poison edge drop spatial cache for a real trusted view', async () => {
+    const host = createPluginHost();
+    const portInstall = host.install(portPlugin);
+    let portsSvc: PortService | undefined;
+    const consumer = host.install(
+      definePlugin({
+        requires: { ports: portService },
+        setup(ctx) {
+          portsSvc = ctx.services.ports;
+        },
+      }),
+    );
+    await Promise.all([portInstall.whenActive(), consumer.whenActive()]);
+
+    try {
+      const kernelA = createCanvasKernel();
+      const kernelB = createCanvasKernel();
+      const n1 = nodeId('n1');
+      const n2 = nodeId('n2');
+      const nDragged = nodeId('n-dragged');
+      const e0 = edgeId('e0');
+
+      kernelA.transact((tx) => {
+        tx.nodes.add({ id: n1, type: 'task', position: { x: 0, y: 0 }, size: { width: 40, height: 40 }, data: null });
+        tx.nodes.add({ id: n2, type: 'task', position: { x: 200, y: 0 }, size: { width: 40, height: 40 }, data: null });
+        tx.nodes.add({
+          id: nDragged,
+          type: 'task',
+          position: { x: -100, y: -100 },
+          size: { width: 40, height: 40 },
           data: null,
         });
-      }
+        tx.edges.add({ id: e0, type: 'flow', source: { nodeId: n1 }, target: { nodeId: n2 }, data: null });
+        for (let i = 1; i <= 40; i += 1) {
+          tx.edges.add({
+            id: edgeId(`e-bg-${i}`),
+            type: 'flow',
+            source: { nodeId: nDragged },
+            target: { nodeId: n2 },
+            data: null,
+          });
+        }
+      });
+
+      kernelB.transact((tx) => {
+        tx.nodes.add({
+          id: n1,
+          type: 'task',
+          position: { x: 10000, y: 10000 },
+          size: { width: 40, height: 40 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: n2,
+          type: 'task',
+          position: { x: 10200, y: 10000 },
+          size: { width: 40, height: 40 },
+          data: null,
+        });
+      });
+
+      const viewA = kernelA.read();
+      const viewB = kernelB.read();
+      const trustedPorts = portsSvc!.snapshot(viewA.snapshot);
+      const viewport: Viewport = Object.freeze({ x: 0, y: 0, zoom: 1 });
+
+      // Call with a mixed view first (real A snapshot + B query) — must NOT poison shared cache!
+      const mixedView: CanvasView = { snapshot: viewA.snapshot, query: viewB.query };
+      resolveNodeDragDropTarget({
+        view: mixedView,
+        ports: trustedPorts,
+        viewport,
+        worldPoint: { x: 120, y: 20 },
+        draggedNodeIds: new Set([nDragged]),
+        draggedTopLevelNodes: [{ nodeId: nDragged, baseParentId: undefined }],
+        reparentEnabled: false,
+        edgeDropEnabled: true,
+        singleDraggedNodeId: nDragged,
+      });
+
+      // Subsequent call with real viewA must still hit e0 at (120, 20)!
+      const realResult = resolveNodeDragDropTarget({
+        view: viewA,
+        ports: trustedPorts,
+        viewport,
+        worldPoint: { x: 120, y: 20 },
+        draggedNodeIds: new Set([nDragged]),
+        draggedTopLevelNodes: [{ nodeId: nDragged, baseParentId: undefined }],
+        reparentEnabled: false,
+        edgeDropEnabled: true,
+        singleDraggedNodeId: nDragged,
+      });
+      expect(realResult.dropTarget).toEqual({ type: 'edge', edgeId: e0 });
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  test('shallow-frozen external PortSnapshot is not cached and reflects subsequent inner port mutations', () => {
+    const kernel = createCanvasKernel();
+    const n1 = nodeId('n1');
+    const nSrc = nodeId('n-src');
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: n1, type: 'task', position: { x: 0, y: 0 }, size: { width: 100, height: 100 }, data: null });
+      tx.nodes.add({
+        id: nSrc,
+        type: 'task',
+        position: { x: -200, y: 0 },
+        size: { width: 40, height: 40 },
+        data: null,
+      });
     });
 
-    const view: CanvasView = kernel.read();
-    const ports: PortSnapshot = Object.freeze({
+    const view = kernel.read();
+    const mutablePort: { id: string; role: 'target'; side: 'left'; offset: number } = {
+      id: 'in-1',
+      role: 'target',
+      side: 'left',
+      offset: 0.1,
+    };
+    // Shallow-frozen outer PortSnapshot with mutable inner port object.
+    const shallowFrozenPorts: PortSnapshot = Object.freeze({
       documentRevision: view.snapshot.revision,
       generation: 1,
-      nodes: Object.freeze(portNodes),
+      nodes: [{ nodeId: n1, ports: [mutablePort] }],
     });
+    expect(isTrustedPortSnapshot(shallowFrozenPorts)).toBe(false);
 
-    for (let trial = 0; trial < 80; trial += 1) {
-      const viewport: Viewport = Object.freeze({
-        x: Math.floor(rand() * 400) - 200,
-        y: Math.floor(rand() * 400) - 200,
-        zoom: 0.25 + rand() * 2.5,
-      });
-      const worldPoint: Point = { x: rand() * 1200 - 200, y: rand() * 900 - 200 };
-      const pointerScreenPoint: Point = {
-        x: worldPoint.x * viewport.zoom + viewport.x,
-        y: worldPoint.y * viewport.zoom + viewport.y,
-      };
-      const excludedNodeId = nodeIds[Math.floor(rand() * nodeIds.length)]!;
-      const requiredRole: ConnectionAnchorRole = trial % 2 === 0 ? 'target' : 'source';
-      const radius = 5 + rand() * 60;
+    const viewport: Viewport = Object.freeze({ x: 0, y: 0, zoom: 1 });
 
-      const magInput: FindMagneticAnchorInput = {
+    // Initial offset 0.1 -> port at (0, 10)
+    expect(
+      findMagneticConnectionAnchor({
         view,
-        ports,
+        ports: shallowFrozenPorts,
         viewport,
-        pointerScreenPoint,
-        radius,
-        requiredRole,
-        excludedNodeId,
-      };
-      expect(findMagneticConnectionAnchor(magInput)).toEqual(bruteForceMagnetic(magInput));
+        pointerScreenPoint: { x: 0, y: 10 },
+        radius: 5,
+        requiredRole: 'target',
+        excludedNodeId: nSrc,
+      }),
+    ).toEqual({ nodeId: n1, portId: 'in-1', role: 'target' });
 
-      const dropInput: ResolveNodeDropInput = {
+    // Mutate inner port offset to 2.5 (out-of-bounds, port moves to (0, 250))!
+    mutablePort.offset = 2.5;
+
+    // Must NOT hit stale cached anchor at (0, 10), and MUST hit updated out-of-bounds position (0, 250).
+    expect(
+      findMagneticConnectionAnchor({
         view,
-        ports,
+        ports: shallowFrozenPorts,
         viewport,
-        worldPoint,
-        draggedNodeIds: new Set([excludedNodeId]),
-        draggedTopLevelNodes: [{ nodeId: excludedNodeId, baseParentId: undefined }],
-        reparentEnabled: true,
-        edgeDropEnabled: true,
-        singleDraggedNodeId: excludedNodeId,
-      };
-      expect(resolveNodeDragDropTarget(dropInput)).toEqual(bruteForceResolveDrop(dropInput));
-    }
+        pointerScreenPoint: { x: 0, y: 10 },
+        radius: 5,
+        requiredRole: 'target',
+        excludedNodeId: nSrc,
+      }),
+    ).toBeUndefined();
+
+    expect(
+      findMagneticConnectionAnchor({
+        view,
+        ports: shallowFrozenPorts,
+        viewport,
+        pointerScreenPoint: { x: 0, y: 250 },
+        radius: 5,
+        requiredRole: 'target',
+        excludedNodeId: nSrc,
+      }),
+    ).toEqual({ nodeId: n1, portId: 'in-1', role: 'target' });
   });
 });
