@@ -18,6 +18,7 @@ export interface TrustedKernelSnapshotStep {
 /** @internal */
 export interface TrustedKernelSnapshotIndex {
   getNode(id: NodeId): CanvasNode | undefined;
+  getEdge(id: EdgeId): CanvasEdge | undefined;
   getChildren(parentId: NodeId): readonly CanvasNode[];
   getIncidentEdges(nodeId: NodeId): readonly CanvasEdge[];
 }
@@ -90,6 +91,9 @@ export function getTrustedKernelSnapshotIndex(snapshot: CanvasSnapshot): Trusted
   return Object.freeze({
     getNode(id: NodeId): CanvasNode | undefined {
       return nodes.get(id);
+    },
+    getEdge(id: EdgeId): CanvasEdge | undefined {
+      return edges.get(id);
     },
     getChildren(parentId: NodeId): readonly CanvasNode[] {
       return index.getChildren(parentId, nodes);
