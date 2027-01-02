@@ -38,29 +38,29 @@ export function validateGraph(
     }
   }
 
-  let affectedUntouchedEdges: Set<CanvasEdge> | null = null;
+  let affectedUntouchedEdgeIds: Set<EdgeId> | null = null;
   for (const removedId of removedNodeIds) {
-    const orphanedChildren = draftIndex.peekChildren(removedId);
-    if (orphanedChildren !== undefined) {
-      for (const child of orphanedChildren) {
-        if (!touchedNodeIds.has(child.id)) {
-          issues.push(Object.freeze({ code: 'MISSING_PARENT', nodeId: child.id, parentId: removedId }));
+    const orphanedChildIds = draftIndex.peekChildren(removedId);
+    if (orphanedChildIds !== undefined) {
+      for (const childId of orphanedChildIds) {
+        if (!touchedNodeIds.has(childId)) {
+          issues.push(Object.freeze({ code: 'MISSING_PARENT', nodeId: childId, parentId: removedId }));
         }
       }
     }
     const outgoing = draftIndex.peekOutgoing(removedId);
     if (outgoing !== undefined) {
-      for (const edge of outgoing) {
-        if (!touchedEdgeIds.has(edge.id)) {
-          (affectedUntouchedEdges ??= new Set()).add(edge);
+      for (const edgeId of outgoing) {
+        if (!touchedEdgeIds.has(edgeId)) {
+          (affectedUntouchedEdgeIds ??= new Set()).add(edgeId);
         }
       }
     }
     const incoming = draftIndex.peekIncoming(removedId);
     if (incoming !== undefined) {
-      for (const edge of incoming) {
-        if (!touchedEdgeIds.has(edge.id)) {
-          (affectedUntouchedEdges ??= new Set()).add(edge);
+      for (const edgeId of incoming) {
+        if (!touchedEdgeIds.has(edgeId)) {
+          (affectedUntouchedEdgeIds ??= new Set()).add(edgeId);
         }
       }
     }
@@ -70,9 +70,10 @@ export function validateGraph(
     const edge = draftEdges.get(id);
     if (edge !== undefined) validateEdge(edge, draftNodes, issues);
   }
-  if (affectedUntouchedEdges !== null) {
-    for (const edge of affectedUntouchedEdges) {
-      validateEdgeEndpoints(edge, draftNodes, issues);
+  if (affectedUntouchedEdgeIds !== null) {
+    for (const edgeId of affectedUntouchedEdgeIds) {
+      const edge = draftEdges.get(edgeId);
+      if (edge !== undefined) validateEdgeEndpoints(edge, draftNodes, issues);
     }
   }
 

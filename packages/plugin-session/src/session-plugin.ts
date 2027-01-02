@@ -300,12 +300,36 @@ export const sessionPlugin = definePlugin({
       context.signal.addEventListener('abort', close, { once: true });
     }
     const stopObservingCommits = context.services.kernel.observeCommits((commit) => {
+      const reentrantCommit = context.services.kernel.read() !== commit.after;
+      let hasNodeRemoval = reentrantCommit;
+      let hasEdgeRemoval = reentrantCommit;
+      if (!reentrantCommit) {
+        for (const change of commit.changeSet.changes) {
+          if (change.after !== null) continue;
+          if (change.entity === 'node') hasNodeRemoval = true;
+          else hasEdgeRemoval = true;
+          if (hasNodeRemoval && hasEdgeRemoval) break;
+        }
+      }
+      if (!hasNodeRemoval && !hasEdgeRemoval) return;
       enqueueTransition((current) => {
         const selection = current.selection;
-        const nodeIds = selection.nodeIds.filter((id) => commit.after.query.getNode(id));
-        const edgeIds = selection.edgeIds.filter((id) => commit.after.query.getEdge(id));
+        const nodeIds =
+          hasNodeRemoval && selection.nodeIds.length > 0
+            ? selection.nodeIds.filter((id) => commit.after.query.getNode(id))
+            : selection.nodeIds;
+        const edgeIds =
+          hasEdgeRemoval && selection.edgeIds.length > 0
+            ? selection.edgeIds.filter((id) => commit.after.query.getEdge(id))
+            : selection.edgeIds;
         if (nodeIds.length === selection.nodeIds.length && edgeIds.length === selection.edgeIds.length) return null;
-        return createSessionSnapshot(createSelectionSnapshot({ nodeIds, edgeIds }), current.viewport);
+        return createSessionSnapshot(
+          Object.freeze({
+            nodeIds: nodeIds === selection.nodeIds ? selection.nodeIds : Object.freeze(nodeIds),
+            edgeIds: edgeIds === selection.edgeIds ? selection.edgeIds : Object.freeze(edgeIds),
+          }),
+          current.viewport,
+        );
       });
     });
     context.own(stopObservingCommits);

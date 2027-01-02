@@ -92,9 +92,15 @@ export function collectEntityChanges<Id extends string, Entity extends Identifie
   touchedIds: ReadonlySet<Id>,
   equal: (left: Entity | null, right: Entity | null) => boolean,
 ): readonly GraphChange[] {
-  return [...touchedIds]
-    .map((id) => ({ id, before: before.get(id) ?? null, after: after.get(id) ?? null }))
-    .filter((change) => !equal(change.before, change.after))
-    .sort((left, right) => compareIds(left.id, right.id))
-    .map((change) => Object.freeze({ entity: kind, ...change }) as unknown as GraphChange);
+  if (touchedIds.size === 0) return [];
+  const changes: GraphChange[] = [];
+  for (const id of touchedIds) {
+    const previous = before.get(id) ?? null;
+    const next = after.get(id) ?? null;
+    if (!equal(previous, next)) {
+      changes.push(Object.freeze({ entity: kind, id, before: previous, after: next }) as unknown as GraphChange);
+    }
+  }
+  if (changes.length > 1) changes.sort((left, right) => compareIds(left.id, right.id));
+  return changes;
 }

@@ -676,4 +676,105 @@ describe('@nodebraid/kernel incremental transactions', () => {
       expect(finalSnapshot.edges[index - 1]!.id < finalSnapshot.edges[index]!.id).toBe(true);
     }
   });
+
+  test('isolates historical Views and Queries across non-topology edits, deep reparenting, parallel edges, and reverse replay', () => {
+    const kernel = createCanvasKernel();
+    const rootA = nodeId('root-a');
+    const rootB = nodeId('root-b');
+    const mid = nodeId('mid');
+    const leaf = nodeId('leaf');
+    const e1 = edgeId('e-1');
+    const e2 = edgeId('e-2');
+    const selfEdge = edgeId('e-self');
+
+    kernel.transact((tx) => {
+      tx.nodes.add({ id: rootA, type: 'group', position: { x: 0, y: 0 }, data: 'a0' });
+      tx.nodes.add({ id: rootB, type: 'group', position: { x: 50, y: 0 }, data: 'b0' });
+      tx.nodes.add({ id: mid, type: 'group', parentId: rootA, position: { x: 10, y: 10 }, data: 'm0' });
+      tx.nodes.add({ id: leaf, type: 'task', parentId: mid, position: { x: 20, y: 20 }, data: 'l0' });
+      tx.edges.add({ id: e1, type: 'flow', source: { nodeId: rootA }, target: { nodeId: leaf }, data: 'e1-0' });
+      tx.edges.add({ id: e2, type: 'flow', source: { nodeId: rootA }, target: { nodeId: leaf }, data: 'e2-0' });
+      tx.edges.add({ id: selfEdge, type: 'flow', source: { nodeId: leaf }, target: { nodeId: leaf }, data: 's0' });
+    });
+    const v1 = kernel.read();
+
+    // Non-topology child move + parallel edge data/waypoint update (shares GraphIndex buckets).
+    const c2 = kernel.transact((tx) => {
+      tx.nodes.replace(leaf, { ...tx.query.getNode(leaf)!, position: { x: 99, y: 88 }, data: 'l1' });
+      tx.edges.replace(e1, { ...tx.query.getEdge(e1)!, waypoints: [{ x: 12, y: 34 }], data: 'e1-1' });
+    })!;
+    const v2 = c2.after;
+
+    // Historical View v1 Query must still return v1 entities, while v2 returns updated entities.
+    expect(v1.query.getChildren(mid).map((n) => n.data)).toEqual(['l0']);
+    expect(v2.query.getChildren(mid).map((n) => n.data)).toEqual(['l1']);
+    expect(v1.query.getOutgoingEdges(rootA).map((e) => e.data)).toEqual(['e1-0', 'e2-0']);
+    expect(v2.query.getOutgoingEdges(rootA).map((e) => e.data)).toEqual(['e1-1', 'e2-0']);
+    expect(v1.query.getIncidentEdges(leaf).map((e) => e.id)).toEqual([e1, e2, selfEdge]);
+    expect(v2.query.getIncidentEdges(leaf).map((e) => e.data)).toEqual(['e1-1', 'e2-0', 's0']);
+
+    // Deep reparenting: move mid (with child leaf) under rootB, and rewire only e2.
+    const c3 = kernel.transact((tx) => {
+      tx.nodes.replace(mid, { ...tx.query.getNode(mid)!, parentId: rootB });
+      tx.edges.replace(e2, { ...tx.query.getEdge(e2)!, source: { nodeId: rootB } });
+    })!;
+    const v3 = c3.after;
+
+    expect(v2.query.getChildren(rootA).map((n) => n.id)).toEqual([mid]);
+    expect(v2.query.getChildren(rootB)).toEqual([]);
+    expect(v3.query.getChildren(rootA)).toEqual([]);
+    expect(v3.query.getChildren(rootB).map((n) => n.id)).toEqual([mid]);
+    expect(v3.query.getOutgoingEdges(rootA).map((e) => e.id)).toEqual([e1]);
+    expect(v3.query.getOutgoingEdges(rootB).map((e) => e.id)).toEqual([e2]);
+    expect(v3.query.getIncomingEdges(leaf).map((e) => e.id)).toEqual([e1, e2, selfEdge]);
+
+    // Failed transaction and net-zero transaction leave v3 intact.
+    expect(() =>
+      kernel.transact((tx) => {
+        tx.nodes.replace(rootB, { ...tx.query.getNode(rootB)!, parentId: leaf });
+      }),
+    ).toThrow(expect.objectContaining({ code: 'INVALID_GRAPH' }));
+    expect(kernel.read()).toBe(v3);
+
+    expect(
+      kernel.transact((tx) => {
+        const cur = tx.query.getNode(leaf)!;
+        tx.nodes.replace(leaf, { ...cur, position: { x: 1, y: 1 } });
+        tx.nodes.replace(leaf, cur);
+      }),
+    ).toBeNull();
+    expect(kernel.read()).toBe(v3);
+
+    // Reverse and forward applyChangeSet replay restores exact topology and data.
+    const c4 = kernel.transact((tx) => tx.applyChangeSet(c3.changeSet, 'reverse'))!;
+    expect(c4.after.query.getChildren(rootA).map((n) => n.id)).toEqual([mid]);
+    expect(c4.after.query.getChildren(rootB)).toEqual([]);
+    expect(c4.after.query.getOutgoingEdges(rootA).map((e) => e.id)).toEqual([e1, e2]);
+    expect(c4.after.query.getOutgoingEdges(rootB)).toEqual([]);
+
+    const c5 = kernel.transact((tx) => tx.applyChangeSet(c3.changeSet, 'forward'))!;
+    expect(c5.after.query.getChildren(rootB).map((n) => n.id)).toEqual([mid]);
+    expect(c5.after.query.getOutgoingEdges(rootB).map((e) => e.id)).toEqual([e2]);
+
+    // Public Snapshot arrays and Query relation arrays remain real frozen Arrays.
+    for (const collection of [
+      v3.snapshot.nodes,
+      v3.snapshot.edges,
+      v3.query.getChildren(rootB),
+      v3.query.getChildren(rootA),
+      v3.query.getOutgoingEdges(rootA),
+      v3.query.getIncidentEdges(leaf),
+    ]) {
+      expect(Array.isArray(collection)).toBe(true);
+      expect(Object.getPrototypeOf(collection)).toBe(Array.prototype);
+      expect(Object.isFrozen(collection)).toBe(true);
+      if (collection.length > 0) {
+        expect(Object.getOwnPropertyDescriptor(collection, 0)).toMatchObject({
+          writable: false,
+          configurable: false,
+          enumerable: true,
+        });
+      }
+    }
+  });
 });

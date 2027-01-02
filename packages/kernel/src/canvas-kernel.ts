@@ -274,7 +274,8 @@ function updateSortedEntities<Id extends string, Entity extends { readonly id: I
   }
   if (added.length > 1) added.sort((left, right) => compareIds(left.id, right.id));
 
-  const next: Entity[] = [];
+  const next = new Array<Entity>(draftMap.size);
+  let writeIndex = 0;
   let previousIndex = 0;
   let addedIndex = 0;
   while (previousIndex < previousSorted.length || addedIndex < added.length) {
@@ -285,13 +286,16 @@ function updateSortedEntities<Id extends string, Entity extends { readonly id: I
     }
     const addedEntity = added[addedIndex];
     if (previousEntity === undefined) {
-      next.push(addedEntity!);
+      next[writeIndex] = addedEntity!;
+      writeIndex += 1;
       addedIndex += 1;
     } else if (addedEntity === undefined || compareIds(previousEntity.id, addedEntity.id) < 0) {
-      next.push(touchedIds.has(previousEntity.id) ? draftMap.get(previousEntity.id)! : previousEntity);
+      next[writeIndex] = touchedIds.has(previousEntity.id) ? draftMap.get(previousEntity.id)! : previousEntity;
+      writeIndex += 1;
       previousIndex += 1;
     } else {
-      next.push(addedEntity);
+      next[writeIndex] = addedEntity;
+      writeIndex += 1;
       addedIndex += 1;
     }
   }
