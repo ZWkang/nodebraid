@@ -112,6 +112,18 @@ try {
   assert.deepEqual(parity, ['full-renderer-api-parity']);
   console.info('Canvas 2D full renderer-api parity cases passed.');
 
+  const layered = await evaluateBrowser<string[]>(
+    runAgentBrowser,
+    'globalThis.__nodebraidCanvas2dLayeredEquivalence()',
+  );
+  assert.deepEqual(layered, [
+    'dpr-1-2-3-pixel-equivalence',
+    'custom-unbounded-fallback-and-zero-overlay-static-repaints',
+    'overscan-zero-culling-parity',
+    'overlapping-abc-selection-and-move-equivalence',
+  ]);
+  console.info('Canvas 2D layered repaint, DPR 1/2/3 pixel equivalence, and custom fallback cases passed.');
+
   // Measure 5,000-node / 10,000-edge true overview zoom (all nodes & edges visible) via CDP Performance.getMetrics
   // across real rAF-painted frames so timings capture true browser main-thread work (JS + style + layout + paint)
   // without VSync sleep or screenshot-readback quantization.

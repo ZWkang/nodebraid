@@ -5,6 +5,12 @@ import type {
 } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
 import type { NodePortSnapshot, PortSnapshot } from '@nodebraid/port-api';
+import {
+  commitChangesHierarchy,
+  computeNodeHierarchy,
+  FLAT_NODE_HIERARCHY,
+  type NodeHierarchy,
+} from '@nodebraid/renderer-api/internal';
 import { createSpatialIndex, type SpatialEntry, type SpatialIndex, type WorldBounds } from '@nodebraid/spatial-index';
 
 import {
@@ -60,6 +66,7 @@ export class Canvas2dProjectionIndex {
   orthogonalAvoidEdgeIds = new Set<EdgeId>();
   dragNodes = new Map<NodeId, CanvasNode>();
   dragEdges = new Map<EdgeId, CanvasEdge>();
+  hierarchy: NodeHierarchy = FLAT_NODE_HIERARCHY;
 
   readonly nodeSpatial: SpatialIndex<NodeId> = createSpatialIndex<NodeId>();
   readonly edgeSpatial: SpatialIndex<EdgeId> = createSpatialIndex<EdgeId>();
@@ -120,6 +127,7 @@ export class Canvas2dProjectionIndex {
 
     this.baselineNodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
     this.baselineEdges = new Map(snapshot.edges.map((edge) => [edge.id, edge]));
+    this.hierarchy = computeNodeHierarchy(snapshot.nodes, this.baselineNodes);
     this.incidentEdges = buildIncidentEdges(snapshot.edges);
     this.portsByNode = buildPortsByNode(ports);
     const { groups, lanes } = buildEdgeLaneMap(snapshot.edges);
@@ -242,6 +250,9 @@ export class Canvas2dProjectionIndex {
 
     if (nodeMembershipChanged) {
       this.canonicalNodeIds = Object.freeze([...this.baselineNodes.keys()].sort(compareIds));
+    }
+    if (commitChangesHierarchy(changes)) {
+      this.hierarchy = computeNodeHierarchy(Array.from(this.baselineNodes.values()), this.baselineNodes);
     }
     if (edgeMembershipChanged) {
       this.canonicalEdgeIds = Object.freeze([...this.baselineEdges.keys()].sort(compareIds));

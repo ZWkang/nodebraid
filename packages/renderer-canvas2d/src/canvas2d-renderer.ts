@@ -14,11 +14,18 @@ import {
   type RendererProjectionSnapshot,
   type ScreenPoint,
 } from '@nodebraid/renderer-api';
+import { commitChangesHierarchy, computeNodeHierarchy } from '@nodebraid/renderer-api/internal';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 import type { WorldBounds } from '@nodebraid/spatial-index';
 
 import { validateConfig } from './canvas2d-config';
-import { paintCanvas2dScene, type Canvas2dPaintScene, type Canvas2dSurfaceMetrics } from './canvas2d-paint';
+import {
+  Canvas2dLayerCompositor,
+  computeEdgePaintBounds,
+  computeNodePaintBounds,
+  type Canvas2dFrameMetrics,
+} from './canvas2d-layers';
+import { type Canvas2dPaintScene, type Canvas2dSurfaceMetrics } from './canvas2d-paint';
 import { Canvas2dRendererError } from './canvas2d-renderer-error';
 import type { Canvas2dRendererConfig } from './contracts';
 import {
@@ -70,6 +77,8 @@ import {
   acceptRendererDocumentUpdate,
   acceptSessionSnapshot,
   showsEdgeEndpoints,
+  showsEdgeWaypoints,
+  showsResizeHandles,
   translateEdgeForDrag,
   validateCommitAgainstBaseline,
   validateNodeGeometry,
@@ -78,7 +87,23 @@ import {
   type ReadonlyEntityLookup,
 } from './renderer-state';
 
+interface Canvas2dRendererInternals {
+  readonly getLastFrameMetrics: () => Canvas2dFrameMetrics | undefined;
+  readonly setForceDirectFull: (force: boolean) => void;
+}
+
 const targetReservations = new WeakSet<HTMLElement>();
+const rendererInternals = new WeakMap<CanvasRenderer, Canvas2dRendererInternals>();
+
+/** @internal */
+export function getLastCanvas2dFrameMetrics(renderer: CanvasRenderer): Canvas2dFrameMetrics | undefined {
+  return rendererInternals.get(renderer)?.getLastFrameMetrics();
+}
+
+/** @internal */
+export function setCanvas2dForceDirectFullRepaint(renderer: CanvasRenderer, force: boolean): void {
+  rendererInternals.get(renderer)?.setForceDirectFull(force);
+}
 
 export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>): CanvasRenderer {
   const {
@@ -130,6 +155,8 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
   let cursorModified = false;
 
   const projectionIndex = new Canvas2dProjectionIndex();
+  const compositor = new Canvas2dLayerCompositor(() => document.createElement('canvas'));
+  let lastFrameMetrics: Canvas2dFrameMetrics | undefined;
   let disposed = false;
   let updatingProjection = false;
   let acceptedSession: SessionSnapshot | undefined;
@@ -293,8 +320,11 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       surfaceChanged = true;
     }
 
-    if (surfaceChanged && baselineSnapshot && acceptedPorts && acceptedSession) {
-      needsRepaint = true;
+    if (surfaceChanged) {
+      compositor.invalidateSurface();
+      if (baselineSnapshot && acceptedPorts && acceptedSession) {
+        needsRepaint = true;
+      }
     }
 
     return {
@@ -359,6 +389,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       reconnectingEdgeId: projectionIndex.reconnectingEdgeId,
       edgeGeometries: acceptedEdgeGeometries,
       edgePresentations: acceptedEdgePresentations,
+      hierarchy: projectionIndex.hierarchy,
     });
 
   const isContextCurrentlyLost = (): boolean => contextLost || Boolean(activeCtx.isContextLost?.());
@@ -382,7 +413,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     const lostCountBeforePaint = contextLostCount;
     updatingProjection = true;
     try {
-      paintCanvas2dScene(activeCtx, createCommittedPaintScene(), surface, overscan);
+      lastFrameMetrics = compositor.paint(activeCtx, createCommittedPaintScene(), surface, overscan);
     } finally {
       updatingProjection = false;
     }
@@ -426,8 +457,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     }
     const lostCountBeforePaint = contextLostCount;
     try {
-      paintCanvas2dScene(activeCtx, candidateScene, surface, overscan);
+      lastFrameMetrics = compositor.paint(activeCtx, candidateScene, surface, overscan);
     } catch (error) {
+      compositor.invalidateSurface();
       if (disposed) throw error;
       if (isContextCurrentlyLost()) {
         needsRepaint = true;
@@ -436,7 +468,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       if (baselineSnapshot && acceptedPorts && acceptedSession) {
         const rollbackLostCount = contextLostCount;
         try {
-          paintCanvas2dScene(activeCtx, createCommittedPaintScene(), surface, overscan);
+          lastFrameMetrics = compositor.paint(activeCtx, createCommittedPaintScene(), surface, overscan);
         } catch (rollbackError) {
           if (disposed || isContextCurrentlyLost()) {
             needsRepaint = true;
@@ -802,6 +834,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     event.preventDefault();
     contextLost = true;
     contextLostCount += 1;
+    compositor.invalidateSurface();
     if (baselineSnapshot && acceptedPorts && acceptedSession) {
       needsRepaint = true;
     }
@@ -827,6 +860,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     }
     activeCtx = refreshed;
     contextLost = false;
+    compositor.invalidateSurface();
     if (baselineSnapshot && acceptedPorts && acceptedSession && !projectionOutOfSync) {
       needsRepaint = true;
       if (updatingProjection) {
@@ -972,6 +1006,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             nextPortsByNode,
             nextGeometries,
           );
+          const nextHierarchy = computeNodeHierarchy(nextBaseline.nodes, nextNodesById);
           let resolvedTargetSize = preflightTargetSize;
 
           if (!frameBatching && acceptedSession) {
@@ -999,7 +1034,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               reconnectingEdgeId: null,
               edgeGeometries: nextGeometries,
               edgePresentations: nextPresentations,
+              hierarchy: nextHierarchy,
             });
+            compositor.markFullDirty();
             paintCandidateWithRollback(candidateScene, surface);
             assertActive();
           }
@@ -1021,6 +1058,9 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             acceptedSession?.selection.nodeIds,
             acceptedSession?.selection.edgeIds,
           );
+          if (frameBatching || !acceptedSession) {
+            compositor.markFullDirty();
+          }
           acceptedImmutableBaseline =
             acceptedUpdate.immutableRawSnapshot !== undefined
               ? {
@@ -1278,6 +1318,70 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             );
           }
 
+          const hierarchyChanged = commitChangesHierarchy(capturedCommit.changeSet.changes);
+          const nextHierarchy = hierarchyChanged
+            ? computeNodeHierarchy(nextBaseline.nodes, afterNodesById)
+            : projectionIndex.hierarchy;
+          const prevReconnectingEdgeId = projectionIndex.reconnectingEdgeId;
+          const nextReconnectingEdgeId = nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
+          const markCommitStaticDirty = (): void => {
+            if (hierarchyChanged || !session) {
+              compositor.markFullDirty();
+              return;
+            }
+            for (const nodeId of dirtyVisualNodeIds) {
+              compositor.markDirtyWorldBounds(
+                computeNodePaintBounds(
+                  projectionIndex.getEffectiveNode(nodeId),
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+              compositor.markDirtyWorldBounds(
+                computeNodePaintBounds(effectiveAfterNode(nodeId), nextPorts, nextPortsByNode, compositor),
+              );
+            }
+            for (const nodeId of removedNodeIds) {
+              compositor.markDirtyWorldBounds(
+                computeNodePaintBounds(
+                  projectionIndex.getEffectiveNode(nodeId),
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+            }
+            const affectedPaintEdges = new Set<EdgeId>(dirtyEdgeIds);
+            for (const edgeId of removedEdgeIds) affectedPaintEdges.add(edgeId);
+            if (prevReconnectingEdgeId !== nextReconnectingEdgeId) {
+              if (prevReconnectingEdgeId !== null) affectedPaintEdges.add(prevReconnectingEdgeId);
+              if (nextReconnectingEdgeId !== null) affectedPaintEdges.add(nextReconnectingEdgeId);
+            }
+            for (const edgeId of affectedPaintEdges) {
+              compositor.markDirtyWorldBounds(
+                computeEdgePaintBounds(
+                  projectionIndex.getEffectiveEdge(edgeId),
+                  acceptedEdgeGeometries?.get(edgeId),
+                  projectionIndex.getEffectiveNode,
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+              compositor.markDirtyWorldBounds(
+                computeEdgePaintBounds(
+                  effectiveAfterEdge(edgeId),
+                  effectiveEdgeGeometries?.get(edgeId),
+                  effectiveAfterNode,
+                  nextPorts,
+                  nextPortsByNode,
+                  compositor,
+                ),
+              );
+            }
+          };
+
           let resolvedTargetSize = preflightTargetSize;
           if (!frameBatching && session) {
             const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
@@ -1310,12 +1414,16 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
                 ),
               selectedNodeIds: projectionIndex.selectedNodeIds,
               selectedEdgeIds: projectionIndex.selectedEdgeIds,
-              reconnectingEdgeId: nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null,
+              reconnectingEdgeId: nextReconnectingEdgeId,
               edgeGeometries: effectiveEdgeGeometries,
               edgePresentations: nextPresentations,
+              hierarchy: nextHierarchy,
             });
+            markCommitStaticDirty();
             paintCandidateWithRollback(candidateScene, surface);
             assertActive();
+          } else {
+            markCommitStaticDirty();
           }
 
           const nextSnapshot = session
@@ -1403,6 +1511,73 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             : acceptedInteraction;
         const nextSelectedNodeIds = new Set<NodeId>(accepted.selection.nodeIds);
         const nextSelectedEdgeIds = new Set<EdgeId>(accepted.selection.edgeIds);
+        const prevEffectiveViewport = acceptedSession
+          ? acceptedInteraction?.type === 'viewport-pan'
+            ? acceptedInteraction.viewport
+            : acceptedSession.viewport
+          : undefined;
+        const nextEffectiveViewport =
+          nextInteraction?.type === 'viewport-pan' ? nextInteraction.viewport : accepted.viewport;
+        const prevReconnectingEdgeId = projectionIndex.reconnectingEdgeId;
+        const nextReconnectingEdgeId = nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
+        const markSessionStaticDirty = (): void => {
+          if (
+            !prevEffectiveViewport ||
+            prevEffectiveViewport.x !== nextEffectiveViewport.x ||
+            prevEffectiveViewport.y !== nextEffectiveViewport.y ||
+            prevEffectiveViewport.zoom !== nextEffectiveViewport.zoom
+          ) {
+            compositor.markFullDirty();
+            return;
+          }
+          for (const nodeId of projectionIndex.selectedNodeIds) {
+            if (!nextSelectedNodeIds.has(nodeId)) {
+              compositor.markDirtyWorldBounds(
+                computeNodePaintBounds(
+                  projectionIndex.getEffectiveNode(nodeId),
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+            }
+          }
+          for (const nodeId of nextSelectedNodeIds) {
+            if (!projectionIndex.selectedNodeIds.has(nodeId)) {
+              compositor.markDirtyWorldBounds(
+                computeNodePaintBounds(
+                  projectionIndex.getEffectiveNode(nodeId),
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+            }
+          }
+          const toggledEdges = new Set<EdgeId>();
+          for (const edgeId of projectionIndex.selectedEdgeIds) {
+            if (!nextSelectedEdgeIds.has(edgeId)) toggledEdges.add(edgeId);
+          }
+          for (const edgeId of nextSelectedEdgeIds) {
+            if (!projectionIndex.selectedEdgeIds.has(edgeId)) toggledEdges.add(edgeId);
+          }
+          if (prevReconnectingEdgeId !== nextReconnectingEdgeId) {
+            if (prevReconnectingEdgeId !== null) toggledEdges.add(prevReconnectingEdgeId);
+            if (nextReconnectingEdgeId !== null) toggledEdges.add(nextReconnectingEdgeId);
+          }
+          for (const edgeId of toggledEdges) {
+            compositor.markDirtyWorldBounds(
+              computeEdgePaintBounds(
+                projectionIndex.getEffectiveEdge(edgeId),
+                acceptedEdgeGeometries?.get(edgeId),
+                projectionIndex.getEffectiveNode,
+                acceptedPorts!,
+                projectionIndex.portsByNode,
+                compositor,
+              ),
+            );
+          }
+        };
 
         if (!frameBatching) {
           const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
@@ -1420,12 +1595,16 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             queryVisibleEdges: projectionIndex.queryVisibleEdges,
             selectedNodeIds: nextSelectedNodeIds,
             selectedEdgeIds: nextSelectedEdgeIds,
-            reconnectingEdgeId: nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null,
+            reconnectingEdgeId: nextReconnectingEdgeId,
             edgeGeometries: acceptedEdgeGeometries,
             edgePresentations: acceptedEdgePresentations,
+            hierarchy: projectionIndex.hierarchy,
           });
+          markSessionStaticDirty();
           paintCandidateWithRollback(candidateScene, surface);
           assertActive();
+        } else {
+          markSessionStaticDirty();
         }
 
         const nextSnapshot = buildProjectionSnapshot(baselineSnapshot, accepted, nextInteraction, resolvedTargetSize);
@@ -1597,6 +1776,78 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             ? createOverlayLookup(acceptedEdgeGeometries, dirtyEdgeGeometries)
             : acceptedEdgeGeometries;
 
+        const prevEffectiveViewport = previous?.type === 'viewport-pan' ? previous.viewport : acceptedSession.viewport;
+        const nextEffectiveViewport = accepted?.type === 'viewport-pan' ? accepted.viewport : acceptedSession.viewport;
+        const prevReconnectingEdgeId = projectionIndex.reconnectingEdgeId;
+        const nextReconnectingEdgeId = accepted?.type === 'edge-reconnection' ? accepted.edgeId : null;
+        const markInteractionStaticDirty = (): void => {
+          if (
+            prevEffectiveViewport.x !== nextEffectiveViewport.x ||
+            prevEffectiveViewport.y !== nextEffectiveViewport.y ||
+            prevEffectiveViewport.zoom !== nextEffectiveViewport.zoom
+          ) {
+            compositor.markFullDirty();
+            return;
+          }
+          if (worldChanged) {
+            for (const nodeId of dirtyNodeIds) {
+              compositor.markDirtyWorldBounds(
+                computeNodePaintBounds(
+                  projectionIndex.getEffectiveNode(nodeId),
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+              compositor.markDirtyWorldBounds(
+                computeNodePaintBounds(
+                  effectiveNextNode(nodeId),
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+            }
+            for (const edgeId of dirtyEdgeIds) {
+              compositor.markDirtyWorldBounds(
+                computeEdgePaintBounds(
+                  projectionIndex.getEffectiveEdge(edgeId),
+                  acceptedEdgeGeometries?.get(edgeId),
+                  projectionIndex.getEffectiveNode,
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+              compositor.markDirtyWorldBounds(
+                computeEdgePaintBounds(
+                  effectiveNextEdge(edgeId),
+                  effectiveEdgeGeometries?.get(edgeId),
+                  effectiveNextNode,
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+            }
+          }
+          if (prevReconnectingEdgeId !== nextReconnectingEdgeId) {
+            for (const edgeId of [prevReconnectingEdgeId, nextReconnectingEdgeId]) {
+              if (edgeId === null) continue;
+              compositor.markDirtyWorldBounds(
+                computeEdgePaintBounds(
+                  projectionIndex.getEffectiveEdge(edgeId),
+                  acceptedEdgeGeometries?.get(edgeId),
+                  projectionIndex.getEffectiveNode,
+                  acceptedPorts!,
+                  projectionIndex.portsByNode,
+                  compositor,
+                ),
+              );
+            }
+          }
+        };
+
         if (!frameBatching) {
           const { surface } = syncSurfaceMetrics('TARGET_UNAVAILABLE');
           resolvedTargetSize = surface.targetSize;
@@ -1636,12 +1887,16 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               : projectionIndex.queryVisibleEdges,
             selectedNodeIds: projectionIndex.selectedNodeIds,
             selectedEdgeIds: projectionIndex.selectedEdgeIds,
-            reconnectingEdgeId: accepted?.type === 'edge-reconnection' ? accepted.edgeId : null,
+            reconnectingEdgeId: nextReconnectingEdgeId,
             edgeGeometries: effectiveEdgeGeometries,
             edgePresentations: acceptedEdgePresentations,
+            hierarchy: projectionIndex.hierarchy,
           });
+          markInteractionStaticDirty();
           paintCandidateWithRollback(candidateScene, surface);
           assertActive();
+        } else {
+          markInteractionStaticDirty();
         }
 
         const nextSnapshot = buildProjectionSnapshot(baselineSnapshot, acceptedSession, accepted, resolvedTargetSize);
@@ -1783,10 +2038,14 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
         portSnapshot: acceptedPorts,
         portsByNode: projectionIndex.portsByNode,
         sessionSnapshot: createEffectiveSession(acceptedSession, acceptedInteraction),
+        selectedEdgeIdSet: projectionIndex.selectedEdgeIds,
         edgeHitTolerance,
         connectionAnchorHitTolerance,
         edgeGeometries: acceptedEdgeGeometries,
         includeEdgeEndpoints: showsEdgeEndpoints(acceptedInteraction),
+        includeEdgeWaypoints: showsEdgeWaypoints(acceptedInteraction),
+        includeResizeHandles: showsResizeHandles(acceptedInteraction),
+        hierarchy: projectionIndex.hierarchy,
       });
     },
 
@@ -1836,6 +2095,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       disposed = true;
       acceptedImmutableBaseline = undefined;
       cancelScheduledPaint();
+      compositor.dispose();
       inputQueue.length = 0;
       inputListeners.clear();
       projectionListeners.clear();
@@ -1871,6 +2131,11 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       });
       return disposePromise;
     },
+  });
+
+  rendererInternals.set(renderer, {
+    getLastFrameMetrics: () => lastFrameMetrics,
+    setForceDirectFull: (force) => compositor.setForceDirectFull(force),
   });
 
   return renderer;

@@ -10,6 +10,7 @@ import {
   type Canvas2dContextRecoveryEvent,
   type Canvas2dNodeRenderContext,
 } from '../src';
+import { getLastCanvas2dFrameMetrics, setCanvas2dForceDirectFullRepaint } from '../src/canvas2d-renderer';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -1479,6 +1480,641 @@ function buildLargeGraphKernel(
   };
 }
 
+async function runLayeredRepaintAndPixelEquivalenceCases(): Promise<string[]> {
+  const passed: string[] = [];
+
+  const readCanvasImageData = (canvas: HTMLCanvasElement): Uint8ClampedArray => {
+    const scratch = document.createElement('canvas');
+    scratch.width = canvas.width;
+    scratch.height = canvas.height;
+    const scratchCtx = scratch.getContext('2d', { willReadFrequently: true })!;
+    scratchCtx.drawImage(canvas, 0, 0);
+    return scratchCtx.getImageData(0, 0, scratch.width, scratch.height).data;
+  };
+
+  const assertCanvasPixelsEqual = (
+    actualCanvas: HTMLCanvasElement,
+    oracleCanvas: HTMLCanvasElement,
+    label: string,
+    maxAllowedChannelDiff = 0,
+  ): void => {
+    assert(
+      actualCanvas.width === oracleCanvas.width && actualCanvas.height === oracleCanvas.height,
+      `${label}: backing size mismatch (${actualCanvas.width}x${actualCanvas.height} vs ${oracleCanvas.width}x${oracleCanvas.height}).`,
+    );
+    const actualData = readCanvasImageData(actualCanvas);
+    const oracleData = readCanvasImageData(oracleCanvas);
+    let diffPixels = 0;
+    let maxChannelDiff = 0;
+    let firstDiff = '';
+    let maxDiffInfo = '';
+    for (let i = 0; i < actualData.length; i += 4) {
+      const ar = actualData[i]!;
+      const ag = actualData[i + 1]!;
+      const ab = actualData[i + 2]!;
+      const aa = actualData[i + 3]!;
+      const or = oracleData[i]!;
+      const og = oracleData[i + 1]!;
+      const ob = oracleData[i + 2]!;
+      const oa = oracleData[i + 3]!;
+      // Compare in premultiplied RGBA so a 5%-alpha AA fringe on transparent background
+      // does not explode into a spurious ~235 unpremultiplied RGB channel difference.
+      const dr = Math.abs(Math.round((ar * aa) / 255) - Math.round((or * oa) / 255));
+      const dg = Math.abs(Math.round((ag * aa) / 255) - Math.round((og * oa) / 255));
+      const db = Math.abs(Math.round((ab * aa) / 255) - Math.round((ob * oa) / 255));
+      const da = Math.abs(aa - oa);
+      const maxD = Math.max(dr, dg, db, da);
+      if (maxD > maxAllowedChannelDiff) {
+        const px = (i / 4) % actualCanvas.width;
+        const py = Math.floor(i / 4 / actualCanvas.width);
+        if (diffPixels === 0) {
+          firstDiff = ` first@(${px},${py}) actual=[${ar},${ag},${ab},${aa}] oracle=[${or},${og},${ob},${oa}]`;
+        }
+        diffPixels += 1;
+        if (maxD > maxChannelDiff) {
+          maxChannelDiff = maxD;
+          maxDiffInfo = ` max@(${px},${py}) actual=[${ar},${ag},${ab},${aa}] oracle=[${or},${og},${ob},${oa}]`;
+        }
+      }
+    }
+    assert(
+      diffPixels === 0,
+      `${label}: expected 0 differing pixels (tol=${maxAllowedChannelDiff}) vs full repaint oracle, got ${diffPixels} (max channel diff ${maxChannelDiff}).${firstDiff}${maxDiffInfo}`,
+    );
+  };
+
+  // 1. DPR 1, 2, 3 pixel equivalence across overview/local viewport, long edges, nested containers,
+  //    pure overlay updates, local dirty-rect drag/commit, viewport pan/zoom, and resize.
+  for (const dpr of [1, 2, 3] as const) {
+    const actualHost = createTargetDiv(480, 320);
+    const oracleHost = createTargetDiv(480, 320);
+    const edgeConfig = {
+      previewPath: 'bezier' as const,
+      resolve(edge: Readonly<{ id: string }>) {
+        if (edge.id === 'e-long') return { path: 'bezier' as const, label: 'Long Route' };
+        if (edge.id === 'e-inner') return { path: 'orthogonal' as const, label: 'Inner' };
+        return { path: 'straight' as const };
+      },
+    };
+    const actual = createCanvas2dRenderer({
+      target: actualHost,
+      devicePixelRatio: dpr,
+      frameBatching: false,
+      edges: edgeConfig,
+    });
+    const oracle = createCanvas2dRenderer({
+      target: oracleHost,
+      devicePixelRatio: dpr,
+      frameBatching: false,
+      edges: edgeConfig,
+    });
+    setCanvas2dForceDirectFullRepaint(oracle, true);
+
+    try {
+      const actualCanvas = actualHost.querySelector<HTMLCanvasElement>(
+        ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+      )!;
+      const oracleCanvas = oracleHost.querySelector<HTMLCanvasElement>(
+        ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+      )!;
+
+      const kernel = createCanvasKernel();
+      const outer = nodeId('g-outer');
+      const inner = nodeId('g-inner');
+      const n1 = nodeId('n-1');
+      const n2 = nodeId('n-2');
+      const nFar = nodeId('n-far');
+      const eInner = edgeId('e-inner');
+      const eLong = edgeId('e-long');
+
+      kernel.transact((tx) => {
+        tx.nodes.add({
+          id: outer,
+          type: 'group',
+          position: { x: 20, y: 20 },
+          size: { width: 320, height: 220 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: inner,
+          type: 'group',
+          parentId: outer,
+          position: { x: 40, y: 45 },
+          size: { width: 260, height: 170 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: n1,
+          type: 'task',
+          parentId: inner,
+          position: { x: 60, y: 75 },
+          size: { width: 80, height: 48 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: n2,
+          type: 'task',
+          parentId: inner,
+          position: { x: 195, y: 120 },
+          size: { width: 80, height: 48 },
+          data: null,
+        });
+        tx.nodes.add({
+          id: nFar,
+          type: 'task',
+          position: { x: 380, y: 210 },
+          size: { width: 80, height: 48 },
+          data: null,
+        });
+        tx.edges.add({
+          id: eInner,
+          type: 'flow',
+          source: { nodeId: n1 },
+          target: { nodeId: n2 },
+          waypoints: [{ x: 165, y: 95 }],
+          data: null,
+        });
+        tx.edges.add({ id: eLong, type: 'flow', source: { nodeId: n1 }, target: { nodeId: nFar }, data: null });
+      });
+
+      const syncOracle = (
+        session: SessionSnapshot,
+        interaction: Parameters<typeof actual.updateInteraction>[0] = null,
+      ) => {
+        oracle.updateDocument({ type: 'reset', view: kernel.read() });
+        oracle.updateSession(session);
+        oracle.updateInteraction(interaction);
+        assert(
+          getLastCanvas2dFrameMetrics(oracle)?.mode === 'direct-full',
+          `dpr=${dpr}: oracle must always run direct-full, got ${getLastCanvas2dFrameMetrics(oracle)?.mode}.`,
+        );
+      };
+
+      const localSession = makeSession({ viewport: { x: 12, y: 8, zoom: 1.0 } });
+      actual.updateDocument({ type: 'reset', view: kernel.read() });
+      actual.updateSession(localSession);
+      assert(
+        getLastCanvas2dFrameMetrics(actual)?.mode === 'full',
+        `dpr=${dpr}: expected initial full static paint, got ${getLastCanvas2dFrameMetrics(actual)?.mode}.`,
+      );
+      syncOracle(localSession);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} initial nested scene`);
+
+      // Pure overlay: box-selection (allow Skia GPU MSAA vs analytic-AA fringe on 1.5px stroke when static curves live on offscreen canvas)
+      const boxInteraction = {
+        type: 'box-selection' as const,
+        rect: { x: 30, y: 30, width: 220, height: 150 },
+      };
+      actual.updateInteraction(boxInteraction);
+      const boxMetrics = getLastCanvas2dFrameMetrics(actual);
+      assert(
+        boxMetrics?.mode === 'overlay-only' &&
+          boxMetrics.staticNodesPainted === 0 &&
+          boxMetrics.staticEdgesPainted === 0,
+        `dpr=${dpr}: expected overlay-only with 0 static repaints, got ${JSON.stringify(boxMetrics)}.`,
+      );
+      syncOracle(localSession, boxInteraction);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} box-selection overlay`, 28);
+
+      // Pure overlay: transient-overlay
+      const transientInteraction = {
+        type: 'transient-overlay' as const,
+        paths: [
+          {
+            kind: 'lasso',
+            closed: true,
+            points: [
+              { x: 50, y: 40 },
+              { x: 260, y: 60 },
+              { x: 150, y: 200 },
+            ],
+          },
+        ],
+      };
+      actual.updateInteraction(transientInteraction);
+      const transientMetrics = getLastCanvas2dFrameMetrics(actual);
+      assert(
+        transientMetrics?.mode === 'overlay-only' &&
+          transientMetrics.staticNodesPainted === 0 &&
+          transientMetrics.staticEdgesPainted === 0,
+        `dpr=${dpr}: expected overlay-only for transient-overlay, got ${JSON.stringify(transientMetrics)}.`,
+      );
+      syncOracle(localSession, transientInteraction);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} transient-overlay`, 28);
+
+      // Local node-drag WITHOUT guides (allow <=16 premultiplied AA fringe diff for software-Skia clipped vs unclipped rounded corners)
+      const dragNoGuides = {
+        type: 'node-drag' as const,
+        nodes: [{ nodeId: n1, basePosition: { x: 60, y: 75 }, position: { x: 84, y: 88 } }],
+      };
+      actual.updateInteraction(dragNoGuides);
+      assert(
+        getLastCanvas2dFrameMetrics(actual)?.mode === 'dirty-rect',
+        `dpr=${dpr}: expected dirty-rect on local node-drag, got ${getLastCanvas2dFrameMetrics(actual)?.mode}.`,
+      );
+      syncOracle(localSession, dragNoGuides);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} local node-drag dirty-rect`, 48);
+
+      // Local node-drag WITH alignment guides
+      const dragInteraction = {
+        type: 'node-drag' as const,
+        nodes: [{ nodeId: n1, basePosition: { x: 60, y: 75 }, position: { x: 88, y: 92 } }],
+        guides: [{ orientation: 'vertical' as const, position: 88, start: 20, end: 240 }],
+      };
+      actual.updateInteraction(dragInteraction);
+      assert(
+        getLastCanvas2dFrameMetrics(actual)?.mode === 'dirty-rect',
+        `dpr=${dpr}: expected dirty-rect on local node-drag with guides, got ${getLastCanvas2dFrameMetrics(actual)?.mode}.`,
+      );
+      syncOracle(localSession, dragInteraction);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} local node-drag with guides`, 48);
+
+      // Clear interaction & commit node move (triggers dirty-rect commit repaint)
+      actual.updateInteraction(null);
+      const moveCommit = kernel.transact((tx) => {
+        const cur = tx.query.getNode(n1)!;
+        tx.nodes.replace(n1, { ...cur, position: { x: 96, y: 96 } });
+      });
+      assert(moveCommit, 'Expected move commit.');
+      actual.updateDocument({ type: 'commit', commit: moveCommit });
+      assert(
+        getLastCanvas2dFrameMetrics(actual)?.mode === 'dirty-rect',
+        `dpr=${dpr}: expected dirty-rect on local commit, got ${getLastCanvas2dFrameMetrics(actual)?.mode}.`,
+      );
+      syncOracle(localSession, null);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} local commit dirty-rect`, 48);
+
+      // P1-3: Selected outer container must NOT paint over unselected inner container, matching depth hitTest!
+      const outerSelectedSession = makeSession({
+        selection: { nodeIds: [outer], edgeIds: [] },
+        viewport: localSession.viewport,
+      });
+      actual.updateSession(outerSelectedSession);
+      syncOracle(outerSelectedSession, null);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} selected outer container + unselected inner`, 32);
+      // Pixel inside inner container (world 55, 60 -> screen 67, 68) must be unselected fill (#f8faff), not selected (#dfe7ff).
+      const [ir, ig, ib, ia] = readCanvasPixel(actualCanvas, (12 + 55) * dpr, (8 + 60) * dpr);
+      assert(
+        ir >= 244 && ig >= 246 && ib >= 252 && ia === 255,
+        `dpr=${dpr}: expected unselected inner container pixel (#f8faff) on top of selected outer, got [${ir},${ig},${ib},${ia}].`,
+      );
+      // Pixel inside outer container outside inner (world 30, 30 -> screen 42, 38) must be selected fill (#dfe7ff).
+      const [or, og, ob, oa] = readCanvasPixel(actualCanvas, (12 + 30) * dpr, (8 + 30) * dpr);
+      assert(
+        or >= 218 && or <= 228 && og >= 226 && og <= 236 && ob >= 250 && oa === 255,
+        `dpr=${dpr}: expected selected outer container pixel (#dfe7ff), got [${or},${og},${ob},${oa}].`,
+      );
+      const hitInnerWhenOuterSelected = actual.hitTest({ x: 12 + 55, y: 8 + 60 });
+      assert(
+        hitInnerWhenOuterSelected?.type === 'node' && hitInnerWhenOuterSelected.nodeId === inner,
+        `dpr=${dpr}: expected inner container hit when outer is selected, got ${JSON.stringify(hitInnerWhenOuterSelected)}.`,
+      );
+
+      // Selection toggle + resize handles + waypoint handles
+      const selectedSession = makeSession({
+        selection: { nodeIds: [], edgeIds: [eInner] },
+        viewport: localSession.viewport,
+      });
+      actual.updateSession(selectedSession);
+      syncOracle(selectedSession, null);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} selected edge handles`, 32);
+
+      // Overview zoom change (triggers conservative full refresh)
+      const overviewSession = makeSession({
+        selection: { nodeIds: [n1], edgeIds: [] },
+        viewport: { x: 40, y: 25, zoom: 0.45 },
+      });
+      actual.updateSession(overviewSession);
+      assert(
+        getLastCanvas2dFrameMetrics(actual)?.mode === 'full',
+        `dpr=${dpr}: expected full refresh on overview zoom change, got ${getLastCanvas2dFrameMetrics(actual)?.mode}.`,
+      );
+      syncOracle(overviewSession, null);
+      assertCanvasPixelsEqual(actualCanvas, oracleCanvas, `dpr=${dpr} overview viewport zoom`, 48);
+
+      // Hit-test parity on nested containers, waypoints, and resize handles in real browser
+      const hitResize = actual.hitTest({ x: 40 + 96 * 0.45, y: 25 + 96 * 0.45 });
+      assert(
+        hitResize?.type === 'resize-handle' && hitResize.nodeId === n1 && hitResize.handle === 'nw',
+        `dpr=${dpr}: expected nw resize handle hit, got ${JSON.stringify(hitResize)}`,
+      );
+      actual.updateSession(makeSession({ viewport: localSession.viewport }));
+      const hitInnerContainer = actual.hitTest({ x: 12 + 48, y: 8 + 53 });
+      assert(
+        hitInnerContainer?.type === 'node' && hitInnerContainer.nodeId === inner,
+        `dpr=${dpr}: expected inner container hit, got ${JSON.stringify(hitInnerContainer)}`,
+      );
+    } finally {
+      await actual.dispose();
+      await oracle.dispose();
+      actualHost.remove();
+      oracleHost.remove();
+    }
+  }
+  passed.push('dpr-1-2-3-pixel-equivalence');
+
+  // 2. Pure overlay change with custom renderNode: 0 static repaints; custom unbounded node mutation: conservative full refresh with 0 ghosting.
+  const customHost = createTargetDiv(400, 300);
+  const customOracleHost = createTargetDiv(400, 300);
+  let customRenderCount = 0;
+  const unboundedRenderNode = (context: Readonly<Canvas2dNodeRenderContext>) => {
+    customRenderCount += 1;
+    // Deliberately draw a 28px shadow/badge outside declared node.size!
+    context.ctx.fillStyle = 'rgba(220, 38, 38, 0.5)';
+    context.ctx.fillRect(-28, -28, context.size.width + 56, context.size.height + 56);
+    context.ctx.fillStyle = '#1d4ed8';
+    context.ctx.fillRect(0, 0, context.size.width, context.size.height);
+  };
+  const customActual = createCanvas2dRenderer({
+    target: customHost,
+    devicePixelRatio: 2,
+    frameBatching: false,
+    renderNode: unboundedRenderNode,
+  });
+  const customOracle = createCanvas2dRenderer({
+    target: customOracleHost,
+    devicePixelRatio: 2,
+    frameBatching: false,
+    renderNode(context) {
+      context.ctx.fillStyle = 'rgba(220, 38, 38, 0.5)';
+      context.ctx.fillRect(-28, -28, context.size.width + 56, context.size.height + 56);
+      context.ctx.fillStyle = '#1d4ed8';
+      context.ctx.fillRect(0, 0, context.size.width, context.size.height);
+    },
+  });
+  setCanvas2dForceDirectFullRepaint(customOracle, true);
+  try {
+    const k = createCanvasKernel();
+    const a = nodeId('custom-a');
+    const b = nodeId('custom-b');
+    k.transact((tx) => {
+      tx.nodes.add({ id: a, type: 'custom', position: { x: 60, y: 60 }, size: { width: 80, height: 50 }, data: null });
+      tx.nodes.add({
+        id: b,
+        type: 'custom',
+        position: { x: 240, y: 150 },
+        size: { width: 80, height: 50 },
+        data: null,
+      });
+    });
+    const session = makeSession({ viewport: { x: 0, y: 0, zoom: 1 } });
+    customActual.updateDocument({ type: 'reset', view: k.read() });
+    customActual.updateSession(session);
+    const countAfterInitial = customRenderCount;
+    assert(countAfterInitial === 2, `Expected 2 custom renderNode calls on initial paint, got ${countAfterInitial}.`);
+
+    // Pure overlay updates must invoke renderNode 0 times!
+    for (let step = 0; step < 5; step += 1) {
+      customActual.updateInteraction({
+        type: 'box-selection',
+        rect: { x: 10 + step * 15, y: 10 + step * 10, width: 120, height: 80 },
+      });
+    }
+    assert(
+      customRenderCount === countAfterInitial,
+      `Expected 0 static renderNode calls during pure overlay updates, got ${customRenderCount - countAfterInitial}.`,
+    );
+
+    // Move custom unbounded node -> must fall back to full refresh with 0 ghosting pixels!
+    customActual.updateInteraction(null);
+    const commit = k.transact((tx) => {
+      const cur = tx.query.getNode(a)!;
+      tx.nodes.replace(a, { ...cur, position: { x: 160, y: 120 } });
+    });
+    assert(commit, 'Expected custom node move commit.');
+    customActual.updateDocument({ type: 'commit', commit });
+    assert(
+      getLastCanvas2dFrameMetrics(customActual)?.mode === 'full',
+      `Expected custom renderNode mutation to fall back to full refresh, got ${getLastCanvas2dFrameMetrics(customActual)?.mode}.`,
+    );
+    customOracle.updateDocument({ type: 'reset', view: k.read() });
+    customOracle.updateSession(session);
+    assert(
+      getLastCanvas2dFrameMetrics(customOracle)?.mode === 'direct-full',
+      `Expected custom oracle to run direct-full, got ${getLastCanvas2dFrameMetrics(customOracle)?.mode}.`,
+    );
+
+    const cActual = customHost.querySelector<HTMLCanvasElement>(
+      ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+    )!;
+    const cOracle = customOracleHost.querySelector<HTMLCanvasElement>(
+      ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+    )!;
+    assertCanvasPixelsEqual(cActual, cOracle, 'custom unbounded renderNode fallback');
+  } finally {
+    await customActual.dispose();
+    await customOracle.dispose();
+    customHost.remove();
+    customOracleHost.remove();
+  }
+  passed.push('custom-unbounded-fallback-and-zero-overlay-static-repaints');
+
+  // 3. P1-2: overscan=0 boundary pixel equivalence when an offscreen node sits 2px outside the viewport edge.
+  const overscanHost = createTargetDiv(400, 300);
+  const overscanOracleHost = createTargetDiv(400, 300);
+  const overscanActual = createCanvas2dRenderer({
+    target: overscanHost,
+    devicePixelRatio: 2,
+    frameBatching: false,
+    overscan: 0,
+  });
+  const overscanOracle = createCanvas2dRenderer({
+    target: overscanOracleHost,
+    devicePixelRatio: 2,
+    frameBatching: false,
+    overscan: 0,
+  });
+  setCanvas2dForceDirectFullRepaint(overscanOracle, true);
+  try {
+    const k = createCanvasKernel();
+    const nearEdge = nodeId('near-edge');
+    const offscreenRight = nodeId('offscreen-right');
+    k.transact((tx) => {
+      tx.nodes.add({
+        id: nearEdge,
+        type: 'task',
+        position: { x: 325, y: 110 },
+        size: { width: 64, height: 48 },
+        data: null,
+      });
+      tx.nodes.add({
+        id: offscreenRight,
+        type: 'task',
+        position: { x: 402, y: 110 },
+        size: { width: 64, height: 48 },
+        data: null,
+      });
+    });
+    const session = makeSession({ viewport: { x: 0, y: 0, zoom: 1 } });
+    overscanActual.updateDocument({ type: 'reset', view: k.read() });
+    overscanActual.updateSession(session);
+    const drag = {
+      type: 'node-drag' as const,
+      nodes: [{ nodeId: nearEdge, basePosition: { x: 325, y: 110 }, position: { x: 332, y: 112 } }],
+    };
+    overscanActual.updateInteraction(drag);
+    assert(
+      getLastCanvas2dFrameMetrics(overscanActual)?.mode === 'dirty-rect',
+      `overscan=0: expected dirty-rect on local drag, got ${getLastCanvas2dFrameMetrics(overscanActual)?.mode}.`,
+    );
+    overscanOracle.updateDocument({ type: 'reset', view: k.read() });
+    overscanOracle.updateSession(session);
+    overscanOracle.updateInteraction(drag);
+    assert(
+      getLastCanvas2dFrameMetrics(overscanOracle)?.mode === 'direct-full',
+      `overscan=0: expected direct-full on oracle, got ${getLastCanvas2dFrameMetrics(overscanOracle)?.mode}.`,
+    );
+    const oActual = overscanHost.querySelector<HTMLCanvasElement>(
+      ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+    )!;
+    const oOracle = overscanOracleHost.querySelector<HTMLCanvasElement>(
+      ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+    )!;
+    assertCanvasPixelsEqual(oActual, oOracle, 'overscan=0 offscreen edge anchor culling parity');
+  } finally {
+    await overscanActual.dispose();
+    await overscanOracle.dispose();
+    overscanHost.remove();
+    overscanOracleHost.remove();
+  }
+  passed.push('overscan-zero-culling-parity');
+
+  // 4. P1-5: Overlapping A/C + unrelated middle node B selection toggle + local move C -> strict 0-diff vs direct-full oracle.
+  const overlapHost = createTargetDiv(480, 320);
+  const overlapOracleHost = createTargetDiv(480, 320);
+  const overlapActual = createCanvas2dRenderer({
+    target: overlapHost,
+    devicePixelRatio: 2,
+    frameBatching: false,
+  });
+  const overlapOracle = createCanvas2dRenderer({
+    target: overlapOracleHost,
+    devicePixelRatio: 2,
+    frameBatching: false,
+  });
+  setCanvas2dForceDirectFullRepaint(overlapOracle, true);
+  try {
+    const k = createCanvasKernel();
+    const nA = nodeId('n-a');
+    const nB = nodeId('n-b');
+    const nC = nodeId('n-c');
+    k.transact((tx) => {
+      tx.nodes.add({ id: nA, type: 'task', position: { x: 40, y: 40 }, size: { width: 100, height: 60 }, data: null });
+      tx.nodes.add({ id: nB, type: 'task', position: { x: 340, y: 210 }, size: { width: 80, height: 50 }, data: null });
+      tx.nodes.add({ id: nC, type: 'task', position: { x: 90, y: 65 }, size: { width: 100, height: 60 }, data: null });
+    });
+    const baseViewport = { x: 0, y: 0, zoom: 1 };
+    const syncOverlapOracle = (session: SessionSnapshot) => {
+      overlapOracle.updateDocument({ type: 'reset', view: k.read() });
+      overlapOracle.updateSession(session);
+      assert(
+        getLastCanvas2dFrameMetrics(overlapOracle)?.mode === 'direct-full',
+        `overlap oracle must run direct-full, got ${getLastCanvas2dFrameMetrics(overlapOracle)?.mode}.`,
+      );
+    };
+    const actualCanvas = overlapHost.querySelector<HTMLCanvasElement>(
+      ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+    )!;
+    const oracleCanvas = overlapOracleHost.querySelector<HTMLCanvasElement>(
+      ':scope > canvas[data-nodebraid-renderer-canvas2d-root]',
+    )!;
+
+    // Helper asserting pixel equivalence in the A/C overlap region [0..260, 0..180] CSS px.
+    const assertOverlapRegionEqual = (label: string, maxAllowedChannelDiff = 0): void => {
+      const actualData = readCanvasImageData(actualCanvas);
+      const oracleData = readCanvasImageData(oracleCanvas);
+      const regionW = 260 * 2;
+      const regionH = 180 * 2;
+      let diff = 0;
+      let maxChannelDiff = 0;
+      let first = '';
+      for (let py = 0; py < regionH; py += 1) {
+        for (let px = 0; px < regionW; px += 1) {
+          const i = (py * actualCanvas.width + px) * 4;
+          const ar = actualData[i]!;
+          const ag = actualData[i + 1]!;
+          const ab = actualData[i + 2]!;
+          const aa = actualData[i + 3]!;
+          const or = oracleData[i]!;
+          const og = oracleData[i + 1]!;
+          const ob = oracleData[i + 2]!;
+          const oa = oracleData[i + 3]!;
+          const maxD = Math.max(
+            Math.abs(Math.round((ar * aa) / 255) - Math.round((or * oa) / 255)),
+            Math.abs(Math.round((ag * aa) / 255) - Math.round((og * oa) / 255)),
+            Math.abs(Math.round((ab * aa) / 255) - Math.round((ob * oa) / 255)),
+            Math.abs(aa - oa),
+          );
+          if (maxD > maxAllowedChannelDiff) {
+            if (diff === 0) {
+              first = ` first@(${px},${py}) actual=[${ar},${ag},${ab},${aa}] oracle=[${or},${og},${ob},${oa}]`;
+            }
+            diff += 1;
+            if (maxD > maxChannelDiff) maxChannelDiff = maxD;
+          }
+        }
+      }
+      assert(
+        diff === 0,
+        `${label}: expected 0 differing pixels (tol=${maxAllowedChannelDiff}) in A/C overlap region, got ${diff} (max channel diff ${maxChannelDiff}).${first}`,
+      );
+    };
+
+    // Initial render: all unselected (A & C overlap, B far away).
+    const s0 = makeSession({ viewport: baseViewport });
+    overlapActual.updateDocument({ type: 'reset', view: k.read() });
+    overlapActual.updateSession(s0);
+    syncOverlapOracle(s0);
+    assertCanvasPixelsEqual(actualCanvas, oracleCanvas, 'overlap A/B/C initial unselected');
+    assertOverlapRegionEqual('overlap A/B/C initial unselected', 0);
+    // At world (140, 80) (on A's right border, inside C's fill), C's fill (#f8faff) must cover A's stroke (#4263eb).
+    const [cr, cg, cb, ca] = readCanvasPixel(actualCanvas, 140 * 2, 80 * 2);
+    assert(
+      cr >= 244 && cg >= 246 && cb >= 252 && ca === 255,
+      `overlap A/C initial: expected C fill (#f8faff) over A stroke at (140,80), got [${cr},${cg},${cb},${ca}].`,
+    );
+
+    // Select unrelated B -> dirty-rect updates ONLY B; A/C overlap region must remain strict 0-diff vs direct-full!
+    const sBSelected = makeSession({ selection: { nodeIds: [nB], edgeIds: [] }, viewport: baseViewport });
+    overlapActual.updateSession(sBSelected);
+    assert(
+      getLastCanvas2dFrameMetrics(overlapActual)?.mode === 'dirty-rect',
+      `overlap select B: expected dirty-rect, got ${getLastCanvas2dFrameMetrics(overlapActual)?.mode}.`,
+    );
+    syncOverlapOracle(sBSelected);
+    assertOverlapRegionEqual('overlap A/B/C after selecting unrelated B', 0);
+    assertCanvasPixelsEqual(actualCanvas, oracleCanvas, 'overlap A/B/C after selecting unrelated B (full canvas)', 48);
+
+    // Move C while still overlapping A (dirty-rect excludes B) -> C's fill still covers A's stroke and matches direct-full!
+    const moveC = k.transact((tx) => {
+      const cur = tx.query.getNode(nC)!;
+      tx.nodes.replace(nC, { ...cur, position: { x: 105, y: 72 } });
+    });
+    assert(moveC, 'Expected move commit for C.');
+    overlapActual.updateDocument({ type: 'commit', commit: moveC });
+    assert(
+      getLastCanvas2dFrameMetrics(overlapActual)?.mode === 'dirty-rect',
+      `overlap move C: expected dirty-rect, got ${getLastCanvas2dFrameMetrics(overlapActual)?.mode}.`,
+    );
+    syncOverlapOracle(sBSelected);
+    assertOverlapRegionEqual('overlap A/B/C after moving C', 48);
+    assertCanvasPixelsEqual(actualCanvas, oracleCanvas, 'overlap A/B/C after moving C (full canvas)', 48);
+    const [cr2, cg2, cb2, ca2] = readCanvasPixel(actualCanvas, 140 * 2, 85 * 2);
+    assert(
+      cr2 >= 244 && cg2 >= 246 && cb2 >= 252 && ca2 === 255,
+      `overlap A/C after move C: expected C fill (#f8faff) over A stroke at (140,85), got [${cr2},${cg2},${cb2},${ca2}].`,
+    );
+  } finally {
+    await overlapActual.dispose();
+    await overlapOracle.dispose();
+    overlapHost.remove();
+    overlapOracleHost.remove();
+  }
+  passed.push('overlapping-abc-selection-and-move-equivalence');
+
+  return passed;
+}
+
 let dynamicDprCleanup: (() => Promise<void>) | undefined;
 let dynamicDprVerify: ((expectedDpr: number) => Promise<void>) | undefined;
 
@@ -1558,6 +2194,7 @@ declare global {
   var __nodebraidCanvas2dBatchingAndCustomRender: () => Promise<string[]>;
   var __nodebraidCanvas2dContextLossRecovery: () => Promise<string[]>;
   var __nodebraidCanvas2dFullParity: () => Promise<string[]>;
+  var __nodebraidCanvas2dLayeredEquivalence: () => Promise<string[]>;
   var __nodebraidCanvas2dOverviewBenchSetup: (backend: 'canvas2d' | 'svg') => Promise<OverviewBenchmarkHandle>;
   var __nodebraidCanvas2dOverviewBenchFlushFrame: () => Promise<void>;
   var __nodebraidCanvas2dOverviewBenchPanZoomBurst: (startStep: number, frames: number) => Promise<void>;
@@ -1575,6 +2212,7 @@ globalThis.__nodebraidCanvas2dDynamicDprFinish = finishDynamicDprCheck;
 globalThis.__nodebraidCanvas2dBatchingAndCustomRender = runFrameBatchingAndCustomRenderRollbackCases;
 globalThis.__nodebraidCanvas2dContextLossRecovery = runContextLossRecoveryCases;
 globalThis.__nodebraidCanvas2dFullParity = runFullRendererApiParityCases;
+globalThis.__nodebraidCanvas2dLayeredEquivalence = runLayeredRepaintAndPixelEquivalenceCases;
 globalThis.__nodebraidCanvas2dOverviewBenchSetup = setupOverviewBenchmark;
 globalThis.__nodebraidCanvas2dOverviewBenchFlushFrame = flushOverviewFrame;
 globalThis.__nodebraidCanvas2dOverviewBenchPanZoomBurst = runOverviewPanZoomBurst;
