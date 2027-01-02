@@ -32,6 +32,13 @@ export interface CommitLanePlan {
 }
 
 /** @internal */
+export interface PortSnapshotDelta {
+  readonly updated: ReadonlyMap<NodeId, NodePortSnapshot>;
+  readonly removed: ReadonlySet<NodeId>;
+  readonly changedNodeIds: ReadonlySet<NodeId>;
+}
+
+/** @internal */
 export interface ResetSpatialEntries {
   readonly nodeEntries: readonly SpatialEntry<NodeId>[];
   readonly edgeEntries: readonly SpatialEntry<EdgeId>[];
@@ -172,7 +179,7 @@ export class Canvas2dProjectionIndex {
   applyCommitDelta(
     changes: readonly GraphChange[],
     lanePlan: CommitLanePlan,
-    nextPortsByNode: Map<NodeId, NodePortSnapshot>,
+    portDelta: PortSnapshotDelta,
     nextDrag:
       NodeDragInteractionProjection | NodeResizeInteractionProjection | EdgeWaypointDragInteractionProjection | null,
     dirtyNodeIds: ReadonlySet<NodeId>,
@@ -218,7 +225,8 @@ export class Canvas2dProjectionIndex {
     }
     for (const [id, info] of lanePlan.updatedLanes) this.laneInfo.set(id, info);
 
-    this.portsByNode = nextPortsByNode;
+    for (const id of portDelta.removed) this.portsByNode.delete(id);
+    for (const [id, entry] of portDelta.updated) this.portsByNode.set(id, entry);
     this.syncDragOverlay(nextDrag);
 
     for (const nodeId of dirtyNodeIds) {
@@ -525,6 +533,55 @@ function removeIncident(incident: Map<NodeId, Set<EdgeId>>, nodeId: NodeId, edge
   if (!set) return;
   set.delete(edgeId);
   if (set.size === 0) incident.delete(nodeId);
+}
+
+/** @internal */
+export function diffPortSnapshots(previous: PortSnapshot | undefined, next: PortSnapshot): PortSnapshotDelta {
+  const updated = new Map<NodeId, NodePortSnapshot>();
+  const removed = new Set<NodeId>();
+  const changedNodeIds = new Set<NodeId>();
+  if (previous !== undefined && previous.nodes === next.nodes) {
+    return { updated, removed, changedNodeIds };
+  }
+  const prevNodes = previous?.nodes ?? [];
+  const nextNodes = next.nodes;
+  let pi = 0;
+  let ni = 0;
+  while (pi < prevNodes.length && ni < nextNodes.length) {
+    const prevEntry = prevNodes[pi]!;
+    const nextEntry = nextNodes[ni]!;
+    if (prevEntry.nodeId === nextEntry.nodeId) {
+      if (prevEntry !== nextEntry) {
+        updated.set(nextEntry.nodeId, nextEntry);
+        if (!nodePortSnapshotsEqual(prevEntry, nextEntry)) {
+          changedNodeIds.add(nextEntry.nodeId);
+        }
+      }
+      pi += 1;
+      ni += 1;
+    } else if (prevEntry.nodeId < nextEntry.nodeId) {
+      removed.add(prevEntry.nodeId);
+      changedNodeIds.add(prevEntry.nodeId);
+      pi += 1;
+    } else {
+      updated.set(nextEntry.nodeId, nextEntry);
+      changedNodeIds.add(nextEntry.nodeId);
+      ni += 1;
+    }
+  }
+  while (pi < prevNodes.length) {
+    const prevEntry = prevNodes[pi]!;
+    removed.add(prevEntry.nodeId);
+    changedNodeIds.add(prevEntry.nodeId);
+    pi += 1;
+  }
+  while (ni < nextNodes.length) {
+    const nextEntry = nextNodes[ni]!;
+    updated.set(nextEntry.nodeId, nextEntry);
+    changedNodeIds.add(nextEntry.nodeId);
+    ni += 1;
+  }
+  return { updated, removed, changedNodeIds };
 }
 
 function nodePortSnapshotsEqual(left: NodePortSnapshot, right: NodePortSnapshot | undefined): boolean {

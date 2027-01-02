@@ -1159,7 +1159,14 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           );
           validateCommitAgainstBaseline(capturedCommit, baselineSnapshot, session, afterNodesById, afterEdgesById);
           const targetMetrics = readTargetMetrics(target, 'TARGET_UNAVAILABLE');
-          const nextPorts = acceptPortSnapshot(update.ports, nextBaseline, afterNodesById);
+          const nextPorts = acceptPortSnapshot(
+            update.ports,
+            nextBaseline,
+            afterNodesById,
+            acceptedPorts,
+            projectionIndex.portsByNode,
+            removedNodeIds,
+          );
           assertActive();
           const portDelta = diffPortSnapshots(acceptedPorts, nextPorts);
           const nextPortsByNode: PortsByNode =

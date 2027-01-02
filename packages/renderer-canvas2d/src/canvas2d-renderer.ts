@@ -52,15 +52,15 @@ import {
   resolveOverlayGeometryValue,
   sessionSnapshotsEqual,
 } from './overlay-geometry';
-import { buildPortsByNode } from './port-geometry';
+import { buildPortsByNode, type PortsByNode } from './port-geometry';
 import {
   boundsIntersect,
   Canvas2dProjectionIndex,
   collectIncidentEdgeIds,
-  collectPortChangedNodeIds,
   compareIds,
   computeNodeBounds,
   computeStraightEdgeBounds,
+  diffPortSnapshots,
   planCommitLaneChanges,
   preflightResetSpatialEntries,
 } from './projection-index';
@@ -73,6 +73,8 @@ import {
   validateCommitAgainstBaseline,
   validateNodeGeometry,
   validateSessionSnapshot,
+  type AcceptedImmutableBaseline,
+  type ReadonlyEntityLookup,
 } from './renderer-state';
 
 const targetReservations = new WeakSet<HTMLElement>();
@@ -132,6 +134,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
   let acceptedSession: SessionSnapshot | undefined;
   let acceptedInteraction: InteractionProjection | null = null;
   let baselineSnapshot: CanvasSnapshot | undefined;
+  let acceptedImmutableBaseline: AcceptedImmutableBaseline | undefined;
   let acceptedPorts: PortSnapshot | undefined;
   let acceptedEdgePresentations: EdgePresentations | undefined;
   let acceptedEdgeGeometries: Map<EdgeId, EdgeGeometry> | undefined;
@@ -439,6 +442,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             throw error;
           }
           projectionOutOfSync = true;
+          acceptedImmutableBaseline = undefined;
           throw new AggregateError(
             [error, rollbackError],
             'Canvas 2D Renderer Projection update and rollback both failed.',
@@ -937,7 +941,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       updatingProjection = true;
       let shouldNotify = false;
       try {
-        const acceptedUpdate = acceptRendererDocumentUpdate(update);
+        const acceptedUpdate = acceptRendererDocumentUpdate(update, acceptedImmutableBaseline);
         assertActive();
         assertNoObservedResizeError();
 
@@ -1016,6 +1020,16 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             acceptedSession?.selection.nodeIds,
             acceptedSession?.selection.edgeIds,
           );
+          acceptedImmutableBaseline =
+            acceptedUpdate.immutableRawSnapshot !== undefined
+              ? {
+                  rawSnapshot: acceptedUpdate.immutableRawSnapshot,
+                  snapshot: nextBaseline,
+                  nodesById: projectionIndex.baselineNodes,
+                  edgesById: projectionIndex.baselineEdges,
+                  hasAnyParent: acceptedUpdate.hasAnyParent,
+                }
+              : undefined;
           projectionOutOfSync = false;
           observedResizeError = undefined;
           if (nextSnapshot) {
@@ -1028,13 +1042,49 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
           if (projectionOutOfSync) throwProjectionOutOfSync(capturedCommit.before.revision);
           const session = acceptedSession;
           const nextBaseline = capturedCommit.after;
-          const afterNodesById = new Map(nextBaseline.nodes.map((node) => [node.id, node]));
-          const afterEdgesById = new Map(nextBaseline.edges.map((edge) => [edge.id, edge]));
+          const changedNodeIds = new Set<NodeId>();
+          const removedNodeIds = new Set<NodeId>();
+          const changedAfterNodes = new Map<NodeId, CanvasNode>();
+          const changedEdgeIds = new Set<EdgeId>();
+          const removedEdgeIds = new Set<EdgeId>();
+          const changedAfterEdges = new Map<EdgeId, CanvasEdge>();
+          for (const change of capturedCommit.changeSet.changes) {
+            if (change.entity === 'node') {
+              changedNodeIds.add(change.id);
+              if (change.after === null) removedNodeIds.add(change.id);
+              else changedAfterNodes.set(change.id, change.after);
+            } else {
+              changedEdgeIds.add(change.id);
+              if (change.after === null) removedEdgeIds.add(change.id);
+              else changedAfterEdges.set(change.id, change.after);
+            }
+          }
+          const afterNodesById = createEntityOverlayLookup(
+            projectionIndex.baselineNodes,
+            changedAfterNodes,
+            removedNodeIds,
+          );
+          const afterEdgesById = createEntityOverlayLookup(
+            projectionIndex.baselineEdges,
+            changedAfterEdges,
+            removedEdgeIds,
+          );
           validateCommitAgainstBaseline(capturedCommit, baselineSnapshot, session, afterNodesById, afterEdgesById);
           const preflightTargetSize = readLogicalTargetSize(target, 'TARGET_UNAVAILABLE');
-          const nextPorts = acceptPortSnapshot(update.ports, nextBaseline, afterNodesById);
+          const nextPorts = acceptPortSnapshot(
+            update.ports,
+            nextBaseline,
+            afterNodesById,
+            acceptedPorts,
+            projectionIndex.portsByNode,
+            removedNodeIds,
+          );
           assertActive();
-          const nextPortsByNode = buildPortsByNode(nextPorts);
+          const portDelta = diffPortSnapshots(acceptedPorts, nextPorts);
+          const nextPortsByNode: PortsByNode =
+            portDelta.updated.size === 0 && portDelta.removed.size === 0
+              ? projectionIndex.portsByNode
+              : createEntityOverlayLookup(projectionIndex.portsByNode, portDelta.updated, portDelta.removed);
           const nextInteraction = isInteractionCompatibleWithDocument(acceptedInteraction, nextBaseline, nextPorts, {
             nodesById: afterNodesById,
             edgesById: afterEdgesById,
@@ -1043,22 +1093,11 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             ? acceptedInteraction
             : null;
 
-          const changedNodeIds = new Set<NodeId>();
-          const removedNodeIds = new Set<NodeId>();
-          const changedEdgeIds = new Set<EdgeId>();
-          const removedEdgeIds = new Set<EdgeId>();
-          for (const change of capturedCommit.changeSet.changes) {
-            if (change.entity === 'node') {
-              changedNodeIds.add(change.id);
-              if (change.after === null) removedNodeIds.add(change.id);
-              else validateNodeGeometry(change.after);
-            } else {
-              changedEdgeIds.add(change.id);
-              if (change.after === null) removedEdgeIds.add(change.id);
-            }
+          for (const node of changedAfterNodes.values()) {
+            validateNodeGeometry(node);
           }
 
-          const portChangedNodeIds = collectPortChangedNodeIds(projectionIndex.portsByNode, nextPortsByNode);
+          const portChangedNodeIds = portDelta.changedNodeIds;
           const restoredDragNodeIds = new Set<NodeId>();
           if (acceptedInteraction?.type === 'node-drag' && nextInteraction?.type !== 'node-drag') {
             for (const candidate of acceptedInteraction.nodes) {
@@ -1280,7 +1319,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
           projectionIndex.applyCommitDelta(
             capturedCommit.changeSet.changes,
             lanePlan,
-            nextPortsByNode,
+            portDelta,
             nextInteraction?.type === 'node-drag' ||
               nextInteraction?.type === 'node-resize' ||
               nextInteraction?.type === 'edge-waypoint-drag'
@@ -1292,6 +1331,16 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
             nextEdgeBounds,
             nextPresentations,
           );
+          acceptedImmutableBaseline =
+            acceptedUpdate.immutableRawAfterSnapshot !== undefined
+              ? {
+                  rawSnapshot: acceptedUpdate.immutableRawAfterSnapshot,
+                  snapshot: nextBaseline,
+                  nodesById: projectionIndex.baselineNodes,
+                  edgesById: projectionIndex.baselineEdges,
+                  hasAnyParent: acceptedUpdate.hasAnyParent,
+                }
+              : undefined;
           if (nextSnapshot) {
             commitProjectionSnapshot(nextSnapshot);
             shouldNotify = true;
@@ -1758,6 +1807,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     dispose(): Promise<void> {
       if (disposePromise) return disposePromise;
       disposed = true;
+      acceptedImmutableBaseline = undefined;
       cancelScheduledPaint();
       inputQueue.length = 0;
       inputListeners.clear();
@@ -1922,6 +1972,23 @@ function collectDirtyDragNodeIds(
     }
   }
   return dirty;
+}
+
+function createEntityOverlayLookup<Key, Value>(
+  base: ReadonlyEntityLookup<Key, Value>,
+  overrides: ReadonlyMap<Key, Value>,
+  deleted: ReadonlySet<Key>,
+): ReadonlyEntityLookup<Key, Value> {
+  return {
+    get(key: Key): Value | undefined {
+      if (deleted.has(key)) return undefined;
+      return overrides.get(key) ?? base.get(key);
+    },
+    has(key: Key): boolean {
+      if (deleted.has(key)) return false;
+      return overrides.has(key) || base.has(key);
+    },
+  };
 }
 
 function createOverlayLookup<Key, Value>(

@@ -29,13 +29,13 @@ import { isConnectionTargetDefined, type NodePortSnapshot, type PortSnapshot } f
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
 
-import { captureIndexedArray } from './renderer-state';
+import { captureIndexedArray, type ReadonlyEntityLookup } from './renderer-state';
 
 /** @internal */
 export interface InteractionValidationLookup {
-  readonly nodesById?: ReadonlyMap<NodeId, CanvasNode>;
-  readonly edgesById?: ReadonlyMap<EdgeId, CanvasEdge>;
-  readonly portsByNode?: ReadonlyMap<NodeId, NodePortSnapshot>;
+  readonly nodesById?: ReadonlyEntityLookup<NodeId, CanvasNode>;
+  readonly edgesById?: ReadonlyEntityLookup<EdgeId, CanvasEdge>;
+  readonly portsByNode?: ReadonlyEntityLookup<NodeId, NodePortSnapshot>;
 }
 
 /** @internal */
@@ -145,7 +145,7 @@ export function isInteractionCompatibleWithDocument(
 function acceptEdgeWaypointDrag(
   value: Record<string, unknown>,
   document: CanvasSnapshot,
-  edgesById?: ReadonlyMap<EdgeId, CanvasEdge>,
+  edgesById?: ReadonlyEntityLookup<EdgeId, CanvasEdge>,
 ): EdgeWaypointDragInteractionProjection {
   const rawEdgeId = value.edgeId;
   if (typeof rawEdgeId !== 'string' || rawEdgeId.length === 0) throwInvalidProjectionStructure('edgeId');
@@ -201,8 +201,8 @@ function waypointsEqual(left: readonly Point[] | undefined, right: readonly Poin
 function acceptNodeDrag(
   value: Record<string, unknown>,
   document: CanvasSnapshot,
-  nodesById?: ReadonlyMap<NodeId, CanvasNode>,
-  edgesById?: ReadonlyMap<EdgeId, CanvasEdge>,
+  nodesById?: ReadonlyEntityLookup<NodeId, CanvasNode>,
+  edgesById?: ReadonlyEntityLookup<EdgeId, CanvasEdge>,
 ): NodeDragInteractionProjection {
   const rawNodes = value.nodes;
   if (!Array.isArray(rawNodes)) throwInvalidProjectionStructure('nodes');
@@ -303,9 +303,9 @@ function acceptNodeDrag(
 function acceptNodeDragDropTarget(
   rawDropTarget: unknown,
   draggedNodeIds: ReadonlySet<string>,
-  nodes: ReadonlyMap<NodeId, CanvasNode>,
+  nodes: ReadonlyEntityLookup<NodeId, CanvasNode>,
   document: CanvasSnapshot,
-  edgesById?: ReadonlyMap<EdgeId, CanvasEdge>,
+  edgesById?: ReadonlyEntityLookup<EdgeId, CanvasEdge>,
 ): NodeDragDropTarget | undefined {
   if (rawDropTarget === undefined) return undefined;
   if (!isRecord(rawDropTarget)) throwInvalidProjectionStructure('dropTarget');
@@ -349,7 +349,7 @@ function acceptNodeDragDropTarget(
 function acceptNodeResize(
   value: Record<string, unknown>,
   document: CanvasSnapshot,
-  nodesById?: ReadonlyMap<NodeId, CanvasNode>,
+  nodesById?: ReadonlyEntityLookup<NodeId, CanvasNode>,
 ): NodeResizeInteractionProjection {
   const nodeIdValue = value.nodeId;
   if (typeof nodeIdValue !== 'string' || nodeIdValue.length === 0) {
