@@ -8,6 +8,31 @@ import { compareIds } from './ordering';
 
 const EMPTY_ARRAY: readonly never[] = Object.freeze([]);
 
+/**
+ * ID-only lazy spatial index slot shared across committed CanvasViews whose
+ * node membership and geometry (position/size/measured state) are unchanged.
+ * Holds only a SpatialIndex<NodeId> and never retains any CanvasView or entity Map.
+ */
+export interface SpatialIndexSlot {
+  index: SpatialIndex<NodeId> | undefined;
+}
+
+export interface NodeSpatialIndexSlots {
+  readonly sized: SpatialIndexSlot;
+  readonly unsized: SpatialIndexSlot;
+}
+
+export function createSpatialIndexSlot(): SpatialIndexSlot {
+  return { index: undefined };
+}
+
+let spatialIndexBuildCount = 0;
+
+/** @internal */
+export function getSpatialIndexBuildCount(): number {
+  return spatialIndexBuildCount;
+}
+
 /** Copy-on-write sorted relation map shared immutably across committed Views and forked on Transaction writes. */
 class RelationBuckets<Key, Value extends string> {
   #map: Map<Key, Value[]>;
@@ -184,6 +209,7 @@ export function createCanvasQuery(
   index: GraphIndex,
   assertOpen: () => void = noop,
   useLazySpatialIndex = false,
+  spatialSlots?: NodeSpatialIndexSlots,
 ): CanvasQuery {
   return createDraftCanvasQuery(
     () => nodes,
@@ -191,6 +217,7 @@ export function createCanvasQuery(
     index,
     assertOpen,
     useLazySpatialIndex,
+    spatialSlots,
   );
 }
 
@@ -200,9 +227,10 @@ export function createDraftCanvasQuery(
   index: GraphIndex,
   assertOpen: () => void = noop,
   useLazySpatialIndex = false,
+  spatialSlots?: NodeSpatialIndexSlots,
 ): CanvasQuery {
-  let sizedSpatialIndex: SpatialIndex<NodeId> | undefined;
-  let unsizedSpatialIndex: SpatialIndex<NodeId> | undefined;
+  const sizedSlot = spatialSlots?.sized ?? createSpatialIndexSlot();
+  const unsizedSlot = spatialSlots?.unsized ?? createSpatialIndexSlot();
 
   const requireNode = (id: NodeId): void => {
     if (!getNodes().has(id)) {
@@ -246,16 +274,24 @@ export function createDraftCanvasQuery(
       if (!useLazySpatialIndex) {
         return Object.freeze(scanNodesInRect(nodes, bounds, includeUnsized));
       }
-      if (sizedSpatialIndex === undefined) {
-        sizedSpatialIndex = buildNodeSpatialIndex(nodes, true);
+      if (sizedSlot.index === undefined) {
+        sizedSlot.index = buildNodeSpatialIndex(nodes, true);
       }
-      const sizedMatches = sizedSpatialIndex.queryRect(bounds).map((id) => nodes.get(id)!);
+      const sizedIds = sizedSlot.index.queryRect(bounds);
+      const sizedMatches = new Array<CanvasNode>(sizedIds.length);
+      for (let i = 0; i < sizedIds.length; i += 1) {
+        sizedMatches[i] = nodes.get(sizedIds[i]!)!;
+      }
       if (!includeUnsized) return Object.freeze(sizedMatches);
-      if (unsizedSpatialIndex === undefined) {
-        unsizedSpatialIndex = buildNodeSpatialIndex(nodes, false);
+      if (unsizedSlot.index === undefined) {
+        unsizedSlot.index = buildNodeSpatialIndex(nodes, false);
       }
-      const unsizedMatches = unsizedSpatialIndex.queryRect(bounds).map((id) => nodes.get(id)!);
-      if (unsizedMatches.length === 0) return Object.freeze(sizedMatches);
+      const unsizedIds = unsizedSlot.index.queryRect(bounds);
+      if (unsizedIds.length === 0) return Object.freeze(sizedMatches);
+      const unsizedMatches = new Array<CanvasNode>(unsizedIds.length);
+      for (let i = 0; i < unsizedIds.length; i += 1) {
+        unsizedMatches[i] = nodes.get(unsizedIds[i]!)!;
+      }
       if (sizedMatches.length === 0) return Object.freeze(unsizedMatches);
       return Object.freeze(mergeById(sizedMatches, unsizedMatches));
     },
@@ -361,6 +397,7 @@ function mergeById<Value extends { readonly id: string }>(left: readonly Value[]
 }
 
 function buildNodeSpatialIndex(nodes: ReadonlyMap<NodeId, CanvasNode>, sizedOnly: boolean): SpatialIndex<NodeId> {
+  spatialIndexBuildCount += 1;
   const spatialIndex = createSpatialIndex<NodeId>();
   const entries: SpatialEntry<NodeId>[] = [];
   for (const node of nodes.values()) {

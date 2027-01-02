@@ -1,9 +1,35 @@
 import type { ConnectionAnchorIdentity, ConnectionAnchorRole, NodeDragDropTarget } from '@nodebraid/interaction-api';
-import type { CanvasEdge, CanvasNode, CanvasView, EdgeEndpoint, EdgeId, NodeId, Point } from '@nodebraid/kernel';
+import type {
+  CanvasEdge,
+  CanvasNode,
+  CanvasSnapshot,
+  CanvasView,
+  EdgeEndpoint,
+  EdgeId,
+  NodeId,
+  Point,
+} from '@nodebraid/kernel';
+import { isTrustedKernelView } from '@nodebraid/kernel/internal';
+import { isTrustedPortSnapshot } from '@nodebraid/plugin-port/internal';
 import type { NodePortSnapshot, PortDefinition, PortSide, PortSnapshot } from '@nodebraid/port-api';
 import type { Viewport } from '@nodebraid/plugin-session';
+import { createSpatialIndex, type SpatialEntry, type SpatialIndex } from '@nodebraid/spatial-index';
 
 const EDGE_DROP_HIT_SCREEN_RADIUS = 16;
+const EDGE_SPATIAL_INDEX_THRESHOLD = 32;
+
+interface PortIndexCache {
+  readonly byNode: ReadonlyMap<NodeId, NodePortSnapshot>;
+  readonly outOfBoundsNodeIds: readonly NodeId[];
+}
+
+interface EdgeDropSpatialCache {
+  readonly index: SpatialIndex<EdgeId>;
+  readonly unindexedEdgeIds: readonly EdgeId[];
+}
+
+const portIndexCache = new WeakMap<PortSnapshot, PortIndexCache>();
+const edgeDropSpatialCache = new WeakMap<CanvasSnapshot, WeakMap<PortSnapshot, EdgeDropSpatialCache>>();
 
 interface MagneticCandidate {
   readonly anchor: ConnectionAnchorIdentity;
@@ -34,10 +60,11 @@ export function findMagneticConnectionAnchor(input: FindMagneticAnchorInput): Co
   const { view, ports, viewport, pointerScreenPoint, radius, requiredRole, excludedNodeId, isAllowed } = input;
   if (radius <= 0 || !Number.isFinite(radius)) return undefined;
 
-  const portsByNode = buildPortsByNode(ports);
+  const { byNode: portsByNode, outOfBoundsNodeIds } = getPortIndexCache(ports);
   const candidates: MagneticCandidate[] = [];
 
-  for (const node of view.snapshot.nodes) {
+  const candidateNodes = collectMagneticCandidateNodes(view, viewport, pointerScreenPoint, radius, outOfBoundsNodeIds);
+  for (const node of candidateNodes) {
     if (node.id === excludedNodeId) continue;
     if (!node.size || node.size.width <= 0 || node.size.height <= 0) continue;
 
@@ -164,7 +191,17 @@ function findDeepestContainingGroup(
   let bestDepth = -1;
   let bestArea = Number.POSITIVE_INFINITY;
 
-  for (const node of view.snapshot.nodes) {
+  const candidateNodes =
+    isTrustedKernelView(view) && Number.isFinite(worldPoint.x) && Number.isFinite(worldPoint.y)
+      ? view.query.queryNodesInRect({
+          minX: worldPoint.x,
+          minY: worldPoint.y,
+          maxX: worldPoint.x,
+          maxY: worldPoint.y,
+        })
+      : view.snapshot.nodes;
+
+  for (const node of candidateNodes) {
     if (excludedNodeIds.has(node.id)) continue;
     if (!node.size || node.size.width <= 0 || node.size.height <= 0) continue;
     if (
@@ -227,17 +264,55 @@ function findNearestDropEdge(
   const maxWorldDistance = EDGE_DROP_HIT_SCREEN_RADIUS / viewport.zoom;
   if (!Number.isFinite(maxWorldDistance) || maxWorldDistance <= 0) return undefined;
 
-  const portsByNode = buildPortsByNode(ports);
+  const { byNode: portsByNode } = getPortIndexCache(ports);
   let bestEdgeId: EdgeId | undefined;
   let bestDistance = maxWorldDistance;
 
-  for (const edge of view.snapshot.edges) {
-    if (edge.source.nodeId === draggedNodeId || edge.target.nodeId === draggedNodeId) continue;
+  const evaluateEdge = (edge: CanvasEdge): void => {
+    if (edge.source.nodeId === draggedNodeId || edge.target.nodeId === draggedNodeId) return;
     const distance = distanceToEdge(edge, view, portsByNode, worldPoint);
     if (distance <= bestDistance && (distance < bestDistance || bestEdgeId === undefined || edge.id < bestEdgeId)) {
       bestDistance = distance;
       bestEdgeId = edge.id;
     }
+  };
+
+  if (
+    isTrustedKernelView(view) &&
+    isTrustedPortSnapshot(ports) &&
+    view.snapshot.edges.length > EDGE_SPATIAL_INDEX_THRESHOLD &&
+    Number.isFinite(worldPoint.x) &&
+    Number.isFinite(worldPoint.y)
+  ) {
+    const searchRadius = maxWorldDistance * (1 + 1e-9) + 1e-6;
+    const minX = worldPoint.x - searchRadius;
+    const maxX = worldPoint.x + searchRadius;
+    const minY = worldPoint.y - searchRadius;
+    const maxY = worldPoint.y + searchRadius;
+    if (
+      Number.isFinite(minX) &&
+      Number.isFinite(maxX) &&
+      Number.isFinite(minY) &&
+      Number.isFinite(maxY) &&
+      minX <= maxX &&
+      minY <= maxY
+    ) {
+      const cache = getEdgeDropSpatialCache(view, ports, portsByNode);
+      const candidateIds = cache.index.queryRect({ minX, minY, maxX, maxY });
+      for (const edgeId of candidateIds) {
+        const edge = view.query.getEdge(edgeId);
+        if (edge !== undefined) evaluateEdge(edge);
+      }
+      for (const edgeId of cache.unindexedEdgeIds) {
+        const edge = view.query.getEdge(edgeId);
+        if (edge !== undefined) evaluateEdge(edge);
+      }
+      return bestEdgeId;
+    }
+  }
+
+  for (const edge of view.snapshot.edges) {
+    evaluateEdge(edge);
   }
 
   return bestEdgeId;
@@ -305,10 +380,153 @@ function distanceToSegment(point: Point, start: Point, end: Point): number {
   return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
 }
 
-function buildPortsByNode(ports: PortSnapshot): Map<NodeId, NodePortSnapshot> {
-  const map = new Map<NodeId, NodePortSnapshot>();
-  for (const entry of ports.nodes) map.set(entry.nodeId, entry);
-  return map;
+function collectMagneticCandidateNodes(
+  view: CanvasView,
+  viewport: Viewport,
+  pointerScreenPoint: Point,
+  radius: number,
+  outOfBoundsNodeIds: readonly NodeId[],
+): readonly CanvasNode[] {
+  if (
+    isTrustedKernelView(view) &&
+    viewport.zoom > 0 &&
+    Number.isFinite(viewport.zoom) &&
+    Number.isFinite(viewport.x) &&
+    Number.isFinite(viewport.y) &&
+    Number.isFinite(pointerScreenPoint.x) &&
+    Number.isFinite(pointerScreenPoint.y)
+  ) {
+    const worldRadius = radius / viewport.zoom;
+    const pointerWorldX = (pointerScreenPoint.x - viewport.x) / viewport.zoom;
+    const pointerWorldY = (pointerScreenPoint.y - viewport.y) / viewport.zoom;
+    if (Number.isFinite(worldRadius) && Number.isFinite(pointerWorldX) && Number.isFinite(pointerWorldY)) {
+      const searchMargin = worldRadius * (1 + 1e-9) + 1e-6;
+      const minX = pointerWorldX - searchMargin;
+      const maxX = pointerWorldX + searchMargin;
+      const minY = pointerWorldY - searchMargin;
+      const maxY = pointerWorldY + searchMargin;
+      if (
+        Number.isFinite(minX) &&
+        Number.isFinite(maxX) &&
+        Number.isFinite(minY) &&
+        Number.isFinite(maxY) &&
+        minX <= maxX &&
+        minY <= maxY
+      ) {
+        const spatialNodes = view.query.queryNodesInRect({ minX, minY, maxX, maxY });
+        if (outOfBoundsNodeIds.length === 0) return spatialNodes;
+        const seen = new Set<NodeId>();
+        const combined: CanvasNode[] = [];
+        for (const node of spatialNodes) {
+          seen.add(node.id);
+          combined.push(node);
+        }
+        for (const id of outOfBoundsNodeIds) {
+          if (seen.has(id)) continue;
+          const node = view.query.getNode(id);
+          if (node !== undefined) {
+            seen.add(id);
+            combined.push(node);
+          }
+        }
+        return combined;
+      }
+    }
+  }
+  return view.snapshot.nodes;
+}
+
+function getPortIndexCache(ports: PortSnapshot): PortIndexCache {
+  // Cache only PortSnapshots minted by PortRuntime (deeply frozen and immutable).
+  // Untrusted or shallow-frozen external objects may mutate inner nodes/ports after call.
+  const canCache = isTrustedPortSnapshot(ports);
+  if (canCache) {
+    const cached = portIndexCache.get(ports);
+    if (cached !== undefined) return cached;
+  }
+  const byNode = new Map<NodeId, NodePortSnapshot>();
+  const outOfBoundsNodeIds: NodeId[] = [];
+  for (const entry of ports.nodes) {
+    byNode.set(entry.nodeId, entry);
+    for (const port of entry.ports) {
+      if (port.offset !== undefined && (!Number.isFinite(port.offset) || port.offset < 0 || port.offset > 1)) {
+        outOfBoundsNodeIds.push(entry.nodeId);
+        break;
+      }
+    }
+  }
+  const built: PortIndexCache = { byNode, outOfBoundsNodeIds };
+  if (canCache) portIndexCache.set(ports, built);
+  return built;
+}
+
+function getEdgeDropSpatialCache(
+  view: CanvasView,
+  ports: PortSnapshot,
+  portsByNode: ReadonlyMap<NodeId, NodePortSnapshot>,
+): EdgeDropSpatialCache {
+  // Caller guarantees isTrustedKernelView(view) && isTrustedPortSnapshot(ports),
+  // ensuring view.snapshot and view.query are same-origin and ports are deeply immutable.
+  const byPort = edgeDropSpatialCache.get(view.snapshot);
+  const cached = byPort?.get(ports);
+  if (cached !== undefined) return cached;
+
+  const index = createSpatialIndex<EdgeId>();
+  const entries: SpatialEntry<EdgeId>[] = [];
+  const unindexedEdgeIds: EdgeId[] = [];
+
+  for (const edge of view.snapshot.edges) {
+    const sourcePoint = resolveEdgeEndpointWorldPoint(
+      view.query.getNode(edge.source.nodeId),
+      edge.source,
+      'source',
+      portsByNode,
+    );
+    const targetPoint = resolveEdgeEndpointWorldPoint(
+      view.query.getNode(edge.target.nodeId),
+      edge.target,
+      'target',
+      portsByNode,
+    );
+    let minX = Math.min(sourcePoint.x, targetPoint.x);
+    let maxX = Math.max(sourcePoint.x, targetPoint.x);
+    let minY = Math.min(sourcePoint.y, targetPoint.y);
+    let maxY = Math.max(sourcePoint.y, targetPoint.y);
+    let allFinite =
+      Number.isFinite(sourcePoint.x) &&
+      Number.isFinite(sourcePoint.y) &&
+      Number.isFinite(targetPoint.x) &&
+      Number.isFinite(targetPoint.y);
+
+    if (allFinite && edge.waypoints !== undefined) {
+      for (const wp of edge.waypoints) {
+        if (!Number.isFinite(wp.x) || !Number.isFinite(wp.y)) {
+          allFinite = false;
+          break;
+        }
+        if (wp.x < minX) minX = wp.x;
+        if (wp.x > maxX) maxX = wp.x;
+        if (wp.y < minY) minY = wp.y;
+        if (wp.y > maxY) maxY = wp.y;
+      }
+    }
+
+    if (allFinite) {
+      entries.push({ id: edge.id, bounds: { minX, minY, maxX, maxY } });
+    } else {
+      unindexedEdgeIds.push(edge.id);
+    }
+  }
+
+  index.bulkLoad(entries);
+  const built: EdgeDropSpatialCache = { index, unindexedEdgeIds };
+  let targetByPort = edgeDropSpatialCache.get(view.snapshot);
+  if (targetByPort === undefined) {
+    targetByPort = new WeakMap<PortSnapshot, EdgeDropSpatialCache>();
+    edgeDropSpatialCache.set(view.snapshot, targetByPort);
+  }
+  targetByPort.set(ports, built);
+  return built;
 }
 
 function resolvePortSide(definition: Pick<PortDefinition, 'role' | 'side'>): PortSide {

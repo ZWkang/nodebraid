@@ -12,6 +12,7 @@ import type {
 import type { PortContribution, PortRegistration, PortService } from './contracts';
 import { portDiagnosticEvents } from './diagnostic-events';
 import { PortError } from './port-error';
+import { createTrustedPortSnapshot } from './trusted-snapshot';
 
 interface ContributionEntry {
   readonly contribution: PortContribution;
@@ -134,11 +135,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
     if (step !== undefined && projection !== undefined) {
       if (entries.size === 0 || step.nodeChangesEmpty) {
         const nextNodes = projection.snapshot.nodes;
-        const resolved = Object.freeze({
-          documentRevision: revision,
-          generation: snapshotGeneration,
-          nodes: nextNodes,
-        });
+        const resolved = createTrustedPortSnapshot(revision, snapshotGeneration, nextNodes);
         projection.document = document;
         projection.revision = revision;
         projection.snapshot = resolved;
@@ -181,11 +178,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
         changedEntries.length === 0
           ? projection.snapshot.nodes
           : applyPortSnapshotNodeChanges(projection.snapshot.nodes, changedEntries);
-      const resolved = Object.freeze({
-        documentRevision: revision,
-        generation: snapshotGeneration,
-        nodes: nextNodes,
-      });
+      const resolved = createTrustedPortSnapshot(revision, snapshotGeneration, nextNodes);
 
       if (
         !disposed &&
@@ -222,11 +215,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       immutableNodesReuse.rawNodes === document.nodes
     ) {
       const reusedNodes = immutableNodesReuse.snapshotNodes;
-      const resolved = Object.freeze({
-        documentRevision: revision,
-        generation: snapshotGeneration,
-        nodes: reusedNodes,
-      });
+      const resolved = createTrustedPortSnapshot(revision, snapshotGeneration, reusedNodes);
       const portsByNodeId =
         projection !== undefined &&
         projection.generation === snapshotGeneration &&
@@ -264,11 +253,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
       }
     }
     const frozenNodes = nodes.length === 0 ? EMPTY_PORT_NODES : Object.freeze(nodes);
-    const resolved = Object.freeze({
-      documentRevision: revision,
-      generation: snapshotGeneration,
-      nodes: frozenNodes,
-    });
+    const resolved = createTrustedPortSnapshot(revision, snapshotGeneration, frozenNodes);
     if (!disposed && generation === snapshotGeneration) {
       for (const [node, nodeSnapshot] of pendingNodeCache) {
         generationNodePortCache.set(node, nodeSnapshot);
@@ -367,11 +352,11 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
           }
           return cachedSnapshot.snapshot;
         }
-        const resolved = Object.freeze({
-          documentRevision: shell.revision,
-          generation: snapshotGeneration,
-          nodes: immutableNodesReuse.snapshotNodes,
-        });
+        const resolved = createTrustedPortSnapshot(
+          shell.revision,
+          snapshotGeneration,
+          immutableNodesReuse.snapshotNodes,
+        );
         if (!disposed && generation === snapshotGeneration) {
           const sameRawNodes = cachedSnapshot?.immutableRawNodes === shell.rawNodes;
           cachedSnapshot = {
@@ -454,11 +439,7 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
         }
       }
       const frozenNodes = nodes.length === 0 ? EMPTY_PORT_NODES : Object.freeze(nodes);
-      const resolved = Object.freeze({
-        documentRevision: captured.revision,
-        generation: postCaptureGeneration,
-        nodes: frozenNodes,
-      });
+      const resolved = createTrustedPortSnapshot(captured.revision, postCaptureGeneration, frozenNodes);
       if (!disposed && generation === postCaptureGeneration) {
         for (const [node, nodeSnapshot] of pendingNodeCache) {
           generationNodePortCache.set(node, nodeSnapshot);

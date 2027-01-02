@@ -1,5 +1,6 @@
-import type { CanvasNode, CanvasSnapshot } from './contracts';
-import type { NodeId } from './identifiers';
+import type { CanvasEdge, CanvasNode, CanvasSnapshot, CanvasView } from './contracts';
+import type { GraphIndex } from './graph-index';
+import type { EdgeId, NodeId } from './identifiers';
 
 /** @internal */
 export interface TrustedKernelNodeDelta {
@@ -13,20 +14,41 @@ export interface TrustedKernelSnapshotStep {
   readonly nodeDeltas: readonly TrustedKernelNodeDelta[];
 }
 
+/** @internal */
+export interface TrustedKernelSnapshotIndex {
+  getNode(id: NodeId): CanvasNode | undefined;
+  getChildren(parentId: NodeId): readonly CanvasNode[];
+  getIncidentEdges(nodeId: NodeId): readonly CanvasEdge[];
+}
+
 interface InternalKernelSnapshotLineage {
   readonly kernelIdentity: object;
   readonly previousSnapshotRef: WeakRef<CanvasSnapshot> | undefined;
   readonly nodeDeltas: readonly TrustedKernelNodeDelta[];
   readonly nodeChangesEmpty: boolean;
+  readonly nodes: ReadonlyMap<NodeId, CanvasNode>;
+  readonly edges: ReadonlyMap<EdgeId, CanvasEdge>;
+  readonly index: GraphIndex;
 }
 
 export const EMPTY_TRUSTED_NODE_DELTAS: readonly TrustedKernelNodeDelta[] = Object.freeze([]);
 
 const weakRefDeref = WeakRef.prototype.deref;
 
-// Module-private registry: only createCanvasKernel() can register real committed snapshots.
+// Module-private registry: only createCanvasKernel() can register real committed snapshots and views.
 // Previous snapshots are held via private WeakRef instances that are never exposed outside this module.
+// Entity Maps and GraphIndex never reference CanvasSnapshot or CanvasView, preserving WeakMap GC.
 const trustedKernelSnapshots = new WeakMap<CanvasSnapshot, InternalKernelSnapshotLineage>();
+const trustedKernelViews = new WeakSet<CanvasView>();
+
+export function registerTrustedKernelView(view: CanvasView): void {
+  trustedKernelViews.add(view);
+}
+
+/** @internal */
+export function isTrustedKernelView(view: CanvasView): boolean {
+  return trustedKernelViews.has(view);
+}
 
 export function registerTrustedKernelSnapshot(
   snapshot: CanvasSnapshot,
@@ -35,6 +57,9 @@ export function registerTrustedKernelSnapshot(
     readonly previousSnapshot: CanvasSnapshot | undefined;
     readonly nodeDeltas: readonly TrustedKernelNodeDelta[];
     readonly nodeChangesEmpty: boolean;
+    readonly nodes: ReadonlyMap<NodeId, CanvasNode>;
+    readonly edges: ReadonlyMap<EdgeId, CanvasEdge>;
+    readonly index: GraphIndex;
   },
 ): void {
   trustedKernelSnapshots.set(
@@ -44,6 +69,9 @@ export function registerTrustedKernelSnapshot(
       previousSnapshotRef: lineage.previousSnapshot === undefined ? undefined : new WeakRef(lineage.previousSnapshot),
       nodeDeltas: lineage.nodeDeltas,
       nodeChangesEmpty: lineage.nodeChangesEmpty,
+      nodes: lineage.nodes,
+      edges: lineage.edges,
+      index: lineage.index,
     }),
   );
 }
@@ -51,6 +79,24 @@ export function registerTrustedKernelSnapshot(
 /** @internal */
 export function isTrustedKernelSnapshot(snapshot: CanvasSnapshot): boolean {
   return trustedKernelSnapshots.has(snapshot);
+}
+
+/** @internal */
+export function getTrustedKernelSnapshotIndex(snapshot: CanvasSnapshot): TrustedKernelSnapshotIndex | undefined {
+  const lineage = trustedKernelSnapshots.get(snapshot);
+  if (lineage === undefined) return undefined;
+  const { nodes, edges, index } = lineage;
+  return Object.freeze({
+    getNode(id: NodeId): CanvasNode | undefined {
+      return nodes.get(id);
+    },
+    getChildren(parentId: NodeId): readonly CanvasNode[] {
+      return index.getChildren(parentId, nodes);
+    },
+    getIncidentEdges(nodeId: NodeId): readonly CanvasEdge[] {
+      return index.getIncident(nodeId, edges);
+    },
+  });
 }
 
 /** @internal */

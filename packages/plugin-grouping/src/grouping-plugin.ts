@@ -19,7 +19,7 @@ import {
   captureNonEmptyNodeIds,
   captureOptionalNodeId,
   captureRequiredNodeId,
-  compareIds,
+  type CapturedEvidence,
   type EvidenceNode,
 } from './grouping-input';
 
@@ -39,7 +39,7 @@ export const groupingPlugin = definePlugin({
       const groupNode = captureGroupNode(record.groupNode);
       const memberIds = captureNonEmptyNodeIds(record.nodeIds, 'Group Nodes Command');
       const evidence = captureEvidence(record.evidence, 'Group Nodes Command');
-      const members = memberIds.map((id) => requireEvidenceNode(evidence.nodes, id, 'Group Nodes Command'));
+      const members = memberIds.map((id) => requireEvidenceNode(evidence, id, 'Group Nodes Command'));
 
       if (groupNode.parentId === groupNode.id) {
         throw new GroupingError('CYCLE_DETECTED', 'A group container cannot be its own parent.', {
@@ -50,10 +50,10 @@ export const groupingPlugin = definePlugin({
       const evidenceParent =
         groupNode.parentId === undefined
           ? undefined
-          : requireEvidenceNode(evidence.nodes, groupNode.parentId, 'Group Nodes Command');
+          : requireEvidenceNode(evidence, groupNode.parentId, 'Group Nodes Command');
 
       const memberIdSet = new Set(memberIds);
-      const { topLevelRoots, reliedAncestors } = resolveTopLevelRoots(members, memberIdSet, evidence.nodes);
+      const { topLevelRoots, reliedAncestors } = resolveTopLevelRoots(members, memberIdSet, evidence);
       const blockedAncestors = new Set<NodeId>([groupNode.id, ...topLevelRoots.map((root) => root.id)]);
 
       execution.signal.throwIfAborted();
@@ -125,13 +125,9 @@ export const groupingPlugin = definePlugin({
       }
       const removeIncidentEdges = rawRemoveEdges ?? false;
       const evidence = captureEvidence(record.evidence, 'Ungroup Node Command');
-      const evidenceGroup = requireEvidenceNode(evidence.nodes, groupNodeId, 'Ungroup Node Command');
-      const evidenceChildren = [...evidence.nodes.values()]
-        .filter((node) => node.parentId === groupNodeId)
-        .sort((left, right) => compareIds(left.id, right.id));
-      const evidenceIncidentEdges = evidence.edges
-        .filter((edge) => edge.sourceNodeId === groupNodeId || edge.targetNodeId === groupNodeId)
-        .sort((left, right) => compareIds(left.id, right.id));
+      const evidenceGroup = requireEvidenceNode(evidence, groupNodeId, 'Ungroup Node Command');
+      const evidenceChildren = evidence.getChildren(groupNodeId);
+      const evidenceIncidentEdges = evidence.getIncidentEdges(groupNodeId);
 
       execution.signal.throwIfAborted();
       const commit = kernel.transact(
@@ -181,7 +177,7 @@ export const groupingPlugin = definePlugin({
       }
       const parentId = captureOptionalNodeId(record.parentId, 'parentId');
       const evidence = captureEvidence(record.evidence, 'Reparent Nodes Command');
-      const targets = targetIds.map((id) => requireEvidenceNode(evidence.nodes, id, 'Reparent Nodes Command'));
+      const targets = targetIds.map((id) => requireEvidenceNode(evidence, id, 'Reparent Nodes Command'));
       const targetIdSet = new Set(targetIds);
       if (parentId !== undefined && targetIdSet.has(parentId)) {
         throw new GroupingError('CYCLE_DETECTED', 'Cannot reparent a Node to itself.', {
@@ -190,7 +186,7 @@ export const groupingPlugin = definePlugin({
         });
       }
       const evidenceParent =
-        parentId === undefined ? undefined : requireEvidenceNode(evidence.nodes, parentId, 'Reparent Nodes Command');
+        parentId === undefined ? undefined : requireEvidenceNode(evidence, parentId, 'Reparent Nodes Command');
 
       execution.signal.throwIfAborted();
       return kernel.transact(
@@ -228,8 +224,8 @@ export const groupingPlugin = definePlugin({
   },
 });
 
-function requireEvidenceNode(nodes: ReadonlyMap<NodeId, EvidenceNode>, id: NodeId, commandName: string): EvidenceNode {
-  const node = nodes.get(id);
+function requireEvidenceNode(evidence: CapturedEvidence, id: NodeId, commandName: string): EvidenceNode {
+  const node = evidence.getNode(id);
   if (!node) {
     throw new GroupingError('INVALID_INPUT', `${commandName} evidence does not contain Node "${id}".`, {
       nodeId: id,
@@ -241,7 +237,7 @@ function requireEvidenceNode(nodes: ReadonlyMap<NodeId, EvidenceNode>, id: NodeI
 function resolveTopLevelRoots(
   members: readonly EvidenceNode[],
   memberSet: ReadonlySet<NodeId>,
-  evidenceNodes: ReadonlyMap<NodeId, EvidenceNode>,
+  evidence: CapturedEvidence,
 ): { readonly topLevelRoots: readonly EvidenceNode[]; readonly reliedAncestors: readonly EvidenceNode[] } {
   const topLevelRoots: EvidenceNode[] = [];
   const reliedAncestors = new Map<NodeId, EvidenceNode>();
@@ -262,7 +258,7 @@ function resolveTopLevelRoots(
         nestedUnderMember = true;
         break;
       }
-      const ancestor = evidenceNodes.get(cursor);
+      const ancestor = evidence.getNode(cursor);
       if (!ancestor) {
         throw new GroupingError('INVALID_INPUT', 'Group Nodes Command evidence references a missing parent Node.', {
           nodeId: member.id,

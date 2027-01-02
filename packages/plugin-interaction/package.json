@@ -62,7 +62,8 @@
     "@nodebraid/plugin-session": "workspace:*",
     "@nodebraid/port-api": "workspace:*",
     "@nodebraid/renderer-api": "workspace:*",
-    "@nodebraid/runtime-cordis": "workspace:*"
+    "@nodebraid/runtime-cordis": "workspace:*",
+    "@nodebraid/spatial-index": "workspace:*"
   },
   "devDependencies": {
     "@nodebraid/plugin-history": "workspace:*"

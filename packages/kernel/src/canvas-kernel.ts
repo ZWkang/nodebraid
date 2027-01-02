@@ -14,12 +14,13 @@ import type {
 } from './contracts';
 import { collectEntityChanges, createEntityWriter } from './entity-collection';
 import { canvasEdgesEqual, canvasNodesEqual, freezeCanvasEdge, freezeCanvasNode } from './entity-values';
-import { createDraftCanvasQuery, GraphIndex } from './graph-index';
+import { createDraftCanvasQuery, createSpatialIndexSlot, GraphIndex, type SpatialIndexSlot } from './graph-index';
 import { describeGraphIssues, validateGraph } from './graph-validation';
 import { edgeId, nodeId, type EdgeId, type NodeId } from './identifiers';
 import {
   EMPTY_TRUSTED_NODE_DELTAS,
   registerTrustedKernelSnapshot,
+  registerTrustedKernelView,
   type TrustedKernelNodeDelta,
 } from './internal-lineage';
 import { KernelError } from './kernel-error';
@@ -31,16 +32,25 @@ export function createCanvasKernel(): CanvasKernel {
   let nodes = new Map<NodeId, CanvasNode>();
   let edges = new Map<EdgeId, CanvasEdge>();
   let index = new GraphIndex();
+  let sizedSpatialSlot: SpatialIndexSlot = createSpatialIndexSlot();
+  let unsizedSpatialSlot: SpatialIndexSlot = createSpatialIndexSlot();
   // Unfrozen canonical backing arrays avoid slow element-wise copying from frozen Snapshot arrays.
   let sortedNodesBacking: CanvasNode[] = [];
   let sortedEdgesBacking: CanvasEdge[] = [];
   const kernelIdentity = Object.freeze({});
-  let view = createCanvasView(0, nodes, edges, index, Object.freeze([]), Object.freeze([]));
+  let view = createCanvasView(0, nodes, edges, index, Object.freeze([]), Object.freeze([]), {
+    sized: sizedSpatialSlot,
+    unsized: unsizedSpatialSlot,
+  });
+  registerTrustedKernelView(view);
   registerTrustedKernelSnapshot(view.snapshot, {
     kernelIdentity,
     previousSnapshot: undefined,
     nodeDeltas: EMPTY_TRUSTED_NODE_DELTAS,
     nodeChangesEmpty: false,
+    nodes,
+    edges,
+    index,
   });
   let transactionActive = false;
 
@@ -170,6 +180,10 @@ export function createCanvasKernel(): CanvasKernel {
         const committedIndex = draftIndex.mutated ? draftIndex : index;
         if (committedIndex === draftIndex) committedIndex.seal();
 
+        const { sizedChanged, unsizedChanged } = detectSpatialGeometryChanges(nodeChanges);
+        const nextSizedSpatialSlot = sizedChanged ? createSpatialIndexSlot() : sizedSpatialSlot;
+        const nextUnsizedSpatialSlot = unsizedChanged ? createSpatialIndexSlot() : unsizedSpatialSlot;
+
         const after = createCanvasView(
           revision,
           draftNodes,
@@ -177,6 +191,7 @@ export function createCanvasKernel(): CanvasKernel {
           committedIndex,
           nextSnapshotNodes,
           nextSnapshotEdges,
+          { sized: nextSizedSpatialSlot, unsized: nextUnsizedSpatialSlot },
         );
         const nodeDeltas: readonly TrustedKernelNodeDelta[] =
           nodeChanges.length === 0
@@ -189,11 +204,15 @@ export function createCanvasKernel(): CanvasKernel {
                   }),
                 ),
               );
+        registerTrustedKernelView(after);
         registerTrustedKernelSnapshot(after.snapshot, {
           kernelIdentity,
           previousSnapshot: before.snapshot,
           nodeDeltas,
           nodeChangesEmpty: nodeChanges.length === 0,
+          nodes: draftNodes,
+          edges: draftEdges,
+          index: committedIndex,
         });
         const origin = metadata?.origin;
         const commandId = metadata?.commandId;
@@ -210,6 +229,8 @@ export function createCanvasKernel(): CanvasKernel {
         nodes = draftNodes;
         edges = draftEdges;
         index = committedIndex;
+        sizedSpatialSlot = nextSizedSpatialSlot;
+        unsizedSpatialSlot = nextUnsizedSpatialSlot;
         if (nextNodesBacking !== null) sortedNodesBacking = nextNodesBacking;
         if (nextEdgesBacking !== null) sortedEdgesBacking = nextEdgesBacking;
         view = after;
@@ -300,6 +321,46 @@ function updateSortedEntities<Id extends string, Entity extends { readonly id: I
     }
   }
   return next;
+}
+
+function detectSpatialGeometryChanges(nodeChanges: readonly GraphChange[]): {
+  readonly sizedChanged: boolean;
+  readonly unsizedChanged: boolean;
+} {
+  let sizedChanged = false;
+  let unsizedChanged = false;
+  for (const change of nodeChanges) {
+    if (change.entity !== 'node') continue;
+    const before = change.before;
+    const after = change.after;
+    if (before === null && after !== null) {
+      if (after.size === undefined) unsizedChanged = true;
+      else sizedChanged = true;
+    } else if (before !== null && after === null) {
+      if (before.size === undefined) unsizedChanged = true;
+      else sizedChanged = true;
+    } else if (before !== null && after !== null) {
+      const beforeSized = before.size !== undefined;
+      const afterSized = after.size !== undefined;
+      if (beforeSized !== afterSized) {
+        sizedChanged = true;
+        unsizedChanged = true;
+      } else if (beforeSized) {
+        if (
+          before.position.x !== after.position.x ||
+          before.position.y !== after.position.y ||
+          before.size!.width !== after.size!.width ||
+          before.size!.height !== after.size!.height
+        ) {
+          sizedChanged = true;
+        }
+      } else if (before.position.x !== after.position.x || before.position.y !== after.position.y) {
+        unsizedChanged = true;
+      }
+    }
+    if (sizedChanged && unsizedChanged) break;
+  }
+  return { sizedChanged, unsizedChanged };
 }
 
 function isThenable(value: unknown): boolean {
