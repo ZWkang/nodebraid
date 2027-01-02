@@ -2550,6 +2550,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
         portSnapshot: acceptedPorts,
         portsByNode: projectionIndex.portsByNode,
         sessionSnapshot: createEffectiveSession(acceptedSession, acceptedInteraction),
+        selectedEdgeIdSet: projectionIndex.selectedEdgeIds,
         edgeHitTolerance,
         connectionAnchorHitTolerance,
         edgeGeometries: acceptedEdgeGeometries,

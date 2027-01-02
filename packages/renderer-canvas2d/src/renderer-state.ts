@@ -1,4 +1,3 @@
-import type { InteractionProjection } from '@nodebraid/interaction-api';
 import type {
   CanvasEdge,
   CanvasNode,
@@ -12,7 +11,10 @@ import type {
 } from '@nodebraid/kernel';
 import type { NodePortSnapshot, PortDefinition, PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
+import { showsEdgeEndpoints, showsEdgeWaypoints, showsResizeHandles } from '@nodebraid/renderer-api/internal';
 import type { SessionSnapshot } from '@nodebraid/session-api';
+
+export { showsEdgeEndpoints, showsEdgeWaypoints, showsResizeHandles };
 
 /** @internal */
 export interface ReadonlyEntityLookup<Key, Value> {
@@ -1186,11 +1188,6 @@ export function translateEdgeForDrag(
       y: translateWaypointAxis(point.y, dy),
     })),
   };
-}
-
-/** @internal */
-export function showsEdgeEndpoints(interaction: InteractionProjection | null): boolean {
-  return interaction === null || interaction.type === 'viewport-pan' || interaction.type === 'node-drag';
 }
 
 /** @internal */
