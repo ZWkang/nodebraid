@@ -26,23 +26,13 @@ export function compareCanonicalIds(left: string, right: string): number {
 }
 
 /** @internal Computes sparse ancestry depths (depth > 0) and container node IDs in O(V) time. */
-export function computeNodeHierarchy(nodes: readonly CanvasNode[], nodesById: ReadonlyNodeLookup): NodeHierarchy {
-  let hasParent = false;
-  for (const node of nodes) {
-    if (node.parentId !== undefined) {
-      hasParent = true;
-      break;
-    }
-  }
-  if (!hasParent) return FLAT_NODE_HIERARCHY;
-
+export function computeNodeHierarchy(nodes: Iterable<CanvasNode>, nodesById: ReadonlyNodeLookup): NodeHierarchy {
   const containerIds = new Set<NodeId>();
   const depths = new Map<NodeId, number>();
   for (const node of nodes) {
-    if (node.parentId !== undefined) containerIds.add(node.parentId);
-  }
-  for (const node of nodes) {
-    if (node.parentId === undefined || depths.has(node.id)) continue;
+    if (node.parentId === undefined) continue;
+    containerIds.add(node.parentId);
+    if (depths.has(node.id)) continue;
     const chain: NodeId[] = [node.id];
     const seen = new Set<NodeId>([node.id]);
     let cursor: NodeId | undefined = node.parentId;
@@ -68,7 +58,8 @@ export function computeNodeHierarchy(nodes: readonly CanvasNode[], nodesById: Re
       depths.set(chain[index]!, baseDepth);
     }
   }
-  return Object.freeze({ depths, containerIds, hasNesting: containerIds.size > 0 });
+  if (!containerIds.size) return FLAT_NODE_HIERARCHY;
+  return Object.freeze({ depths, containerIds, hasNesting: true });
 }
 
 /** @internal Returns true only when a Commit adds, removes, or changes any parentId relationship. */

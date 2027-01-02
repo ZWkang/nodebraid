@@ -1,3 +1,4 @@
+import { iterateSnapshotNodes } from '@nodebraid/kernel/internal';
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, NodeId, Size } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
@@ -1184,7 +1185,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
 
           const hierarchyChanged = commitChangesHierarchy(acceptedUpdate.commit.changeSet.changes);
           const nextHierarchy = hierarchyChanged
-            ? computeNodeHierarchy(nextBaseline.nodes, afterNodesById)
+            ? computeNodeHierarchy(iterateSnapshotNodes(nextBaseline), afterNodesById)
             : projectionIndex.hierarchy;
           const portChangedNodeIds = portDelta.changedNodeIds;
           const restoredDragNodeIds = new Set<NodeId>();
@@ -1281,7 +1282,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             lanePlan.removedEdgeIds,
           );
           const getEffectiveAfterNodes = function* (): Iterable<CanvasNode> {
-            for (const node of nextBaseline.nodes) {
+            for (const node of iterateSnapshotNodes(nextBaseline)) {
               yield effectiveAfterNode(node.id) ?? node;
             }
           };
@@ -1953,7 +1954,7 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           return nextDragCandidates ? translateEdgeForDrag(base, nextDragCandidates) : base;
         };
         const getEffectiveNodes = function* (): Iterable<CanvasNode> {
-          for (const node of baselineSnapshot!.nodes) {
+          for (const node of iterateSnapshotNodes(baselineSnapshot!)) {
             yield nextEffectiveNode(node.id) ?? node;
           }
         };

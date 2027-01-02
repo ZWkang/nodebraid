@@ -1,6 +1,7 @@
 import type { EntityWriter, GraphChange } from './contracts';
 import { describeValueType, KernelError, throwEntityNotFound } from './kernel-error';
 import { compareIds } from './ordering';
+import type { EntityLookup } from './paged-entities';
 
 type EntityKind = GraphChange['entity'];
 
@@ -10,8 +11,12 @@ interface Identified<Id extends string> {
 
 interface WriterOptions<Id extends string, Entity extends Identified<Id>> {
   readonly kind: EntityKind;
-  readonly getDraft: () => ReadonlyMap<Id, Entity>;
-  readonly getMutableDraft: () => Map<Id, Entity>;
+  readonly getDraft: () => EntityLookup<Id, Entity>;
+  readonly getMutableDraft: () => {
+    get(id: Id): Entity | undefined;
+    set(id: Id, entity: Entity): void;
+    delete(id: Id): void;
+  };
   readonly touchedIds: Set<Id>;
   readonly validateId: (value: Id) => Id;
   readonly freeze: (entity: Entity, id: Id) => Entity;
@@ -87,8 +92,8 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
 
 export function collectEntityChanges<Id extends string, Entity extends Identified<Id>>(
   kind: EntityKind,
-  before: ReadonlyMap<Id, Entity>,
-  after: ReadonlyMap<Id, Entity>,
+  before: EntityLookup<Id, Entity>,
+  after: EntityLookup<Id, Entity>,
   touchedIds: ReadonlySet<Id>,
   equal: (left: Entity | null, right: Entity | null) => boolean,
 ): readonly GraphChange[] {

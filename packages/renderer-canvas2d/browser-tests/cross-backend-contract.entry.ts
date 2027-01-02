@@ -1,6 +1,9 @@
 import {
   commandService,
   createBasicCanvasPlugin,
+  createCanvasKernel,
+  type CanvasRenderer,
+  RendererError,
   createLayoutPlugin,
   createPluginHost,
   createPortContributionPlugin,
@@ -218,6 +221,49 @@ async function createBackendNeutralScenario<Config>(
   };
 }
 
+function verifyLazyCommit(renderer: CanvasRenderer): void {
+  try {
+    const kernel = createCanvasKernel();
+    const id = nodeId('probe');
+    kernel.transact((tx) =>
+      tx.nodes.add({ id, type: 'step', position: { x: 0, y: 0 }, size: { width: 40, height: 40 }, data: null }),
+    );
+    renderer.updateDocument({ type: 'reset', view: kernel.read() });
+    const move = () =>
+      kernel.transact((tx) => {
+        const current = tx.query.getNode(id)!;
+        tx.nodes.replace(id, { ...current, position: { x: current.position.x + 10, y: 0 } });
+      })!;
+    const frozen = new WeakSet<object>();
+    const freeze = Object.freeze;
+    Object.freeze = ((value: unknown) => {
+      if (Array.isArray(value)) frozen.add(value);
+      return freeze(value);
+    }) as typeof Object.freeze;
+    const commit = (() => {
+      try {
+        const next = move();
+        renderer.updateDocument({ type: 'commit', commit: next });
+        return next;
+      } finally {
+        Object.freeze = freeze;
+      }
+    })();
+    if (frozen.has(commit.after.snapshot.nodes)) throw new Error('Incremental move eagerly froze the node array.');
+    const next = move();
+    try {
+      renderer.updateDocument({ type: 'commit', commit: { ...next, changeSet: { ...next.changeSet, changes: [] } } });
+    } catch (error) {
+      if (!(error instanceof RendererError) || error.code !== 'INVALID_DOCUMENT_UPDATE') throw error;
+      renderer.updateDocument({ type: 'commit', commit: next });
+      return;
+    }
+    throw new Error('Renderer accepted a forged change set around original Kernel views.');
+  } finally {
+    renderer.dispose();
+  }
+}
+
 async function mountBackend(backend: BackendKind): Promise<{ readonly backend: BackendKind }> {
   if (activeScenario) {
     await activeScenario.dispose();
@@ -235,6 +281,7 @@ async function mountBackend(backend: BackendKind): Promise<{ readonly backend: B
     svg.style.width = '800px';
     svg.style.height = '520px';
     stage.append(svg);
+    verifyLazyCommit(createSvgRenderer({ target: svg }));
     activeScenario = await createBackendNeutralScenario('svg', svg, createSvgRenderer, {
       target: svg,
       edgeHitTolerance: 6,
@@ -254,6 +301,7 @@ async function mountBackend(backend: BackendKind): Promise<{ readonly backend: B
     container.style.height = '520px';
     container.style.display = 'block';
     stage.append(container);
+    verifyLazyCommit(createCanvas2dRenderer({ target: container }));
     activeScenario = await createBackendNeutralScenario('canvas2d', container, createCanvas2dRenderer, {
       target: container,
       edgeHitTolerance: 6,

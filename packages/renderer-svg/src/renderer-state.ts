@@ -9,6 +9,7 @@ import type {
   Point,
   Size,
 } from '@nodebraid/kernel';
+import { isTrustedKernelCommit, isTrustedKernelSnapshot } from '@nodebraid/kernel/internal';
 import type { NodePortSnapshot, PortDefinition, PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
@@ -310,6 +311,13 @@ interface CapturedCanvasView {
   readonly hasAnyParent: boolean;
 }
 
+const trustedCaptures = new WeakSet<CapturedCanvasCommit>();
+
+/** @internal */
+export function isTrustedCapture(commit: CapturedCanvasCommit): boolean {
+  return trustedCaptures.has(commit);
+}
+
 function captureCanvasCommit(
   value: unknown,
   acceptedBaseline?: AcceptedImmutableBaseline,
@@ -318,6 +326,23 @@ function captureCanvasCommit(
   readonly immutableRawAfterSnapshot: CanvasSnapshot | undefined;
   readonly hasAnyParent: boolean;
 } {
+  // Only the original atomic commit can attest to the complete change set.
+  // A wrapper around genuine views still takes the full validation path.
+  if (acceptedBaseline && isTrustedKernelCommit(value) && value.before.snapshot === acceptedBaseline.rawSnapshot) {
+    const commit = Object.freeze({
+      before: acceptedBaseline.snapshot,
+      after: value.after.snapshot,
+      changeSet: value.changeSet,
+    });
+    trustedCaptures.add(commit);
+    return {
+      commit,
+      immutableRawAfterSnapshot: value.after.snapshot,
+      hasAnyParent:
+        acceptedBaseline.hasAnyParent ||
+        value.changeSet.changes.some((change) => change.entity === 'node' && change.after?.parentId !== undefined),
+    };
+  }
   if (!isRecord(value)) throwInvalidCommit();
   const beforeView = captureCanvasView(value.before, acceptedBaseline, true);
   const beforeMatchesBaseline = acceptedBaseline !== undefined && beforeView.snapshot === acceptedBaseline.snapshot;
@@ -664,9 +689,12 @@ function captureCanvasView(
     }
   }
 
+  const raw = snapshot as unknown as CanvasSnapshot;
+  if (isTrustedKernelSnapshot(raw)) return { snapshot: raw, immutableRawSnapshot: raw, hasAnyParent };
+
   const immutableRawSnapshot =
     snapshotShellImmutableBeforeRead && allNodesImmutable && allEdgesImmutable && nodesArrayAllData && edgesArrayAllData
-      ? (snapshot as unknown as CanvasSnapshot)
+      ? raw
       : undefined;
 
   return {

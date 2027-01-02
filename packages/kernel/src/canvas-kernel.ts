@@ -19,26 +19,24 @@ import { describeGraphIssues, validateGraph } from './graph-validation';
 import { edgeId, nodeId, type EdgeId, type NodeId } from './identifiers';
 import {
   EMPTY_TRUSTED_NODE_DELTAS,
+  registerTrustedKernelCommit,
   registerTrustedKernelSnapshot,
   registerTrustedKernelView,
   type TrustedKernelNodeDelta,
 } from './internal-lineage';
 import { KernelError } from './kernel-error';
-import { compareIds, findIndexById } from './ordering';
+import { PagedEntities } from './paged-entities';
 import { incrementRevision } from './revision';
 
 /** Creates one empty revision-zero Document with no Runtime or Renderer lifecycle attached. */
 export function createCanvasKernel(): CanvasKernel {
-  let nodes = new Map<NodeId, CanvasNode>();
-  let edges = new Map<EdgeId, CanvasEdge>();
+  let nodes = new PagedEntities<NodeId, CanvasNode>();
+  let edges = new PagedEntities<EdgeId, CanvasEdge>();
   let index = new GraphIndex();
   let sizedSpatialSlot: SpatialIndexSlot = createSpatialIndexSlot();
   let unsizedSpatialSlot: SpatialIndexSlot = createSpatialIndexSlot();
-  // Unfrozen canonical backing arrays avoid slow element-wise copying from frozen Snapshot arrays.
-  let sortedNodesBacking: CanvasNode[] = [];
-  let sortedEdgesBacking: CanvasEdge[] = [];
   const kernelIdentity = Object.freeze({});
-  let view = createCanvasView(0, nodes, edges, index, Object.freeze([]), Object.freeze([]), {
+  let view = createCanvasView(0, nodes, edges, index, {
     sized: sizedSpatialSlot,
     unsized: unsizedSpatialSlot,
   });
@@ -65,25 +63,16 @@ export function createCanvasKernel(): CanvasKernel {
         );
       }
       const before = view;
-      // Committed Maps and GraphIndex are never mutated; Draft copies are forked lazily on first write.
-      let draftNodes: Map<NodeId, CanvasNode> = nodes;
-      let draftEdges: Map<EdgeId, CanvasEdge> = edges;
-      let nodesCloned = false;
-      let edgesCloned = false;
-      const getDraftNodes = (): ReadonlyMap<NodeId, CanvasNode> => draftNodes;
-      const getDraftEdges = (): ReadonlyMap<EdgeId, CanvasEdge> => draftEdges;
-      const getMutableDraftNodes = (): Map<NodeId, CanvasNode> => {
-        if (!nodesCloned) {
-          draftNodes = new Map(nodes);
-          nodesCloned = true;
-        }
+      let draftNodes = nodes;
+      let draftEdges = edges;
+      const getDraftNodes = () => draftNodes;
+      const getDraftEdges = () => draftEdges;
+      const getMutableDraftNodes = () => {
+        if (draftNodes === nodes) draftNodes = nodes.fork();
         return draftNodes;
       };
-      const getMutableDraftEdges = (): Map<EdgeId, CanvasEdge> => {
-        if (!edgesCloned) {
-          draftEdges = new Map(edges);
-          edgesCloned = true;
-        }
+      const getMutableDraftEdges = () => {
+        if (draftEdges === edges) draftEdges = edges.fork();
         return draftEdges;
       };
       const draftIndex = index.fork();
@@ -171,12 +160,6 @@ export function createCanvasKernel(): CanvasKernel {
           );
         }
 
-        const nextNodesBacking = updateSortedEntities(sortedNodesBacking, nodes, draftNodes, touchedNodeIds);
-        const nextEdgesBacking = updateSortedEntities(sortedEdgesBacking, edges, draftEdges, touchedEdgeIds);
-        const nextSnapshotNodes =
-          nextNodesBacking === null ? before.snapshot.nodes : Object.freeze(nextNodesBacking.slice());
-        const nextSnapshotEdges =
-          nextEdgesBacking === null ? before.snapshot.edges : Object.freeze(nextEdgesBacking.slice());
         const committedIndex = draftIndex.mutated ? draftIndex : index;
         if (committedIndex === draftIndex) committedIndex.seal();
 
@@ -184,15 +167,10 @@ export function createCanvasKernel(): CanvasKernel {
         const nextSizedSpatialSlot = sizedChanged ? createSpatialIndexSlot() : sizedSpatialSlot;
         const nextUnsizedSpatialSlot = unsizedChanged ? createSpatialIndexSlot() : unsizedSpatialSlot;
 
-        const after = createCanvasView(
-          revision,
-          draftNodes,
-          draftEdges,
-          committedIndex,
-          nextSnapshotNodes,
-          nextSnapshotEdges,
-          { sized: nextSizedSpatialSlot, unsized: nextUnsizedSpatialSlot },
-        );
+        const after = createCanvasView(revision, draftNodes, draftEdges, committedIndex, {
+          sized: nextSizedSpatialSlot,
+          unsized: nextUnsizedSpatialSlot,
+        });
         const nodeDeltas: readonly TrustedKernelNodeDelta[] =
           nodeChanges.length === 0
             ? EMPTY_TRUSTED_NODE_DELTAS
@@ -225,14 +203,13 @@ export function createCanvasKernel(): CanvasKernel {
         });
 
         const commit = Object.freeze({ before, after, changeSet });
+        registerTrustedKernelCommit(commit);
         // Publish only after every potentially throwing preparation step succeeds.
         nodes = draftNodes;
         edges = draftEdges;
         index = committedIndex;
         sizedSpatialSlot = nextSizedSpatialSlot;
         unsizedSpatialSlot = nextUnsizedSpatialSlot;
-        if (nextNodesBacking !== null) sortedNodesBacking = nextNodesBacking;
-        if (nextEdgesBacking !== null) sortedEdgesBacking = nextEdgesBacking;
         view = after;
         return commit;
       } finally {
@@ -240,87 +217,6 @@ export function createCanvasKernel(): CanvasKernel {
       }
     },
   });
-}
-
-function updateSortedEntities<Id extends string, Entity extends { readonly id: Id }>(
-  previousSorted: readonly Entity[],
-  previousMap: ReadonlyMap<Id, Entity>,
-  draftMap: ReadonlyMap<Id, Entity>,
-  touchedIds: ReadonlySet<Id>,
-): Entity[] | null {
-  if (touchedIds.size === 0) return null;
-  let hasEffectiveTouch = false;
-  let structureChanged = false;
-  for (const id of touchedIds) {
-    const hadBefore = previousMap.has(id);
-    const hasAfter = draftMap.has(id);
-    if (!hadBefore && !hasAfter) continue;
-    hasEffectiveTouch = true;
-    if (hadBefore !== hasAfter) {
-      structureChanged = true;
-      break;
-    }
-  }
-  if (!hasEffectiveTouch) return null;
-
-  if (!structureChanged) {
-    if (touchedIds.size * 8 > previousSorted.length && previousSorted.length > 0) {
-      const next = new Array<Entity>(previousSorted.length);
-      for (let position = 0; position < previousSorted.length; position += 1) {
-        const entity = previousSorted[position]!;
-        next[position] = touchedIds.has(entity.id) ? draftMap.get(entity.id)! : entity;
-      }
-      return next;
-    }
-    const next = previousSorted.slice();
-    for (const id of touchedIds) {
-      const entity = draftMap.get(id);
-      if (entity === undefined) continue;
-      const position = findIndexById(next, id);
-      next[position] = entity;
-    }
-    return next;
-  }
-
-  if (previousSorted.length === 0 || touchedIds.size * 8 > previousSorted.length) {
-    return [...draftMap.values()].sort((left, right) => compareIds(left.id, right.id));
-  }
-
-  const added: Entity[] = [];
-  for (const id of touchedIds) {
-    if (!previousMap.has(id)) {
-      const entity = draftMap.get(id);
-      if (entity !== undefined) added.push(entity);
-    }
-  }
-  if (added.length > 1) added.sort((left, right) => compareIds(left.id, right.id));
-
-  const next = new Array<Entity>(draftMap.size);
-  let writeIndex = 0;
-  let previousIndex = 0;
-  let addedIndex = 0;
-  while (previousIndex < previousSorted.length || addedIndex < added.length) {
-    const previousEntity = previousSorted[previousIndex];
-    if (previousEntity !== undefined && touchedIds.has(previousEntity.id) && !draftMap.has(previousEntity.id)) {
-      previousIndex += 1;
-      continue;
-    }
-    const addedEntity = added[addedIndex];
-    if (previousEntity === undefined) {
-      next[writeIndex] = addedEntity!;
-      writeIndex += 1;
-      addedIndex += 1;
-    } else if (addedEntity === undefined || compareIds(previousEntity.id, addedEntity.id) < 0) {
-      next[writeIndex] = touchedIds.has(previousEntity.id) ? draftMap.get(previousEntity.id)! : previousEntity;
-      writeIndex += 1;
-      previousIndex += 1;
-    } else {
-      next[writeIndex] = addedEntity;
-      writeIndex += 1;
-      addedIndex += 1;
-    }
-  }
-  return next;
 }
 
 function detectSpatialGeometryChanges(nodeChanges: readonly GraphChange[]): {

@@ -141,7 +141,9 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
         projection.snapshot = resolved;
         immutableNodesReuse = {
           generation: snapshotGeneration,
-          rawNodes: document.nodes,
+          get rawNodes() {
+            return document.nodes;
+          },
           snapshotNodes: nextNodes,
         };
         return resolved;
@@ -202,7 +204,9 @@ export function createPortRuntime(diagnostics: PluginDiagnostics): {
         projection.snapshot = resolved;
         immutableNodesReuse = {
           generation: snapshotGeneration,
-          rawNodes: document.nodes,
+          get rawNodes() {
+            return document.nodes;
+          },
           snapshotNodes: nextNodes,
         };
       }

@@ -5,13 +5,14 @@ import type { CanvasEdge, CanvasNode, CanvasQuery, QueryNodesInRectOptions } fro
 import type { EdgeId, NodeId } from './identifiers';
 import { KernelError, throwEntityNotFound } from './kernel-error';
 import { compareIds } from './ordering';
+import type { EntityLookup } from './paged-entities';
 
 const EMPTY_ARRAY: readonly never[] = Object.freeze([]);
 
 /**
  * ID-only lazy spatial index slot shared across committed CanvasViews whose
  * node membership and geometry (position/size/measured state) are unchanged.
- * Holds only a SpatialIndex<NodeId> and never retains any CanvasView or entity Map.
+ * Holds only a SpatialIndex<NodeId> and never retains any CanvasView or entity table.
  */
 export interface SpatialIndexSlot {
   index: SpatialIndex<NodeId> | undefined;
@@ -182,15 +183,15 @@ export class GraphIndex {
     return this.#children.peek(parentId);
   }
 
-  getIncoming(nodeId: NodeId, edges: ReadonlyMap<EdgeId, CanvasEdge>): readonly CanvasEdge[] {
+  getIncoming(nodeId: NodeId, edges: EntityLookup<EdgeId, CanvasEdge>): readonly CanvasEdge[] {
     return resolveFrozenEntities(this.#incoming.peek(nodeId), edges);
   }
 
-  getOutgoing(nodeId: NodeId, edges: ReadonlyMap<EdgeId, CanvasEdge>): readonly CanvasEdge[] {
+  getOutgoing(nodeId: NodeId, edges: EntityLookup<EdgeId, CanvasEdge>): readonly CanvasEdge[] {
     return resolveFrozenEntities(this.#outgoing.peek(nodeId), edges);
   }
 
-  getIncident(nodeId: NodeId, edges: ReadonlyMap<EdgeId, CanvasEdge>): readonly CanvasEdge[] {
+  getIncident(nodeId: NodeId, edges: EntityLookup<EdgeId, CanvasEdge>): readonly CanvasEdge[] {
     const incoming = this.#incoming.peek(nodeId);
     const outgoing = this.#outgoing.peek(nodeId);
     if (incoming === undefined || incoming.length === 0) return resolveFrozenEntities(outgoing, edges);
@@ -198,14 +199,14 @@ export class GraphIndex {
     return Object.freeze(mergeIdsToEntities(incoming, outgoing, edges));
   }
 
-  getChildren(parentId: NodeId, nodes: ReadonlyMap<NodeId, CanvasNode>): readonly CanvasNode[] {
+  getChildren(parentId: NodeId, nodes: EntityLookup<NodeId, CanvasNode>): readonly CanvasNode[] {
     return resolveFrozenEntities(this.#children.peek(parentId), nodes);
   }
 }
 
 export function createCanvasQuery(
-  nodes: ReadonlyMap<NodeId, CanvasNode>,
-  edges: ReadonlyMap<EdgeId, CanvasEdge>,
+  nodes: EntityLookup<NodeId, CanvasNode>,
+  edges: EntityLookup<EdgeId, CanvasEdge>,
   index: GraphIndex,
   assertOpen: () => void = noop,
   useLazySpatialIndex = false,
@@ -222,8 +223,8 @@ export function createCanvasQuery(
 }
 
 export function createDraftCanvasQuery(
-  getNodes: () => ReadonlyMap<NodeId, CanvasNode>,
-  getEdges: () => ReadonlyMap<EdgeId, CanvasEdge>,
+  getNodes: () => EntityLookup<NodeId, CanvasNode>,
+  getEdges: () => EntityLookup<EdgeId, CanvasEdge>,
   index: GraphIndex,
   assertOpen: () => void = noop,
   useLazySpatialIndex = false,
@@ -326,7 +327,7 @@ function insertSortedId<Value extends string>(bucket: Value[], value: Value): vo
 
 function resolveFrozenEntities<Id extends string, Entity>(
   ids: readonly Id[] | undefined,
-  entities: ReadonlyMap<Id, Entity>,
+  entities: EntityLookup<Id, Entity>,
 ): readonly Entity[] {
   if (ids === undefined || ids.length === 0) return EMPTY_ARRAY;
   const resolved = new Array<Entity>(ids.length);
@@ -339,7 +340,7 @@ function resolveFrozenEntities<Id extends string, Entity>(
 function mergeIdsToEntities<Id extends string, Entity>(
   left: readonly Id[],
   right: readonly Id[],
-  entities: ReadonlyMap<Id, Entity>,
+  entities: EntityLookup<Id, Entity>,
 ): Entity[] {
   const merged: Entity[] = [];
   let leftIndex = 0;
@@ -396,7 +397,7 @@ function mergeById<Value extends { readonly id: string }>(left: readonly Value[]
   return merged;
 }
 
-function buildNodeSpatialIndex(nodes: ReadonlyMap<NodeId, CanvasNode>, sizedOnly: boolean): SpatialIndex<NodeId> {
+function buildNodeSpatialIndex(nodes: EntityLookup<NodeId, CanvasNode>, sizedOnly: boolean): SpatialIndex<NodeId> {
   spatialIndexBuildCount += 1;
   const spatialIndex = createSpatialIndex<NodeId>();
   const entries: SpatialEntry<NodeId>[] = [];
@@ -430,7 +431,7 @@ function buildNodeSpatialIndex(nodes: ReadonlyMap<NodeId, CanvasNode>, sizedOnly
 }
 
 function scanNodesInRect(
-  nodes: ReadonlyMap<NodeId, CanvasNode>,
+  nodes: EntityLookup<NodeId, CanvasNode>,
   rect: WorldBounds,
   includeUnsized: boolean,
 ): CanvasNode[] {

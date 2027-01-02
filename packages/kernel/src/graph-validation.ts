@@ -5,15 +5,16 @@ import type { GraphIndex } from './graph-index';
 import type { EdgeId, NodeId } from './identifiers';
 import { describeValueType } from './kernel-error';
 import { compareIds, compareIdTuples } from './ordering';
+import type { EntityLookup } from './paged-entities';
 
 /**
  * Validates only entities affected by this Transaction against the invariant that the
  * previous committed graph had zero structural issues.
  */
 export function validateGraph(
-  previousNodes: ReadonlyMap<NodeId, CanvasNode>,
-  draftNodes: ReadonlyMap<NodeId, CanvasNode>,
-  draftEdges: ReadonlyMap<EdgeId, CanvasEdge>,
+  previousNodes: EntityLookup<NodeId, CanvasNode>,
+  draftNodes: EntityLookup<NodeId, CanvasNode>,
+  draftEdges: EntityLookup<EdgeId, CanvasEdge>,
   draftIndex: GraphIndex,
   touchedNodeIds: ReadonlySet<NodeId>,
   touchedEdgeIds: ReadonlySet<EdgeId>,
@@ -154,7 +155,7 @@ export function describeGraphIssues(issues: readonly GraphIssue[]): readonly Dia
   });
 }
 
-function validateNode(node: CanvasNode, nodes: ReadonlyMap<NodeId, CanvasNode>, issues: GraphIssue[]): void {
+function validateNode(node: CanvasNode, nodes: EntityLookup<NodeId, CanvasNode>, issues: GraphIssue[]): void {
   if (typeof node.type !== 'string') {
     issues.push(Object.freeze({ code: 'INVALID_TYPE', entity: 'node', id: node.id, value: node.type }));
   }
@@ -177,7 +178,7 @@ function validateNode(node: CanvasNode, nodes: ReadonlyMap<NodeId, CanvasNode>, 
   }
 }
 
-function validateEdge(edge: CanvasEdge, nodes: ReadonlyMap<NodeId, CanvasNode>, issues: GraphIssue[]): void {
+function validateEdge(edge: CanvasEdge, nodes: EntityLookup<NodeId, CanvasNode>, issues: GraphIssue[]): void {
   if (typeof edge.type !== 'string') {
     issues.push(Object.freeze({ code: 'INVALID_TYPE', entity: 'edge', id: edge.id, value: edge.type }));
   }
@@ -201,7 +202,7 @@ function validateEdge(edge: CanvasEdge, nodes: ReadonlyMap<NodeId, CanvasNode>, 
   }
 }
 
-function validateEdgeEndpoints(edge: CanvasEdge, nodes: ReadonlyMap<NodeId, CanvasNode>, issues: GraphIssue[]): void {
+function validateEdgeEndpoints(edge: CanvasEdge, nodes: EntityLookup<NodeId, CanvasNode>, issues: GraphIssue[]): void {
   for (const endpoint of ['source', 'target'] as const) {
     const nodeId = edge[endpoint].nodeId;
     if (!nodes.has(nodeId)) {
@@ -211,7 +212,7 @@ function validateEdgeEndpoints(edge: CanvasEdge, nodes: ReadonlyMap<NodeId, Canv
 }
 
 function findParentCyclesFromCandidates(
-  nodes: ReadonlyMap<NodeId, CanvasNode>,
+  nodes: EntityLookup<NodeId, CanvasNode>,
   candidateIds: NodeId[],
 ): ParentCycleIssue[] {
   const completed = new Set<NodeId>();

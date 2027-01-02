@@ -1,3 +1,4 @@
+import { iterateSnapshotNodes, iterateSnapshotEdges } from '@nodebraid/kernel/internal';
 import type { InteractionProjection } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, NodeId, Point, Size } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
@@ -1020,7 +1021,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               interaction: null,
               getEffectiveNode: (id) => nextNodesById.get(id),
               getEffectiveEdge: (id) => nextEdgesById.get(id),
-              getAllEffectiveNodes: () => nextBaseline.nodes,
+              getAllEffectiveNodes: () => iterateSnapshotNodes(nextBaseline),
               queryVisibleNodes: (bounds) =>
                 resetSpatialEntries.nodeEntries
                   .filter((entry) => boundsIntersect(entry.bounds, bounds))
@@ -1157,7 +1158,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               const base = afterNodesById.get(candidate.nodeId);
               if (base) dragNodeOverrides.set(candidate.nodeId, { ...base, position: candidate.position });
             }
-            for (const edge of nextBaseline.edges) {
+            for (const edge of iterateSnapshotEdges(nextBaseline)) {
               if (edge.waypoints === undefined || edge.waypoints.length === 0) continue;
               const translated = translateEdgeForDrag(edge, dragCandidates);
               if (translated !== edge) dragEdgeOverrides.set(edge.id, translated);
@@ -1260,10 +1261,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
                   nextPortsByNode,
                   nextPresentations,
                   effectiveLanes,
-                  () =>
-                    dragNodeOverrides.size === 0
-                      ? nextBaseline.nodes
-                      : nextBaseline.nodes.map((node) => dragNodeOverrides.get(node.id) ?? node),
+                  () => nodesWithOverrides(nextBaseline, dragNodeOverrides),
                   'INVALID_DOCUMENT_UPDATE',
                 )
               : undefined;
@@ -1310,7 +1308,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               nextPorts,
               nextPortsByNode,
               effectiveAfterNode,
-              () => nextBaseline.nodes,
+              () => iterateSnapshotNodes(nextBaseline),
               nextInteraction.type === 'edge-reconnection'
                 ? (nextPresentations?.get(nextInteraction.edgeId)?.path ?? edges.previewPath)
                 : edges.previewPath,
@@ -1320,7 +1318,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
 
           const hierarchyChanged = commitChangesHierarchy(capturedCommit.changeSet.changes);
           const nextHierarchy = hierarchyChanged
-            ? computeNodeHierarchy(nextBaseline.nodes, afterNodesById)
+            ? computeNodeHierarchy(iterateSnapshotNodes(nextBaseline), afterNodesById)
             : projectionIndex.hierarchy;
           const prevReconnectingEdgeId = projectionIndex.reconnectingEdgeId;
           const nextReconnectingEdgeId = nextInteraction?.type === 'edge-reconnection' ? nextInteraction.edgeId : null;
@@ -1394,10 +1392,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               interaction: nextInteraction,
               getEffectiveNode: effectiveAfterNode,
               getEffectiveEdge: effectiveAfterEdge,
-              getAllEffectiveNodes: () =>
-                dragNodeOverrides.size === 0
-                  ? nextBaseline.nodes
-                  : nextBaseline.nodes.map((node) => dragNodeOverrides.get(node.id) ?? node),
+              getAllEffectiveNodes: () => nodesWithOverrides(nextBaseline, dragNodeOverrides),
               queryVisibleNodes: (bounds) =>
                 mergeCandidateSpatialQuery(
                   projectionIndex.queryVisibleNodes(bounds),
@@ -1729,7 +1724,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               () =>
                 nextDragNodes.size === 0
                   ? projectionIndex.baselineNodes.values()
-                  : baselineSnapshot!.nodes.map((node) => nextDragNodes.get(node.id) ?? node),
+                  : nodesWithOverrides(baselineSnapshot!, nextDragNodes),
               'INVALID_INTERACTION_PROJECTION',
             );
           }
@@ -1865,7 +1860,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
               ? () =>
                   nextDragNodes.size === 0
                     ? projectionIndex.baselineNodes.values()
-                    : baselineSnapshot!.nodes.map((node) => nextDragNodes.get(node.id) ?? node)
+                    : nodesWithOverrides(baselineSnapshot!, nextDragNodes)
               : projectionIndex.getAllEffectiveNodes,
             queryVisibleNodes: worldChanged
               ? (bounds) =>
@@ -2325,4 +2320,11 @@ function createEffectiveSession(baseline: SessionSnapshot, interaction: Interact
     selection: baseline.selection,
     viewport: interaction.viewport,
   };
+}
+
+function* nodesWithOverrides(
+  snapshot: CanvasSnapshot,
+  overrides: ReadonlyMap<NodeId, CanvasNode>,
+): Iterable<CanvasNode> {
+  for (const node of iterateSnapshotNodes(snapshot)) yield overrides.get(node.id) ?? node;
 }
