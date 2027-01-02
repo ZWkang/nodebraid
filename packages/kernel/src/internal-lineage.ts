@@ -1,6 +1,7 @@
-import type { CanvasEdge, CanvasNode, CanvasSnapshot, CanvasView } from './contracts';
+import type { CanvasCommit, CanvasEdge, CanvasNode, CanvasSnapshot, CanvasView } from './contracts';
 import type { GraphIndex } from './graph-index';
 import type { EdgeId, NodeId } from './identifiers';
+import { successors, type EntityLookup } from './paged-entities';
 
 /** @internal */
 export interface TrustedKernelNodeDelta {
@@ -17,6 +18,7 @@ export interface TrustedKernelSnapshotStep {
 /** @internal */
 export interface TrustedKernelSnapshotIndex {
   getNode(id: NodeId): CanvasNode | undefined;
+  getEdge(id: EdgeId): CanvasEdge | undefined;
   getChildren(parentId: NodeId): readonly CanvasNode[];
   getIncidentEdges(nodeId: NodeId): readonly CanvasEdge[];
 }
@@ -26,8 +28,8 @@ interface InternalKernelSnapshotLineage {
   readonly previousSnapshotRef: WeakRef<CanvasSnapshot> | undefined;
   readonly nodeDeltas: readonly TrustedKernelNodeDelta[];
   readonly nodeChangesEmpty: boolean;
-  readonly nodes: ReadonlyMap<NodeId, CanvasNode>;
-  readonly edges: ReadonlyMap<EdgeId, CanvasEdge>;
+  readonly nodes: EntityLookup<NodeId, CanvasNode>;
+  readonly edges: EntityLookup<EdgeId, CanvasEdge>;
   readonly index: GraphIndex;
 }
 
@@ -37,7 +39,7 @@ const weakRefDeref = WeakRef.prototype.deref;
 
 // Module-private registry: only createCanvasKernel() can register real committed snapshots and views.
 // Previous snapshots are held via private WeakRef instances that are never exposed outside this module.
-// Entity Maps and GraphIndex never reference CanvasSnapshot or CanvasView, preserving WeakMap GC.
+// Entity tables and GraphIndex never reference CanvasSnapshot or CanvasView, preserving WeakMap GC.
 const trustedKernelSnapshots = new WeakMap<CanvasSnapshot, InternalKernelSnapshotLineage>();
 const trustedKernelViews = new WeakSet<CanvasView>();
 
@@ -57,8 +59,8 @@ export function registerTrustedKernelSnapshot(
     readonly previousSnapshot: CanvasSnapshot | undefined;
     readonly nodeDeltas: readonly TrustedKernelNodeDelta[];
     readonly nodeChangesEmpty: boolean;
-    readonly nodes: ReadonlyMap<NodeId, CanvasNode>;
-    readonly edges: ReadonlyMap<EdgeId, CanvasEdge>;
+    readonly nodes: EntityLookup<NodeId, CanvasNode>;
+    readonly edges: EntityLookup<EdgeId, CanvasEdge>;
     readonly index: GraphIndex;
   },
 ): void {
@@ -90,6 +92,9 @@ export function getTrustedKernelSnapshotIndex(snapshot: CanvasSnapshot): Trusted
     getNode(id: NodeId): CanvasNode | undefined {
       return nodes.get(id);
     },
+    getEdge(id: EdgeId): CanvasEdge | undefined {
+      return edges.get(id);
+    },
     getChildren(parentId: NodeId): readonly CanvasNode[] {
       return index.getChildren(parentId, nodes);
     },
@@ -115,4 +120,37 @@ export function getTrustedKernelSnapshotStep(
     nodeChangesEmpty: nextLineage.nodeChangesEmpty,
     nodeDeltas: nextLineage.nodeDeltas,
   });
+}
+
+const trustedCommits = new WeakSet<CanvasCommit>();
+
+export function registerTrustedKernelCommit(commit: CanvasCommit): void {
+  trustedCommits.add(commit);
+}
+
+/** @internal */
+export function isTrustedKernelCommit(value: unknown): value is CanvasCommit {
+  return trustedCommits.has(value as CanvasCommit);
+}
+
+/** @internal Canonical traversal without exposing pages or mutable table handles. */
+export function iterateSnapshotNodes(snapshot: CanvasSnapshot, after?: NodeId): Iterable<CanvasNode> {
+  const source = trustedKernelSnapshots.get(snapshot);
+  if (source) return source.nodes.values(after);
+  return after === undefined ? snapshot.nodes : successors(snapshot.nodes, after);
+}
+
+/** @internal */
+export function iterateSnapshotEdges(snapshot: CanvasSnapshot, after?: EdgeId): Iterable<CanvasEdge> {
+  const source = trustedKernelSnapshots.get(snapshot);
+  if (source) return source.edges.values(after);
+  return after === undefined ? snapshot.edges : successors(snapshot.edges, after);
+}
+
+/** @internal */
+export function snapshotCounts(snapshot: CanvasSnapshot): { nodes: number; edges: number } {
+  const source = trustedKernelSnapshots.get(snapshot);
+  return source
+    ? { nodes: source.nodes.size, edges: source.edges.size }
+    : { nodes: snapshot.nodes.length, edges: snapshot.edges.length };
 }

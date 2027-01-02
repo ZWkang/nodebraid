@@ -1759,3 +1759,54 @@ test('Delete Selection handles multi-node batch with self-loops, unsorted eviden
     await runtime.host.dispose();
   }
 });
+
+test('trusted cascade delete reads the selected closure without freezing full evidence arrays', async () => {
+  const { commands, host, kernel } = await activateDeleteCommandRuntime();
+  try {
+    const parentId = nodeId('parent');
+    const retainedId = nodeId('retained');
+    const node = { type: 'task', position: { x: 0, y: 0 }, data: null };
+    const freeze = Object.freeze;
+    const arrays = new WeakSet<object>();
+    const evidence = await (async () => {
+      try {
+        Object.freeze = ((value: unknown) => {
+          if (Array.isArray(value)) arrays.add(value);
+          return freeze(value);
+        }) as typeof Object.freeze;
+        kernel.transact((tx) => {
+          tx.nodes.add({ ...node, id: parentId });
+          tx.nodes.add({ ...node, id: retainedId });
+          for (let i = 0; i < 257; i++) {
+            const id = nodeId('child-' + i);
+            tx.nodes.add({ ...node, id, parentId });
+            tx.edges.add({
+              id: edgeId('link-' + i),
+              type: 'flow',
+              source: { nodeId: id },
+              target: { nodeId: retainedId },
+              data: null,
+            });
+          }
+        });
+        const snapshot = kernel.read().snapshot;
+        await commands.execute(deleteSelectionCommand, {
+          selection: { nodeIds: [parentId], edgeIds: [] },
+          evidence: snapshot,
+        });
+        return snapshot;
+      } finally {
+        Object.freeze = freeze;
+      }
+    })();
+    expect(arrays.has(evidence.nodes)).toBe(false);
+    expect(arrays.has(evidence.edges)).toBe(false);
+    expect(kernel.read().snapshot.nodes.map((n) => n.id)).toEqual([retainedId]);
+    expect(kernel.read().snapshot.edges).toEqual([]);
+    await commands.execute(undoCommand, undefined);
+    expect(kernel.read().snapshot.nodes).toEqual(evidence.nodes);
+    expect(kernel.read().snapshot.edges).toEqual(evidence.edges);
+  } finally {
+    await host.dispose();
+  }
+});

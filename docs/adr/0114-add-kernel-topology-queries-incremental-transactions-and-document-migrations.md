@@ -15,9 +15,11 @@ status: accepted
 因此做出以下决策：
 
 1. **Kernel 增量脏实体事务路径**：
-   - `CanvasKernel.transact()` 改为按首次写入懒克隆 `nodes` / `edges` Map，并通过写时复制（Copy-on-Write）的 `GraphIndex.fork()` / `seal()` 仅在关系桶发生实际修改时复制受影响桶（并基于有序桶二分查找更新），未修改集合零重建。
+   - `CanvasKernel.transact()` 改为按首次写入分别派生节点与边的分页有序表，并通过写时复制（Copy-on-Write）的 `GraphIndex.fork()` / `seal()` 仅在关系桶发生实际修改时复制受影响桶（并基于有序桶二分查找更新），未修改集合零重建。
    - `validateGraph` 基于“前一个已提交图必合法”的不变量，仅校验本次事务触及的实体、被删除 Node 的直接子 Node 与关联 Edge，并仅在存在 `parentId` 新增或变更时从变更节点出发执行 `parentId` 环检测。
-   - 规范有序的 `CanvasSnapshot` 集合由内部未冻结有序数组增量维护（纯原地替换走二分更新，小范围增删走线性归并，大批量变更回退全量排序），对外仍发布冻结的不可变 `CanvasSnapshot`、`CanvasView`、`CanvasQuery` 与历史视图隔离语义，结果与全量重建 100% 等价。
+   - 节点与边分别以规范 ID 排序的页目录作为唯一实体表。按页尾 ID 和页内 ID 两次二分查找。首次写复制目录，每页在同一事务内至多首次写时复制，溢出时分裂，删除后可与相邻页合并。提交后只读，后续版本仅共享页，不持有上一版目录或 View。单点替换的复制成本为 O(页数 + 页容量)，结构变更仍可能移动目录项。关系索引继续独立写时复制。
+   - View 保留稳定、冻结的 `{ revision, nodes, edges }` 快照外壳。读取 View、快照外壳、revision 或 Query 不展开实体集合。两个可枚举的只读 getter 分别在首次读取时按页顺序生成并缓存真实冻结 Array，同一表的重复读取及未写入该表的后续版本共享引用。枚举取值、展开和序列化仍会承担完整读取成本。实体与同版 Query 引用一致，不透明 data 的所有权不变。
+   - Kernel 通过模块私有 WeakSet 登记原始冻结 Commit，内部只读入口支持按规范顺序遍历实体、从指定 ID 之后遍历以及读取数量，不暴露页。Port 继续验证相邻 Snapshot 身份，仅在需要比较外部数组时读取兼容数组。两个官方 Renderer 仅对原始 Commit 且 before 快照与已验收原始基线严格同一的情况复用 ChangeSet，仍检查 revision、Session、Port 和投影约束。重置、包装/伪造的 Commit、跨来源基线继续完整捕获并校验。第三方 Renderer 收到的 View 和 Commit 接口不变。
 
 2. **绑定 `CanvasView` 的纯图拓扑查询辅助函数（扩展 ADR-0010）**：
    - 保持 `CanvasQuery` 既有 6 方法接口零变更，避免破坏自定义 `CanvasView` stub；在 `@nodebraid/kernel`（并由 `@nodebraid/core` 重导出）提供 11 个接收 `CanvasView` 的纯确定性辅助函数，全部使用迭代算法避免深图调用栈溢出，返回冻结结果，并在未知 `NodeId` 时按既有约定抛出 `KernelError('ENTITY_NOT_FOUND')`：

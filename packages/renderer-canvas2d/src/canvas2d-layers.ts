@@ -1,3 +1,4 @@
+import { snapshotCounts } from '@nodebraid/kernel/internal';
 import type { CanvasEdge, CanvasNode, NodeId } from '@nodebraid/kernel';
 import type { PortSnapshot } from '@nodebraid/port-api';
 import type { WorldBounds } from '@nodebraid/spatial-index';
@@ -215,10 +216,7 @@ export class Canvas2dLayerCompositor {
     const zoomedOutLodRisk =
       hasDirtyWorldChanges &&
       effectiveViewport.zoom < 0.35 &&
-      (this.lastSimplifiedEdges ||
-        this.lastSimplifiedNodes ||
-        scene.baseline.nodes.length > 250 ||
-        scene.baseline.edges.length > 500);
+      (this.lastSimplifiedEdges || this.lastSimplifiedNodes || hasLargeGraph(scene.baseline));
 
     // Pure overlay change: static layer is 100% valid & clean — repaint 0 static entities!
     const isOverlayOnly =
@@ -892,4 +890,9 @@ function intersectWorldBounds(left: WorldBounds, right: WorldBounds): WorldBound
   const maxY = Math.min(left.maxY, right.maxY);
   if (minX > maxX || minY > maxY) return null;
   return { minX, minY, maxX, maxY };
+}
+
+function hasLargeGraph(snapshot: Canvas2dPaintScene['baseline']): boolean {
+  const counts = snapshotCounts(snapshot);
+  return counts.nodes > 250 || counts.edges > 500;
 }

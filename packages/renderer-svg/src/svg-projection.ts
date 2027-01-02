@@ -10,6 +10,7 @@ import type {
   TransientPathOverlayProjection,
 } from '@nodebraid/interaction-api';
 import type { CanvasEdge, CanvasNode, CanvasSnapshot, EdgeId, GraphChange, NodeId, Point } from '@nodebraid/kernel';
+import { iterateSnapshotNodes, iterateSnapshotEdges } from '@nodebraid/kernel/internal';
 import type { PortRole, PortSide, PortSnapshot } from '@nodebraid/port-api';
 import { RendererError, type ResizeHandle } from '@nodebraid/renderer-api';
 import type { SessionSnapshot } from '@nodebraid/session-api';
@@ -46,7 +47,12 @@ import {
   type ResolvedEndpointGeometry,
 } from './port-geometry';
 import type { CommitDomDelta, SvgProjectionIndex } from './projection-index';
-import { validateSessionSnapshot, type CapturedCanvasCommit, type ReadonlyEntityLookup } from './renderer-state';
+import {
+  isTrustedCapture,
+  validateSessionSnapshot,
+  type CapturedCanvasCommit,
+  type ReadonlyEntityLookup,
+} from './renderer-state';
 import { formatPortAriaLabel } from './svg-accessibility';
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
@@ -165,7 +171,7 @@ export function validateCommitAgainstBaseline(
       receivedRevision: beforeRevision,
     });
   }
-  validateChangeSetConsistency(commit);
+  if (!isTrustedCapture(commit)) validateChangeSetConsistency(commit);
   if (acceptedSession) validateSessionSnapshot(acceptedSession, commit.after, afterNodesById, afterEdgesById);
 }
 
@@ -341,7 +347,12 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
       }
       if (addedNodes.size > 0) {
         if (!nextHierarchy.hasNesting) {
-          insertAddedInCanonicalOrder(nodesLayer, commit.after.nodes, addedNodes, projectionIndex.nodeElements);
+          insertAddedInCanonicalOrder(
+            nodesLayer,
+            (id: NodeId) => iterateSnapshotNodes(commit.after, id),
+            addedNodes,
+            projectionIndex.nodeElements,
+          );
         } else {
           insertNodeElementsInRenderOrder(nodesLayer, addedNodes, nextHierarchy);
         }
@@ -370,7 +381,7 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
     if (addedEdges.size > 0) {
       insertAddedInCanonicalOrder(
         edgesLayer,
-        commit.after.edges,
+        (id: EdgeId) => iterateSnapshotEdges(commit.after, id),
         addedEdges,
         projectionIndex.edgeElements,
         replacedEdges,
@@ -378,7 +389,7 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
     }
 
     const targetDelta = syncDirtyConnectionTargets(
-      commit.after.nodes,
+      commit.after,
       dirtyTargetNodeIds,
       effectiveAfterNode,
       document,
@@ -412,7 +423,7 @@ export function applyCommit(input: CommitProjectionInput): CommitDomDelta {
 
 /** Updates only dirty nodes' connection targets without scanning or re-appending untouched nodes. */
 export function syncDirtyConnectionTargets(
-  orderedNodes: readonly CanvasNode[],
+  snapshot: CanvasSnapshot,
   dirtyNodeIds: ReadonlySet<NodeId>,
   getEffectiveNode: (id: NodeId) => CanvasNode | undefined,
   document: Document,
@@ -431,7 +442,6 @@ export function syncDirtyConnectionTargets(
   if (dirtyNodeIds.size === 0) return { updated, removed };
 
   const structuralNodes: Array<{
-    readonly index: number;
     readonly nodeId: NodeId;
     readonly circles: SVGCircleElement[];
   }> = [];
@@ -450,21 +460,20 @@ export function syncDirtyConnectionTargets(
       removed.add(nodeId);
     } else if (result.kind === 'structural') {
       updated.set(nodeId, result.circles);
-      const canonicalIndex = findCanonicalIndex(orderedNodes, nodeId);
-      if (canonicalIndex >= 0) structuralNodes.push({ index: canonicalIndex, nodeId, circles: result.circles });
+      structuralNodes.push({ nodeId, circles: result.circles });
     }
   }
 
   if (structuralNodes.length > 0) {
-    structuralNodes.sort((left, right) => right.index - left.index);
+    structuralNodes.sort((left, right) => (left.nodeId < right.nodeId ? 1 : left.nodeId > right.nodeId ? -1 : 0));
     const lookupCircles = (id: NodeId): readonly SVGCircleElement[] | undefined => {
       if (removed.has(id)) return undefined;
       return updated.get(id) ?? existingTargetsByNode.get(id);
     };
     for (const entry of structuralNodes) {
       let anchor: Element | null = trailingAnchor;
-      for (let nextIndex = entry.index + 1; nextIndex < orderedNodes.length; nextIndex += 1) {
-        const nextCircles = lookupCircles(orderedNodes[nextIndex]!.id);
+      for (const next of iterateSnapshotNodes(snapshot, entry.nodeId)) {
+        const nextCircles = lookupCircles(next.id);
         if (nextCircles && nextCircles.length > 0 && nextCircles[0]!.parentNode === interactionLayer) {
           anchor = nextCircles[0]!;
           break;
@@ -1196,22 +1205,21 @@ function renderConnectionPreviewElement(
   if (path) {
     const sourceBounds = toNodeBounds(sourceNode);
     const targetBounds = toNodeBounds(targetNode);
-    const obstacles: readonly EdgeRouteObstacle[] | undefined =
-      path === 'orthogonal-avoid'
-        ? snapshot.nodes.flatMap((node) =>
-            node.size && node.id !== sourceNode?.id && node.id !== targetNode?.id
-              ? [
-                  {
-                    id: node.id,
-                    x: node.position.x,
-                    y: node.position.y,
-                    width: node.size.width,
-                    height: node.size.height,
-                  },
-                ]
-              : [],
-          )
-        : undefined;
+    let obstacles: EdgeRouteObstacle[] | undefined;
+    if (path === 'orthogonal-avoid') {
+      obstacles = [];
+      for (const node of iterateSnapshotNodes(snapshot)) {
+        if (node.size && node.id !== sourceNode?.id && node.id !== targetNode?.id) {
+          obstacles.push({
+            id: node.id,
+            x: node.position.x,
+            y: node.position.y,
+            width: node.size.width,
+            height: node.size.height,
+          });
+        }
+      }
+    }
     const geometry = createEdgeGeometry(
       source,
       endpoint,
@@ -1639,43 +1647,22 @@ export function applyDirtyNodeDragProjection(
 
 function insertAddedInCanonicalOrder<Id extends string>(
   layer: SVGGElement,
-  orderedEntities: readonly Readonly<{ readonly id: Id }>[],
+  successors: (id: Id) => Iterable<{ readonly id: Id }>,
   addedElements: ReadonlyMap<Id, SVGElement>,
   existingElements: ReadonlyMap<Id, SVGElement>,
   replacedElements?: ReadonlyMap<Id, SVGElement>,
 ): void {
-  const placements: Array<{ readonly index: number; readonly element: SVGElement }> = [];
-  for (const [id, element] of addedElements) {
-    const index = findCanonicalIndex(orderedEntities, id);
-    if (index >= 0) placements.push({ index, element });
-  }
-  placements.sort((left, right) => right.index - left.index);
-  for (const placement of placements) {
-    const nextEntity = orderedEntities[placement.index + 1];
+  // Install the greatest ID first so each successor is already mounted.
+  for (const id of [...addedElements.keys()].sort().reverse()) {
+    const [nextEntity] = successors(id);
     const nextElement = nextEntity
       ? (addedElements.get(nextEntity.id) ??
         replacedElements?.get(nextEntity.id) ??
         existingElements.get(nextEntity.id) ??
         null)
       : null;
-    layer.insertBefore(placement.element, nextElement);
+    layer.insertBefore(addedElements.get(id)!, nextElement);
   }
-}
-
-function findCanonicalIndex<Id extends string>(
-  orderedEntities: readonly Readonly<{ readonly id: Id }>[],
-  id: Id,
-): number {
-  let low = 0;
-  let high = orderedEntities.length - 1;
-  while (low <= high) {
-    const mid = (low + high) >>> 1;
-    const candidate = orderedEntities[mid]!.id;
-    if (candidate === id) return mid;
-    if (candidate < id) low = mid + 1;
-    else high = mid - 1;
-  }
-  return -1;
 }
 
 function elementsAlreadyInOrder(previous: readonly Element[], next: readonly Element[]): boolean {

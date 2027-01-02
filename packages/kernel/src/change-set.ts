@@ -12,6 +12,7 @@ import {
 } from './entity-values';
 import type { EdgeId, NodeId } from './identifiers';
 import { KernelError } from './kernel-error';
+import type { EntityLookup } from './paged-entities';
 
 type PreflightedChange =
   | {
@@ -42,8 +43,8 @@ type PreparedWrite =
 export function applyChangeSetToDraft(
   changeSet: ChangeSet,
   direction: ChangeDirection,
-  getDraftNodes: () => ReadonlyMap<NodeId, CanvasNode>,
-  getDraftEdges: () => ReadonlyMap<EdgeId, CanvasEdge>,
+  getDraftNodes: () => EntityLookup<NodeId, CanvasNode>,
+  getDraftEdges: () => EntityLookup<EdgeId, CanvasEdge>,
   nodeWriter: EntityWriter<NodeId, CanvasNode>,
   edgeWriter: EntityWriter<EdgeId, CanvasEdge>,
 ): void {
@@ -122,8 +123,8 @@ export function applyChangeSetToDraft(
 function assertDraftMatchesPreflight(
   preflighted: readonly PreflightedChange[],
   direction: ChangeDirection,
-  draftNodes: ReadonlyMap<NodeId, CanvasNode>,
-  draftEdges: ReadonlyMap<EdgeId, CanvasEdge>,
+  draftNodes: EntityLookup<NodeId, CanvasNode>,
+  draftEdges: EntityLookup<EdgeId, CanvasEdge>,
 ): void {
   for (const entry of preflighted) {
     if (entry.entity === 'node') {

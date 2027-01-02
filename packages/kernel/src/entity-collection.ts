@@ -1,6 +1,7 @@
 import type { EntityWriter, GraphChange } from './contracts';
 import { describeValueType, KernelError, throwEntityNotFound } from './kernel-error';
 import { compareIds } from './ordering';
+import type { EntityLookup } from './paged-entities';
 
 type EntityKind = GraphChange['entity'];
 
@@ -10,8 +11,11 @@ interface Identified<Id extends string> {
 
 interface WriterOptions<Id extends string, Entity extends Identified<Id>> {
   readonly kind: EntityKind;
-  readonly getDraft: () => ReadonlyMap<Id, Entity>;
-  readonly getMutableDraft: () => Map<Id, Entity>;
+  readonly getDraft: () => EntityLookup<Id, Entity>;
+  readonly getMutableDraft: () => {
+    set(id: Id, entity: Entity): Entity | undefined;
+    delete(id: Id): void;
+  };
   readonly touchedIds: Set<Id>;
   readonly validateId: (value: Id) => Id;
   readonly freeze: (entity: Entity, id: Id) => Entity;
@@ -27,9 +31,7 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
   const label = options.kind === 'node' ? 'Node' : 'Edge';
   const writeCaptured = (id: Id, entity: Entity): void => {
     // Capturing caller fields can write again through the same Transaction.
-    const draft = options.getMutableDraft();
-    const before = draft.get(id);
-    draft.set(id, entity);
+    const before = options.getMutableDraft().set(id, entity);
     if (before === undefined) options.onAdd(entity);
     else options.onReplace(before, entity);
     options.touchedIds.add(id);
@@ -87,8 +89,8 @@ export function createEntityWriter<Id extends string, Entity extends Identified<
 
 export function collectEntityChanges<Id extends string, Entity extends Identified<Id>>(
   kind: EntityKind,
-  before: ReadonlyMap<Id, Entity>,
-  after: ReadonlyMap<Id, Entity>,
+  before: EntityLookup<Id, Entity>,
+  after: EntityLookup<Id, Entity>,
   touchedIds: ReadonlySet<Id>,
   equal: (left: Entity | null, right: Entity | null) => boolean,
 ): readonly GraphChange[] {

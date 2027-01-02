@@ -1,4 +1,5 @@
 import { edgeId, nodeId, type CanvasEdge, type CanvasNode, type EdgeId, type NodeId } from '@nodebraid/kernel';
+import { getTrustedKernelSnapshotIndex } from '@nodebraid/kernel/internal';
 import { defineCommand, type CommandHandler } from '@nodebraid/plugin-command';
 import type { KernelService } from '@nodebraid/plugin-kernel';
 
@@ -21,63 +22,38 @@ export function createDeleteSelectionHandler(
     const selectedEdgeIds = canonicalIds(selection.edgeIds);
     if (nodeIds.length === 0 && selectedEdgeIds.length === 0) return null;
 
-    const evidenceNodes = new Map<NodeId, CanvasNode>();
+    for (const id of nodeIds) {
+      requireEvidenceNode(evidence, id);
+    }
+    const deletionNodeIds = new Set(nodeIds);
+    const queue = [...nodeIds];
     const evidenceChildrenByParent = new Map<NodeId, NodeId[]>();
-    for (const node of evidence.nodes) {
-      const id = node.id;
-      const parentId = node.parentId;
-      evidenceNodes.set(id, node);
-      if (parentId !== undefined) pushToBucket(evidenceChildrenByParent, parentId, id);
-    }
-    for (const childIds of evidenceChildrenByParent.values()) {
-      childIds.sort(compareIds);
-    }
-    const evidenceEdges = new Map(evidence.edges.map((edge) => [edge.id, edge]));
-
-    for (const id of nodeIds) {
-      requireEvidenceNode(evidenceNodes, id);
-    }
-    const deletionNodeIds = new Set<NodeId>();
-    const queue: NodeId[] = [];
-    for (const id of nodeIds) {
-      if (deletionNodeIds.has(id)) continue;
-      deletionNodeIds.add(id);
-      queue.push(id);
-    }
     for (let cursor = 0; cursor < queue.length; cursor += 1) {
-      const children = evidenceChildrenByParent.get(queue[cursor]!);
-      if (!children) continue;
+      const parentId = queue[cursor]!;
+      const children = evidence.getChildren(parentId).map((child) => child.id);
+      evidenceChildrenByParent.set(parentId, children);
       for (const childId of children) {
         if (deletionNodeIds.has(childId)) continue;
         deletionNodeIds.add(childId);
         queue.push(childId);
       }
     }
-    const nodesToDelete = [...deletionNodeIds].sort(compareIds).map((id) => requireEvidenceNode(evidenceNodes, id));
+    const nodesToDelete = [...deletionNodeIds].sort(compareIds).map((id) => requireEvidenceNode(evidence, id));
 
     const deletionEdges = new Map<EdgeId, CanvasEdge>();
     for (const selectedEdgeId of selectedEdgeIds) {
-      const edge = evidenceEdges.get(selectedEdgeId);
+      const edge = evidence.getEdge(selectedEdgeId);
       if (!edge) throwInvalidDelete('Delete Selection evidence does not contain a selected Edge.');
       deletionEdges.set(edge.id, edge);
     }
     const evidenceIncidentByNode = new Map<NodeId, EdgeId[]>();
-    for (const edge of evidence.edges) {
-      const sourceNodeId = edge.source.nodeId;
-      const targetNodeId = edge.target.nodeId;
-      const sourceDeleted = deletionNodeIds.has(sourceNodeId);
-      const targetDeleted = deletionNodeIds.has(targetNodeId);
-      if (sourceDeleted || targetDeleted) {
-        const id = edge.id;
-        deletionEdges.set(id, edge);
-        if (sourceDeleted) pushToBucket(evidenceIncidentByNode, sourceNodeId, id);
-        if (targetDeleted && targetNodeId !== sourceNodeId) {
-          pushToBucket(evidenceIncidentByNode, targetNodeId, id);
-        }
-      }
-    }
-    for (const incidentIds of evidenceIncidentByNode.values()) {
-      incidentIds.sort(compareIds);
+    for (const id of deletionNodeIds) {
+      const incident = evidence.getIncidentEdges(id);
+      evidenceIncidentByNode.set(
+        id,
+        incident.map((edge) => edge.id),
+      );
+      for (const edge of incident) deletionEdges.set(edge.id, edge);
     }
     const edges = [...deletionEdges.values()].sort(compareEntities);
 
@@ -103,7 +79,7 @@ export function createDeleteSelectionHandler(
   };
 }
 
-function captureDeleteSelectionInput(value: unknown): DeleteSelectionInput {
+function captureDeleteSelectionInput(value: unknown) {
   if (!isRecord(value)) throwInvalidDeleteInput();
   const selection = value.selection;
   if (!isRecord(selection)) throwInvalidDeleteInput();
@@ -133,17 +109,40 @@ function throwInvalidDeleteInput(): never {
   throwInvalidDelete('Delete Selection Command input is malformed.');
 }
 
-function captureSnapshot(value: unknown): DeleteSelectionInput['evidence'] {
+function captureSnapshot(value: unknown) {
   if (!isRecord(value)) throwInvalidDeleteInput();
+  const trusted = getTrustedKernelSnapshotIndex(value as unknown as DeleteSelectionInput['evidence']);
+  if (trusted) return trusted;
   const revision = value.revision;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throwInvalidDeleteInput();
   const nodes = captureArray(value.nodes, isCanvasNode);
   const edges = captureArray(value.edges, isCanvasEdge);
-  return { revision, nodes, edges };
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const edgesById = new Map(edges.map((edge) => [edge.id, edge]));
+  const children = new Map<NodeId, CanvasNode[]>();
+  const incident = new Map<NodeId, CanvasEdge[]>();
+  for (const node of nodes) {
+    const parentId = node.parentId;
+    if (parentId !== undefined) pushToBucket(children, parentId, node);
+  }
+  for (const edge of edges) {
+    const source = edge.source.nodeId;
+    const target = edge.target.nodeId;
+    pushToBucket(incident, source, edge);
+    if (source !== target) pushToBucket(incident, target, edge);
+  }
+  for (const bucket of children.values()) bucket.sort(compareEntities);
+  for (const bucket of incident.values()) bucket.sort(compareEntities);
+  return {
+    getNode: (id: NodeId) => nodesById.get(id),
+    getEdge: (id: EdgeId) => edgesById.get(id),
+    getChildren: (id: NodeId) => children.get(id) ?? [],
+    getIncidentEdges: (id: NodeId) => incident.get(id) ?? [],
+  };
 }
 
-function requireEvidenceNode(nodes: ReadonlyMap<NodeId, CanvasNode>, id: NodeId): CanvasNode {
-  const node = nodes.get(id);
+function requireEvidenceNode(evidence: ReturnType<typeof captureSnapshot>, id: NodeId): CanvasNode {
+  const node = evidence.getNode(id);
   if (!node) throwInvalidDelete('Delete Selection evidence does not contain a selected Node.');
   return node;
 }
