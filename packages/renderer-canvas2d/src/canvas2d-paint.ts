@@ -97,10 +97,13 @@ export interface StaticLayerPaintResult {
   readonly maxPortLabelHalfWidth: number;
 }
 
+const EMPTY_NODE_IDS: readonly NodeId[] = Object.freeze([]);
+const EMPTY_EDGE_IDS: readonly EdgeId[] = Object.freeze([]);
+
 /** @internal */
 export interface StaticLayerPaintOptions {
-  readonly nodeQueryBounds: WorldBounds;
-  readonly edgeQueryBounds: WorldBounds;
+  readonly nodeQueryBounds: WorldBounds | null;
+  readonly edgeQueryBounds: WorldBounds | null;
   readonly simplifiedEdgesOverride?: boolean;
   readonly simplifiedNodesOverride?: boolean;
 }
@@ -165,8 +168,8 @@ export function paintCanvas2dStaticLayerContent(
   dpr: number,
   options: StaticLayerPaintOptions,
 ): StaticLayerPaintResult {
-  const visibleEdgeIds = scene.queryVisibleEdges(options.edgeQueryBounds);
-  const visibleNodeIds = scene.queryVisibleNodes(options.nodeQueryBounds);
+  const visibleEdgeIds = options.edgeQueryBounds ? scene.queryVisibleEdges(options.edgeQueryBounds) : EMPTY_EDGE_IDS;
+  const visibleNodeIds = options.nodeQueryBounds ? scene.queryVisibleNodes(options.nodeQueryBounds) : EMPTY_NODE_IDS;
   const hierarchy = scene.hierarchy ?? FLAT_NODE_HIERARCHY;
 
   const simplifiedEdges = options.simplifiedEdgesOverride ?? (zoom < 0.35 && visibleEdgeIds.length > 500);
@@ -705,65 +708,55 @@ function paintNodesSubset(
     return nodesPainted;
   }
 
-  // Fast batched built-in rectangular node rendering.
-  const selectedNodes: CanvasNode[] = [];
-
+  // Fast run-length batched built-in rectangular node rendering preserving exact paint/depth order.
   ctx.save();
   const skipSubpixelStroke = simplified && zoom < 0.25;
-  ctx.fillStyle = skipSubpixelStroke ? '#d0dcff' : COLOR_NODE_FILL;
-  ctx.strokeStyle = COLOR_NODE_STROKE;
-  ctx.lineWidth = 2;
+  let batchSelected: boolean | null = null;
+  let batchCount = 0;
 
-  if (skipSubpixelStroke) {
-    for (const nodeId of nodeIds) {
-      const node = getEffectiveNode(nodeId);
-      if (!node?.size) continue;
-      nodesPainted += 1;
-      if (selectedNodeIds.has(nodeId)) {
-        selectedNodes.push(node);
-        continue;
-      }
-      ctx.fillRect(node.position.x, node.position.y, node.size.width, node.size.height);
-    }
-  } else {
-    ctx.beginPath();
-    let hasUnselected = false;
-    for (const nodeId of nodeIds) {
-      const node = getEffectiveNode(nodeId);
-      if (!node?.size) continue;
-      nodesPainted += 1;
-      if (selectedNodeIds.has(nodeId)) {
-        selectedNodes.push(node);
-        continue;
-      }
-      hasUnselected = true;
-      if (simplified) {
-        ctx.rect(node.position.x, node.position.y, node.size.width, node.size.height);
-      } else {
-        traceRoundedRect(ctx, node.position.x, node.position.y, node.size.width, node.size.height, 8);
-      }
-    }
-    if (hasUnselected) {
+  const flushBatch = (): void => {
+    if (batchCount === 0 || batchSelected === null) return;
+    if (!skipSubpixelStroke || batchSelected) {
       ctx.fill();
       ctx.stroke();
     }
-  }
+    batchCount = 0;
+  };
 
-  if (selectedNodes.length > 0) {
-    ctx.fillStyle = COLOR_NODE_SELECTED_FILL;
-    ctx.strokeStyle = COLOR_NODE_SELECTED_STROKE;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    for (const node of selectedNodes) {
-      if (simplified) {
-        ctx.rect(node.position.x, node.position.y, node.size!.width, node.size!.height);
-      } else {
-        traceRoundedRect(ctx, node.position.x, node.position.y, node.size!.width, node.size!.height, 8);
-      }
+  const beginBatch = (selected: boolean): void => {
+    batchSelected = selected;
+    if (selected) {
+      ctx.fillStyle = COLOR_NODE_SELECTED_FILL;
+      ctx.strokeStyle = COLOR_NODE_SELECTED_STROKE;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+    } else {
+      ctx.fillStyle = skipSubpixelStroke ? '#d0dcff' : COLOR_NODE_FILL;
+      ctx.strokeStyle = COLOR_NODE_STROKE;
+      ctx.lineWidth = 2;
+      if (!skipSubpixelStroke) ctx.beginPath();
     }
-    ctx.fill();
-    ctx.stroke();
+  };
+
+  for (const nodeId of nodeIds) {
+    const node = getEffectiveNode(nodeId);
+    if (!node?.size) continue;
+    nodesPainted += 1;
+    const selected = selectedNodeIds.has(nodeId);
+    if (selected !== batchSelected) {
+      flushBatch();
+      beginBatch(selected);
+    }
+    batchCount += 1;
+    if (!selected && skipSubpixelStroke) {
+      ctx.fillRect(node.position.x, node.position.y, node.size.width, node.size.height);
+    } else if (simplified) {
+      ctx.rect(node.position.x, node.position.y, node.size.width, node.size.height);
+    } else {
+      traceRoundedRect(ctx, node.position.x, node.position.y, node.size.width, node.size.height, 8);
+    }
   }
+  flushBatch();
   ctx.restore();
   return nodesPainted;
 }

@@ -19,7 +19,12 @@ import type { SessionSnapshot } from '@nodebraid/session-api';
 import type { WorldBounds } from '@nodebraid/spatial-index';
 
 import { validateConfig } from './canvas2d-config';
-import { Canvas2dLayerCompositor, computeEdgePaintBounds, computeNodePaintBounds } from './canvas2d-layers';
+import {
+  Canvas2dLayerCompositor,
+  computeEdgePaintBounds,
+  computeNodePaintBounds,
+  type Canvas2dFrameMetrics,
+} from './canvas2d-layers';
 import { type Canvas2dPaintScene, type Canvas2dSurfaceMetrics } from './canvas2d-paint';
 import { Canvas2dRendererError } from './canvas2d-renderer-error';
 import type { Canvas2dRendererConfig } from './contracts';
@@ -82,7 +87,23 @@ import {
   type ReadonlyEntityLookup,
 } from './renderer-state';
 
+interface Canvas2dRendererInternals {
+  readonly getLastFrameMetrics: () => Canvas2dFrameMetrics | undefined;
+  readonly setForceDirectFull: (force: boolean) => void;
+}
+
 const targetReservations = new WeakSet<HTMLElement>();
+const rendererInternals = new WeakMap<CanvasRenderer, Canvas2dRendererInternals>();
+
+/** @internal */
+export function getLastCanvas2dFrameMetrics(renderer: CanvasRenderer): Canvas2dFrameMetrics | undefined {
+  return rendererInternals.get(renderer)?.getLastFrameMetrics();
+}
+
+/** @internal */
+export function setCanvas2dForceDirectFullRepaint(renderer: CanvasRenderer, force: boolean): void {
+  rendererInternals.get(renderer)?.setForceDirectFull(force);
+}
 
 export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>): CanvasRenderer {
   const {
@@ -135,6 +156,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
 
   const projectionIndex = new Canvas2dProjectionIndex();
   const compositor = new Canvas2dLayerCompositor(() => document.createElement('canvas'));
+  let lastFrameMetrics: Canvas2dFrameMetrics | undefined;
   let disposed = false;
   let updatingProjection = false;
   let acceptedSession: SessionSnapshot | undefined;
@@ -391,7 +413,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     const lostCountBeforePaint = contextLostCount;
     updatingProjection = true;
     try {
-      compositor.paint(activeCtx, createCommittedPaintScene(), surface, overscan);
+      lastFrameMetrics = compositor.paint(activeCtx, createCommittedPaintScene(), surface, overscan);
     } finally {
       updatingProjection = false;
     }
@@ -435,7 +457,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
     }
     const lostCountBeforePaint = contextLostCount;
     try {
-      compositor.paint(activeCtx, candidateScene, surface, overscan);
+      lastFrameMetrics = compositor.paint(activeCtx, candidateScene, surface, overscan);
     } catch (error) {
       compositor.invalidateSurface();
       if (disposed) throw error;
@@ -446,7 +468,7 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       if (baselineSnapshot && acceptedPorts && acceptedSession) {
         const rollbackLostCount = contextLostCount;
         try {
-          compositor.paint(activeCtx, createCommittedPaintScene(), surface, overscan);
+          lastFrameMetrics = compositor.paint(activeCtx, createCommittedPaintScene(), surface, overscan);
         } catch (rollbackError) {
           if (disposed || isContextCurrentlyLost()) {
             needsRepaint = true;
@@ -2109,6 +2131,11 @@ export function createCanvas2dRenderer(config: Readonly<Canvas2dRendererConfig>)
       });
       return disposePromise;
     },
+  });
+
+  rendererInternals.set(renderer, {
+    getLastFrameMetrics: () => lastFrameMetrics,
+    setForceDirectFull: (force) => compositor.setForceDirectFull(force),
   });
 
   return renderer;

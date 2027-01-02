@@ -81,6 +81,9 @@ export class Canvas2dLayerCompositor {
   private readonly createOffscreenCanvas: () => HTMLCanvasElement | null;
   private staticCanvas: HTMLCanvasElement | null = null;
   private staticCtx: CanvasRenderingContext2D | null = null;
+  private staticContextLost = false;
+  private removeStaticListeners: Array<() => void> = [];
+  private forceDirectFull = false;
 
   private valid = false;
   private fullDirty = true;
@@ -134,9 +137,19 @@ export class Canvas2dLayerCompositor {
     this.lastViewport = null;
   }
 
+  /** Forces direct-full repaint on the display canvas (used by equivalence oracles). */
+  setForceDirectFull(force: boolean): void {
+    this.forceDirectFull = force;
+    if (force) {
+      this.invalidateSurface();
+    }
+  }
+
   /** Releases the offscreen static canvas backing store to reclaim VRAM immediately. */
   dispose(): void {
     this.invalidateSurface();
+    this.detachStaticListeners();
+    this.staticContextLost = false;
     if (this.staticCanvas) {
       this.staticCanvas.width = 0;
       this.staticCanvas.height = 0;
@@ -174,24 +187,17 @@ export class Canvas2dLayerCompositor {
     const totalPixelArea = surface.backingSize.width * surface.backingSize.height;
     const effectiveViewport = resolveEffectiveViewport(scene);
     const canUseStaticLayer =
+      !this.forceDirectFull &&
+      !this.staticContextLost &&
       totalPixelArea > 0 &&
       totalPixelArea <= MAX_STATIC_CACHE_PIXELS &&
       typeof displayCtx.drawImage === 'function' &&
-      this.ensureStaticContext(surface.backingSize.width, surface.backingSize.height);
+      this.ensureStaticContext(surface.backingSize.width, surface.backingSize.height) &&
+      !this.isStaticContextLost();
 
     if (!canUseStaticLayer || !this.staticCanvas || !this.staticCtx) {
       this.releaseStaticBufferIfOversized(totalPixelArea);
-      const result = paintCanvas2dScene(displayCtx, scene, surface, overscan);
-      return {
-        mode: 'direct-full',
-        staticNodesPainted: result.nodesPainted,
-        staticEdgesPainted: result.edgesPainted,
-        dirtyPixelArea: totalPixelArea,
-        totalPixelArea,
-        dirtyPixelRatio: totalPixelArea > 0 ? 1 : 0,
-        dirtyRectCount: 1,
-        extraVramBytes: this.extraVramBytes,
-      };
+      return this.paintDirectFull(displayCtx, scene, surface, overscan, totalPixelArea);
     }
 
     const staticCanvas = this.staticCanvas;
@@ -225,7 +231,15 @@ export class Canvas2dLayerCompositor {
       customRendererMatches;
 
     if (isOverlayOnly) {
+      if (this.isStaticContextLost()) {
+        this.invalidateSurface();
+        return this.paintDirectFull(displayCtx, scene, surface, overscan, totalPixelArea);
+      }
       this.compositeAndPaintTransient(displayCtx, staticCanvas, scene, surface, effectiveViewport, overscan);
+      if (this.isStaticContextLost() && !this.isDisplayAborted(displayCtx, scene)) {
+        this.invalidateSurface();
+        return this.paintDirectFull(displayCtx, scene, surface, overscan, totalPixelArea);
+      }
       return {
         mode: 'overlay-only',
         staticNodesPainted: 0,
@@ -273,6 +287,7 @@ export class Canvas2dLayerCompositor {
           let staticEdgesPainted = 0;
 
           if (pixelRects.length > 0) {
+            const cullingBounds = computeCullingWorldBounds(effectiveViewport, surface.targetSize, overscan);
             const nodeQueryMargin =
               NODE_PAINT_PADDING + (this.maxPortLabelHalfWidth > 0 ? this.maxPortLabelHalfWidth + 16 : 4);
             const edgeQueryMargin =
@@ -294,6 +309,15 @@ export class Canvas2dLayerCompositor {
                 );
               }
 
+              const nodeQueryBounds = intersectWorldBounds(
+                expandWorldBounds(worldRect, nodeQueryMargin),
+                cullingBounds,
+              );
+              const edgeQueryBounds = intersectWorldBounds(
+                expandWorldBounds(worldRect, edgeQueryMargin),
+                cullingBounds,
+              );
+
               staticCtx.save();
               try {
                 staticCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -303,22 +327,47 @@ export class Canvas2dLayerCompositor {
                 staticCtx.clearRect(rect.x, rect.y, rect.width, rect.height);
                 staticCtx.setTransform(scale, 0, 0, scale, translateX, translateY);
 
-                const result = paintCanvas2dStaticLayerContent(staticCtx, scene, effectiveViewport.zoom, surface.dpr, {
-                  nodeQueryBounds: expandWorldBounds(worldRect, nodeQueryMargin),
-                  edgeQueryBounds: expandWorldBounds(worldRect, edgeQueryMargin),
-                  simplifiedEdgesOverride: this.lastSimplifiedEdges,
-                  simplifiedNodesOverride: this.lastSimplifiedNodes,
-                });
-                staticNodesPainted += result.nodesPainted;
-                staticEdgesPainted += result.edgesPainted;
-                if (result.maxEdgeLabelHalfWidth > this.maxEdgeLabelHalfWidth) {
-                  this.maxEdgeLabelHalfWidth = result.maxEdgeLabelHalfWidth;
-                }
-                if (result.maxPortLabelHalfWidth > this.maxPortLabelHalfWidth) {
-                  this.maxPortLabelHalfWidth = result.maxPortLabelHalfWidth;
+                if (nodeQueryBounds !== null || edgeQueryBounds !== null) {
+                  const result = paintCanvas2dStaticLayerContent(
+                    staticCtx,
+                    scene,
+                    effectiveViewport.zoom,
+                    surface.dpr,
+                    {
+                      nodeQueryBounds,
+                      edgeQueryBounds,
+                      simplifiedEdgesOverride: this.lastSimplifiedEdges,
+                      simplifiedNodesOverride: this.lastSimplifiedNodes,
+                    },
+                  );
+                  staticNodesPainted += result.nodesPainted;
+                  staticEdgesPainted += result.edgesPainted;
+                  if (result.maxEdgeLabelHalfWidth > this.maxEdgeLabelHalfWidth) {
+                    this.maxEdgeLabelHalfWidth = result.maxEdgeLabelHalfWidth;
+                  }
+                  if (result.maxPortLabelHalfWidth > this.maxPortLabelHalfWidth) {
+                    this.maxPortLabelHalfWidth = result.maxPortLabelHalfWidth;
+                  }
                 }
               } finally {
                 staticCtx.restore();
+              }
+
+              if (this.isStaticContextLost()) {
+                this.invalidateSurface();
+                if (!this.isDisplayAborted(displayCtx, scene)) {
+                  return this.paintDirectFull(displayCtx, scene, surface, overscan, totalPixelArea);
+                }
+                return {
+                  mode: 'dirty-rect',
+                  staticNodesPainted,
+                  staticEdgesPainted,
+                  dirtyPixelArea,
+                  totalPixelArea,
+                  dirtyPixelRatio,
+                  dirtyRectCount: pixelRects.length,
+                  extraVramBytes: this.extraVramBytes,
+                };
               }
 
               if (shouldAbortPaint(staticCtx, scene)) {
@@ -394,6 +443,23 @@ export class Canvas2dLayerCompositor {
       staticCtx.restore();
     }
 
+    if (this.isStaticContextLost()) {
+      this.invalidateSurface();
+      if (!this.isDisplayAborted(displayCtx, scene)) {
+        return this.paintDirectFull(displayCtx, scene, surface, overscan, totalPixelArea);
+      }
+      return {
+        mode: 'full',
+        staticNodesPainted: staticResult.nodesPainted,
+        staticEdgesPainted: staticResult.edgesPainted,
+        dirtyPixelArea: totalPixelArea,
+        totalPixelArea,
+        dirtyPixelRatio: totalPixelArea > 0 ? 1 : 0,
+        dirtyRectCount: 1,
+        extraVramBytes: this.extraVramBytes,
+      };
+    }
+
     if (shouldAbortPaint(staticCtx, scene)) {
       this.invalidateSurface();
       return {
@@ -466,14 +532,83 @@ export class Canvas2dLayerCompositor {
     }
   }
 
+  private paintDirectFull(
+    displayCtx: CanvasRenderingContext2D,
+    scene: Canvas2dPaintScene,
+    surface: Canvas2dSurfaceMetrics,
+    overscan: number,
+    totalPixelArea: number,
+  ): Canvas2dFrameMetrics {
+    const result = paintCanvas2dScene(displayCtx, scene, surface, overscan);
+    return {
+      mode: 'direct-full',
+      staticNodesPainted: result.nodesPainted,
+      staticEdgesPainted: result.edgesPainted,
+      dirtyPixelArea: totalPixelArea,
+      totalPixelArea,
+      dirtyPixelRatio: totalPixelArea > 0 ? 1 : 0,
+      dirtyRectCount: 1,
+      extraVramBytes: this.extraVramBytes,
+    };
+  }
+
+  private isStaticContextLost(): boolean {
+    return this.staticContextLost || Boolean(this.staticCtx?.isContextLost?.());
+  }
+
+  private isDisplayAborted(displayCtx: CanvasRenderingContext2D, scene: Canvas2dPaintScene): boolean {
+    return Boolean(scene.isDisposed?.() || scene.isContextLost?.() || displayCtx.isContextLost?.());
+  }
+
+  private detachStaticListeners(): void {
+    for (const remove of this.removeStaticListeners) {
+      try {
+        remove();
+      } catch {
+        // Ignore cleanup errors on detached offscreen canvas.
+      }
+    }
+    this.removeStaticListeners.length = 0;
+  }
+
   private ensureStaticContext(backingWidth: number, backingHeight: number): boolean {
+    if (this.staticContextLost) return false;
     if (!this.staticCanvas) {
       const created = this.createOffscreenCanvas();
       if (!created) return false;
       const ctx = created.getContext('2d');
-      if (!ctx) return false;
+      if (!ctx || ctx.isContextLost?.() === true) return false;
       this.staticCanvas = created;
       this.staticCtx = ctx;
+      if (typeof created.addEventListener === 'function') {
+        const handleStaticContextLost = (event: Event): void => {
+          event.preventDefault?.();
+          this.staticContextLost = true;
+          this.invalidateSurface();
+        };
+        const handleStaticContextRestored = (): void => {
+          if (this.staticCanvas !== created) return;
+          const refreshed = created.getContext('2d');
+          if (!refreshed || refreshed.isContextLost?.() === true) {
+            this.staticContextLost = true;
+            this.invalidateSurface();
+            return;
+          }
+          this.staticCtx = refreshed;
+          this.staticContextLost = false;
+          this.invalidateSurface();
+        };
+        created.addEventListener('contextlost', handleStaticContextLost);
+        created.addEventListener('contextrestored', handleStaticContextRestored);
+        this.removeStaticListeners.push(
+          () => created.removeEventListener('contextlost', handleStaticContextLost),
+          () => created.removeEventListener('contextrestored', handleStaticContextRestored),
+        );
+      }
+    }
+    if (this.staticCtx?.isContextLost?.() === true) {
+      this.invalidateSurface();
+      return false;
     }
     if (this.staticCanvas.width !== backingWidth || this.staticCanvas.height !== backingHeight) {
       this.staticCanvas.width = backingWidth;
@@ -748,4 +883,13 @@ function expandWorldBounds(bounds: WorldBounds, margin: number): WorldBounds {
     maxX: bounds.maxX + margin,
     maxY: bounds.maxY + margin,
   };
+}
+
+function intersectWorldBounds(left: WorldBounds, right: WorldBounds): WorldBounds | null {
+  const minX = Math.max(left.minX, right.minX);
+  const minY = Math.max(left.minY, right.minY);
+  const maxX = Math.min(left.maxX, right.maxX);
+  const maxY = Math.min(left.maxY, right.maxY);
+  if (minX > maxX || minY > maxY) return null;
+  return { minX, minY, maxX, maxY };
 }

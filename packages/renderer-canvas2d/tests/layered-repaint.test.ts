@@ -16,7 +16,11 @@ import type { SessionSnapshot } from '@nodebraid/session-api';
 import { createSpatialIndex } from '@nodebraid/spatial-index';
 
 import { Canvas2dLayerCompositor, computeNodePaintBounds, MAX_STATIC_CACHE_PIXELS } from '../src/canvas2d-layers';
-import type { Canvas2dPaintScene, Canvas2dSurfaceMetrics } from '../src/canvas2d-paint';
+import {
+  paintCanvas2dStaticLayerContent,
+  type Canvas2dPaintScene,
+  type Canvas2dSurfaceMetrics,
+} from '../src/canvas2d-paint';
 import { buildPortsByNode } from '../src/port-geometry';
 import { computeNodeBounds, computeStraightEdgeBounds } from '../src/projection-index';
 
@@ -353,5 +357,246 @@ describe('Canvas2dLayerCompositor static/transient separation and dirty-rect rep
     const oversized = compositor.paint(display.ctx, scene, hugeSurface, 120);
     expect(oversized.mode).toBe('direct-full');
     expect(oversized.extraVramBytes).toBe(0);
+  });
+
+  test('P1-1: listens for offscreen contextlost/contextrestored, falls back to direct-full on loss or mid-paint abort, and unbinds on dispose', () => {
+    const display = createMockCanvas(1200, 800);
+    const listeners = new Map<string, Set<(event: Event) => void>>();
+    let offscreenLost = false;
+    let loseMidPaint = false;
+    const offscreen = createMockCanvas();
+    (offscreen.ctx as unknown as { isContextLost: () => boolean }).isContextLost = () => offscreenLost;
+    const originalClearRect = offscreen.ctx.clearRect.bind(offscreen.ctx);
+    (offscreen.ctx as unknown as { clearRect: (...args: unknown[]) => void }).clearRect = (...args: unknown[]) => {
+      originalClearRect(...(args as [number, number, number, number]));
+      if (loseMidPaint) offscreenLost = true;
+    };
+    const offscreenCanvas = offscreen.canvas as unknown as {
+      addEventListener: (type: string, fn: (event: Event) => void) => void;
+      removeEventListener: (type: string, fn: (event: Event) => void) => void;
+    };
+    offscreenCanvas.addEventListener = (type, fn) => {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(fn);
+    };
+    offscreenCanvas.removeEventListener = (type, fn) => {
+      listeners.get(type)?.delete(fn);
+    };
+
+    const compositor = new Canvas2dLayerCompositor(() => offscreen.canvas);
+    const { scene, nodesById, ports, portsByNode } = buildGridScene(4, 3);
+
+    // 1. Initial full paint registers contextlost & contextrestored listeners.
+    const first = compositor.paint(display.ctx, scene, surface1x, 120);
+    expect(first.mode).toBe('full');
+    expect(listeners.get('contextlost')?.size).toBe(1);
+    expect(listeners.get('contextrestored')?.size).toBe(1);
+
+    // 2. Dispatch offscreen contextlost -> must preventDefault, fall back to direct-full on displayCtx (never composite blank static canvas).
+    let prevented = false;
+    offscreenLost = true;
+    for (const fn of listeners.get('contextlost') ?? []) {
+      fn({ preventDefault: () => (prevented = true) } as unknown as Event);
+    }
+    expect(prevented).toBe(true);
+    const displayFillsBefore = display.stats.fills;
+    const duringLoss = compositor.paint(display.ctx, scene, surface1x, 120);
+    expect(duringLoss.mode).toBe('direct-full');
+    expect(duringLoss.staticNodesPainted).toBe(12);
+    expect(display.stats.fills).toBeGreaterThan(displayFillsBefore);
+
+    // 3. Dispatch contextrestored with healthy context -> resumes static caching (full -> overlay-only).
+    offscreenLost = false;
+    for (const fn of listeners.get('contextrestored') ?? []) {
+      fn({} as Event);
+    }
+    const afterRestore = compositor.paint(display.ctx, scene, surface1x, 120);
+    expect(afterRestore.mode).toBe('full');
+    const overlayAfterRestore = compositor.paint(display.ctx, scene, surface1x, 120);
+    expect(overlayAfterRestore.mode).toBe('overlay-only');
+    expect(overlayAfterRestore.staticNodesPainted).toBe(0);
+
+    // 4. Mid-paint offscreen context loss during dirty-rect repaint must NOT be treated as success; falls back to direct-full on displayCtx.
+    loseMidPaint = true;
+    compositor.markDirtyWorldBounds(
+      computeNodePaintBounds(nodesById.get(nodeId('n-0-0'))!, ports, portsByNode, compositor),
+    );
+    const displayFillsBeforeMidLoss = display.stats.fills;
+    const midLoss = compositor.paint(display.ctx, scene, surface1x, 120);
+    expect(midLoss.mode).toBe('direct-full');
+    expect(midLoss.staticNodesPainted).toBe(12);
+    expect(display.stats.fills).toBeGreaterThan(displayFillsBeforeMidLoss);
+    loseMidPaint = false;
+
+    // 5. dispose() synchronously unbinds offscreen listeners.
+    compositor.dispose();
+    expect(listeners.get('contextlost')?.size ?? 0).toBe(0);
+    expect(listeners.get('contextrestored')?.size ?? 0).toBe(0);
+  });
+
+  test('P1-2: dirty-rect partial repaint respects overscan=0 viewport culling identically to full repaint', () => {
+    const display = createMockCanvas(400, 300);
+    const offscreen = createMockCanvas();
+    const compositor = new Canvas2dLayerCompositor(() => offscreen.canvas);
+
+    const kernel = createCanvasKernel();
+    const inside = nodeId('n-inside');
+    const outside = nodeId('n-outside');
+    kernel.transact((tx) => {
+      tx.nodes.add({
+        id: inside,
+        type: 'task',
+        position: { x: 330, y: 100 },
+        size: { width: 64, height: 40 },
+        data: null,
+      });
+      // 2px outside the 400px viewport right edge: excluded by overscan=0 cullingBounds [0, 400],
+      // but its left anchor (radius 4) would overlap [398, 402] if dirty-rect query didn't intersect cullingBounds.
+      tx.nodes.add({
+        id: outside,
+        type: 'task',
+        position: { x: 402, y: 100 },
+        size: { width: 64, height: 40 },
+        data: null,
+      });
+    });
+    const snapshot = kernel.read().snapshot;
+    const nodesById = new Map<NodeId, CanvasNode>(snapshot.nodes.map((node) => [node.id, node]));
+    const ports: PortSnapshot = { documentRevision: snapshot.revision, generation: 0, nodes: [] };
+    const portsByNode = buildPortsByNode(ports);
+    const nodeSpatial = createSpatialIndex<NodeId>();
+    nodeSpatial.bulkLoad(snapshot.nodes.map((node) => ({ id: node.id, bounds: computeNodeBounds(node) })));
+    const edgeSpatial = createSpatialIndex<EdgeId>();
+
+    const queriedNodeIds: NodeId[] = [];
+    const scene: Canvas2dPaintScene = {
+      baseline: snapshot,
+      ports,
+      portsByNode,
+      session: { selection: { nodeIds: [], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } },
+      interaction: null,
+      getEffectiveNode: (id) => nodesById.get(id),
+      getEffectiveEdge: () => undefined,
+      getAllEffectiveNodes: () => snapshot.nodes,
+      queryVisibleNodes: (bounds) => {
+        const hits = nodeSpatial.queryRect(bounds);
+        queriedNodeIds.push(...hits);
+        return hits;
+      },
+      queryVisibleEdges: (bounds) => edgeSpatial.queryRect(bounds),
+      selectedNodeIds: new Set(),
+      selectedEdgeIds: new Set(),
+      reconnectingEdgeId: null,
+      edgeGeometries: undefined,
+      edgePresentations: undefined,
+      edgeConfig: undefined,
+      renderNode: undefined,
+      hierarchy: computeNodeHierarchy(snapshot.nodes, nodesById),
+    };
+    const surface400: Canvas2dSurfaceMetrics = {
+      targetSize: { width: 400, height: 300 },
+      backingSize: { width: 400, height: 300 },
+      offsetX: 0,
+      offsetY: 0,
+      dpr: 1,
+    };
+
+    const full = compositor.paint(display.ctx, scene, surface400, 0);
+    expect(full.mode).toBe('full');
+    expect(full.staticNodesPainted).toBe(1);
+    expect(queriedNodeIds).toEqual([inside]);
+
+    queriedNodeIds.length = 0;
+    compositor.markDirtyWorldBounds(computeNodePaintBounds(nodesById.get(inside)!, ports, portsByNode, compositor));
+    const partial = compositor.paint(display.ctx, scene, surface400, 0);
+    expect(partial.mode).toBe('dirty-rect');
+    expect(partial.staticNodesPainted).toBe(1);
+    expect(queriedNodeIds).toEqual([inside]);
+    expect(queriedNodeIds).not.toContain(outside);
+  });
+
+  test('P1-3: paints selected outer container before unselected inner container to match depth hit-test order', () => {
+    const kernel = createCanvasKernel();
+    const outer = nodeId('z-outer');
+    const inner = nodeId('a-inner');
+    const leaf = nodeId('b-leaf');
+    kernel.transact((tx) => {
+      tx.nodes.add({
+        id: outer,
+        type: 'group',
+        position: { x: 10, y: 10 },
+        size: { width: 300, height: 200 },
+        data: null,
+      });
+      tx.nodes.add({
+        id: inner,
+        type: 'group',
+        parentId: outer,
+        position: { x: 30, y: 30 },
+        size: { width: 220, height: 140 },
+        data: null,
+      });
+      tx.nodes.add({
+        id: leaf,
+        type: 'task',
+        parentId: inner,
+        position: { x: 60, y: 60 },
+        size: { width: 80, height: 48 },
+        data: null,
+      });
+    });
+
+    const snapshot = kernel.read().snapshot;
+    const nodesById = new Map<NodeId, CanvasNode>(snapshot.nodes.map((node) => [node.id, node]));
+    const ports: PortSnapshot = { documentRevision: snapshot.revision, generation: 0, nodes: [] };
+    const portsByNode = buildPortsByNode(ports);
+    const hierarchy = computeNodeHierarchy(snapshot.nodes, nodesById);
+    const nodeSpatial = createSpatialIndex<NodeId>();
+    nodeSpatial.bulkLoad(snapshot.nodes.map((node) => ({ id: node.id, bounds: computeNodeBounds(node) })));
+    const edgeSpatial = createSpatialIndex<EdgeId>();
+
+    const fillOrder: string[] = [];
+    const mock = createMockCanvas(400, 300);
+    const origFill = mock.ctx.fill.bind(mock.ctx);
+    mock.ctx.fill = (() => {
+      fillOrder.push(String(mock.ctx.fillStyle));
+      origFill();
+    }) as CanvasRenderingContext2D['fill'];
+
+    const scene: Canvas2dPaintScene = {
+      baseline: snapshot,
+      ports,
+      portsByNode,
+      session: { selection: { nodeIds: [outer], edgeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } },
+      interaction: null,
+      getEffectiveNode: (id) => nodesById.get(id),
+      getEffectiveEdge: () => undefined,
+      getAllEffectiveNodes: () => snapshot.nodes,
+      queryVisibleNodes: (bounds) => nodeSpatial.queryRect(bounds),
+      queryVisibleEdges: (bounds) => edgeSpatial.queryRect(bounds),
+      selectedNodeIds: new Set([outer]),
+      selectedEdgeIds: new Set(),
+      reconnectingEdgeId: null,
+      edgeGeometries: undefined,
+      edgePresentations: undefined,
+      edgeConfig: undefined,
+      renderNode: undefined,
+      hierarchy,
+    };
+
+    paintCanvas2dStaticLayerContent(mock.ctx, scene, 1, 1, {
+      nodeQueryBounds: { minX: 0, minY: 0, maxX: 400, maxY: 300 },
+      edgeQueryBounds: { minX: 0, minY: 0, maxX: 400, maxY: 300 },
+    });
+
+    // Container layer fills: outer (selected: #dfe7ff) MUST be painted BEFORE inner (unselected: #f8faff),
+    // followed by leaf (#f8faff) and anchors (#ffffff).
+    expect(fillOrder[0]).toBe('#dfe7ff');
+    expect(fillOrder[1]).toBe('#f8faff');
+    expect(fillOrder[2]).toBe('#f8faff');
   });
 });
