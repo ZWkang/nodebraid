@@ -11,6 +11,14 @@ import {
   type EdgeRouteResult,
   type EdgeRouteSegment,
 } from '@nodebraid/edge-routing';
+import {
+  captureEdgeRouteObstacles,
+  isAvoidRouteAffectedByObstacleChanges,
+  routeEdgeWithPreparedObstacles,
+  type AvoidObstacleChange,
+  type AvoidRouteDependency,
+  type EdgeRouteObstacleSet,
+} from '@nodebraid/edge-routing/internal';
 import type {
   CanvasEdge,
   CanvasNode,
@@ -64,6 +72,7 @@ export interface EdgeGeometry {
   readonly label?: string;
   readonly labelPoint: Point;
   readonly bounds: EdgeRouteBounds;
+  readonly avoidDependency?: AvoidRouteDependency;
 }
 
 export interface CreateEdgeGeometryOptions {
@@ -71,6 +80,9 @@ export interface CreateEdgeGeometryOptions {
   readonly targetBounds?: EdgeRouteBounds;
   readonly waypoints?: readonly Point[];
   readonly obstacles?: readonly EdgeRouteObstacle[];
+  readonly obstacleSet?: EdgeRouteObstacleSet;
+  readonly excludedObstacleIds?: readonly string[];
+  readonly recordAvoidDependency?: boolean;
   readonly laneIndex?: number;
   readonly laneCount?: number;
   readonly isSelfLoop?: boolean;
@@ -240,10 +252,10 @@ export function createEdgeGeometries(
 ): Map<EdgeId, EdgeGeometry> {
   const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
   const { lanes } = buildEdgeLaneMap(snapshot.edges);
-  let cachedObstacles: readonly EdgeRouteObstacle[] | undefined;
-  const getAllObstacles = (): readonly EdgeRouteObstacle[] => {
-    cachedObstacles ??= collectObstacles(snapshot.nodes);
-    return cachedObstacles;
+  let cachedObstacleSet: EdgeRouteObstacleSet | undefined;
+  const getObstacleSet = (): EdgeRouteObstacleSet => {
+    cachedObstacleSet ??= captureNodeObstacles(snapshot.nodes);
+    return cachedObstacleSet;
   };
   const result = new Map<EdgeId, EdgeGeometry>();
   for (const edge of snapshot.edges) {
@@ -259,7 +271,7 @@ export function createEdgeGeometries(
         portsByNode,
         presentation,
         lane,
-        presentation.path === 'orthogonal-avoid' ? getAllObstacles() : undefined,
+        presentation.path === 'orthogonal-avoid' ? getObstacleSet() : undefined,
         errorCode,
       ),
     );
@@ -278,12 +290,12 @@ export function createEdgeGeometriesForIds(
   getAllNodes?: () => Iterable<CanvasNode>,
   errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): Map<EdgeId, EdgeGeometry> {
-  let cachedObstacles: readonly EdgeRouteObstacle[] | undefined;
-  const getAllObstacles = (): readonly EdgeRouteObstacle[] => {
-    if (cachedObstacles === undefined) {
-      cachedObstacles = getAllNodes ? collectObstacles(getAllNodes()) : [];
+  let cachedObstacleSet: EdgeRouteObstacleSet | undefined;
+  const getObstacleSet = (): EdgeRouteObstacleSet => {
+    if (cachedObstacleSet === undefined) {
+      cachedObstacleSet = getAllNodes ? captureNodeObstacles(getAllNodes()) : captureEdgeRouteObstacles([]);
     }
-    return cachedObstacles;
+    return cachedObstacleSet;
   };
   const result = new Map<EdgeId, EdgeGeometry>();
   for (const edgeId of edgeIds) {
@@ -301,7 +313,7 @@ export function createEdgeGeometriesForIds(
         portsByNode,
         presentation,
         lane,
-        presentation.path === 'orthogonal-avoid' ? getAllObstacles() : undefined,
+        presentation.path === 'orthogonal-avoid' ? getObstacleSet() : undefined,
         errorCode,
       ),
     );
@@ -316,7 +328,7 @@ export function createEdgeGeometryForEdge(
   portsByNode: PortsByNode | undefined,
   presentation: Readonly<SvgEdgePresentation>,
   lane: Readonly<{ index: number; count: number }>,
-  allObstacles?: readonly EdgeRouteObstacle[],
+  obstacleSet?: EdgeRouteObstacleSet,
   errorCode: EdgeGeometryErrorCode = 'INVALID_DOCUMENT_UPDATE',
 ): EdgeGeometry {
   const source = resolveEdgeEndpointGeometry(getNode, ports, edge.source, 'source', edge.id, true, portsByNode);
@@ -326,15 +338,14 @@ export function createEdgeGeometryForEdge(
   const sourceBounds = toBounds(sourceNode);
   const targetBounds = toBounds(targetNode);
   const isSelfLoop = edge.source.nodeId === edge.target.nodeId;
-  const obstacles =
-    presentation.path === 'orthogonal-avoid' && allObstacles !== undefined
-      ? allObstacles.filter((obstacle) => obstacle.id !== sourceNode.id && obstacle.id !== targetNode.id)
-      : undefined;
+  const isAvoid = presentation.path === 'orthogonal-avoid';
   return createEdgeGeometry(source, target, presentation, {
     sourceBounds,
     targetBounds,
     waypoints: edge.waypoints,
-    obstacles,
+    obstacleSet: isAvoid ? obstacleSet : undefined,
+    excludedObstacleIds: isAvoid ? (isSelfLoop ? [sourceNode.id] : [sourceNode.id, targetNode.id]) : undefined,
+    recordAvoidDependency: isAvoid,
     laneIndex: lane.index,
     laneCount: lane.count,
     isSelfLoop,
@@ -342,19 +353,63 @@ export function createEdgeGeometryForEdge(
   });
 }
 
-function collectObstacles(nodes: Iterable<CanvasNode>): readonly EdgeRouteObstacle[] {
-  const obstacles: EdgeRouteObstacle[] = [];
+function* iterNodeObstacles(nodes: Iterable<CanvasNode>): Iterable<EdgeRouteObstacle> {
   for (const node of nodes) {
     if (!node.size) continue;
-    obstacles.push({
+    yield {
       id: node.id,
       x: node.position.x,
       y: node.position.y,
       width: node.size.width,
       height: node.size.height,
-    });
+    };
   }
-  return obstacles;
+}
+
+function captureNodeObstacles(nodes: Iterable<CanvasNode>): EdgeRouteObstacleSet {
+  return captureEdgeRouteObstacles(iterNodeObstacles(nodes));
+}
+
+function routeBoundsEqual(a: EdgeRouteBounds | undefined, b: EdgeRouteBounds | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+export function collectAffectedAvoidEdgeIds(
+  orthogonalAvoidEdgeIds: ReadonlySet<EdgeId>,
+  alreadyDirtyEdgeIds: ReadonlySet<EdgeId>,
+  candidateNodeIds: Iterable<NodeId>,
+  getBeforeNode: (id: NodeId) => CanvasNode | undefined,
+  getAfterNode: (id: NodeId) => CanvasNode | undefined,
+  geometries: EdgeGeometries | undefined,
+  hasAfterEdge?: (id: EdgeId) => boolean,
+): EdgeId[] {
+  if (orthogonalAvoidEdgeIds.size === 0) return [];
+  const seenNodes = new Set<NodeId>();
+  const obstacleChanges: AvoidObstacleChange[] = [];
+  for (const nodeId of candidateNodeIds) {
+    if (seenNodes.has(nodeId)) continue;
+    seenNodes.add(nodeId);
+    const beforeNode = getBeforeNode(nodeId);
+    const afterNode = getAfterNode(nodeId);
+    const before = beforeNode ? toBounds(beforeNode) : undefined;
+    const after = afterNode ? toBounds(afterNode) : undefined;
+    if (routeBoundsEqual(before, after)) continue;
+    obstacleChanges.push({ id: nodeId, before, after });
+  }
+  if (obstacleChanges.length === 0) return [];
+
+  const affected: EdgeId[] = [];
+  for (const edgeId of orthogonalAvoidEdgeIds) {
+    if (alreadyDirtyEdgeIds.has(edgeId)) continue;
+    if (hasAfterEdge && !hasAfterEdge(edgeId)) continue;
+    const dependency = geometries?.get(edgeId)?.avoidDependency;
+    if (!dependency || isAvoidRouteAffectedByObstacleChanges(dependency, obstacleChanges)) {
+      affected.push(edgeId);
+    }
+  }
+  return affected;
 }
 
 function toBounds(node: CanvasNode): EdgeRouteBounds | undefined {
@@ -409,24 +464,49 @@ export function createEdgeGeometry(
   const arrowMode = presentation.arrow ?? 'end';
   const suppressEndArrow = arrowMode === 'none' || arrowMode === 'start';
   let route: EdgeRouteResult;
+  let avoidDependency: AvoidRouteDependency | undefined;
   try {
-    route = routeEdge({
-      strategy: presentation.path,
-      source: sourceEndpoint.point,
-      target: targetEndpoint.point,
-      sourceNormal: sideNormal(sourceEndpoint.side),
-      targetNormal: sideNormal(targetEndpoint.side),
-      sourceBounds: options.sourceBounds,
-      targetBounds: options.targetBounds,
-      waypoints: options.waypoints,
-      obstacles: options.obstacles,
-      parallel:
-        options.laneCount !== undefined && options.laneCount > 1
-          ? { index: options.laneIndex ?? 0, count: options.laneCount }
-          : undefined,
-      isSelfLoop: options.isSelfLoop ?? false,
-      ...(suppressEndArrow ? { arrowLength: 0, arrowHalfWidth: 0 } : {}),
-    });
+    if (options.obstacleSet !== undefined || options.recordAvoidDependency) {
+      const prepared = routeEdgeWithPreparedObstacles({
+        strategy: presentation.path,
+        source: sourceEndpoint.point,
+        target: targetEndpoint.point,
+        sourceNormal: sideNormal(sourceEndpoint.side),
+        targetNormal: sideNormal(targetEndpoint.side),
+        sourceBounds: options.sourceBounds,
+        targetBounds: options.targetBounds,
+        waypoints: options.waypoints,
+        obstacleSet: options.obstacleSet,
+        excludedObstacleIds: options.excludedObstacleIds,
+        recordAvoidDependency: options.recordAvoidDependency,
+        parallel:
+          options.laneCount !== undefined && options.laneCount > 1
+            ? { index: options.laneIndex ?? 0, count: options.laneCount }
+            : undefined,
+        isSelfLoop: options.isSelfLoop ?? false,
+        ...(suppressEndArrow ? { arrowLength: 0, arrowHalfWidth: 0 } : {}),
+      });
+      route = prepared.route;
+      avoidDependency = prepared.avoidDependency;
+    } else {
+      route = routeEdge({
+        strategy: presentation.path,
+        source: sourceEndpoint.point,
+        target: targetEndpoint.point,
+        sourceNormal: sideNormal(sourceEndpoint.side),
+        targetNormal: sideNormal(targetEndpoint.side),
+        sourceBounds: options.sourceBounds,
+        targetBounds: options.targetBounds,
+        waypoints: options.waypoints,
+        obstacles: options.obstacles,
+        parallel:
+          options.laneCount !== undefined && options.laneCount > 1
+            ? { index: options.laneIndex ?? 0, count: options.laneCount }
+            : undefined,
+        isSelfLoop: options.isSelfLoop ?? false,
+        ...(suppressEndArrow ? { arrowLength: 0, arrowHalfWidth: 0 } : {}),
+      });
+    }
   } catch (error) {
     if (error instanceof EdgeRoutingError) {
       throw new RendererError(options.errorCode ?? 'INVALID_DOCUMENT_UPDATE', 'SVG Edge Geometry must be finite.', {
@@ -473,6 +553,7 @@ export function createEdgeGeometry(
     ...(presentation.label === undefined ? {} : { label: presentation.label }),
     labelPoint: route.labelPoint,
     bounds,
+    ...(avoidDependency === undefined ? {} : { avoidDependency }),
   };
 }
 

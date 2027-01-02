@@ -20,6 +20,7 @@ import type { WorldBounds } from '@nodebraid/spatial-index';
 
 import type { SvgRendererConfig } from './contracts';
 import {
+  collectAffectedAvoidEdgeIds,
   createEdgeGeometries,
   createEdgeGeometriesForIds,
   resolveEdgePresentations,
@@ -1261,8 +1262,16 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
           }
           if (dirtyVisualNodeIds.size > 0 && projectionIndex.orthogonalAvoidEdgeIds.size > 0) {
-            for (const id of projectionIndex.orthogonalAvoidEdgeIds) {
-              if (afterEdgesById.has(id)) dirtyEdgeIds.add(id);
+            for (const id of collectAffectedAvoidEdgeIds(
+              projectionIndex.orthogonalAvoidEdgeIds,
+              dirtyEdgeIds,
+              dirtyVisualNodeIds,
+              projectionIndex.getEffectiveNode,
+              effectiveAfterNode,
+              acceptedEdgeGeometries,
+              (edgeId) => afterEdgesById.has(edgeId),
+            )) {
+              dirtyEdgeIds.add(id);
             }
           }
 
@@ -1905,9 +1914,6 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
             : new Set<EdgeId>();
         if (previous?.type === 'edge-waypoint-drag') dirtyEdgeIds.add(previous.edgeId);
         if (accepted?.type === 'edge-waypoint-drag') dirtyEdgeIds.add(accepted.edgeId);
-        if (dirtyNodeIds.size > 0 && projectionIndex.orthogonalAvoidEdgeIds.size > 0) {
-          for (const id of projectionIndex.orthogonalAvoidEdgeIds) dirtyEdgeIds.add(id);
-        }
 
         const nextDragCandidates =
           accepted?.type === 'node-drag'
@@ -1924,6 +1930,18 @@ export function createSvgRenderer(config: Readonly<SvgRendererConfig>): CanvasRe
           const dragged = nextDragCandidates?.get(id);
           return dragged ? { ...base, position: dragged.position } : base;
         };
+        if (dirtyNodeIds.size > 0 && projectionIndex.orthogonalAvoidEdgeIds.size > 0) {
+          for (const id of collectAffectedAvoidEdgeIds(
+            projectionIndex.orthogonalAvoidEdgeIds,
+            dirtyEdgeIds,
+            dirtyNodeIds,
+            projectionIndex.getEffectiveNode,
+            nextEffectiveNode,
+            acceptedEdgeGeometries,
+          )) {
+            dirtyEdgeIds.add(id);
+          }
+        }
         const nextEffectiveEdge = (id: EdgeId): CanvasEdge | undefined => {
           const base = projectionIndex.baselineEdges.get(id);
           if (!base) return undefined;
